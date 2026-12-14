@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>pyw window demo</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <div>
+          <p class="eyebrow">pyw window API</p>
+          <h1>Window playground</h1>
+          <p class="lede">
+            Every control below talks to the native window through
+            <code>pyw.window.*</code>.
+          </p>
+        </div>
+        <div class="badge" id="window-badge">
+          <span class="dot"></span>
+          <span id="window-label">connecting…</span>
+        </div>
+      </header>
+
+      <section class="panel state-panel" aria-label="Live window state">
+        <div class="state-grid" id="state-grid"></div>
+      </section>
+
+      <section class="grid">
+        <article class="card">
+          <h2>Title</h2>
+          <label class="field">
+            <span>Window title</span>
+            <input id="title-input" type="text" placeholder="Window title" autocomplete="off" />
+          </label>
+          <div class="row">
+            <button class="btn btn-primary" data-title="apply">Set title</button>
+            <button class="btn" data-title="reset">Reset</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <h2>Geometry</h2>
+          <div class="quad">
+            <label class="field"><span>X</span><input id="x" type="number" step="10" /></label>
+            <label class="field"><span>Y</span><input id="y" type="number" step="10" /></label>
+            <label class="field"><span>Width</span><input id="width" type="number" step="10" /></label>
+            <label class="field"><span>Height</span><input id="height" type="number" step="10" /></label>
+          </div>
+          <div class="row">
+            <button class="btn btn-primary" data-geometry="apply">Apply bounds</button>
+            <button class="btn" data-geometry="center">Center</button>
+            <button class="btn" data-geometry="compact">420 × 340</button>
+            <button class="btn" data-geometry="wide">920 × 560</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <h2>Size limits</h2>
+          <p class="hint">Minimum 420 × 340, maximum 1200 × 900.</p>
+          <div class="row">
+            <button class="btn" data-limits="set">Set limits</button>
+            <button class="btn" data-limits="clear">Clear limits</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <h2>Window state</h2>
+          <div class="row">
+            <button class="btn" data-state="maximize">Maximize</button>
+            <button class="btn" data-state="restore">Restore</button>
+            <button class="btn" data-state="minimize">Minimize</button>
+            <button class="btn" data-state="fullscreen">Toggle fullscreen</button>
+            <button class="btn" data-state="pulse-hide">Hide → show</button>
+          </div>
+          <p class="hint">“Hide → show” hides this window for 0.7s, then brings it back.</p>
+        </article>
+
+        <article class="card">
+          <h2>Chrome</h2>
+          <div class="chips">
+            <button class="chip" data-toggle="alwaysOnTop">Always on top</button>
+            <button class="chip" data-toggle="decorations">Decorations</button>
+            <button class="chip" data-toggle="resizable">Resizable</button>
+          </div>
+          <div class="row">
+            <label class="field inline">
+              <span>Theme</span>
+              <select id="theme-select">
+                <option value="system">System</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </label>
+            <button class="btn" data-chrome="icon">Set icon</button>
+            <button class="btn" data-chrome="clear-icon">Clear icon</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <h2>Windows</h2>
+          <div class="row">
+            <button class="btn btn-primary" data-windows="open">Open window</button>
+            <button class="btn" data-windows="refresh">Refresh list</button>
+          </div>
+          <ul class="window-list" id="window-list"></ul>
+        </article>
+      </section>
+
+      <section class="panel log-panel" aria-label="Activity log">
+        <div class="log-head">
+          <h2>Activity</h2>
+          <span id="status">starting…</span>
+        </div>
+        <ol id="log"></ol>
+      </section>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>

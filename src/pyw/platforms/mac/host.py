@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import queue
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +15,9 @@ from typing import TYPE_CHECKING, Any
 import objc
 from AppKit import (
     NSAboutPanelOptionApplicationName,
+    NSAppearance,
+    NSAppearanceNameAqua,
+    NSAppearanceNameDarkAqua,
     NSApplication,
     NSApplicationActivationPolicyRegular,
     NSBackingStoreBuffered,
@@ -25,6 +29,7 @@ from AppKit import (
     NSEventModifierFlagCommand,
     NSEventModifierFlagOption,
     NSEventTypeApplicationDefined,
+    NSFloatingWindowLevel,
     NSFont,
     NSImage,
     NSImageNameApplicationIcon,
@@ -34,7 +39,9 @@ from AppKit import (
     NSMenuItem,
     NSMiniaturizableWindowMask,
     NSMakeSize,
+    NSNormalWindowLevel,
     NSResizableWindowMask,
+    NSScreen,
     NSStatusBar,
     NSTerminateCancel,
     NSTextAlignmentCenter,
@@ -45,6 +52,9 @@ from AppKit import (
     NSViewHeightSizable,
     NSViewWidthSizable,
     NSWindow,
+    NSWindowCollectionBehaviorFullScreenPrimary,
+    NSWindowStyleMaskBorderless,
+    NSWindowStyleMaskFullScreen,
 )
 from Foundation import (
     NSMakePoint,
@@ -71,8 +81,16 @@ from pyw.platforms.mac.gif import GifError, decode_gif
 from pyw.platforms.mac.resources import PywSchemeHandler
 from pyw.platforms.mac.window_controller import MacWindowController
 from pyw.protocol import PYW_SCHEME, is_pyw_url, resolve_asset_root, resolve_url
-from pyw.window import WindowOptions
-from pyw.window_api import install_window_controller, reset_window_controller
+from pyw.window import (
+    WindowNotFoundError,
+    WindowOptions,
+    normalize_theme,
+)
+from pyw.window_api import (
+    SELF_WINDOW,
+    install_window_controller,
+    reset_window_controller,
+)
 
 if TYPE_CHECKING:
     from pyw.app import App
@@ -143,6 +161,41 @@ def _color(rgb: tuple[int, int, int] | None) -> NSColor:
     return NSColor.colorWithCalibratedRed_green_blue_alpha_(r, g, b, 1.0)
 
 
+_UNLIMITED_SIZE = 1.0e9
+
+
+def _primary_screen_height() -> float:
+    screens = NSScreen.screens()
+    if not screens:
+        return 0.0
+    return float(screens[0].frame().size.height)
+
+
+def _style_mask(decorations: bool, resizable: bool) -> int:
+    if not decorations:
+        return NSWindowStyleMaskBorderless
+    style = NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask
+    if resizable:
+        style |= NSResizableWindowMask
+    return style
+
+
+def _appearance_for_theme(theme: str):
+    if theme == "dark":
+        return NSAppearance.appearanceNamed_(NSAppearanceNameDarkAqua)
+    if theme == "light":
+        return NSAppearance.appearanceNamed_(NSAppearanceNameAqua)
+    return None
+
+
+def _window_icon_image(icon: str | Path, base_dir: Path):
+    resolved = _resolve_asset(Path(icon), base_dir)
+    image = NSImage.alloc().initWithContentsOfFile_(str(resolved))
+    if image is None:
+        logger.warning("window icon could not be loaded: %s", resolved)
+    return image
+
+
 def _resolve_asset(path: Path, base_dir: Path) -> Path:
     path = path.expanduser()
     return path if path.is_absolute() else base_dir / path
@@ -188,6 +241,16 @@ def _animation_frames(path: Path, base_dir: Path) -> list[tuple[bytes, Any]]:
     return frames
 
 
+class PywWindow(NSWindow):
+    """NSWindow that also accepts key status while borderless."""
+
+    def canBecomeKeyWindow(self) -> bool:
+        return True
+
+    def canBecomeMainWindow(self) -> bool:
+        return True
+
+
 class SplashAnimator:
     """Steps an NSImageView through preloaded frames on the main run loop."""
 
@@ -227,6 +290,31 @@ class MainThreadDispatcher(NSObject):
         self.performSelectorOnMainThread_withObject_waitUntilDone_(
             "drain", None, False
         )
+
+    @objc.python_method
+    def call(self, callback):
+        """Run ``callback`` on the main thread and return its result."""
+        if NSThread.isMainThread():
+            return callback()
+        box: dict[str, Any] = {}
+        done = threading.Event()
+
+        def task() -> None:
+            try:
+                box["value"] = callback()
+            except BaseException as exc:  # noqa: BLE001 — re-raised on caller
+                box["error"] = exc
+            finally:
+                done.set()
+
+        self._callbacks.put(task)
+        self.performSelectorOnMainThread_withObject_waitUntilDone_(
+            "drain", None, False
+        )
+        done.wait()
+        if "error" in box:
+            raise box["error"]
+        return box.get("value")
 
     def drain(self) -> None:
         while True:
@@ -284,6 +372,18 @@ class WindowDelegate(NSObject):
     def windowWillClose_(self, notification) -> None:
         self.host.window_closed(self.window_id)
 
+    def windowWillEnterFullScreen_(self, notification) -> None:
+        self.host.window_fullscreen_changed(self.window_id, True)
+
+    def windowWillExitFullScreen_(self, notification) -> None:
+        self.host.window_fullscreen_changed(self.window_id, False)
+
+    def windowDidFailToEnterFullScreen_(self, window) -> None:
+        self.host.window_fullscreen_changed(self.window_id, False)
+
+    def windowDidFailToExitFullScreen_(self, window) -> None:
+        self.host.window_fullscreen_changed(self.window_id, True)
+
 
 class ApplicationDelegate(NSObject):
     def initWithHost_(self, host):
@@ -326,6 +426,15 @@ class WindowState:
     navigation_delegate: Any
     message_handler: Any
     animator: Any | None = None
+    label: str = "main"
+    theme: str = "system"
+    always_on_top: bool = False
+    decorations: bool = True
+    resizable: bool = True
+    fullscreen: bool = False
+    min_size: tuple[int, int] | None = None
+    max_size: tuple[int, int] | None = None
+    icon: str | None = None
 
 
 class MacHost:
@@ -364,7 +473,7 @@ class MacHost:
 
         self.runtime.start()
         self._dispatcher = MainThreadDispatcher.alloc().init()
-        self._controller = MacWindowController(self._dispatcher.schedule)
+        self._controller = MacWindowController(self._dispatcher.call)
         self._controller.bind(
             self,
             default_url=self._primary_url,
@@ -396,21 +505,61 @@ class MacHost:
     def create_window(self, options: WindowOptions, *, primary: bool = False) -> int:
         window_id = self._next_id
         self._next_id += 1
+        label = options.label or ("main" if primary else f"window-{window_id}")
+        if any(state.label == label for state in self.windows.values()):
+            raise ValueError(f"window label already in use: {label!r}")
         width = max(200, int(options.width))
         height = max(120, int(options.height))
-        style = (
-            NSTitledWindowMask
-            | NSClosableWindowMask
-            | NSMiniaturizableWindowMask
-            | NSResizableWindowMask
-        )
-        window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+        theme = normalize_theme(options.theme)
+        decorations = bool(options.decorations)
+        resizable = bool(options.resizable)
+        style = _style_mask(decorations, resizable)
+        window = PywWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             NSMakeRect(0, 0, width, height), style, NSBackingStoreBuffered, False
         )
         window.setReleasedWhenClosed_(False)
         window.setTitle_(options.title)
         window.setBackgroundColor_(_color(self.app.background_rgb))
+        window.setCollectionBehavior_(NSWindowCollectionBehaviorFullScreenPrimary)
         window.center()
+        if options.x is not None or options.y is not None:
+            frame = window.frame()
+            screen_height = _primary_screen_height()
+            current_top = screen_height - (frame.origin.y + frame.size.height)
+            x = frame.origin.x if options.x is None else float(options.x)
+            top = current_top if options.y is None else float(options.y)
+            window.setFrameOrigin_(
+                NSMakePoint(x, screen_height - top - frame.size.height)
+            )
+
+        always_on_top = bool(options.always_on_top)
+        if always_on_top:
+            window.setLevel_(NSFloatingWindowLevel)
+
+        min_w = 0 if options.min_width is None else max(0, int(options.min_width))
+        min_h = 0 if options.min_height is None else max(0, int(options.min_height))
+        min_size = (min_w, min_h) if (min_w or min_h) else None
+        if min_size is not None:
+            window.setMinSize_(NSMakeSize(min_w, min_h))
+        max_w = 0 if options.max_width is None else max(0, int(options.max_width))
+        max_h = 0 if options.max_height is None else max(0, int(options.max_height))
+        max_size = (max_w, max_h) if (max_w or max_h) else None
+        if max_size is not None:
+            window.setMaxSize_(
+                NSMakeSize(
+                    max_w if max_w else _UNLIMITED_SIZE,
+                    max_h if max_h else _UNLIMITED_SIZE,
+                )
+            )
+        if theme != "system":
+            window.setAppearance_(_appearance_for_theme(theme))
+
+        icon_name = None
+        if options.icon is not None:
+            icon_image = _window_icon_image(options.icon, self.app.base_dir)
+            if icon_image is not None:
+                window.setMiniwindowImage_(icon_image)
+                icon_name = str(options.icon)
 
         configuration = WKWebViewConfiguration.alloc().init()
         content_controller = configuration.userContentController()
@@ -455,6 +604,14 @@ class MacHost:
             window_delegate=window_delegate,
             navigation_delegate=navigation_delegate,
             message_handler=message_handler,
+            label=label,
+            theme=theme,
+            always_on_top=always_on_top,
+            decorations=decorations,
+            resizable=resizable,
+            min_size=min_size,
+            max_size=max_size,
+            icon=icon_name,
         )
         self.windows[window_id] = state
         if primary:
@@ -468,6 +625,9 @@ class MacHost:
             _trace("first-visible")
 
         window.makeKeyAndOrderFront_(None)
+        if options.fullscreen:
+            state.fullscreen = True
+            window.toggleFullScreen_(None)
         _trace("window-shown")
         target_url = resolve_url(options.url, self.app.base_dir)
         target = NSURL.URLWithString_(target_url)
@@ -814,6 +974,13 @@ class MacHost:
                     message = json.loads(message)
                 else:
                     break
+            if isinstance(message, dict):
+                args = message.get("args")
+                if isinstance(args, dict) and args.get("window") == SELF_WINDOW:
+                    args = dict(args)
+                    args["window"] = window_id
+                    message = dict(message)
+                    message["args"] = args
             self.app.router.dispatch(
                 message,
                 runtime=self.runtime,
@@ -867,23 +1034,278 @@ class MacHost:
         _trace("navigation-completed")
 
     def show_primary(self) -> None:
-        state = self.windows.get(self.primary_id)
-        if state is None:
-            return
+        if self.primary_id in self.windows:
+            self.show_window(None)
+
+    def hide_primary(self) -> None:
+        if self.primary_id in self.windows:
+            self.hide_window(None)
+
+    def open_window(self, options: WindowOptions) -> int:
+        try:
+            return self.create_window(options)
+        except Exception:  # noqa: BLE001 — keep the original window alive
+            logger.exception("failed to open macOS window")
+            raise
+
+    def _state(self, window=None) -> WindowState:
+        if window is None:
+            state = self.windows.get(self.primary_id)
+            if state is None:
+                raise WindowNotFoundError("no primary window")
+            return state
+        if isinstance(window, bool):
+            raise TypeError("window must be a window id, label or None")
+        if isinstance(window, int):
+            state = self.windows.get(window)
+            if state is None:
+                raise WindowNotFoundError(f"no window with id {window}")
+            return state
+        if isinstance(window, str):
+            for state in self.windows.values():
+                if state.label == window:
+                    return state
+            raise WindowNotFoundError(f"no window with label {window!r}")
+        raise TypeError("window must be a window id, label or None")
+
+    def _bounds(self, state: WindowState) -> dict[str, int]:
+        frame = state.window.frame()
+        screen_height = _primary_screen_height()
+        return {
+            "x": int(round(float(frame.origin.x))),
+            "y": int(round(screen_height - (frame.origin.y + frame.size.height))),
+            "width": int(round(float(frame.size.width))),
+            "height": int(round(float(frame.size.height))),
+        }
+
+    def show_window(self, window=None) -> None:
+        state = self._state(window)
         state.window.deminiaturize_(None)
         state.window.makeKeyAndOrderFront_(None)
         NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
 
-    def hide_primary(self) -> None:
-        state = self.windows.get(self.primary_id)
-        if state is not None:
-            state.window.orderOut_(None)
+    def hide_window(self, window=None) -> None:
+        self._state(window).window.orderOut_(None)
 
-    def open_window(self, options: WindowOptions) -> None:
-        try:
-            self.create_window(options)
-        except Exception:  # noqa: BLE001 — keep the original window alive
-            logger.exception("failed to open macOS window")
+    def close_window(self, window=None) -> None:
+        state = self._state(window)
+        if int(state.window.styleMask()) & NSClosableWindowMask:
+            state.window.performClose_(None)
+        else:
+            state.window.close()
+
+    def focus_window(self, window=None) -> None:
+        self.show_window(window)
+
+    def set_title(self, title: str, window=None) -> None:
+        self._state(window).window.setTitle_(str(title))
+
+    def get_title(self, window=None) -> str:
+        return str(self._state(window).window.title())
+
+    def get_label(self, window=None) -> str:
+        return self._state(window).label
+
+    def get_bounds(self, window=None) -> dict[str, int]:
+        return self._bounds(self._state(window))
+
+    def set_bounds(
+        self,
+        *,
+        x: int | None = None,
+        y: int | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        window=None,
+    ) -> None:
+        state = self._state(window)
+        current = self._bounds(state)
+        new_x = current["x"] if x is None else int(x)
+        new_y = current["y"] if y is None else int(y)
+        new_width = current["width"] if width is None else max(1, int(width))
+        new_height = current["height"] if height is None else max(1, int(height))
+        screen_height = _primary_screen_height()
+        frame = NSMakeRect(
+            new_x,
+            screen_height - new_y - new_height,
+            new_width,
+            new_height,
+        )
+        state.window.setFrame_display_(frame, True)
+
+    def get_position(self, window=None) -> dict[str, int]:
+        bounds = self._bounds(self._state(window))
+        return {"x": bounds["x"], "y": bounds["y"]}
+
+    def set_position(self, x: int, y: int, window=None) -> None:
+        self.set_bounds(x=int(x), y=int(y), window=window)
+
+    def get_size(self, window=None) -> dict[str, int]:
+        bounds = self._bounds(self._state(window))
+        return {"width": bounds["width"], "height": bounds["height"]}
+
+    def set_size(self, width: int, height: int, window=None) -> None:
+        self.set_bounds(width=int(width), height=int(height), window=window)
+
+    def center(self, *, window=None) -> None:
+        self._state(window).window.center()
+
+    def set_min_size(self, width: int, height: int, window=None) -> None:
+        state = self._state(window)
+        w = max(0, int(width))
+        h = max(0, int(height))
+        state.min_size = (w, h) if (w or h) else None
+        state.window.setMinSize_(NSMakeSize(w, h))
+
+    def set_max_size(self, width: int, height: int, window=None) -> None:
+        state = self._state(window)
+        w = max(0, int(width))
+        h = max(0, int(height))
+        state.max_size = (w, h) if (w or h) else None
+        state.window.setMaxSize_(
+            NSMakeSize(
+                w if w else _UNLIMITED_SIZE,
+                h if h else _UNLIMITED_SIZE,
+            )
+        )
+
+    @staticmethod
+    def _size_dict(size: tuple[int, int] | None) -> dict[str, int]:
+        if size is None:
+            return {"width": 0, "height": 0}
+        return {"width": int(size[0]), "height": int(size[1])}
+
+    def get_min_size(self, window=None) -> dict[str, int]:
+        return self._size_dict(self._state(window).min_size)
+
+    def get_max_size(self, window=None) -> dict[str, int]:
+        return self._size_dict(self._state(window).max_size)
+
+    def minimize_window(self, window=None) -> None:
+        self._state(window).window.miniaturize_(None)
+
+    def maximize_window(self, window=None) -> None:
+        state = self._state(window)
+        if not state.fullscreen and not state.window.isZoomed():
+            state.window.zoom_(None)
+
+    def restore_window(self, window=None) -> None:
+        state = self._state(window)
+        if state.fullscreen:
+            self.set_fullscreen(False, window)
+        if state.window.isMiniaturized():
+            state.window.deminiaturize_(None)
+        if state.window.isZoomed():
+            state.window.zoom_(None)
+        state.window.makeKeyAndOrderFront_(None)
+
+    def is_minimized(self, window=None) -> bool:
+        return bool(self._state(window).window.isMiniaturized())
+
+    def is_maximized(self, window=None) -> bool:
+        state = self._state(window)
+        return bool(state.decorations and state.window.isZoomed())
+
+    def set_fullscreen(self, fullscreen: bool, window=None) -> None:
+        state = self._state(window)
+        desired = bool(fullscreen)
+        if bool(state.fullscreen) == desired:
+            return
+        state.fullscreen = desired
+        state.window.toggleFullScreen_(None)
+
+    def is_fullscreen(self, window=None) -> bool:
+        return bool(self._state(window).fullscreen)
+
+    def window_fullscreen_changed(self, window_id: int, fullscreen: bool) -> None:
+        state = self.windows.get(window_id)
+        if state is not None:
+            state.fullscreen = bool(fullscreen)
+
+    def set_decorations(self, decorations: bool, window=None) -> None:
+        state = self._state(window)
+        state.decorations = bool(decorations)
+        self._apply_style_mask(state)
+
+    def has_decorations(self, window=None) -> bool:
+        return bool(self._state(window).decorations)
+
+    def set_resizable(self, resizable: bool, window=None) -> None:
+        state = self._state(window)
+        state.resizable = bool(resizable)
+        self._apply_style_mask(state)
+
+    def is_resizable(self, window=None) -> bool:
+        return bool(self._state(window).resizable)
+
+    def _apply_style_mask(self, state: WindowState) -> None:
+        mask = _style_mask(state.decorations, state.resizable)
+        if int(state.window.styleMask()) != mask:
+            state.window.setStyleMask_(mask)
+
+    def set_always_on_top(self, always_on_top: bool, window=None) -> None:
+        state = self._state(window)
+        state.always_on_top = bool(always_on_top)
+        state.window.setLevel_(
+            NSFloatingWindowLevel if state.always_on_top else NSNormalWindowLevel
+        )
+
+    def is_always_on_top(self, window=None) -> bool:
+        return bool(self._state(window).always_on_top)
+
+    def set_theme(self, theme: str, window=None) -> None:
+        state = self._state(window)
+        normalized = normalize_theme(theme)
+        state.theme = normalized
+        state.window.setAppearance_(_appearance_for_theme(normalized))
+
+    def get_theme(self, window=None) -> str:
+        return self._state(window).theme
+
+    def set_icon(self, icon, window=None) -> None:
+        state = self._state(window)
+        if icon is None:
+            state.icon = None
+            state.window.setMiniwindowImage_(None)
+            return
+        image = _window_icon_image(icon, self.app.base_dir)
+        if image is None:
+            raise ValueError(f"window icon could not be loaded: {icon}")
+        state.window.setMiniwindowImage_(image)
+        state.icon = str(icon)
+
+    def is_focused(self, window=None) -> bool:
+        return bool(self._state(window).window.isKeyWindow())
+
+    def is_visible(self, window=None) -> bool:
+        return bool(self._state(window).window.isVisible())
+
+    def _window_info(self, state: WindowState) -> dict[str, Any]:
+        bounds = self._bounds(state)
+        return {
+            "id": state.id,
+            "label": state.label,
+            "title": str(state.window.title()),
+            "bounds": bounds,
+            "visible": bool(state.window.isVisible()),
+            "focused": bool(state.window.isKeyWindow()),
+            "minimized": bool(state.window.isMiniaturized()),
+            "maximized": bool(state.decorations and state.window.isZoomed()),
+            "fullscreen": bool(state.fullscreen),
+            "decorations": bool(state.decorations),
+            "resizable": bool(state.resizable),
+            "always_on_top": bool(state.always_on_top),
+            "theme": state.theme,
+            "min_size": self._size_dict(state.min_size),
+            "max_size": self._size_dict(state.max_size),
+            "icon": state.icon,
+        }
+
+    def window_info(self, window=None) -> dict[str, Any]:
+        return self._window_info(self._state(window))
+
+    def list_windows(self) -> list[dict[str, Any]]:
+        return [self._window_info(state) for state in self.windows.values()]
 
     def quit_app(self) -> None:
         self._quitting = True

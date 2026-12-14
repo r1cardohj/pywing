@@ -15,10 +15,15 @@ Rules that keep the framework portable:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Protocol
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from pyw.app import App
+
+# A window reference accepted by every operation: None targets the primary
+# window, an int is a window id and a str is a window label.
+WindowRef = int | str | None
 
 
 class Host(Protocol):
@@ -30,15 +35,28 @@ class Host(Protocol):
 
 
 class WindowController(ABC):
-    """Window operations exposed to commands, tray actions and user code."""
+    """Window operations exposed to commands, tray actions and user code.
+
+    Every operation accepts ``window=`` to select a window: ``None`` is the
+    primary window, an ``int`` is a window id (the value returned by
+    :meth:`open`) and a ``str`` is the window's label.
+    """
 
     @abstractmethod
-    def show(self) -> None:
-        """Show (and focus, where allowed) the primary window."""
+    def show(self, window: WindowRef = None) -> None:
+        """Show (and focus, where allowed) a window."""
 
     @abstractmethod
-    def hide(self) -> None:
-        """Hide the primary window without destroying it."""
+    def hide(self, window: WindowRef = None) -> None:
+        """Hide a window without destroying it."""
+
+    @abstractmethod
+    def close(self, window: WindowRef = None) -> None:
+        """Close a window (the app exits when the last one closes)."""
+
+    @abstractmethod
+    def focus(self, window: WindowRef = None) -> None:
+        """Bring a window to the front and make it key."""
 
     @abstractmethod
     def quit(self) -> None:
@@ -48,33 +66,255 @@ class WindowController(ABC):
     def open(
         self,
         *,
+        label: str | None = None,
         title: str = "pyw",
         width: int = 720,
         height: int = 480,
         url: str | None = None,
         debug: bool | None = None,
+        x: int | None = None,
+        y: int | None = None,
+        min_width: int | None = None,
+        min_height: int | None = None,
+        max_width: int | None = None,
+        max_height: int | None = None,
+        resizable: bool = True,
+        decorations: bool = True,
+        always_on_top: bool = False,
+        fullscreen: bool = False,
+        theme: str = "system",
+        icon: str | Path | None = None,
+    ) -> int:
+        """Open an additional window, returning its window id."""
+
+    @abstractmethod
+    def list_windows(self) -> list[dict[str, Any]]:
+        """Return state dictionaries for every open window."""
+
+    @abstractmethod
+    def get_info(self, *, window: WindowRef = None) -> dict[str, Any]:
+        """Return the state dictionary for one window."""
+
+    @abstractmethod
+    def get_label(self, *, window: WindowRef = None) -> str:
+        """Return the stable label of a window."""
+
+    @abstractmethod
+    def set_title(self, title: str, *, window: WindowRef = None) -> None:
+        ...
+
+    @abstractmethod
+    def get_title(self, *, window: WindowRef = None) -> str:
+        ...
+
+    @abstractmethod
+    def get_bounds(self, *, window: WindowRef = None) -> dict[str, int]:
+        """Outer frame in screen coordinates, top-left origin."""
+
+    @abstractmethod
+    def set_bounds(
+        self,
+        *,
+        x: int | None = None,
+        y: int | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        window: WindowRef = None,
     ) -> None:
-        """Open an additional window, inheriting unset options."""
+        ...
+
+    @abstractmethod
+    def get_position(self, *, window: WindowRef = None) -> dict[str, int]:
+        ...
+
+    @abstractmethod
+    def set_position(
+        self, x: int, y: int, *, window: WindowRef = None
+    ) -> None:
+        ...
+
+    @abstractmethod
+    def get_size(self, *, window: WindowRef = None) -> dict[str, int]:
+        ...
+
+    @abstractmethod
+    def set_size(
+        self, width: int, height: int, *, window: WindowRef = None
+    ) -> None:
+        ...
+
+    @abstractmethod
+    def center(self, *, window: WindowRef = None) -> None:
+        ...
+
+    @abstractmethod
+    def set_min_size(
+        self, width: int, height: int, *, window: WindowRef = None
+    ) -> None:
+        ...
+
+    @abstractmethod
+    def set_max_size(
+        self, width: int, height: int, *, window: WindowRef = None
+    ) -> None:
+        ...
+
+    @abstractmethod
+    def get_min_size(self, *, window: WindowRef = None) -> dict[str, int]:
+        ...
+
+    @abstractmethod
+    def get_max_size(self, *, window: WindowRef = None) -> dict[str, int]:
+        ...
+
+    @abstractmethod
+    def minimize(self, *, window: WindowRef = None) -> None:
+        ...
+
+    @abstractmethod
+    def maximize(self, *, window: WindowRef = None) -> None:
+        ...
+
+    @abstractmethod
+    def restore(self, *, window: WindowRef = None) -> None:
+        ...
+
+    @abstractmethod
+    def is_minimized(self, *, window: WindowRef = None) -> bool:
+        ...
+
+    @abstractmethod
+    def is_maximized(self, *, window: WindowRef = None) -> bool:
+        ...
+
+    @abstractmethod
+    def set_fullscreen(
+        self, fullscreen: bool, *, window: WindowRef = None
+    ) -> None:
+        ...
+
+    @abstractmethod
+    def is_fullscreen(self, *, window: WindowRef = None) -> bool:
+        ...
+
+    @abstractmethod
+    def set_decorations(
+        self, decorations: bool, *, window: WindowRef = None
+    ) -> None:
+        ...
+
+    @abstractmethod
+    def has_decorations(self, *, window: WindowRef = None) -> bool:
+        ...
+
+    @abstractmethod
+    def set_resizable(
+        self, resizable: bool, *, window: WindowRef = None
+    ) -> None:
+        ...
+
+    @abstractmethod
+    def is_resizable(self, *, window: WindowRef = None) -> bool:
+        ...
+
+    @abstractmethod
+    def set_always_on_top(
+        self, always_on_top: bool, *, window: WindowRef = None
+    ) -> None:
+        ...
+
+    @abstractmethod
+    def is_always_on_top(self, *, window: WindowRef = None) -> bool:
+        ...
+
+    @abstractmethod
+    def set_theme(self, theme: str, *, window: WindowRef = None) -> None:
+        ...
+
+    @abstractmethod
+    def get_theme(self, *, window: WindowRef = None) -> str:
+        ...
+
+    @abstractmethod
+    def set_icon(
+        self, icon: str | Path | None, *, window: WindowRef = None
+    ) -> None:
+        ...
+
+    @abstractmethod
+    def is_focused(self, *, window: WindowRef = None) -> bool:
+        ...
+
+    @abstractmethod
+    def is_visible(self, *, window: WindowRef = None) -> bool:
+        ...
+
+
+_UNBOUND_METHODS = [
+    "show",
+    "hide",
+    "close",
+    "focus",
+    "quit",
+    "open",
+    "list_windows",
+    "get_info",
+    "get_label",
+    "set_title",
+    "get_title",
+    "get_bounds",
+    "set_bounds",
+    "get_position",
+    "set_position",
+    "get_size",
+    "set_size",
+    "center",
+    "set_min_size",
+    "set_max_size",
+    "get_min_size",
+    "get_max_size",
+    "minimize",
+    "maximize",
+    "restore",
+    "is_minimized",
+    "is_maximized",
+    "set_fullscreen",
+    "is_fullscreen",
+    "set_decorations",
+    "has_decorations",
+    "set_resizable",
+    "is_resizable",
+    "set_always_on_top",
+    "is_always_on_top",
+    "set_theme",
+    "get_theme",
+    "set_icon",
+    "is_focused",
+    "is_visible",
+]
 
 
 class UnboundWindowController(WindowController):
     """Placeholder used before the backend installs its controller."""
 
     @staticmethod
-    def _unavailable() -> None:
+    def _unavailable(*args, **kwargs) -> None:
         raise RuntimeError("window is not available (App not running?)")
 
-    def show(self) -> None:
+
+def _make_unbound_method(name: str):
+    def method(self, *args, **kwargs):
         self._unavailable()
 
-    def hide(self) -> None:
-        self._unavailable()
+    method.__name__ = name
+    return method
 
-    def quit(self) -> None:
-        self._unavailable()
 
-    def open(self, **kwargs) -> None:
-        self._unavailable()
+for _name in _UNBOUND_METHODS:
+    setattr(UnboundWindowController, _name, _make_unbound_method(_name))
+del _name
+# Methods were attached after ABCMeta collected abstract names.
+UnboundWindowController.__abstractmethods__ = frozenset()
 
 
 __all__ = [
@@ -82,4 +322,5 @@ __all__ = [
     "Host",
     "UnboundWindowController",
     "WindowController",
+    "WindowRef",
 ]

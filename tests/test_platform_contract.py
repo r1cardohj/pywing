@@ -73,27 +73,53 @@ def test_install_and_reset_controller() -> None:
         def __init__(self) -> None:
             self.calls: list[object] = []
 
-        def show(self) -> None:
-            self.calls.append("show")
+        def show(self, window=None) -> None:
+            self.calls.append(("show", window))
 
-        def hide(self) -> None:
+        def hide(self, window=None) -> None:
             self.calls.append("hide")
 
         def quit(self) -> None:
             self.calls.append("quit")
 
-        def open(self, **kwargs) -> None:
+        def open(self, **kwargs) -> int:
             self.calls.append(("open", kwargs))
+            return 7
 
+        def set_title(self, title, *, window=None) -> None:
+            self.calls.append(("set_title", title, window))
+
+    Dummy.__abstractmethods__ = frozenset()
     dummy = Dummy()
     install_window_controller(dummy)
-    get_window().show()
-    get_window().open(title="x")
-    assert dummy.calls == ["show", ("open", {"title": "x"})]
+    get_window().show(window="main")
+    get_window().set_title("x", window=7)
+    assert get_window().open(title="x") == 7
+    assert dummy.calls == [
+        ("show", "main"),
+        ("set_title", "x", 7),
+        ("open", {"title": "x"}),
+    ]
 
     reset_window_controller()
     with pytest.raises(RuntimeError):
         get_window().show()
+
+
+def test_unbound_controller_covers_window_surface() -> None:
+    from pyw.window import WindowNotFoundError, normalize_theme
+
+    assert normalize_theme(None) == "system"
+    assert normalize_theme(" Dark ") == "dark"
+    with pytest.raises(ValueError, match="theme must be one of"):
+        normalize_theme("blue")
+    assert issubclass(WindowNotFoundError, LookupError)
+    with pytest.raises(RuntimeError, match="not available"):
+        get_window().get_bounds()
+    with pytest.raises(RuntimeError, match="not available"):
+        get_window().set_theme("dark")
+    with pytest.raises(RuntimeError, match="not available"):
+        get_window().list_windows()
 
 
 def test_emit_window_id_and_hwnd_alias() -> None:

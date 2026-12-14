@@ -28,47 +28,53 @@ class FakeHost:
     def __init__(self) -> None:
         self.calls = []
 
-    def show_primary(self) -> None:
-        self.calls.append("show")
+    def show_window(self, window=None) -> None:
+        self.calls.append(("show", window))
 
-    def hide_primary(self) -> None:
-        self.calls.append("hide")
+    def hide_window(self, window=None) -> None:
+        self.calls.append(("hide", window))
 
     def quit_app(self) -> None:
         self.calls.append("quit")
 
-    def open_window(self, options) -> None:
+    def open_window(self, options) -> int:
         self.calls.append(("open", options))
+        return 42
+
+    def set_title(self, title, window=None) -> None:
+        self.calls.append(("set_title", title, window))
 
 
 def test_mac_controller_marshals_operations_and_inherits_defaults() -> None:
-    scheduled = []
-    controller = MacWindowController(scheduled.append)
+    controller = MacWindowController(lambda callback: callback())
     host = FakeHost()
     controller.bind(host, default_url="pyw://localhost/", default_debug=True)
 
     controller.show()
-    controller.hide()
-    controller.open(title="Second")
-    assert host.calls == []
-    for callback in scheduled:
-        callback()
+    controller.hide("second")
+    window_id = controller.open(title="Second")
+    controller.set_title("Renamed", window=window_id)
 
-    assert host.calls[:2] == ["show", "hide"]
-    operation, options = host.calls[2]
+    assert window_id == 42
+    show_call, hide_call, open_call, title_call = host.calls
+    assert show_call == ("show", None)
+    assert hide_call == ("hide", "second")
+    operation, options = open_call
     assert operation == "open"
     assert options.title == "Second"
     assert options.url == "pyw://localhost/"
     assert options.debug is True
+    assert title_call == ("set_title", "Renamed", 42)
 
 
 def test_mac_controller_ignores_operations_queued_before_unbind() -> None:
-    scheduled = []
-    controller = MacWindowController(scheduled.append)
+    queued = []
+    controller = MacWindowController(lambda callback: queued.append(callback))
     controller.bind(FakeHost(), default_url="about:blank", default_debug=False)
     controller.quit()
     controller.unbind()
-    scheduled[0]()  # App can close between queueing and main-thread delivery.
+    with pytest.raises(RuntimeError, match="not available"):
+        queued[0]()  # App can close between queueing and main-thread delivery.
     with pytest.raises(RuntimeError, match="not available"):
         controller.show()
 
@@ -510,3 +516,200 @@ def test_mac_scheme_handler_serves_files_and_rejects_traversal(tmp_path: Path) -
     denied = FakeTask("pyw://localhost/../secret.txt")
     handler.webView_startURLSchemeTask_(None, denied)
     assert denied.responses[0].statusCode() == 404
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+def test_mac_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
+    from AppKit import (
+        NSApplication,
+        NSResizableWindowMask,
+        NSTitledWindowMask,
+    )
+    from pyw.platforms.mac.host import MacHost
+    from pyw.window import WindowNotFoundError, WindowOptions
+
+    _write_png(tmp_path / "icon.png", 16, 16)
+    NSApplication.sharedApplication()
+    app = SimpleNamespace(
+        splash=None,
+        base_dir=tmp_path,
+        background_rgb=(255, 255, 255),
+        options=SimpleNamespace(close_to_tray=False),
+        tray=None,
+    )
+    host = MacHost(app)
+    host._bridge_js = ""
+
+    window_id = host.create_window(
+        WindowOptions(title="pyw hello", width=400, height=300), primary=True
+    )
+    try:
+        assert host.get_label() == "main"
+        assert host.get_label(window=window_id) == "main"
+        assert host.get_title() == "pyw hello"
+        host.set_title("Renamed", window=window_id)
+        assert host.get_title("main") == "Renamed"
+
+        bounds = host.get_bounds()
+        assert bounds["width"] >= 400
+        assert bounds["height"] > 300
+        host.set_bounds(x=110, y=120, width=520, height=360, window=window_id)
+        assert host.get_bounds() == {
+            "x": 110,
+            "y": 120,
+            "width": 520,
+            "height": 360,
+        }
+        host.set_size(500, 340)
+        assert host.get_size() == {"width": 500, "height": 340}
+        host.set_position(130, 140)
+        assert host.get_position() == {"x": 130, "y": 140}
+        host.set_bounds(width=480)
+        assert host.get_bounds()["width"] == 480
+        host.set_bounds(height=330)
+        assert host.get_bounds()["height"] == 330
+        host.center()
+        assert host.get_size() == {"width": 480, "height": 330}
+
+        host.set_min_size(260, 200)
+        host.set_max_size(900, 700)
+        assert host.get_min_size() == {"width": 260, "height": 200}
+        assert host.get_max_size() == {"width": 900, "height": 700}
+        state = host.windows[window_id]
+        assert state.window.minSize().width == 260
+        assert state.window.maxSize().height == 700
+        host.set_min_size(0, 0)
+        host.set_max_size(0, 0)
+        assert host.get_min_size() == {"width": 0, "height": 0}
+        assert host.get_max_size() == {"width": 0, "height": 0}
+
+        host.set_always_on_top(True)
+        assert host.is_always_on_top() is True
+        assert state.window.level() == 3  # NSFloatingWindowLevel
+        host.set_always_on_top(False)
+        assert host.is_always_on_top() is False
+        assert state.window.level() == 0
+
+        host.set_theme("dark")
+        assert host.get_theme() == "dark"
+        assert str(state.window.appearance().name()) == "NSAppearanceNameDarkAqua"
+        host.set_theme("light")
+        assert str(state.window.appearance().name()) == "NSAppearanceNameAqua"
+        host.set_theme("system")
+        assert state.window.appearance() is None
+        with pytest.raises(ValueError, match="theme must be one of"):
+            host.set_theme("neon")
+
+        host.set_decorations(False)
+        assert host.has_decorations() is False
+        assert not (int(state.window.styleMask()) & NSTitledWindowMask)
+        host.set_decorations(True)
+        assert host.has_decorations() is True
+        assert int(state.window.styleMask()) & NSTitledWindowMask
+        host.set_resizable(False)
+        assert host.is_resizable() is False
+        assert not (int(state.window.styleMask()) & NSResizableWindowMask)
+        host.set_resizable(True)
+        assert int(state.window.styleMask()) & NSResizableWindowMask
+
+        host.set_icon("icon.png")
+        assert host.window_info()["icon"] == "icon.png"
+        assert state.window.miniwindowImage() is not None
+        host.set_icon(None)
+        assert host.window_info()["icon"] is None
+        assert state.window.miniwindowImage() is None
+        with pytest.raises(ValueError, match="could not be loaded"):
+            host.set_icon("missing.png")
+
+        host.hide_window()
+        assert host.is_visible() is False
+        host.show_window()
+        assert host.is_visible() is True
+
+        host.window_fullscreen_changed(window_id, True)
+        assert host.is_fullscreen() is True
+        host.window_fullscreen_changed(window_id, False)
+        assert host.is_fullscreen() is False
+        host.set_fullscreen(False)  # already windowed: no-op
+
+        second = host.open_window(
+            WindowOptions(
+                title="Second",
+                label="second",
+                width=360,
+                height=260,
+                x=120,
+                y=130,
+                decorations=False,
+                always_on_top=True,
+                theme="dark",
+            )
+        )
+        assert second != window_id
+        second_info = host.window_info("second")
+        assert second_info["id"] == second
+        assert second_info["label"] == "second"
+        assert second_info["title"] == "Second"
+        assert second_info["bounds"] == {
+            "x": 120,
+            "y": 130,
+            "width": 360,
+            "height": 260,
+        }
+        assert second_info["decorations"] is False
+        assert second_info["always_on_top"] is True
+        assert second_info["theme"] == "dark"
+        assert second_info["maximized"] is False
+        assert [info["label"] for info in host.list_windows()] == ["main", "second"]
+
+        with pytest.raises(ValueError, match="label already in use"):
+            host.open_window(WindowOptions(title="Duplicate", label="second"))
+        with pytest.raises(WindowNotFoundError, match="label"):
+            host.get_title("missing")
+        with pytest.raises(WindowNotFoundError, match="id"):
+            host.get_title(9999)
+        with pytest.raises(TypeError, match="window must be"):
+            host.get_title(True)
+
+        host.close_window("second")
+        assert [info["label"] for info in host.list_windows()] == ["main"]
+    finally:
+        for state in list(host.windows.values()):
+            try:
+                state.window.close()
+            except Exception:
+                pass
+        host.windows.clear()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+def test_mac_web_message_window_self_target(tmp_path: Path) -> None:
+    import json
+
+    from pyw.platforms.mac.host import MacHost
+
+    class Router:
+        def __init__(self) -> None:
+            self.messages = []
+
+        def dispatch(self, message, *, runtime, on_done) -> None:
+            self.messages.append(message)
+
+    router = Router()
+    host = MacHost(SimpleNamespace(router=router, base_dir=tmp_path))
+    host.on_web_message(
+        7,
+        json.dumps(
+            {
+                "id": "1",
+                "cmd": "window_set_title",
+                "args": {"title": "Hi", "window": "__self__"},
+            }
+        ),
+    )
+    assert router.messages[0]["args"] == {"title": "Hi", "window": 7}
+    host.on_web_message(
+        7,
+        json.dumps({"id": "2", "cmd": "window_list", "args": {}}),
+    )
+    assert router.messages[1]["args"] == {}

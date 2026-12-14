@@ -9,13 +9,16 @@ the public layer portable.
 ```
 Public API (platform-neutral)
   App, @command, emit, get_window(), Menu/TrayOptions, SplashOptions,
-  WindowOptions, pyw.listen()/invoke() in the frontend
+  WindowOptions, pyw.listen()/invoke()/window.* in the frontend
         │
         ▼
 Backend contract
   platforms.create_host(app) -> Host            (platforms/__init__.py)
   Host.run()                                     (platforms/base.py)
-  WindowController: show / hide / quit / open    (platforms/base.py)
+  WindowController: lifecycle, geometry, state, chrome
+    (show/hide/close/focus/quit/open, bounds/size/position, min/max,
+     minimize/maximize/fullscreen, decorations/resizable/always-on-top,
+     theme/icon, list_windows/get_info)           (platforms/base.py)
   events transport: (window id | None, message)  (events.py)
   dev reload channel                             (devprotocol.py)
         │
@@ -54,18 +57,26 @@ Backends (one package per OS)
 | `request_ui_reload(root)` for `pyw dev` | `devprotocol.request_ui_reload` dispatch | `platforms/win/dev.py` |
 | Packaging (Nuitka/PyInstaller/briefcase flags) | `cli.py` build command | `--include-module=win32*` etc. |
 
-The frontend contract (`bridge.js`: `invoke`, `listen`, message envelopes) is
-identical across platforms; only the transport underneath changes.
+The frontend contract (`bridge.js`: `invoke`, `listen`, `pyw.window.*`, message
+envelopes) is identical across platforms; only the transport underneath
+changes. `pyw.window.*` calls send the reserved `window: "__self__"` argument,
+which each host rewrites to the calling window's id before routing the command.
 
 ## Platform notes
 
 - **macOS**: implemented with AppKit/WKWebView through PyObjC. A
   `WKURLSchemeHandler` serves `pyw://` assets; `WKScriptMessageHandler` receives
   invokes and `evaluateJavaScript` delivers replies/events. All native calls are
-  marshalled to the main run loop. Static resources, multiple windows, native
-  menus, status-bar tray and dev reload are supported. Animated splash GIFs
-  are decoded in Python and stepped on the main run loop at `animation_fps`;
-  the status-item click opens its menu.
+  marshalled to the main run loop (window operations synchronously when a
+  return value is needed). Static resources, multiple windows, native menus,
+  status-bar tray and dev reload are supported. Window geometry is converted
+  between AppKit's bottom-left screen coordinates and the API's top-left
+  coordinates. Animated splash GIFs are decoded in Python and stepped on the
+  main run loop at `animation_fps`; the status-item click opens its menu.
+- **Windows**: Win32 window operations (geometry, min/max tracking via
+  `WM_GETMINMAXINFO`, fullscreen, decorations, always-on-top, theme, icons) are
+  queued onto the UI thread through `Win32WindowController` and drained from
+  `WM_PYW_WIN_OP`.
 - **Linux**: planned through GObject Introspection (`gi.repository.WebKit`),
   with `webkit://` scheme registration and `evaluate_javascript`.
 

@@ -113,10 +113,130 @@
     });
   }
 
+  // The host swaps this sentinel for the calling window's id, so
+  // pyw.window.* always controls the window that sent the call.
+  const SELF_WINDOW = "__self__";
+
+  function windowCall(method, args = {}) {
+    return invoke(`window_${method}`, { ...(args || {}), window: SELF_WINDOW });
+  }
+
+  function compact(values) {
+    const result = {};
+    for (const [key, value] of Object.entries(values)) {
+      if (value !== undefined && value !== null) {
+        result[key] = value;
+      }
+    }
+    return result;
+  }
+
+  function sizeArgs(width, height) {
+    if (width && typeof width === "object") {
+      return compact({ width: width.width, height: width.height });
+    }
+    return compact({ width, height });
+  }
+
+  function positionArgs(x, y) {
+    if (x && typeof x === "object") {
+      return compact({ x: x.x, y: x.y });
+    }
+    return compact({ x, y });
+  }
+
+  function positionResult(result) {
+    return { x: result.x, y: result.y };
+  }
+
+  function sizeResult(result) {
+    return { width: result.width, height: result.height };
+  }
+
+  const windowApi = {
+    show: () => windowCall("show").then(() => undefined),
+    hide: () => windowCall("hide").then(() => undefined),
+    close: () => windowCall("close").then(() => undefined),
+    focus: () => windowCall("focus").then(() => undefined),
+    open: (options = {}) =>
+      invoke("window_open", options && typeof options === "object" ? options : {}),
+    list: () => invoke("window_list", {}),
+    getInfo: () => windowCall("get_info"),
+    getLabel: () => windowCall("get_label"),
+    getTitle: () => windowCall("get_title"),
+    setTitle: (title) => windowCall("set_title", { title }).then(() => undefined),
+    getBounds: () => windowCall("get_bounds").then(positionSizeResult),
+    setBounds: (bounds = {}) =>
+      windowCall(
+        "set_bounds",
+        compact({
+          x: bounds.x,
+          y: bounds.y,
+          width: bounds.width,
+          height: bounds.height,
+        })
+      ).then(() => undefined),
+    getPosition: () => windowCall("get_position").then(positionResult),
+    setPosition: (x, y) =>
+      windowCall("set_position", positionArgs(x, y)).then(() => undefined),
+    getSize: () => windowCall("get_size").then(sizeResult),
+    setSize: (width, height) =>
+      windowCall("set_size", sizeArgs(width, height)).then(() => undefined),
+    center: () => windowCall("center").then(() => undefined),
+    setMinSize: (width, height) =>
+      windowCall("set_min_size", sizeArgs(width, height)).then(() => undefined),
+    setMaxSize: (width, height) =>
+      windowCall("set_max_size", sizeArgs(width, height)).then(() => undefined),
+    getMinSize: () => windowCall("get_min_size").then(sizeResult),
+    getMaxSize: () => windowCall("get_max_size").then(sizeResult),
+    minimize: () => windowCall("minimize").then(() => undefined),
+    maximize: () => windowCall("maximize").then(() => undefined),
+    restore: () => windowCall("restore").then(() => undefined),
+    isMinimized: () => windowCall("is_minimized"),
+    isMaximized: () => windowCall("is_maximized"),
+    setFullscreen: (fullscreen) =>
+      windowCall("set_fullscreen", { fullscreen: Boolean(fullscreen) }).then(
+        () => undefined
+      ),
+    isFullscreen: () => windowCall("is_fullscreen"),
+    setDecorations: (decorations) =>
+      windowCall("set_decorations", { decorations: Boolean(decorations) }).then(
+        () => undefined
+      ),
+    hasDecorations: () => windowCall("has_decorations"),
+    setResizable: (resizable) =>
+      windowCall("set_resizable", { resizable: Boolean(resizable) }).then(
+        () => undefined
+      ),
+    isResizable: () => windowCall("is_resizable"),
+    setAlwaysOnTop: (alwaysOnTop) =>
+      windowCall("set_always_on_top", {
+        always_on_top: Boolean(alwaysOnTop),
+      }).then(() => undefined),
+    isAlwaysOnTop: () => windowCall("is_always_on_top"),
+    setTheme: (theme) =>
+      windowCall("set_theme", { theme }).then(() => undefined),
+    getTheme: () => windowCall("get_theme"),
+    setIcon: (icon) =>
+      windowCall("set_icon", compact({ icon })).then(() => undefined),
+    isFocused: () => windowCall("is_focused"),
+    isVisible: () => windowCall("is_visible"),
+  };
+
+  function positionSizeResult(result) {
+    return {
+      x: result.x,
+      y: result.y,
+      width: result.width,
+      height: result.height,
+    };
+  }
+
   // await pyw.greet({ name: "world" })
   // await pyw.invoke("greet", { name: "world" })
+  // await pyw.window.setTitle("Settings")
   window.pyw = new Proxy(
-    { invoke, listen },
+    { invoke, listen, window: windowApi },
     {
       get(target, prop, receiver) {
         if (prop in target) {

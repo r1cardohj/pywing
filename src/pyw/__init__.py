@@ -8,7 +8,7 @@ from pyw.menu import Menu, MenuItem
 from pyw.protocol import PYW_INDEX_URL
 from pyw.splash import SplashOptions
 from pyw.tray import TrayOptions
-from pyw.window import WindowOptions
+from pyw.window import WindowNotFoundError, WindowOptions
 from pyw.window_api import get_window
 
 __all__ = [
@@ -18,6 +18,7 @@ __all__ = [
     "PYW_INDEX_URL",
     "SplashOptions",
     "TrayOptions",
+    "WindowNotFoundError",
     "WindowOptions",
     "command",
     "emit",

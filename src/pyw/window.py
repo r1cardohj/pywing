@@ -1,11 +1,28 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from pyw.menu import Menu
     from pyw.tray import TrayOptions
+
+THEMES = ("system", "light", "dark")
+
+
+class WindowNotFoundError(LookupError):
+    """Raised when a window id or label does not match an open window."""
+
+
+def normalize_theme(theme: str | None) -> str:
+    """Validate a window theme name: ``system``, ``light`` or ``dark``."""
+    if theme is None:
+        return "system"
+    value = str(theme).strip().lower()
+    if value not in THEMES:
+        raise ValueError(f"theme must be one of {', '.join(THEMES)}, got {theme!r}")
+    return value
 
 
 def parse_hex_color(value: str) -> tuple[int, int, int]:
@@ -38,6 +55,19 @@ class WindowOptions:
     url: str = "about:blank"
     debug: bool = False
     close_to_tray: bool = False
+    label: str | None = None
+    x: int | None = None
+    y: int | None = None
+    min_width: int | None = None
+    min_height: int | None = None
+    max_width: int | None = None
+    max_height: int | None = None
+    resizable: bool = True
+    decorations: bool = True
+    always_on_top: bool = False
+    fullscreen: bool = False
+    theme: str = "system"
+    icon: str | Path | None = None
 
 
 @dataclass(frozen=True)

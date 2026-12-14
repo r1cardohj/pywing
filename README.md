@@ -197,9 +197,58 @@ app = App(
 )
 ```
 
-`MenuItem(..., submenu=Menu(...))` nests dropdowns (window bar + tray). Built-in invoke commands: `show_window`, `hide_window`, `quit_app`, `open_window`.
+`MenuItem(..., submenu=Menu(...))` nests dropdowns (window bar + tray). Built-in invoke commands: `show_window`, `hide_window`, `quit_app`, `open_window`, plus the `window_*` commands behind the JS window API.
 
 On macOS the menu bar also gets the standard AppKit menus that carry keyboard shortcuts: an application menu (About, Hide ⌘H, Hide Others, Show All, Quit ⌘Q — a top-level `id="app"` item is moved to the front), an **Edit** menu (Undo/Redo/Cut/Copy/Paste/Select All) and a **Window** menu (Close Window ⌘W, Minimize ⌘M, Zoom). Missing standard items are added to your `"app"` / `"window"` menus; define your own top-level `"edit"` menu to replace the default Edit menu.
+
+## Window API
+
+Python (`get_window()`) and the frontend (`pyw.window.*`) share one window API. Every Python method takes an optional `window=` selector: `None` means the primary window, an `int` is the id returned by `open()`, and a `str` is a window label (the primary window's label is `"main"`). In the frontend, `pyw.window.*` always targets the window that made the call.
+
+```python
+from pyw import get_window
+
+win = get_window()
+about = win.open(label="about", title="About", width=420, height=320,
+                 resizable=False, always_on_top=True, theme="dark")
+win.set_title("Settings", window=about)
+win.set_bounds(x=100, y=80, width=800, height=600, window="main")
+win.set_min_size(480, 360)
+win.set_fullscreen(True)
+win.set_always_on_top(True)
+win.set_decorations(False)
+win.set_theme("light")          # "system" | "light" | "dark"
+win.focus(window="about")
+win.get_info(window="about")
+win.list_windows()
+```
+
+```js
+// Inside any pyw window
+const w = window.pyw.window;
+await w.setTitle("Settings");
+const { x, y, width, height } = await w.getBounds();
+await w.setSize({ width: 800, height: 600 });
+await w.setMinSize(480, 360);
+await w.setFullscreen(true);
+await w.setAlwaysOnTop(true);
+await w.setDecorations(true);
+await w.setTheme("dark");
+await w.setIcon("icon.png");
+await w.focus();
+const id = await w.open({ label: "about", title: "About", width: 420, height: 320 });
+```
+
+| Group | Python / JS methods |
+|---|---|
+| Lifecycle | `show`, `hide`, `close`, `focus`, `open`, `list_windows`/`list`, `get_info`/`getInfo`, `get_label`/`getLabel` |
+| Title | `set_title`/`setTitle`, `get_title`/`getTitle` |
+| Geometry | `get_bounds`/`getBounds`, `set_bounds`/`setBounds`, `get_position`/`getPosition`, `set_position`/`setPosition`, `get_size`/`getSize`, `set_size`/`setSize`, `center` |
+| Size limits | `set_min_size`/`setMinSize`, `set_max_size`/`setMaxSize`, `get_min_size`/`getMinSize`, `get_max_size`/`getMaxSize` (`0` clears a limit) |
+| Window state | `minimize`, `maximize`, `restore`, `is_minimized`, `is_maximized`, `set_fullscreen`/`setFullscreen`, `is_fullscreen`, `is_focused`, `is_visible` |
+| Chrome | `set_decorations`/`setDecorations`, `has_decorations`, `set_resizable`/`setResizable`, `is_resizable`, `set_always_on_top`/`setAlwaysOnTop`, `is_always_on_top`, `set_theme`/`setTheme`, `get_theme`/`getTheme`, `set_icon`/`setIcon` |
+
+Coordinates are screen pixels in top-left origin. `get_bounds()` returns the outer window frame (`x`, `y`, `width`, `height`); `setBounds`/`set_size` also act on the outer frame, while `open(width=, height=)` keeps its existing content-size meaning. On macOS there is no per-window title-bar icon, so `set_icon()` sets the image shown for the minimized window (Dock) instead; on Windows it sets the `WM_SETICON` small and large icons. `set_theme()` changes the native window chrome and, where the system web view follows window appearance (WKWebView on macOS), CSS `prefers-color-scheme` as well.
 
 ## Hot reload
 
@@ -208,7 +257,19 @@ On macOS the menu bar also gets the standard AppKit menus that carry keyboard sh
 | frontend | Vite HMR |
 | `src-pyw/` / `pyw.toml` | Restart Python (Vite stays up) |
 
-## Example
+## Examples
+
+`examples/window-demo` is an interactive playground for the window API (title,
+bounds, size limits, fullscreen, decorations, always-on-top, theme, icon,
+multi-window list and focus). It uses a static `ui/` frontend, so `pyw dev`
+needs no Vite or npm install:
+
+```bash
+uv run pyw dev --path examples/window-demo
+```
+
+`examples/hello` is the Vite-based starter demo (commands, events, splash GIF,
+tray and menus):
 
 ```powershell
 uv run pyw dev --path examples\hello
