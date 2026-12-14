@@ -160,7 +160,10 @@ def test_mac_splash_stacks_image_and_text_without_overlap(tmp_path: Path) -> Non
         app = SimpleNamespace(
             splash=splash, base_dir=tmp_path, background_rgb=(255, 255, 255)
         )
-        view = MacHost(app).create_splash(WindowOptions(title="pyw hello"), width, height)
+        view, animator = MacHost(app).create_splash(
+            WindowOptions(title="pyw hello"), width, height
+        )
+        assert animator is None
 
         # Bottom to top: subtitle, title, image. None may reach into the next.
         frames = sorted(
@@ -173,6 +176,118 @@ def test_mac_splash_stacks_image_and_text_without_overlap(tmp_path: Path) -> Non
         bottom = frames[0].origin.y
         top = frames[-1].origin.y + frames[-1].size.height
         assert bottom == pytest.approx(height - top)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+def test_mac_splash_plays_a_gif_and_stops_on_request(tmp_path: Path) -> None:
+    from AppKit import NSImageView
+    from Foundation import NSDate, NSRunLoop
+    from pyw import SplashOptions
+    from pyw.platforms.mac.gif import decode_gif
+    from pyw.platforms.mac.host import MacHost
+    from pyw.window import WindowOptions
+
+    gif_path = (
+        Path(__file__).resolve().parents[1]
+        / "examples"
+        / "hello"
+        / "public"
+        / "splash.gif"
+    )
+    app = SimpleNamespace(
+        splash=SplashOptions(animation=gif_path),
+        base_dir=tmp_path,
+        background_rgb=(255, 255, 255),
+    )
+    view, animator = MacHost(app).create_splash(WindowOptions(title="pyw hello"), 720, 480)
+    assert animator is not None
+    image_view = next(sub for sub in view.subviews() if isinstance(sub, NSImageView))
+
+    def pixels() -> bytes:
+        return bytes(image_view.image().representations()[0].bitmapData())
+
+    def wait(seconds: float) -> None:
+        NSRunLoop.currentRunLoop().runUntilDate_(
+            NSDate.dateWithTimeIntervalSinceNow_(seconds)
+        )
+
+    # The first frame is the decoder's own pixels, not AppKit's GIF frame.
+    assert pixels() == decode_gif(gif_path.read_bytes()).frames[0]
+    wait(0.25)  # three frames at the default 12 fps
+    advanced = pixels()
+    assert advanced != decode_gif(gif_path.read_bytes()).frames[0]
+
+    animator.stop()
+    wait(0.25)
+    assert pixels() == advanced
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+def test_mac_splash_falls_back_to_a_still_image(tmp_path: Path) -> None:
+    from AppKit import NSImageView
+    from pyw import SplashOptions
+    from pyw.platforms.mac.host import MacHost
+    from pyw.window import WindowOptions
+
+    _write_png(tmp_path / "logo.png", 96, 96)
+    options = WindowOptions(title="pyw hello")
+    # A still image named as the animation shows as one frame.
+    app = SimpleNamespace(
+        splash=SplashOptions(animation="logo.png"),
+        base_dir=tmp_path,
+        background_rgb=(255, 255, 255),
+    )
+    view, animator = MacHost(app).create_splash(options, 720, 480)
+    assert animator is None
+    assert any(isinstance(sub, NSImageView) for sub in view.subviews())
+
+    # A file that cannot be read leaves the splash with text only.
+    app = SimpleNamespace(
+        splash=SplashOptions(animation="missing.gif"),
+        base_dir=tmp_path,
+        background_rgb=(255, 255, 255),
+    )
+    view, animator = MacHost(app).create_splash(options, 720, 480)
+    assert animator is None
+    assert not any(isinstance(sub, NSImageView) for sub in view.subviews())
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+def test_mac_create_window_attaches_and_stops_the_splash_animator(tmp_path: Path) -> None:
+    from AppKit import NSApplication
+    from pyw import SplashOptions
+    from pyw.platforms.mac.host import MacHost
+    from pyw.window import WindowOptions
+
+    gif_path = (
+        Path(__file__).resolve().parents[1]
+        / "examples"
+        / "hello"
+        / "public"
+        / "splash.gif"
+    )
+    html = tmp_path / "index.html"
+    html.write_text("<h1>hi</h1>", encoding="utf-8")
+    NSApplication.sharedApplication()
+    app = SimpleNamespace(
+        splash=SplashOptions(animation=gif_path),
+        base_dir=tmp_path,
+        background_rgb=(238, 243, 239),
+    )
+    host = MacHost(app)
+    host._bridge_js = ""
+    options = WindowOptions(title="pyw hello", url=html.as_uri())
+    window_id = host.create_window(options, primary=True)
+
+    state = host.windows[window_id]
+    assert state.animator is not None
+    animator = state.animator
+    host.navigation_finished(window_id)
+    assert state.animator is None
+    assert animator._timer is None
+
+    host.window_closed(window_id)
+    assert window_id not in host.windows
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS sockets")

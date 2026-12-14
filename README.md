@@ -150,7 +150,7 @@ app = App(
         text="My App",                    # default: the window title
         subtitle="正在启动…",              # default "Loading…"; None hides it
         image="assets/logo.png",          # optional static logo
-        animation="assets/loading.gif",   # optional GIF, played via GDI+
+        animation="assets/loading.gif",   # optional GIF, played frame by frame
         animation_fps=12,
     ),
 )
@@ -160,8 +160,9 @@ app = App(
 - On Windows, images are decoded with GDI+ (PNG/BMP/JPEG/GIF) — no imaging dependency.
 - On Windows, GIF frames advance on a `WM_TIMER` at a fixed `animation_fps`; per-frame GIF
   delays are not read. Painting is double-buffered, so it does not flicker.
-- On macOS, an animated GIF currently falls back to a static image; fixed-FPS
-  animation is Windows-only for now.
+- On macOS, `image` is loaded with AppKit and `animation` is decoded frame by frame in
+  Python (`pyw.platforms.mac.gif`), stepped by an `NSTimer` at the same fixed
+  `animation_fps`. A GIF with a single frame shows as a still image.
 - A missing or unreadable asset logs a warning and falls back to text only;
   it never blocks startup.
 - Put splash assets in the frontend's `public/` so Vite copies them into

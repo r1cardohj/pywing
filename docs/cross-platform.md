@@ -64,7 +64,8 @@ identical across platforms; only the transport underneath changes.
   invokes and `evaluateJavaScript` delivers replies/events. All native calls are
   marshalled to the main run loop. Static resources, multiple windows, native
   menus, status-bar tray and dev reload are supported. Animated splash GIFs
-  currently degrade to a static image; the status-item click opens its menu.
+  are decoded in Python and stepped on the main run loop at `animation_fps`;
+  the status-item click opens its menu.
 - **Linux**: planned through GObject Introspection (`gi.repository.WebKit`),
   with `webkit://` scheme registration and `evaluate_javascript`.
 

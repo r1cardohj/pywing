@@ -16,6 +16,8 @@ from AppKit import (
     NSApplication,
     NSApplicationActivationPolicyRegular,
     NSBackingStoreBuffered,
+    NSBitmapImageRep,
+    NSCalibratedRGBColorSpace,
     NSClosableWindowMask,
     NSColor,
     NSEvent,
@@ -41,7 +43,15 @@ from AppKit import (
     NSViewWidthSizable,
     NSWindow,
 )
-from Foundation import NSMakePoint, NSMakeRect, NSObject, NSThread, NSURL, NSURLRequest
+from Foundation import (
+    NSMakePoint,
+    NSMakeRect,
+    NSObject,
+    NSThread,
+    NSTimer,
+    NSURL,
+    NSURLRequest,
+)
 from WebKit import (
     WKUserScript,
     WKUserScriptInjectionTimeAtDocumentStart,
@@ -54,6 +64,7 @@ from pyw.devprotocol import clear_dev_state, is_dev_mode
 from pyw.events import EMITTER
 from pyw.menu import Menu, MenuItem
 from pyw.platforms.mac.dev import ReloadServer
+from pyw.platforms.mac.gif import GifError, decode_gif
 from pyw.platforms.mac.resources import PywSchemeHandler
 from pyw.platforms.mac.window_controller import MacWindowController
 from pyw.protocol import PYW_SCHEME, is_pyw_url, resolve_asset_root, resolve_url
@@ -127,6 +138,75 @@ def _color(rgb: tuple[int, int, int] | None) -> NSColor:
         return NSColor.windowBackgroundColor()
     r, g, b = (channel / 255.0 for channel in rgb)
     return NSColor.colorWithCalibratedRed_green_blue_alpha_(r, g, b, 1.0)
+
+
+def _resolve_asset(path: Path, base_dir: Path) -> Path:
+    path = path.expanduser()
+    return path if path.is_absolute() else base_dir / path
+
+
+def _load_image(path: Path, base_dir: Path):
+    resolved = _resolve_asset(path, base_dir)
+    image = NSImage.alloc().initWithContentsOfFile_(str(resolved))
+    if image is None:
+        logger.warning("splash image could not be loaded: %s", resolved)
+    return image
+
+
+def _animation_frames(path: Path, base_dir: Path) -> list[tuple[bytes, Any]]:
+    """Decode a GIF into one (pixels, NSImage) pair per frame.
+
+    The pixel bytes are kept for as long as the image because
+    NSBitmapImageRep does not promise to copy the buffer it is handed.
+    """
+    resolved = _resolve_asset(path, base_dir)
+    try:
+        gif = decode_gif(resolved.read_bytes())
+    except (OSError, GifError) as error:
+        logger.warning("splash animation could not be loaded (%s): %s", error, resolved)
+        return []
+    frames = []
+    for rgba in gif.frames:
+        rep = NSBitmapImageRep.alloc().initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(
+            [rgba, None, None, None, None],  # planes; the first one is the image
+            gif.width,
+            gif.height,
+            8,
+            4,
+            True,
+            False,
+            NSCalibratedRGBColorSpace,
+            gif.width * 4,
+            32,
+        )
+        image = NSImage.alloc().initWithSize_(NSMakeSize(gif.width, gif.height))
+        image.addRepresentation_(rep)
+        frames.append((rgba, image))
+    return frames
+
+
+class SplashAnimator:
+    """Steps an NSImageView through preloaded frames on the main run loop."""
+
+    def __init__(self, image_view: Any, frames: list[tuple[bytes, Any]], interval: float) -> None:
+        self._image_view = image_view
+        self._frames = frames
+        self._index = 0
+        self._timer = NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
+            interval, True, self._advance
+        )
+
+    def _advance(self, timer: Any) -> None:
+        self._index = (self._index + 1) % len(self._frames)
+        self._image_view.setImage_(self._frames[self._index][1])
+
+    def stop(self) -> None:
+        """Invalidate the timer. Must be called on the main thread."""
+        if self._timer is not None:
+            self._timer.invalidate()
+            self._timer = None
+        self._image_view = None
+        self._frames = []
 
 
 class MainThreadDispatcher(NSObject):
@@ -239,6 +319,7 @@ class WindowState:
     window_delegate: Any
     navigation_delegate: Any
     message_handler: Any
+    animator: Any | None = None
 
 
 class MacHost:
@@ -360,7 +441,7 @@ class MacHost:
         )
         window.setDelegate_(window_delegate)
 
-        self.windows[window_id] = WindowState(
+        state = WindowState(
             id=window_id,
             options=options,
             window=window,
@@ -369,13 +450,15 @@ class MacHost:
             navigation_delegate=navigation_delegate,
             message_handler=message_handler,
         )
+        self.windows[window_id] = state
         if primary:
             self.primary_id = window_id
 
         if self.app.splash is None:
             window.setContentView_(webview)
         else:
-            window.setContentView_(self.create_splash(options, width, height))
+            splash_view, state.animator = self.create_splash(options, width, height)
+            window.setContentView_(splash_view)
             _trace("first-visible")
 
         window.makeKeyAndOrderFront_(None)
@@ -396,20 +479,20 @@ class MacHost:
         return window_id
 
     def create_splash(self, options: WindowOptions, width: int, height: int):
+        """Build the splash view; returns it with the animator driving it, if any."""
         splash = self.app.splash
         assert splash is not None
         view = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, width, height))
-        image_path = splash.image_path or splash.animation_path
-        if splash.animation_path is not None:
-            logger.warning("animated splash is not supported on macOS; using a static image")
+        frames: list[tuple[bytes, Any]] = []
         image = None
-        if image_path is not None:
-            path = image_path.expanduser()
-            if not path.is_absolute():
-                path = self.app.base_dir / path
-            image = NSImage.alloc().initWithContentsOfFile_(str(path))
-            if image is None:
-                logger.warning("splash image could not be loaded: %s", path)
+        if splash.image_path is not None:
+            image = _load_image(splash.image_path, self.app.base_dir)
+        elif splash.animation_path is not None:
+            frames = _animation_frames(splash.animation_path, self.app.base_dir)
+            if frames:
+                image = frames[0][1]
+            else:
+                image = _load_image(splash.animation_path, self.app.base_dir)
 
         # Stack image, title and subtitle top-down around the vertical centre
         # (AppKit's y axis points up) so that no two of them can overlap.
@@ -420,6 +503,7 @@ class MacHost:
             total += subtitle_gap + subtitle_height
         top = (height + total) / 2
 
+        image_view = None
         if image is not None:
             image_view = NSImageView.alloc().initWithFrame_(
                 NSMakeRect((width - image_size) / 2, top - image_size, image_size, image_size)
@@ -448,7 +532,12 @@ class MacHost:
                 NSMakeRect(20, top - subtitle_height, width - 40, subtitle_height)
             )
             view.addSubview_(subtitle)
-        return view
+        animator = None
+        if image_view is not None and len(frames) > 1:
+            animator = SplashAnimator(
+                image_view, frames, splash.frame_interval_ms / 1000.0
+            )
+        return view, animator
 
     def install_main_menu(self, ns_app) -> None:
         model = self.app.menu
@@ -635,6 +724,9 @@ class MacHost:
         state = self.windows.get(window_id)
         if state is None:
             return
+        if state.animator is not None:
+            state.animator.stop()
+            state.animator = None
         if state.window.contentView() is not state.webview:
             state.window.setContentView_(state.webview)
         state.webview.evaluateJavaScript_completionHandler_(
@@ -706,6 +798,8 @@ class MacHost:
         state = self.windows.pop(window_id, None)
         if state is None:
             return
+        if state.animator is not None:
+            state.animator.stop()
         state.window.setDelegate_(None)
         state.webview.setNavigationDelegate_(None)
         state.webview.configuration().userContentController().removeScriptMessageHandlerForName_(

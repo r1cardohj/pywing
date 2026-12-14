@@ -8,12 +8,13 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class SplashOptions:
-    """Native splash shown until the WebView2 controller is ready.
+    """Native splash shown until the web view is ready.
 
     ``image`` is a static logo (PNG/BMP/JPEG, or a GIF's first frame).
-    ``animation`` is a GIF played frame by frame through GDI+ on a WM_TIMER;
-    frames advance at a fixed ``animation_fps`` rather than the GIF's own
-    per-frame delays. Both are optional and can be combined with text.
+    ``animation`` is a GIF played frame by frame (GDI+ on a WM_TIMER on
+    Windows, decoded in Python and stepped by an NSTimer on macOS); frames
+    advance at a fixed ``animation_fps`` rather than the GIF's own per-frame
+    delays. Both are optional and can be combined with text.
     """
 
     text: str | None = None  # defaults to the window title
