@@ -46,6 +46,14 @@ To change the shim itself:
 The shim owns only WebView2. Both create calls pump messages until their COM
 callback fires; every other call returns immediately on the UI thread.
 
+## Cross-platform
+
+Windows-first, not Windows-only. The public API never imports OS-specific
+modules; everything native lives behind the backend contract in
+`pauri/platforms/` (`Host`, `WindowController`, event transport, dev reload).
+See [docs/cross-platform.md](docs/cross-platform.md) for the rules and the
+checklist a macOS/Linux backend has to implement.
+
 ## Main path
 
 ```powershell
@@ -114,7 +122,8 @@ unlisten(); // stop receiving; safe to call twice
 ```
 
 - Callable from any thread: commands, asyncio tasks, plain workers.
-- Broadcasts to every open window; `emit("progress", data, hwnd=...)` targets one.
+- Broadcasts to every open window; `emit("progress", data, window=<id>)` targets
+  one window id (the HWND on Windows; `hwnd=` still accepted as an alias).
 - Dropped (returns `False`) when no app is running, so a worker that outlives its window doesn't crash. Events sent before a listener is registered are not queued.
 
 ## Startup splash and background

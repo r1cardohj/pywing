@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
-# win32con.WM_APP == 0x8000
-WM_PAURI_RELOAD_UI = 0x8000 + 2
-WM_PAURI_IPC_REPLY = 0x8000 + 3
 DEV_DIR_NAME = ".pauri-dev"
 HWND_FILE_NAME = "hwnd"
 
@@ -96,20 +94,9 @@ def clear_dev_state(root: Path) -> None:
 
 
 def request_ui_reload(root: Path, *, retries: int = 40, delay_s: float = 0.05) -> bool:
-    """Post WM_PAURI_RELOAD_UI to the running app window. Returns True on success."""
-    import time
+    """Ask the running app to reload its UI through the backend's channel."""
+    if sys.platform == "win32":
+        from pauri.platforms.win.dev import request_ui_reload as impl
 
-    import win32gui
-
-    path = hwnd_path(root)
-    for _ in range(retries):
-        if path.is_file():
-            try:
-                hwnd = int(path.read_text(encoding="utf-8").strip())
-            except ValueError:
-                hwnd = 0
-            if hwnd and win32gui.IsWindow(hwnd):
-                win32gui.PostMessage(hwnd, WM_PAURI_RELOAD_UI, 0, 0)
-                return True
-        time.sleep(delay_s)
-    return False
+        return impl(root, retries=retries, delay_s=delay_s)
+    raise NotImplementedError(f"dev reload is not implemented for {sys.platform}")

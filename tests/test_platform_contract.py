@@ -1,0 +1,116 @@
+"""Guards the cross-platform contract.
+
+These tests run without a GUI: they fail if OS-specific imports creep back
+into the public layer, or if window/event APIs leak native handle semantics.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+import pauri
+from pauri.events import EMITTER, EventEmitter
+from pauri.platforms import create_host
+from pauri.platforms.base import WindowController
+from pauri.window_api import (
+    get_window,
+    install_window_controller,
+    reset_window_controller,
+)
+
+PUBLIC_MODULES = [
+    "app.py",
+    "async_runtime.py",
+    "commands.py",
+    "devprotocol.py",
+    "events.py",
+    "frontend.py",
+    "ipc.py",
+    "menu.py",
+    "protocol.py",
+    "splash.py",
+    "tray.py",
+    "window.py",
+    "window_api.py",
+]
+
+
+@pytest.fixture(autouse=True)
+def _reset_globals():
+    reset_window_controller()
+    EMITTER.set_transport(None)
+    yield
+    reset_window_controller()
+    EMITTER.set_transport(None)
+
+
+def test_public_layer_has_no_os_specific_imports() -> None:
+    root = Path(pauri.__file__).parent
+    offenders = []
+    for rel in PUBLIC_MODULES:
+        for line in (root / rel).read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped.startswith(("import ", "from ")) and any(
+                token in stripped for token in ("win32", "ctypes", "pythoncom")
+            ):
+                offenders.append(f"{rel}: {stripped}")
+    assert not offenders, "OS-specific imports in the public layer:\n" + "\n".join(offenders)
+
+
+def test_get_window_unbound_raises() -> None:
+    with pytest.raises(RuntimeError, match="not available"):
+        get_window().show()
+    with pytest.raises(RuntimeError, match="not available"):
+        get_window().open(title="x")
+
+
+def test_install_and_reset_controller() -> None:
+    class Dummy(WindowController):
+        def __init__(self) -> None:
+            self.calls: list[object] = []
+
+        def show(self) -> None:
+            self.calls.append("show")
+
+        def hide(self) -> None:
+            self.calls.append("hide")
+
+        def quit(self) -> None:
+            self.calls.append("quit")
+
+        def open(self, **kwargs) -> None:
+            self.calls.append(("open", kwargs))
+
+    dummy = Dummy()
+    install_window_controller(dummy)
+    get_window().show()
+    get_window().open(title="x")
+    assert dummy.calls == ["show", ("open", {"title": "x"})]
+
+    reset_window_controller()
+    with pytest.raises(RuntimeError):
+        get_window().show()
+
+
+def test_emit_window_id_and_hwnd_alias() -> None:
+    sent: list[tuple[int | None, dict]] = []
+    emitter = EventEmitter()
+    emitter.set_transport(lambda target, message: sent.append((target, message)))
+
+    emitter.emit("tick", window=7)
+    emitter.emit("tick", hwnd=7)  # deprecated alias, same meaning
+    assert [target for target, _ in sent] == [7, 7]
+
+    with pytest.raises(ValueError, match="not conflicting"):
+        emitter.emit("tick", window=1, hwnd=2)
+
+
+def test_create_host_rejects_unsupported_platform(monkeypatch) -> None:
+    from pauri import App
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    with pytest.raises(NotImplementedError, match="no backend"):
+        create_host(App())

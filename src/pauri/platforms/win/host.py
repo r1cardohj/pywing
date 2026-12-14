@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import queue
+import sys
 import tempfile
 import threading
 import time
@@ -16,14 +17,9 @@ import win32con
 import win32gui
 
 from pauri.async_runtime import AsyncRuntime
-from pauri.devprotocol import (
-    WM_PAURI_IPC_REPLY,
-    WM_PAURI_RELOAD_UI,
-    clear_dev_state,
-    is_dev_mode,
-    write_hwnd,
-)
+from pauri.devprotocol import clear_dev_state, is_dev_mode, write_hwnd
 from pauri.events import EMITTER
+from pauri.platforms.win.dev import WM_PAURI_IPC_REPLY, WM_PAURI_RELOAD_UI
 from pauri.menu import Menu, MenuItem
 from pauri.platforms.win.native import Native
 from pauri.platforms.win.native_menu import (
@@ -45,15 +41,16 @@ from pauri.protocol import (
     map_pauri_uri,
     resolve_asset_root,
 )
-from pauri.window import WindowOptions
-from pauri.window_api import (
+from pauri.platforms.win.window_controller import (
     OP_HIDE,
     OP_OPEN,
     OP_QUIT,
     OP_SHOW,
     WM_PAURI_WIN_OP,
-    get_window,
+    Win32WindowController,
 )
+from pauri.window import WindowOptions
+from pauri.window_api import install_window_controller, reset_window_controller
 
 if TYPE_CHECKING:
     from pauri.app import App
@@ -192,7 +189,8 @@ def _run_ui_on_current_thread(app: App) -> None:
     tray_menu_model: Menu | None = (
         app.tray.menu if app.tray is not None else None
     )
-    win_ctrl = get_window()
+    win_ctrl = Win32WindowController()
+    install_window_controller(win_ctrl)
     win_ctrl.configure(default_url=primary_url, default_debug=app.options.debug)
     splash_bg, splash_fg = splash_colors(app.background_rgb)
 
@@ -584,6 +582,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         if app.tray is not None and primary_hwnd and win32gui.IsWindow(primary_hwnd):
             remove_tray_icon(primary_hwnd)
         win_ctrl.unbind()
+        reset_window_controller()
         EMITTER.set_transport(None)
         runtime.stop()
         gdiplus.shutdown(gdi_token)
@@ -592,6 +591,9 @@ def _run_ui_on_current_thread(app: App) -> None:
 
 def run_windows_app(app: App) -> None:
     """Run the UI on a dedicated Python STA thread (no CLR involved)."""
+    if not hasattr(sys, "coinit_flags"):
+        sys.coinit_flags = 2  # COINIT_APARTMENTTHREADED, required by WebView2
+
     error_box: list[BaseException] = []
     done = threading.Event()
 
@@ -611,3 +613,13 @@ def run_windows_app(app: App) -> None:
 
     if error_box:
         raise RuntimeError(f"Win32 UI failed: {error_box[0]}") from error_box[0]
+
+
+class WindowsHost:
+    """Windows backend: Win32 windows plus the native WebView2 COM shim."""
+
+    def __init__(self, app: App) -> None:
+        self.app = app
+
+    def run(self) -> None:
+        run_windows_app(self.app)

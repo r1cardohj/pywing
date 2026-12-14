@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import sys
 from pathlib import Path
 
 from pauri.commands import CommandRegistry, get_global_registry
@@ -65,18 +64,8 @@ class App:
         self.background_rgb = parse_hex_color(background) if background else None
 
     def run(self) -> None:
-        if sys.platform != "win32":
-            raise RuntimeError(
-                "pauri MVP currently supports Windows only "
-                f"(got {sys.platform!r})"
-            )
-
-        # STA is required by the WebView2 UI thread.
-        if not hasattr(sys, "coinit_flags"):
-            sys.coinit_flags = 2  # COINIT_APARTMENTTHREADED
-
         install_window_commands(self.registry)
 
-        from pauri.platforms.win.host import run_windows_app
+        from pauri.platforms import create_host
 
-        run_windows_app(self)
+        create_host(self).run()
