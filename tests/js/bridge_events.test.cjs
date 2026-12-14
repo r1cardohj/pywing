@@ -9,21 +9,29 @@ const source = fs.readFileSync(
   "utf8"
 );
 
-function createBridge() {
+function createBridge(platform = "webview2") {
   const handlers = [];
   const posted = [];
   const errors = [];
   const window = {
-    chrome: {
+    dispatchEvent: () => {},
+  };
+  if (platform === "webview2") {
+    window.chrome = {
       webview: {
         addEventListener: (type, handler) => {
           if (type === "message") handlers.push(handler);
         },
         postMessage: (raw) => posted.push(JSON.parse(raw)),
       },
-    },
-    dispatchEvent: () => {},
-  };
+    };
+  } else {
+    window.webkit = {
+      messageHandlers: {
+        pyw: { postMessage: (raw) => posted.push(JSON.parse(raw)) },
+      },
+    };
+  }
   const context = vm.createContext({
     window,
     // Keep listener failures out of the test output.
@@ -40,7 +48,10 @@ function createBridge() {
     pyw: window.pyw,
     posted,
     errors,
-    receive: (data) => handlers.forEach((handler) => handler({ data })),
+    receive: (data) => {
+      if (platform === "webkit") window.__pywReceive(data);
+      else handlers.forEach((handler) => handler({ data }));
+    },
   };
 }
 
@@ -128,6 +139,19 @@ async function main() {
     const failing = bridge.pyw.invoke("greet", {});
     bridge.receive({ id: bridge.posted[1].id, ok: false, error: "nope" });
     await assert.rejects(failing, /nope/);
+  }
+
+  // WKWebView uses the same invoke/listen contract through messageHandlers.pyw.
+  {
+    const bridge = createBridge("webkit");
+    const seen = [];
+    bridge.pyw.listen("progress", (event) => seen.push(event.payload));
+    const promise = bridge.pyw.greet({ name: "mac" });
+    assert.equal(bridge.posted[0].cmd, "greet");
+    bridge.receive({ event: "progress", payload: { step: 1 } });
+    bridge.receive(JSON.stringify({ id: bridge.posted[0].id, ok: true, result: "hi" }));
+    assert.equal(await promise, "hi");
+    assert.equal(seen[0].step, 1);
   }
 
   // Malformed input is rejected instead of becoming a command.

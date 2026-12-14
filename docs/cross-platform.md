@@ -22,7 +22,7 @@ Backend contract
         ▼
 Backends (one package per OS)
   platforms/win/   Win32 + native WebView2 COM shim (no CLR)
-  platforms/mac/   (planned) WKWebView
+  platforms/mac/   AppKit + WKWebView through PyObjC
   platforms/linux/ (planned) WebKitGTK
 ```
 
@@ -59,12 +59,14 @@ identical across platforms; only the transport underneath changes.
 
 ## Platform notes
 
-- **macOS**: WKWebView via PyObjC, or a small Objective-C/C shim mirroring
-  `native/pyw_native.cpp`. `WKURLSchemeHandler` maps to the Windows custom
-  scheme work; `emit` and IPC map to `evaluateJavaScript` and
-  `WKScriptMessageHandler`.
-- **Linux**: WebKitGTK through GObject Introspection (`gi.repository.WebKit`),
+- **macOS**: implemented with AppKit/WKWebView through PyObjC. A
+  `WKURLSchemeHandler` serves `pyw://` assets; `WKScriptMessageHandler` receives
+  invokes and `evaluateJavaScript` delivers replies/events. All native calls are
+  marshalled to the main run loop. Static resources, multiple windows, native
+  menus, status-bar tray and dev reload are supported. Animated splash GIFs
+  currently degrade to a static image; the status-item click opens its menu.
+- **Linux**: planned through GObject Introspection (`gi.repository.WebKit`),
   with `webkit://` scheme registration and `evaluate_javascript`.
 
-Neither is implemented yet; `create_host` raises `NotImplementedError` with a
-pointer here rather than letting an OS-specific import fail later.
+Unsupported platforms fail in `create_host` with a pointer here rather than
+letting an OS-specific import fail later.

@@ -7,6 +7,7 @@ into the public layer, or if window/event APIs leak native handle semantics.
 from __future__ import annotations
 
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -111,6 +112,24 @@ def test_emit_window_id_and_hwnd_alias() -> None:
 def test_create_host_rejects_unsupported_platform(monkeypatch) -> None:
     from pyw import App
 
-    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "linux")
     with pytest.raises(NotImplementedError, match="no backend"):
         create_host(App())
+
+
+def test_create_host_selects_macos_lazily(monkeypatch) -> None:
+    from pyw import App
+
+    module = types.ModuleType("pyw.platforms.mac.host")
+
+    class FakeMacHost:
+        def __init__(self, app) -> None:
+            self.app = app
+
+    module.MacHost = FakeMacHost
+    monkeypatch.setitem(sys.modules, "pyw.platforms.mac.host", module)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    app = App()
+    host = create_host(app)
+    assert isinstance(host, FakeMacHost)
+    assert host.app is app

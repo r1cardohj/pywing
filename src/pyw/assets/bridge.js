@@ -36,25 +36,39 @@
     }
   }
 
-  if (window.chrome && window.chrome.webview) {
-    window.chrome.webview.addEventListener("message", (event) => {
-      let data = event.data;
-      if (typeof data === "string") {
-        try {
-          data = JSON.parse(data);
-        } catch (_) {
-          return;
-        }
-      }
-      if (!data) {
+  const webview2 = window.chrome && window.chrome.webview;
+  const wkMessageHandler =
+    window.webkit &&
+    window.webkit.messageHandlers &&
+    window.webkit.messageHandlers.pyw;
+  const postNative = webview2
+    ? (message) => webview2.postMessage(message)
+    : wkMessageHandler
+      ? (message) => wkMessageHandler.postMessage(message)
+      : null;
+
+  function receive(data) {
+    if (typeof data === "string") {
+      try {
+        data = JSON.parse(data);
+      } catch (_) {
         return;
       }
-      if (data.id !== undefined) {
-        settle(data);
-      } else if (typeof data.event === "string") {
-        publish(data);
-      }
-    });
+    }
+    if (!data) {
+      return;
+    }
+    if (data.id !== undefined) {
+      settle(data);
+    } else if (typeof data.event === "string") {
+      publish(data);
+    }
+  }
+
+  // Native hosts can deliver replies/events without depending on a browser event.
+  window.__pywReceive = receive;
+  if (webview2) {
+    webview2.addEventListener("message", (event) => receive(event.data));
   }
 
   // const unlisten = pyw.listen("progress", ({ payload }) => { ... });
@@ -87,17 +101,15 @@
 
   function invoke(cmd, args = {}) {
     return new Promise((resolve, reject) => {
-      if (!(window.chrome && window.chrome.webview)) {
-        reject(new Error("WebView2 bridge is not available"));
+      if (!postNative) {
+        reject(new Error("pyw native bridge is not available"));
         return;
       }
       const id =
         (crypto.randomUUID && crypto.randomUUID()) ||
         `id-${Date.now()}-${Math.random().toString(16).slice(2)}`;
       pending.set(id, { resolve, reject });
-      window.chrome.webview.postMessage(
-        JSON.stringify({ id, cmd, args: args || {} })
-      );
+      postNative(JSON.stringify({ id, cmd, args: args || {} }));
     });
   }
 

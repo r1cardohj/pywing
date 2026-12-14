@@ -10,7 +10,7 @@ from pyw.platforms.base import Host
 if TYPE_CHECKING:
     from pyw.app import App
 
-SUPPORTED_PLATFORMS = ("win32",)
+SUPPORTED_PLATFORMS = ("win32", "darwin")
 
 
 def create_host(app: App) -> Host:
@@ -23,6 +23,11 @@ def create_host(app: App) -> Host:
         from pyw.platforms.win.host import WindowsHost
 
         return WindowsHost(app)
+
+    if sys.platform == "darwin":
+        from pyw.platforms.mac.host import MacHost
+
+        return MacHost(app)
 
     raise NotImplementedError(
         f"pyw has no backend for {sys.platform!r} yet "

@@ -9,11 +9,7 @@ from pathlib import Path
 
 import click
 
-from pyw.project import (
-    DEFAULT_TOML,
-    is_windows,
-    load_project,
-)
+from pyw.project import DEFAULT_TOML, load_project
 
 TEMPLATES = Path(__file__).resolve().parent / "templates" / "app"
 
@@ -30,7 +26,7 @@ def _load_project_or_die(project_path: Path | None):
 @click.group()
 @click.version_option(package_name="pyw")
 def main() -> None:
-    """pyw — Windows desktop apps with Python + WebView2."""
+    """pyw — native desktop apps with Python and a web frontend."""
 
 
 @main.command("new")
@@ -96,7 +92,7 @@ def new_cmd(name: str, parent: Path) -> None:
     click.echo(f"  cd {slug}")
     click.echo("  pyw dev          # first run will npm install")
     click.echo("  pyw build        # vite build + Nuitka onefile")
-    click.echo("Needs: Node.js + WebView2 Runtime on the machine.")
+    click.echo("Needs: Node.js and a supported desktop OS (Windows or macOS).")
 
 
 @main.command("dev")
@@ -115,8 +111,8 @@ def new_cmd(name: str, parent: Path) -> None:
 )
 def dev_cmd(project_path: Path | None, reload: bool) -> None:
     """Run Vite + the app in development mode."""
-    if not is_windows():
-        raise click.ClickException("pyw currently supports Windows only")
+    if sys.platform not in {"win32", "darwin"}:
+        raise click.ClickException("pyw currently supports Windows and macOS")
 
     project = _load_project_or_die(project_path)
     click.echo(f"dev: {project.entry} ({project.title})")
@@ -170,7 +166,13 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     "--console/--no-console",
     default=False,
     show_default=True,
-    help="Attach a console window (off by default for shipping builds).",
+    help="Attach a console window (Windows; macOS .app bundles only).",
+)
+@click.option(
+    "--app",
+    "app_bundle",
+    is_flag=True,
+    help="macOS only: wrap the build in a .app bundle (for release).",
 )
 @click.option(
     "--full-package",
@@ -186,12 +188,15 @@ def build_cmd(
     project_path: Path | None,
     mode: str | None,
     console: bool,
+    app_bundle: bool,
     full_package: bool,
     skip_frontend: bool,
 ) -> None:
     """Build frontend (Vite) then package the app with Nuitka."""
-    if not is_windows():
-        raise click.ClickException("pyw currently supports Windows only")
+    if sys.platform not in {"win32", "darwin"}:
+        raise click.ClickException("pyw currently supports Windows and macOS")
+    if app_bundle and sys.platform != "darwin":
+        raise click.ClickException("--app is only supported on macOS")
 
     project = _load_project_or_die(project_path)
     build_mode = (mode or project.build_mode).lower()
@@ -209,45 +214,79 @@ def build_cmd(
         click.echo("[pyw] skipping frontend build (--skip-frontend)")
 
     exe_name = f"{project.name}-onefile" if build_mode == "onefile" else project.name
-    console_mode = "attach" if console else "disable"
-
-    native_bin = (
-        Path(__file__).resolve().parent / "platforms" / "win" / "bin"
-    )
-    native_dll = native_bin / "pyw_native.dll"
-    if not native_dll.is_file():
-        raise click.ClickException(
-            f"Native shim missing: {native_dll}\n"
-            "Build it with scripts/build_native.bat."
-        )
 
     cmd = [
         sys.executable,
         "-m",
         "nuitka",
-        f"--{build_mode}",
         "--assume-yes-for-downloads",
         f"--output-dir={out_dir}",
         f"--output-filename={exe_name}",
-        # Default: only modules the app actually imports (smaller exe).
+        # Default: only modules the app actually imports (smaller executable).
         # --full-package is the escape hatch for dynamic imports.
         *(["--include-package=pyw"] if full_package else []),
         "--include-package-data=pyw",
-        f"--include-data-files={native_dll}=pyw/platforms/win/bin/pyw_native.dll",
-        f"--include-data-files={native_bin / 'WebView2Loader.dll'}=pyw/platforms/win/bin/WebView2Loader.dll",
-        "--include-module=pythoncom",
-        "--include-module=pywintypes",
-        "--include-module=win32api",
-        "--include-module=win32con",
-        "--include-module=win32gui",
-        "--include-module=win32timezone",
         # Templates are only for `pyw new`; skip compiling/bundling them into apps.
         "--nofollow-import-to=pyw.templates",
         "--noinclude-data-files=pyw/templates/**",
-        # Keep onefile lean; target machines already have VC++ runtime.
-        "--include-windows-runtime-dlls=no",
-        f"--windows-console-mode={console_mode}",
     ]
+
+    if sys.platform == "win32":
+        native_bin = Path(__file__).resolve().parent / "platforms" / "win" / "bin"
+        native_dll = native_bin / "pyw_native.dll"
+        if not native_dll.is_file():
+            raise click.ClickException(
+                f"Native shim missing: {native_dll}\n"
+                "Build it with scripts/build_native.bat."
+            )
+        console_mode = "attach" if console else "disable"
+        cmd.extend(
+            [
+                f"--{build_mode}",
+                f"--include-data-files={native_dll}=pyw/platforms/win/bin/pyw_native.dll",
+                f"--include-data-files={native_bin / 'WebView2Loader.dll'}=pyw/platforms/win/bin/WebView2Loader.dll",
+                "--include-module=pythoncom",
+                "--include-module=pywintypes",
+                "--include-module=win32api",
+                "--include-module=win32con",
+                "--include-module=win32gui",
+                "--include-module=win32timezone",
+                # Keep onefile lean; target machines already have VC++ runtime.
+                "--include-windows-runtime-dlls=no",
+                f"--windows-console-mode={console_mode}",
+            ]
+        )
+    else:
+        # macOS default is a single self-extracting binary, like Windows
+        # onefile. --app wraps the build in a .app bundle for release; a bundle
+        # needs it for Dock activation, high-DPI rendering and Finder launches,
+        # and Nuitka lays it out like a standalone distribution.
+        cmd.extend(
+            [
+                "--include-package=pyw.platforms.mac",
+                "--include-package=objc",
+                "--include-package=AppKit",
+                "--include-package=Foundation",
+                "--include-package=WebKit",
+            ]
+        )
+        if app_bundle:
+            cmd.extend(
+                [
+                    f"--mode={'app' if build_mode == 'onefile' else 'app-dist'}",
+                    f"--output-folder-name={exe_name}.app",
+                    f"--macos-app-name={project.title}",
+                    "--macos-app-mode=gui",
+                    f"--macos-app-console-mode={'force' if console else 'disable'}",
+                ]
+            )
+        else:
+            cmd.append(f"--{build_mode}")
+            # Nuitka's options-nanny refuses to compile PyObjC's Foundation
+            # outside app mode; pyw's backend is tested without a bundle.
+            cmd.append("--disable-plugin=options-nanny")
+            if build_mode == "standalone":
+                cmd.append(f"--output-folder-name={exe_name}.dist")
 
     # Bundle Vite output (or legacy static dir) next to the app.
     assets = project.ui_dir
@@ -276,15 +315,29 @@ def build_cmd(
     except subprocess.CalledProcessError as exc:
         raise click.ClickException(f"nuitka failed with exit code {exc.returncode}") from exc
 
-    if build_mode == "onefile":
+    if sys.platform == "darwin":
+        if app_bundle:
+            artifact = out_dir / f"{exe_name}.app"
+        elif build_mode == "onefile":
+            artifact = out_dir / exe_name
+        else:
+            artifact = out_dir / f"{exe_name}.dist" / exe_name
+    elif build_mode == "onefile":
         artifact = out_dir / f"{exe_name}.exe"
     else:
         artifact = out_dir / f"{project.entry.stem}.dist" / f"{exe_name}.exe"
 
     if artifact.is_file():
-        mb = artifact.stat().st_size / (1024 * 1024)
+        size = artifact.stat().st_size
+    elif artifact.is_dir():
+        size = sum(path.stat().st_size for path in artifact.rglob("*") if path.is_file())
+    else:
+        size = 0
+
+    if size:
+        mb = size / (1024 * 1024)
         click.echo(f"Built {artifact} ({mb:.2f} MB)")
-        if not console:
+        if not console and sys.platform == "win32":
             click.echo("Tip: use --console if the window fails to open and you need logs.")
     else:
         click.echo(f"Build finished. Output under {out_dir}")

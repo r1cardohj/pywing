@@ -1,4 +1,4 @@
-"""GUI smoke against the real App host (pywin32 + WebView2 Core)."""
+"""GUI smoke against the real native App host."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ run();
     encoding="utf-8",
 )
 
-from pyw import App, command  # noqa: E402
+from pyw import App, command, get_window  # noqa: E402
 
 RESULT: dict[str, object] = {"ok": False, "error": "timeout"}
 
@@ -47,25 +47,13 @@ def _smoke_echo(value: str = "ok") -> str:
 
 @command(name="_smoke_finish")
 def _smoke_finish(msg: str | None = None, error: str | None = None) -> str:
-    import win32con
-    import win32gui
-
     if error:
         RESULT.clear()
         RESULT.update({"ok": False, "error": error})
     else:
         RESULT.clear()
         RESULT.update({"ok": True, "value": msg})
-
-    # Close any top-level window created by this process class prefix.
-    def _enum(hwnd, _):
-        if win32gui.IsWindowVisible(hwnd):
-            title = win32gui.GetWindowText(hwnd)
-            if title == "pyw smoke":
-                win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
-        return True
-
-    win32gui.EnumWindows(_enum, None)
+    get_window().quit()
     return "ok"
 
 

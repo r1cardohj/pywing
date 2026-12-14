@@ -54,6 +54,10 @@ def open_about() -> None:
 
 
 if __name__ == "__main__":
+    splash_asset = ROOT / "dist-frontend" / "splash.gif"
+    if not splash_asset.is_file():
+        splash_asset = ROOT / "public" / "splash.gif"
+
     window_menu = Menu(
         (
             MenuItem("show", "Show", action="show"),
@@ -76,10 +80,11 @@ if __name__ == "__main__":
         base_dir=ROOT,
         debug=os.environ.get("PYW_DEV") == "1",
         background="#eef3ef",
-        # Vite copies public/ into dist-frontend, so the GIF is bundled too.
+        # Vite copies public/ into dist-frontend for packaged builds; in
+        # `pyw dev` there is no build yet, so fall back to public/ directly.
         splash=SplashOptions(
             subtitle="Starting pyw…",
-            animation=ROOT / "dist-frontend" / "splash.gif",
+            animation=splash_asset,
             animation_fps=12,
         ),
         close_to_tray=True,

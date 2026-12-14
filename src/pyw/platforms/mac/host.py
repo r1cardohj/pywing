@@ -1,0 +1,706 @@
+"""AppKit application host with WKWebView windows."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import queue
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import objc
+from AppKit import (
+    NSApplication,
+    NSApplicationActivationPolicyRegular,
+    NSBackingStoreBuffered,
+    NSClosableWindowMask,
+    NSColor,
+    NSEvent,
+    NSEventTypeApplicationDefined,
+    NSFont,
+    NSImage,
+    NSImageNameApplicationIcon,
+    NSImageScaleProportionallyUpOrDown,
+    NSImageView,
+    NSMenu,
+    NSMenuItem,
+    NSMiniaturizableWindowMask,
+    NSMakeSize,
+    NSResizableWindowMask,
+    NSStatusBar,
+    NSTerminateCancel,
+    NSTextAlignmentCenter,
+    NSTextField,
+    NSTitledWindowMask,
+    NSVariableStatusItemLength,
+    NSView,
+    NSViewHeightSizable,
+    NSViewWidthSizable,
+    NSWindow,
+)
+from Foundation import NSMakePoint, NSMakeRect, NSObject, NSThread, NSURL, NSURLRequest
+from WebKit import (
+    WKUserScript,
+    WKUserScriptInjectionTimeAtDocumentStart,
+    WKWebView,
+    WKWebViewConfiguration,
+)
+
+from pyw.async_runtime import AsyncRuntime
+from pyw.devprotocol import clear_dev_state, is_dev_mode
+from pyw.events import EMITTER
+from pyw.menu import Menu, MenuItem
+from pyw.platforms.mac.dev import ReloadServer
+from pyw.platforms.mac.resources import PywSchemeHandler
+from pyw.platforms.mac.window_controller import MacWindowController
+from pyw.protocol import PYW_SCHEME, is_pyw_url, resolve_asset_root, resolve_url
+from pyw.window import WindowOptions
+from pyw.window_api import install_window_controller, reset_window_controller
+
+if TYPE_CHECKING:
+    from pyw.app import App
+
+logger = logging.getLogger("pyw.mac")
+TRAY_ICON_SIZE = 18.0
+"""Longest edge of a status bar image in points; the menu bar is about 22pt."""
+_TRACE = os.environ.get("PYW_TRACE") == "1"
+_TRACE_OUT = os.environ.get("PYW_TRACE_OUT")
+
+
+def _trace(label: str) -> None:
+    if not _TRACE:
+        return
+    line = f"{time.time():.6f} {label}"
+    if _TRACE_OUT:
+        try:
+            with open(_TRACE_OUT, "a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+        except OSError:
+            pass
+    else:
+        print(f"[pyw trace] {line}", flush=True)
+
+
+def _bridge_source() -> str:
+    path = Path(__file__).resolve().parents[2] / "assets" / "bridge.js"
+    return path.read_text(encoding="utf-8")
+
+
+def _fit_tray_image(image):
+    """Scale an image into the status bar box, keeping its aspect ratio."""
+    width, height = image.size()
+    longest = max(width, height)
+    if longest <= TRAY_ICON_SIZE:
+        return image
+    scale = TRAY_ICON_SIZE / longest
+    # Copy first: named images such as the application icon are shared.
+    fitted = image.copy()
+    fitted.setSize_(NSMakeSize(width * scale, height * scale))
+    return fitted
+
+
+def _tray_image(icon: str | Path | None, base_dir: Path):
+    image = None
+    if icon:
+        path = Path(icon).expanduser()
+        if not path.is_absolute():
+            path = base_dir / path
+        image = NSImage.alloc().initWithContentsOfFile_(str(path))
+        if image is None:
+            logger.warning("tray icon could not be loaded: %s", path)
+    if image is None:
+        # The application icon is a 128pt bitmap that overflows the menu bar;
+        # a template symbol also follows its light and dark appearance.
+        image = NSImage.imageWithSystemSymbolName_accessibilityDescription_(
+            "macwindow", None
+        )
+    if image is None:
+        image = NSImage.imageNamed_(NSImageNameApplicationIcon)
+    return None if image is None else _fit_tray_image(image)
+
+
+def _color(rgb: tuple[int, int, int] | None) -> NSColor:
+    if rgb is None:
+        return NSColor.windowBackgroundColor()
+    r, g, b = (channel / 255.0 for channel in rgb)
+    return NSColor.colorWithCalibratedRed_green_blue_alpha_(r, g, b, 1.0)
+
+
+class MainThreadDispatcher(NSObject):
+    """Run Python callbacks in AppKit's main run loop from any thread."""
+
+    def init(self):
+        self = objc.super(MainThreadDispatcher, self).init()
+        if self is not None:
+            self._callbacks = queue.SimpleQueue()
+        return self
+
+    @objc.python_method
+    def schedule(self, callback) -> None:
+        self._callbacks.put(callback)
+        self.performSelectorOnMainThread_withObject_waitUntilDone_(
+            "drain", None, False
+        )
+
+    def drain(self) -> None:
+        while True:
+            try:
+                callback = self._callbacks.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                callback()
+            except Exception:  # noqa: BLE001 — one callback must not stop AppKit
+                logger.exception("main-thread callback failed")
+
+
+class ScriptMessageHandler(NSObject):
+    def initWithHost_windowID_(self, host, window_id: int):
+        self = objc.super(ScriptMessageHandler, self).init()
+        if self is not None:
+            self.host = host
+            self.window_id = window_id
+        return self
+
+    def userContentController_didReceiveScriptMessage_(self, controller, message) -> None:
+        self.host.on_web_message(self.window_id, message.body())
+
+
+class NavigationDelegate(NSObject):
+    def initWithHost_windowID_(self, host, window_id: int):
+        self = objc.super(NavigationDelegate, self).init()
+        if self is not None:
+            self.host = host
+            self.window_id = window_id
+        return self
+
+    def webView_didFinishNavigation_(self, webview, navigation) -> None:
+        self.host.navigation_finished(self.window_id)
+
+    def webView_didFailProvisionalNavigation_withError_(self, webview, navigation, error) -> None:
+        logger.error("WKWebView provisional navigation failed: %s", error)
+
+    def webView_didFailNavigation_withError_(self, webview, navigation, error) -> None:
+        logger.error("WKWebView navigation failed: %s", error)
+
+
+class WindowDelegate(NSObject):
+    def initWithHost_windowID_(self, host, window_id: int):
+        self = objc.super(WindowDelegate, self).init()
+        if self is not None:
+            self.host = host
+            self.window_id = window_id
+        return self
+
+    def windowShouldClose_(self, window) -> bool:
+        return self.host.window_should_close(self.window_id)
+
+    def windowWillClose_(self, notification) -> None:
+        self.host.window_closed(self.window_id)
+
+
+class ApplicationDelegate(NSObject):
+    def initWithHost_(self, host):
+        self = objc.super(ApplicationDelegate, self).init()
+        if self is not None:
+            self.host = host
+        return self
+
+    def applicationShouldTerminate_(self, sender) -> int:
+        # Route Dock Quit and other native termination through normal cleanup.
+        self.host.quit_app()
+        return NSTerminateCancel
+
+
+class MenuActionHandler(NSObject):
+    def initWithHost_(self, host):
+        self = objc.super(MenuActionHandler, self).init()
+        if self is not None:
+            self.host = host
+        return self
+
+    def runMenuItem_(self, sender) -> None:
+        try:
+            token = int(str(sender.representedObject()))
+        except (TypeError, ValueError):
+            return
+        self.host.run_menu_action(token)
+
+
+@dataclass
+class WindowState:
+    id: int
+    options: WindowOptions
+    window: Any
+    webview: Any
+    window_delegate: Any
+    navigation_delegate: Any
+    message_handler: Any
+
+
+class MacHost:
+    """Native macOS host. AppKit requires this object's run method on main thread."""
+
+    def __init__(self, app: App) -> None:
+        self.app = app
+        self.runtime = AsyncRuntime()
+        self.windows: dict[int, WindowState] = {}
+        self.primary_id = 0
+        self._next_id = 1
+        self._primary_url = "about:blank"
+        self._asset_root: Path | None = None
+        self._scheme_handler: Any | None = None
+        self._dispatcher: Any | None = None
+        self._controller: MacWindowController | None = None
+        self._menu_handler: Any | None = None
+        self._app_delegate: Any | None = None
+        self._menu_items: dict[int, MenuItem] = {}
+        self._status_item: Any | None = None
+        self._reload_server: ReloadServer | None = None
+        self._quitting = False
+        self._running = False
+        self._bridge_js = ""
+
+    def run(self) -> None:
+        if not NSThread.isMainThread():
+            raise RuntimeError("App.run() must be called on the main thread on macOS")
+
+        self._primary_url = resolve_url(self.app.options.url, self.app.base_dir)
+        try:
+            self._asset_root = resolve_asset_root(self.app.base_dir)
+        except FileNotFoundError:
+            if is_pyw_url(self._primary_url):
+                raise
+
+        self.runtime.start()
+        self._dispatcher = MainThreadDispatcher.alloc().init()
+        self._controller = MacWindowController(self._dispatcher.schedule)
+        self._controller.bind(
+            self,
+            default_url=self._primary_url,
+            default_debug=self.app.options.debug,
+        )
+        install_window_controller(self._controller)
+        EMITTER.set_transport(self.queue_message)
+        self._bridge_js = _bridge_source()
+
+        ns_app = NSApplication.sharedApplication()
+        ns_app.setActivationPolicy_(NSApplicationActivationPolicyRegular)
+        self._app_delegate = ApplicationDelegate.alloc().initWithHost_(self)
+        ns_app.setDelegate_(self._app_delegate)
+        self._menu_handler = MenuActionHandler.alloc().initWithHost_(self)
+
+        try:
+            self.install_main_menu(ns_app)
+            self.create_window(self.app.options, primary=True)
+            self.install_tray()
+            self.start_dev_reload()
+            ns_app.finishLaunching()
+            ns_app.activateIgnoringOtherApps_(True)
+            self._running = True
+            ns_app.run()
+        finally:
+            self._running = False
+            self.shutdown()
+
+    def create_window(self, options: WindowOptions, *, primary: bool = False) -> int:
+        window_id = self._next_id
+        self._next_id += 1
+        width = max(200, int(options.width))
+        height = max(120, int(options.height))
+        style = (
+            NSTitledWindowMask
+            | NSClosableWindowMask
+            | NSMiniaturizableWindowMask
+            | NSResizableWindowMask
+        )
+        window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+            NSMakeRect(0, 0, width, height), style, NSBackingStoreBuffered, False
+        )
+        window.setReleasedWhenClosed_(False)
+        window.setTitle_(options.title)
+        window.setBackgroundColor_(_color(self.app.background_rgb))
+        window.center()
+
+        configuration = WKWebViewConfiguration.alloc().init()
+        content_controller = configuration.userContentController()
+        message_handler = ScriptMessageHandler.alloc().initWithHost_windowID_(
+            self, window_id
+        )
+        content_controller.addScriptMessageHandler_name_(message_handler, "pyw")
+        script = WKUserScript.alloc().initWithSource_injectionTime_forMainFrameOnly_(
+            self._bridge_js, WKUserScriptInjectionTimeAtDocumentStart, False
+        )
+        content_controller.addUserScript_(script)
+        configuration.preferences().setValue_forKey_(
+            bool(options.debug), "developerExtrasEnabled"
+        )
+        if self._asset_root is not None:
+            if self._scheme_handler is None:
+                self._scheme_handler = PywSchemeHandler.alloc().initWithAssetRoot_(
+                    self._asset_root
+                )
+            configuration.setURLSchemeHandler_forURLScheme_(
+                self._scheme_handler, PYW_SCHEME
+            )
+
+        webview = WKWebView.alloc().initWithFrame_configuration_(
+            NSMakeRect(0, 0, width, height), configuration
+        )
+        webview.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
+        navigation_delegate = NavigationDelegate.alloc().initWithHost_windowID_(
+            self, window_id
+        )
+        webview.setNavigationDelegate_(navigation_delegate)
+        window_delegate = WindowDelegate.alloc().initWithHost_windowID_(
+            self, window_id
+        )
+        window.setDelegate_(window_delegate)
+
+        self.windows[window_id] = WindowState(
+            id=window_id,
+            options=options,
+            window=window,
+            webview=webview,
+            window_delegate=window_delegate,
+            navigation_delegate=navigation_delegate,
+            message_handler=message_handler,
+        )
+        if primary:
+            self.primary_id = window_id
+
+        if self.app.splash is None:
+            window.setContentView_(webview)
+        else:
+            window.setContentView_(self.create_splash(options, width, height))
+            _trace("first-visible")
+
+        window.makeKeyAndOrderFront_(None)
+        _trace("window-shown")
+        target_url = resolve_url(options.url, self.app.base_dir)
+        target = NSURL.URLWithString_(target_url)
+        if target is None:
+            raise ValueError(f"invalid app URL: {target_url}")
+        if target_url == "about:blank":
+            webview.loadHTMLString_baseURL_("", None)
+        elif target.isFileURL():
+            webview.loadFileURL_allowingReadAccessToURL_(
+                target, target.URLByDeletingLastPathComponent()
+            )
+        else:
+            webview.loadRequest_(NSURLRequest.requestWithURL_(target))
+        _trace("webview-visible")
+        return window_id
+
+    def create_splash(self, options: WindowOptions, width: int, height: int):
+        splash = self.app.splash
+        assert splash is not None
+        view = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, width, height))
+        image_path = splash.image_path or splash.animation_path
+        if splash.animation_path is not None:
+            logger.warning("animated splash is not supported on macOS; using a static image")
+        image = None
+        if image_path is not None:
+            path = image_path.expanduser()
+            if not path.is_absolute():
+                path = self.app.base_dir / path
+            image = NSImage.alloc().initWithContentsOfFile_(str(path))
+            if image is None:
+                logger.warning("splash image could not be loaded: %s", path)
+
+        # Stack image, title and subtitle top-down around the vertical centre
+        # (AppKit's y axis points up) so that no two of them can overlap.
+        image_size, gap = 96.0, 12.0
+        text_height, subtitle_height, subtitle_gap = 32.0, 22.0, 2.0
+        total = (image_size + gap if image is not None else 0.0) + text_height
+        if splash.subtitle is not None:
+            total += subtitle_gap + subtitle_height
+        top = (height + total) / 2
+
+        if image is not None:
+            image_view = NSImageView.alloc().initWithFrame_(
+                NSMakeRect((width - image_size) / 2, top - image_size, image_size, image_size)
+            )
+            image_view.setImage_(image)
+            image_view.setImageScaling_(NSImageScaleProportionallyUpOrDown)
+            view.addSubview_(image_view)
+            top -= image_size + gap
+
+        rgb = self.app.background_rgb or (255, 255, 255)
+        luminance = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255
+        foreground = NSColor.blackColor() if luminance > 0.55 else NSColor.whiteColor()
+        text = NSTextField.labelWithString_(splash.text or options.title)
+        text.setFont_(NSFont.boldSystemFontOfSize_(24))
+        text.setTextColor_(foreground)
+        text.setAlignment_(NSTextAlignmentCenter)
+        text.setFrame_(NSMakeRect(20, top - text_height, width - 40, text_height))
+        view.addSubview_(text)
+        top -= text_height + subtitle_gap
+        if splash.subtitle is not None:
+            subtitle = NSTextField.labelWithString_(splash.subtitle)
+            subtitle.setFont_(NSFont.systemFontOfSize_(13))
+            subtitle.setTextColor_(foreground)
+            subtitle.setAlignment_(NSTextAlignmentCenter)
+            subtitle.setFrame_(
+                NSMakeRect(20, top - subtitle_height, width - 40, subtitle_height)
+            )
+            view.addSubview_(subtitle)
+        return view
+
+    def install_main_menu(self, ns_app) -> None:
+        model = self.app.menu
+        if model is None:
+            title = self.app.options.title
+            model = Menu(
+                (
+                    MenuItem(
+                        "app",
+                        title,
+                        submenu=Menu(
+                            (MenuItem("quit", f"Quit {title}", action="quit"),)
+                        ),
+                    ),
+                )
+            )
+        main_menu = self.build_menu(model, title="")
+        ns_app.setMainMenu_(main_menu)
+
+    def build_menu(self, model: Menu, *, title: str):
+        native = NSMenu.alloc().initWithTitle_(title)
+        for entry in model.items:
+            if entry is None:
+                native.addItem_(NSMenuItem.separatorItem())
+                continue
+            item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                entry.label, None, ""
+            )
+            item.setEnabled_(bool(entry.enabled))
+            if entry.submenu is not None:
+                item.setSubmenu_(self.build_menu(entry.submenu, title=entry.label))
+            else:
+                token = id(entry)
+                self._menu_items[token] = entry
+                item.setRepresentedObject_(str(token))
+                item.setTarget_(self._menu_handler)
+                item.setAction_("runMenuItem:")
+                if entry.action == "quit":
+                    item.setKeyEquivalent_("q")
+                elif entry.action == "hide":
+                    item.setKeyEquivalent_("h")
+            native.addItem_(item)
+        return native
+
+    def install_tray(self) -> None:
+        options = self.app.tray
+        if options is None:
+            return
+        status_item = NSStatusBar.systemStatusBar().statusItemWithLength_(
+            NSVariableStatusItemLength
+        )
+        button = status_item.button()
+        image = _tray_image(options.icon, self.app.base_dir)
+        if image is not None:
+            button.setImage_(image)
+        else:
+            button.setTitle_(self.app.options.title)
+        button.setToolTip_(options.tooltip or self.app.options.title)
+        status_item.setMenu_(self.build_menu(options.menu or Menu.tray_default(), title=""))
+        self._status_item = status_item
+
+    def start_dev_reload(self) -> None:
+        if not is_dev_mode():
+            return
+        root = Path(os.environ.get("PYW_PROJECT_ROOT") or Path.cwd())
+        self._reload_server = ReloadServer(root, self.schedule_reload)
+        try:
+            self._reload_server.start()
+        except OSError:
+            logger.exception("dev reload socket could not be started")
+            self._reload_server = None
+
+    def schedule_reload(self) -> None:
+        if self._dispatcher is not None:
+            self._dispatcher.schedule(self.reload_ui)
+
+    def reload_ui(self) -> None:
+        for state in list(self.windows.values()):
+            state.webview.reload()
+
+    def run_menu_action(self, token: int) -> None:
+        item = self._menu_items.get(token)
+        if item is None:
+            return
+        action = item.action
+        if action == "show":
+            self.show_primary()
+        elif action == "hide":
+            self.hide_primary()
+        elif action == "quit":
+            self.quit_app()
+        elif callable(action):
+            try:
+                action()
+            except Exception:  # noqa: BLE001 — match other backend behavior
+                logger.exception("menu action failed: %s", item.id)
+
+    def on_web_message(self, window_id: int, raw) -> None:
+        try:
+            message = raw
+            # The bridge sends a JSON string. Tolerate a double-encoded value too.
+            for _ in range(2):
+                if isinstance(message, str):
+                    message = json.loads(message)
+                else:
+                    break
+            self.app.router.dispatch(
+                message,
+                runtime=self.runtime,
+                on_done=lambda payload, target=window_id: self.queue_message(
+                    target, payload
+                ),
+            )
+        except Exception:  # noqa: BLE001 — malformed JS messages must not kill AppKit
+            logger.exception("failed to handle web message")
+
+    def queue_message(self, window_id: int | None, payload: dict[str, Any]) -> None:
+        if self._dispatcher is None:
+            return
+        self._dispatcher.schedule(lambda: self.deliver_message(window_id, payload))
+
+    def deliver_message(self, window_id: int | None, payload: dict[str, Any]) -> None:
+        targets = [window_id] if window_id is not None else list(self.windows)
+        wire = json.dumps(payload, default=str)
+        script = (
+            "if (window.__pywReceive) "
+            f"window.__pywReceive(JSON.parse({json.dumps(wire)}));"
+        )
+        for target in targets:
+            state = self.windows.get(target)
+            if state is None:
+                continue
+            try:
+                state.webview.evaluateJavaScript_completionHandler_(
+                    script, self.javascript_completed
+                )
+            except Exception:  # noqa: BLE001 — a closing window can race a reply
+                logger.exception("failed to deliver message to window %s", target)
+
+    @staticmethod
+    def javascript_completed(result, error) -> None:
+        if error is not None:
+            logger.error("WKWebView JavaScript delivery failed: %s", error)
+
+    def navigation_finished(self, window_id: int) -> None:
+        state = self.windows.get(window_id)
+        if state is None:
+            return
+        if state.window.contentView() is not state.webview:
+            state.window.setContentView_(state.webview)
+        state.webview.evaluateJavaScript_completionHandler_(
+            self._bridge_js, self.javascript_completed
+        )
+        _trace("navigation-completed")
+
+    def show_primary(self) -> None:
+        state = self.windows.get(self.primary_id)
+        if state is None:
+            return
+        state.window.deminiaturize_(None)
+        state.window.makeKeyAndOrderFront_(None)
+        NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+
+    def hide_primary(self) -> None:
+        state = self.windows.get(self.primary_id)
+        if state is not None:
+            state.window.orderOut_(None)
+
+    def open_window(self, options: WindowOptions) -> None:
+        try:
+            self.create_window(options)
+        except Exception:  # noqa: BLE001 — keep the original window alive
+            logger.exception("failed to open macOS window")
+
+    def quit_app(self) -> None:
+        self._quitting = True
+        for state in list(self.windows.values()):
+            try:
+                state.window.close()
+            except Exception:  # noqa: BLE001 — one stubborn window must not block quit
+                logger.exception("failed to close window %s", state.id)
+        # window_closed() normally stops the loop once the last window goes;
+        # stop it here too so quit can never hang with no windows left.
+        if self._running:
+            self.stop_running_app()
+
+    def window_should_close(self, window_id: int) -> bool:
+        if (
+            window_id == self.primary_id
+            and self.app.options.close_to_tray
+            and self.app.tray is not None
+            and not self._quitting
+        ):
+            self.hide_primary()
+            return False
+        return True
+
+    def stop_running_app(self) -> None:
+        ns_app = NSApplication.sharedApplication()
+        ns_app.stop_(None)
+        # stop() only takes effect after another event reaches the run loop.
+        wake = NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
+            NSEventTypeApplicationDefined,
+            NSMakePoint(0, 0),
+            0,
+            0,
+            0,
+            None,
+            0,
+            0,
+            0,
+        )
+        if wake is not None:
+            ns_app.postEvent_atStart_(wake, True)
+
+    def window_closed(self, window_id: int) -> None:
+        state = self.windows.pop(window_id, None)
+        if state is None:
+            return
+        state.window.setDelegate_(None)
+        state.webview.setNavigationDelegate_(None)
+        state.webview.configuration().userContentController().removeScriptMessageHandlerForName_(
+            "pyw"
+        )
+        if window_id == self.primary_id:
+            self.primary_id = 0
+        if not self.windows and self._running:
+            self.stop_running_app()
+
+    def shutdown(self) -> None:
+        EMITTER.set_transport(None)
+        if self._reload_server is not None:
+            self._reload_server.close()
+            self._reload_server = None
+        for state in list(self.windows.values()):
+            try:
+                state.window.close()
+            except Exception:  # noqa: BLE001
+                logger.exception("window cleanup failed")
+        self.windows.clear()
+        if self._status_item is not None:
+            NSStatusBar.systemStatusBar().removeStatusItem_(self._status_item)
+            self._status_item = None
+        if self._controller is not None:
+            self._controller.unbind()
+        # Replies from commands that finish after this point are dropped
+        # instead of piling up on a run loop that no longer drains them.
+        self._dispatcher = None
+        NSApplication.sharedApplication().setDelegate_(None)
+        self._app_delegate = None
+        reset_window_controller()
+        self.runtime.stop()
+        if is_dev_mode():
+            root = Path(os.environ.get("PYW_PROJECT_ROOT") or Path.cwd())
+            clear_dev_state(root)

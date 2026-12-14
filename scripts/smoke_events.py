@@ -1,7 +1,7 @@
-"""GUI smoke for Python -> JS events against the real WebView2 host.
+"""GUI smoke for Python -> JS events against the real native webview host.
 
 Covers what unit tests cannot: emit() from the asyncio loop and from a plain
-worker thread, delivery through PostWebMessageAsJson, and unlisten().
+worker thread, delivery through the native bridge, and unlisten().
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ run();
     encoding="utf-8",
 )
 
-from pyw import App, command, emit  # noqa: E402
+from pyw import App, command, emit, get_window  # noqa: E402
 
 RESULT: dict[str, object] = {"ok": False, "error": "timeout"}
 
@@ -78,23 +78,13 @@ def _smoke_after_unlisten() -> str:
 
 @command(name="_smoke_finish")
 def _smoke_finish(msg: str | None = None, error: str | None = None) -> str:
-    import win32con
-    import win32gui
-
     if error:
         RESULT.clear()
         RESULT.update({"ok": False, "error": error})
     else:
         RESULT.clear()
         RESULT.update({"ok": True, "value": msg})
-
-    def _enum(hwnd, _):
-        if win32gui.IsWindowVisible(hwnd):
-            if win32gui.GetWindowText(hwnd) == "pyw events smoke":
-                win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
-        return True
-
-    win32gui.EnumWindows(_enum, None)
+    get_window().quit()
     return "ok"
 
 
