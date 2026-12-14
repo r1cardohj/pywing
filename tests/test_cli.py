@@ -25,7 +25,17 @@ def test_pyw_new_and_load(tmp_path: Path) -> None:
 
     main_text = (app_dir / "src-pyw" / "main.py").read_text(encoding="utf-8")
     assert "__PYW_TITLE__" not in main_text
-    assert "frontend_url" in main_text
+    assert "title=" not in main_text
+    assert "width=" not in main_text
+    assert "height=" not in main_text
+    assert "base_dir=ROOT" in main_text
+
+    toml_text = (app_dir / "pyw.toml").read_text(encoding="utf-8")
+    assert 'title = "demo-app"' in toml_text
+    assert "width = 960" in toml_text
+    assert "height = 640" in toml_text
+    assert 'before_dev_command = "npm run dev"' in toml_text
+    assert 'before_build_command = "npm run build"' in toml_text
 
     vite_cfg = (app_dir / "vite.config.js").read_text(encoding="utf-8")
     assert 'base: "./"' in vite_cfg
@@ -37,6 +47,12 @@ def test_pyw_new_and_load(tmp_path: Path) -> None:
     project = load_project(app_dir)
     assert project.name == "demo-app"
     assert project.entry.parent.name == "src-pyw"
+    assert project.title == "demo-app"
+    assert project.width == 960
+    assert project.height == 640
+    assert project.url == "pyw://localhost/"
+    assert project.before_dev_command == "npm run dev"
+    assert project.before_build_command == "npm run build"
     assert project.frontend_dist.name == "dist-frontend"
     assert project.dev_port == 5173
     assert project.has_vite
@@ -113,6 +129,10 @@ def test_macos_build_defaults_to_single_binary(
     cmd = commands[0]
     assert nuitka_mode in cmd
     assert "--include-package=pyw.platforms.mac" in cmd
+    assert any(
+        arg.startswith("--include-data-files=") and arg.endswith("=pyw.toml")
+        for arg in cmd
+    )
     # Nuitka blocks PyObjC's Foundation outside app mode; pyw opts out.
     assert "--disable-plugin=options-nanny" in cmd
     # No app bundle unless it is asked for.
@@ -140,6 +160,10 @@ def test_macos_build_app_bundle(
     assert "--macos-app-mode=gui" in cmd
     assert "--include-package=pyw.platforms.mac" in cmd
     assert "--disable-plugin=options-nanny" not in cmd
+    assert any(
+        arg.startswith("--include-data-files=") and arg.endswith("=pyw.toml")
+        for arg in cmd
+    )
 
 
 def test_app_flag_rejected_off_macos(monkeypatch, tmp_path: Path) -> None:

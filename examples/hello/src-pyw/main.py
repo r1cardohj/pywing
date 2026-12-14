@@ -14,7 +14,6 @@ from pyw import (
     TrayOptions,
     command,
     emit,
-    frontend_url,
     get_window,
 )
 from pyw.project import resolve_app_root
@@ -73,10 +72,6 @@ if __name__ == "__main__":
     )
 
     app = App(
-        title="pyw hello",
-        width=720,
-        height=480,
-        url=frontend_url(),
         base_dir=ROOT,
         debug=os.environ.get("PYW_DEV") == "1",
         background="#eef3ef",

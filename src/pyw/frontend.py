@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -115,12 +116,71 @@ def _run_shell(command: str, *, cwd: Path) -> None:
         ) from exc
 
 
+def _with_vite_bind_flags(command: str, *, host: str, port: int) -> str:
+    """Append host/port/strictPort when the command does not already set --port."""
+    cmd = command.strip()
+    if "--port" in cmd:
+        return cmd
+    return f"{cmd} -- --host {host} --port {port} --strictPort"
+
+
+def _normalize_npm_command(command: str) -> str:
+    """Rewrite a leading ``npm`` to ``npm.cmd`` on Windows."""
+    if os.name != "nt":
+        return command
+    if command == "npm" or command.startswith("npm "):
+        return npm_cmd() + command[3:]
+    return command
+
+
+def _popen_dev_command(
+    command: str,
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    creationflags: int,
+) -> subprocess.Popen[bytes]:
+    """Start ``before_dev_command`` with stdout captured (for Vite Local: parsing)."""
+    cmd = _normalize_npm_command(command)
+    if os.name == "nt":
+        return subprocess.Popen(
+            cmd,
+            cwd=str(cwd),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            shell=True,
+            creationflags=creationflags,
+        )
+
+    try:
+        parts = shlex.split(cmd)
+    except ValueError:
+        parts = []
+    if parts and parts[0] in {"npm", "npm.cmd"}:
+        parts[0] = npm_cmd()
+        return subprocess.Popen(
+            parts,
+            cwd=str(cwd),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+    return subprocess.Popen(
+        ["sh", "-lc", cmd],
+        cwd=str(cwd),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+
+
 def start_vite_dev(
     project: PywProject,
     *,
     log: LogFn | None = None,
 ) -> tuple[subprocess.Popen[bytes] | None, str]:
-    """Start Vite and return ``(process|None, dev_url)``."""
+    """Start the frontend via ``before_dev_command`` and return ``(process|None, dev_url)``."""
     say = log or (lambda m: print(m, flush=True))
     ensure_npm_install(project, log=say)
 
@@ -140,23 +200,14 @@ def start_vite_dev(
     if os.name == "nt":
         creationflags = subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
 
-    say(f"[pyw] starting Vite on {host}:{port}")
-    proc = subprocess.Popen(
-        [
-            npm_cmd(),
-            "run",
-            "dev",
-            "--",
-            "--host",
-            host,
-            "--port",
-            str(port),
-            "--strictPort",
-        ],
-        cwd=str(project.root),
+    command = _with_vite_bind_flags(
+        project.before_dev_command, host=host, port=port
+    )
+    say(f"[pyw] {command}")
+    proc = _popen_dev_command(
+        command,
+        cwd=project.root,
         env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
         creationflags=creationflags,
     )
 
@@ -168,7 +219,7 @@ def start_vite_dev(
     while time.time() < deadline:
         if proc.poll() is not None:
             leftover = proc.stdout.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"Vite exited early:\n{leftover}")
+            raise RuntimeError(f"frontend exited early:\n{leftover}")
 
         line = proc.stdout.readline()
         if line:
@@ -186,7 +237,7 @@ def start_vite_dev(
 
     if not ready:
         stop_process(proc)
-        raise TimeoutError(f"Vite did not become ready at {project.dev_url}")
+        raise TimeoutError(f"frontend did not become ready at {project.dev_url}")
 
     threading.Thread(target=_drain_stdout, args=(proc, say), daemon=True).start()
     wait_http(url, timeout_s=30.0)
@@ -206,10 +257,25 @@ def build_frontend(project: PywProject, *, log: LogFn | None = None) -> Path:
     return out
 
 
-def frontend_url(*, default: str | None = None) -> str:
-    """Resolve URL for App: Vite in ``pyw dev``, else ``pyw://localhost/``."""
-    if default is None:
-        from pyw.protocol import PYW_INDEX_URL
+def frontend_url(
+    *,
+    default: str | None = None,
+    base_dir: str | Path | None = None,
+) -> str:
+    """Resolve URL for App: Vite in ``pyw dev``, else toml ``app.url``, else pyw://."""
+    env = os.environ.get("PYW_DEV_URL")
+    if env:
+        return env
+    if default is not None:
+        return default
 
-        default = PYW_INDEX_URL
-    return os.environ.get("PYW_DEV_URL") or default
+    from pyw.project import try_load_project
+
+    start = Path(base_dir) if base_dir is not None else None
+    project = try_load_project(start)
+    if project is not None:
+        return project.url
+
+    from pyw.protocol import PYW_INDEX_URL
+
+    return PYW_INDEX_URL

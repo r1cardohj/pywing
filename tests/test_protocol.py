@@ -24,9 +24,10 @@ def _frontend_tree(root: Path) -> Path:
     return dist
 
 
-def test_frontend_url_default_is_pyw(monkeypatch) -> None:
+def test_frontend_url_default_is_pyw(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.delenv("PYW_DEV_URL", raising=False)
-    assert frontend_url() == PYW_INDEX_URL
+    monkeypatch.delenv("PYW_PROJECT_ROOT", raising=False)
+    assert frontend_url(base_dir=tmp_path) == PYW_INDEX_URL
 
 
 def test_resolve_asset_root(tmp_path: Path) -> None:

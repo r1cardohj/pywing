@@ -62,10 +62,6 @@ def _bench_ready(dom_ms: float = 0.0) -> str:
 if __name__ == "__main__":
     APP_RUN_MS = (time.perf_counter() - T_ENTRY) * 1000
     app = App(
-        title="pyw bench",
-        width=800,
-        height=600,
-        url="pyw://localhost/",
         base_dir=ROOT,
     )
     app.run()

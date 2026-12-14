@@ -86,7 +86,7 @@ def _parse_dev_url(raw: str) -> tuple[str, int]:
     return host, port
 
 
-def load_project(root: Path | None = None) -> PywProject:
+def load_project(root: Path | None = None, *, require_entry: bool = True) -> PywProject:
     project_root = root or find_project_root()
     if project_root is None:
         raise FileNotFoundError(
@@ -107,7 +107,7 @@ def load_project(root: Path | None = None) -> PywProject:
     name = str(app.get("name") or project_root.name)
     entry_rel = str(app.get("entry") or "src-pyw/main.py")
     entry = (project_root / entry_rel).resolve()
-    if not entry.is_file():
+    if require_entry and not entry.is_file():
         raise FileNotFoundError(f"entry not found: {entry}")
 
     mode = str(build.get("mode") or "onefile").lower()
@@ -139,6 +139,34 @@ def load_project(root: Path | None = None) -> PywProject:
         before_dev_command=str(build.get("before_dev_command") or "npm run dev"),
         before_build_command=str(build.get("before_build_command") or "npm run build"),
     )
+
+
+def try_load_project(start: Path | None = None) -> PywProject | None:
+    """Best-effort project load for App defaults (entry may be missing when packaged)."""
+    import os
+
+    candidates: list[Path] = []
+    if start is not None:
+        resolved = start.resolve()
+        if (resolved / "pyw.toml").is_file():
+            candidates.append(resolved)
+    env_root = os.environ.get("PYW_PROJECT_ROOT")
+    if env_root:
+        candidates.append(Path(env_root).resolve())
+    found = find_project_root(start)
+    if found is not None:
+        candidates.append(found)
+
+    seen: set[Path] = set()
+    for cand in candidates:
+        if cand in seen:
+            continue
+        seen.add(cand)
+        try:
+            return load_project(cand, require_entry=False)
+        except (FileNotFoundError, ValueError, OSError, TypeError):
+            continue
+    return None
 
 
 def is_windows() -> bool:

@@ -302,6 +302,11 @@ def build_cmd(
             "or build the frontend first."
         )
 
+    # Packaged App() reads window defaults from pyw.toml when kwargs are omitted.
+    toml_path = project.root / "pyw.toml"
+    if toml_path.is_file():
+        cmd.append(f"--include-data-files={toml_path}=pyw.toml")
+
     cmd.append(str(project.entry))
 
     click.echo("Running Nuitka:")
