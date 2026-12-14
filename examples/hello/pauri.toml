@@ -1,0 +1,16 @@
+[app]
+name = "pauri-hello"
+entry = "src-pauri/main.py"
+title = "pauri hello"
+width = 720
+height = 480
+url = "pauri://localhost/"
+
+[build]
+mode = "onefile"
+output = "dist"
+frontend_dir = "src"
+frontend_dist = "dist-frontend"
+dev_url = "http://127.0.0.1:5173"
+before_dev_command = "npm run dev"
+before_build_command = "npm run build"

@@ -1,0 +1,33 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from pauri.devprotocol import classify_change
+from pauri.devserver import _should_ignore
+
+
+def test_should_ignore_pycache(tmp_path: Path) -> None:
+    root = tmp_path
+    (root / "__pycache__").mkdir()
+    path = root / "__pycache__" / "x.pyc"
+    path.write_text("x", encoding="utf-8")
+    assert _should_ignore(path, root) is True
+
+
+def test_classify_vite_layout(tmp_path: Path) -> None:
+    root = tmp_path
+    (root / "src").mkdir()
+    (root / "src-pauri").mkdir()
+    html = root / "index.html"
+    html.write_text("<html></html>", encoding="utf-8")
+    js = root / "src" / "main.js"
+    js.write_text("console.log(1)\n", encoding="utf-8")
+    py = root / "src-pauri" / "main.py"
+    py.write_text("print(1)\n", encoding="utf-8")
+    toml = root / "pauri.toml"
+    toml.write_text("[app]\nname='x'\n", encoding="utf-8")
+
+    assert classify_change(html, root) == "ui"
+    assert classify_change(js, root) == "ui"
+    assert classify_change(py, root) == "python"
+    assert classify_change(toml, root) == "python"

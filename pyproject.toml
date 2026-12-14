@@ -1,0 +1,49 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pauri"
+version = "0.1.0"
+description = "A minimal Windows-first Python desktop framework (WebView2 + IPC)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{ name = "pauri contributors" }]
+dependencies = [
+  "click>=8.1",
+  "pythonnet>=3.0.3",
+  "dotnet-WebView2.WinForms>=1.0.2903.40",
+  "pywin32>=308",
+  "watchdog>=4.0",
+]
+
+[project.scripts]
+pauri = "pauri.cli:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pauri"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"src/pauri/assets/bridge.js" = "pauri/assets/bridge.js"
+"src/pauri/templates/app/package.json" = "pauri/templates/app/package.json"
+"src/pauri/templates/app/vite.config.js" = "pauri/templates/app/vite.config.js"
+"src/pauri/templates/app/index.html" = "pauri/templates/app/index.html"
+"src/pauri/templates/app/src/main.js" = "pauri/templates/app/src/main.js"
+"src/pauri/templates/app/src/style.css" = "pauri/templates/app/src/style.css"
+"src/pauri/templates/app/src_pauri/main.py.tmpl" = "pauri/templates/app/src_pauri/main.py.tmpl"
+"src/pauri/templates/app/.gitignore" = "pauri/templates/app/.gitignore"
+
+[tool.uv]
+package = true
+
+[dependency-groups]
+dev = [
+  "nuitka>=4.4.3",
+  "ordered-set>=4.1.0",
+  "pytest>=8",
+  "zstandard>=0.25.0",
+]
