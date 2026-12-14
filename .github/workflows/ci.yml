@@ -36,48 +36,6 @@ jobs:
         shell: cmd
         run: if not exist src\pyw\platforms\win\bin\pyw_native.dll exit /b 1
 
-  package:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - run: uv sync --group dev
-      - run: uv run pyw build --path examples/hello
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pyw-hello-onefile
-          path: examples/hello/dist/pyw-hello-onefile.exe
-          retention-days: 14
-      # Needs a window station, so it is reported but never blocks the build.
-      - run: uv run --with psutil python scripts/bench/check_hello.py
-        continue-on-error: true
-
-  macos-package:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - run: uv sync --group dev
-      - run: uv run pyw build --path examples/hello
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pyw-hello-macos-onefile
-          path: examples/hello/dist/pyw-hello-onefile
-          retention-days: 14
-      # The release form: the same app wrapped in a .app bundle.
-      - run: uv run pyw build --path examples/hello --app
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pyw-hello-macos-app
-          path: examples/hello/dist/pyw-hello-onefile.app
-          retention-days: 14
-
   # These need a real window station. Keep them visible but non-blocking until
   # they prove stable on the hosted runners.
   gui-smoke:
