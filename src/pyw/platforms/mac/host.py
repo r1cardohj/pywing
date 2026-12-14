@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import objc
 from AppKit import (
+    NSAboutPanelOptionApplicationName,
     NSApplication,
     NSApplicationActivationPolicyRegular,
     NSBackingStoreBuffered,
@@ -21,6 +22,8 @@ from AppKit import (
     NSClosableWindowMask,
     NSColor,
     NSEvent,
+    NSEventModifierFlagCommand,
+    NSEventModifierFlagOption,
     NSEventTypeApplicationDefined,
     NSFont,
     NSImage,
@@ -309,6 +312,9 @@ class MenuActionHandler(NSObject):
             return
         self.host.run_menu_action(token)
 
+    def showAbout_(self, sender) -> None:
+        self.host.show_about()
+
 
 @dataclass
 class WindowState:
@@ -540,30 +546,170 @@ class MacHost:
         return view, animator
 
     def install_main_menu(self, ns_app) -> None:
+        title = self.app.options.title
         model = self.app.menu
         if model is None:
-            title = self.app.options.title
-            model = Menu(
-                (
-                    MenuItem(
-                        "app",
-                        title,
-                        submenu=Menu(
-                            (MenuItem("quit", f"Quit {title}", action="quit"),)
-                        ),
-                    ),
-                )
-            )
+            # An empty app entry; augment_app_menu fills in the standard items.
+            model = Menu((MenuItem("app", title, submenu=Menu(())),))
         main_menu = self.build_menu(model, title="")
+        entries = list(model.items)
+        pairs = [
+            (index, entry, main_menu.itemAtIndex_(index))
+            for index, entry in enumerate(entries)
+        ]
+
+        # AppKit draws the first menu as the application menu. Apps written
+        # against the Windows menu bar often list "Window" first, so move an
+        # explicit "app" entry to the front and give it the standard items.
+        app_index, app_item = self._find_menu_item(pairs, "app")
+        if app_item is None:
+            app_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                title, None, ""
+            )
+            app_item.setSubmenu_(NSMenu.alloc().initWithTitle_(title))
+            main_menu.insertItem_atIndex_(app_item, 0)
+        elif app_index != 0:
+            main_menu.removeItemAtIndex_(app_index)
+            main_menu.insertItem_atIndex_(app_item, 0)
+        self.augment_app_menu(app_item.submenu(), title)
+
         if not any(entry is not None and entry.id == "edit" for entry in model.items):
-            item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+            edit = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
                 "Edit", None, ""
             )
-            item.setSubmenu_(self.build_edit_menu())
-            # After the app menu, which by convention is the first item.
-            index = 1 if main_menu.numberOfItems() else 0
-            main_menu.insertItem_atIndex_(item, index)
+            edit.setSubmenu_(self.build_edit_menu())
+            # Right after the application menu.
+            main_menu.insertItem_atIndex_(edit, 1)
+
+        _, window_item = self._find_menu_item(pairs, "window")
+        if window_item is None:
+            window_menu = self.build_window_menu()
+            window_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                "Window", None, ""
+            )
+            window_item.setSubmenu_(window_menu)
+            main_menu.addItem_(window_item)
+        else:
+            window_menu = window_item.submenu()
+            self.augment_window_menu(window_menu)
+        ns_app.setWindowsMenu_(window_menu)
         ns_app.setMainMenu_(main_menu)
+
+    @staticmethod
+    def _find_menu_item(pairs, name: str):
+        for position, entry, item in pairs:
+            if entry is None or item.submenu() is None:
+                continue
+            if entry.id == name or (entry.label or "").lower() == name:
+                return position, item
+        return None, None
+
+    @staticmethod
+    def _responder_item(title: str, selector: str, key: str = "", modifiers=None):
+        """Menu item with no target: AppKit walks the responder chain.
+
+        That reaches the focused web view for editing and the key window or
+        NSApplication for window and app actions.
+        """
+        item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+            title, selector, key
+        )
+        if modifiers is not None:
+            item.setKeyEquivalentModifierMask_(modifiers)
+        return item
+
+    def _action_menu_item(self, entry: MenuItem):
+        item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+            entry.label, None, ""
+        )
+        item.setEnabled_(bool(entry.enabled))
+        token = id(entry)
+        self._menu_items[token] = entry
+        item.setRepresentedObject_(str(token))
+        item.setTarget_(self._menu_handler)
+        item.setAction_("runMenuItem:")
+        if entry.action == "quit":
+            item.setKeyEquivalent_("q")
+        return item
+
+    def augment_app_menu(self, menu, title: str) -> None:
+        """Prepend About/Hide and make sure the app menu can always Quit."""
+        about = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+            f"About {title}", "showAbout:", ""
+        )
+        about.setTarget_(self._menu_handler)
+        standard = (
+            about,
+            NSMenuItem.separatorItem(),
+            self._responder_item(f"Hide {title}", "hide:", "h"),
+            self._responder_item(
+                "Hide Others",
+                "hideOtherApplications:",
+                "h",
+                NSEventModifierFlagCommand | NSEventModifierFlagOption,
+            ),
+            self._responder_item("Show All", "unhideAllApplications:", ""),
+            NSMenuItem.separatorItem(),
+        )
+        for index, item in enumerate(standard):
+            menu.insertItem_atIndex_(item, index)
+        if any(self._menu_action(item) == "quit" for item in menu.itemArray()):
+            return
+        last = menu.itemAtIndex_(menu.numberOfItems() - 1)
+        if last is not None and not last.isSeparatorItem():
+            menu.addItem_(NSMenuItem.separatorItem())
+        quit_entry = MenuItem("quit", f"Quit {title}", action="quit")
+        menu.addItem_(self._action_menu_item(quit_entry))
+
+    def _menu_action(self, item):
+        """The model action of a menu item built by build_menu, if any."""
+        if item.target() is not self._menu_handler:
+            return None
+        try:
+            token = int(str(item.representedObject()))
+        except (TypeError, ValueError):
+            return None
+        entry = self._menu_items.get(token)
+        return None if entry is None else entry.action
+
+    def build_window_menu(self):
+        """Standard window menu; AppKit appends the open window list."""
+        window = NSMenu.alloc().initWithTitle_("Window")
+        window.addItem_(self._responder_item("Minimize", "performMiniaturize:", "m"))
+        window.addItem_(self._responder_item("Zoom", "performZoom:", ""))
+        window.addItem_(NSMenuItem.separatorItem())
+        window.addItem_(self._responder_item("Close Window", "performClose:", "w"))
+        return window
+
+    def augment_window_menu(self, menu) -> None:
+        """Add Cmd-M / Cmd-W to a custom Window menu unless already bound."""
+        keys = {
+            item.keyEquivalent()
+            for item in menu.itemArray()
+            if not item.isSeparatorItem() and item.keyEquivalent()
+        }
+        additions = []
+        if "m" not in keys:
+            additions.append(
+                self._responder_item("Minimize", "performMiniaturize:", "m")
+            )
+        if "w" not in keys:
+            additions.append(
+                self._responder_item("Close Window", "performClose:", "w")
+            )
+        if not additions:
+            return
+        if menu.numberOfItems():
+            last = menu.itemAtIndex_(menu.numberOfItems() - 1)
+            if last is not None and not last.isSeparatorItem():
+                menu.addItem_(NSMenuItem.separatorItem())
+        for item in additions:
+            menu.addItem_(item)
+
+    def show_about(self) -> None:
+        NSApplication.sharedApplication().orderFrontStandardAboutPanelWithOptions_(
+            {NSAboutPanelOptionApplicationName: self.app.options.title}
+        )
 
     def build_edit_menu(self):
         """Standard Edit menu: macOS routes the clipboard shortcuts through it.
@@ -586,13 +732,7 @@ class MacHost:
             if label is None:
                 edit.addItem_(NSMenuItem.separatorItem())
                 continue
-            # No target: AppKit sends the action up the responder chain, which
-            # ends at the focused web view.
-            edit.addItem_(
-                NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                    label, selector, key
-                )
-            )
+            edit.addItem_(self._responder_item(label, selector, key))
         return edit
 
     def build_menu(self, model: Menu, *, title: str):
@@ -601,22 +741,14 @@ class MacHost:
             if entry is None:
                 native.addItem_(NSMenuItem.separatorItem())
                 continue
-            item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                entry.label, None, ""
-            )
-            item.setEnabled_(bool(entry.enabled))
             if entry.submenu is not None:
+                item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                    entry.label, None, ""
+                )
+                item.setEnabled_(bool(entry.enabled))
                 item.setSubmenu_(self.build_menu(entry.submenu, title=entry.label))
             else:
-                token = id(entry)
-                self._menu_items[token] = entry
-                item.setRepresentedObject_(str(token))
-                item.setTarget_(self._menu_handler)
-                item.setAction_("runMenuItem:")
-                if entry.action == "quit":
-                    item.setKeyEquivalent_("q")
-                elif entry.action == "hide":
-                    item.setKeyEquivalent_("h")
+                item = self._action_menu_item(entry)
             native.addItem_(item)
         return native
 

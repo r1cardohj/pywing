@@ -199,6 +199,8 @@ app = App(
 
 `MenuItem(..., submenu=Menu(...))` nests dropdowns (window bar + tray). Built-in invoke commands: `show_window`, `hide_window`, `quit_app`, `open_window`.
 
+On macOS the menu bar also gets the standard AppKit menus that carry keyboard shortcuts: an application menu (About, Hide ⌘H, Hide Others, Show All, Quit ⌘Q — a top-level `id="app"` item is moved to the front), an **Edit** menu (Undo/Redo/Cut/Copy/Paste/Select All) and a **Window** menu (Close Window ⌘W, Minimize ⌘M, Zoom). Missing standard items are added to your `"app"` / `"window"` menus; define your own top-level `"edit"` menu to replace the default Edit menu.
+
 ## Hot reload
 
 | Change | Behavior |

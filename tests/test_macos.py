@@ -97,19 +97,33 @@ def test_mac_tray_image_fits_the_menu_bar(tmp_path: Path) -> None:
     assert mac_host._tray_image("missing.png", tmp_path) is not None
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
-def test_mac_main_menu_has_a_standard_edit_menu() -> None:
+def _install_menu(menu, title: str = "pyw hello"):
     from AppKit import NSApplication
-    from pyw import Menu, MenuItem
     from pyw.platforms.mac.host import MacHost, MenuActionHandler
 
-    def install(menu):
-        app = SimpleNamespace(menu=menu, options=SimpleNamespace(title="pyw hello"))
-        host = MacHost(app)
-        host._menu_handler = MenuActionHandler.alloc().initWithHost_(host)
-        host.install_main_menu(NSApplication.sharedApplication())
-        main_menu = NSApplication.sharedApplication().mainMenu()
-        return [item.title() for item in main_menu.itemArray()]
+    app = SimpleNamespace(menu=menu, options=SimpleNamespace(title=title))
+    host = MacHost(app)
+    host._menu_handler = MenuActionHandler.alloc().initWithHost_(host)
+    ns_app = NSApplication.sharedApplication()
+    host.install_main_menu(ns_app)
+    return host, ns_app, ns_app.mainMenu()
+
+
+def _entries(menu):
+    return [
+        (item.title(), None if item.isSeparatorItem() else str(item.action() or ""), item.keyEquivalent())
+        for item in menu.itemArray()
+    ]
+
+
+def _visible(menu):
+    return [item for item in menu.itemArray() if not item.isSeparatorItem()]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+def test_mac_main_menu_has_a_standard_edit_menu() -> None:
+    from pyw import Menu, MenuItem
+    from pyw.platforms.mac.host import MacHost
 
     custom = Menu(
         (
@@ -117,8 +131,16 @@ def test_mac_main_menu_has_a_standard_edit_menu() -> None:
             MenuItem("app", "App", submenu=Menu(())),
         )
     )
-    assert install(custom) == ["Window", "Edit", "App"]
-    assert install(None) == ["pyw hello", "Edit"]
+    # The app menu is moved to the front, where macOS draws it, and every
+    # app gets a Window menu even when the model has none.
+    _, _, main_menu = _install_menu(custom)
+    assert [item.title() for item in main_menu.itemArray()] == ["App", "Edit", "Window"]
+    _, _, main_menu = _install_menu(None)
+    assert [item.title() for item in main_menu.itemArray()] == [
+        "pyw hello",
+        "Edit",
+        "Window",
+    ]
 
     # An app that brings its own top-level "edit" menu keeps it.
     own = Menu(
@@ -127,10 +149,15 @@ def test_mac_main_menu_has_a_standard_edit_menu() -> None:
             MenuItem("edit", "Own Edit", submenu=Menu(())),
         )
     )
-    assert install(own) == ["App", "Own Edit"]
+    _, _, main_menu = _install_menu(own)
+    assert [item.title() for item in main_menu.itemArray()] == [
+        "App",
+        "Own Edit",
+        "Window",
+    ]
 
     host = MacHost(SimpleNamespace(menu=None, options=SimpleNamespace(title="x")))
-    items = [item for item in host.build_edit_menu().itemArray() if not item.isSeparatorItem()]
+    items = _visible(host.build_edit_menu())
     assert [(item.title(), str(item.action()), item.keyEquivalent()) for item in items] == [
         ("Undo", "undo:", "z"),
         ("Redo", "redo:", "Z"),
@@ -141,6 +168,148 @@ def test_mac_main_menu_has_a_standard_edit_menu() -> None:
     ]
     # No target: the action travels up the responder chain to the web view.
     assert all(item.target() is None for item in items)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+def test_mac_default_menu_has_app_and_window_items() -> None:
+    from AppKit import NSEventModifierFlagCommand, NSEventModifierFlagOption
+    from pyw.platforms.mac.host import MacHost
+
+    host, ns_app, main_menu = _install_menu(None)
+    app_menu = main_menu.itemAtIndex_(0).submenu()
+    app_items = _visible(app_menu)
+    assert [item.title() for item in app_items] == [
+        "About pyw hello",
+        "Hide pyw hello",
+        "Hide Others",
+        "Show All",
+        "Quit pyw hello",
+    ]
+    about, hide, hide_others, show_all, quit_item = app_items
+    assert (str(about.action()), about.target()) == ("showAbout:", host._menu_handler)
+    assert (str(hide.action()), hide.keyEquivalent(), hide.target()) == ("hide:", "h", None)
+    assert str(hide_others.action()) == "hideOtherApplications:"
+    assert hide_others.keyEquivalent() == "h"
+    assert hide_others.keyEquivalentModifierMask() == (
+        NSEventModifierFlagCommand | NSEventModifierFlagOption
+    )
+    assert (str(show_all.action()), show_all.target()) == (
+        "unhideAllApplications:",
+        None,
+    )
+    assert (str(quit_item.action()), quit_item.keyEquivalent()) == (
+        "runMenuItem:",
+        "q",
+    )
+    assert [host._menu_action(item) for item in app_items] == [
+        None,
+        None,
+        None,
+        None,
+        "quit",
+    ]
+
+    window_menu = main_menu.itemAtIndex_(2).submenu()
+    assert ns_app.windowsMenu() is window_menu
+    assert [
+        (item.title(), str(item.action()), item.keyEquivalent(), item.target())
+        for item in _visible(window_menu)
+    ] == [
+        ("Minimize", "performMiniaturize:", "m", None),
+        ("Zoom", "performZoom:", "", None),
+        ("Close Window", "performClose:", "w", None),
+    ]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+def test_mac_custom_menu_gets_standard_items_and_keeps_user_order() -> None:
+    from pyw import Menu, MenuItem
+
+    def open_about() -> None:
+        pass
+
+    window_menu = Menu(
+        (
+            MenuItem("show", "Show", action="show"),
+            MenuItem("hide", "Hide to tray", action="hide"),
+            None,
+            MenuItem("about", "New window", action=open_about),
+        )
+    )
+    model = Menu(
+        (
+            MenuItem("window", "Window", submenu=window_menu),
+            MenuItem("app", "App", submenu=Menu((MenuItem("quit", "Quit", action="quit"),))),
+        )
+    )
+    host, ns_app, main_menu = _install_menu(model)
+    assert [item.title() for item in main_menu.itemArray()] == ["App", "Edit", "Window"]
+
+    app_menu = main_menu.itemAtIndex_(0).submenu()
+    assert [item.title() for item in _visible(app_menu)] == [
+        "About pyw hello",
+        "Hide pyw hello",
+        "Hide Others",
+        "Show All",
+        "Quit",
+    ]
+    # The user's own Quit item stays; no second Quit is appended.
+    assert [item.keyEquivalent() for item in _visible(app_menu)].count("q") == 1
+
+    window_native = main_menu.itemAtIndex_(2).submenu()
+    assert ns_app.windowsMenu() is window_native
+    items = _visible(window_native)
+    assert [item.title() for item in items] == [
+        "Show",
+        "Hide to tray",
+        "New window",
+        "Minimize",
+        "Close Window",
+    ]
+    # Cmd-H belongs to the app's Hide, not to hiding the window.
+    hide_to_tray = items[1]
+    assert hide_to_tray.keyEquivalent() == ""
+    assert (items[3].keyEquivalent(), str(items[3].action())) == ("m", "performMiniaturize:")
+    assert (items[4].keyEquivalent(), str(items[4].action())) == ("w", "performClose:")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+def test_mac_custom_menu_without_quit_gets_one() -> None:
+    from pyw import Menu, MenuItem
+
+    model = Menu(
+        (
+            MenuItem("app", "App", submenu=Menu((MenuItem("show", "Show", action="show"),))),
+        )
+    )
+    _, _, main_menu = _install_menu(model)
+    app_items = _visible(main_menu.itemAtIndex_(0).submenu())
+    assert [item.title() for item in app_items][-1] == "Quit pyw hello"
+    assert app_items[-1].keyEquivalent() == "q"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+def test_mac_custom_window_menu_keeps_its_own_shortcuts() -> None:
+    from pyw import Menu, MenuItem
+    from pyw.platforms.mac.host import MacHost, MenuActionHandler
+
+    app = SimpleNamespace(menu=None, options=SimpleNamespace(title="pyw hello"))
+    host = MacHost(app)
+    host._menu_handler = MenuActionHandler.alloc().initWithHost_(host)
+    custom_window = Menu(
+        (
+            MenuItem("close", "Close", action="show"),
+            MenuItem("min", "Minimize", action="hide"),
+        )
+    )
+    window_menu = host.build_menu(custom_window, title="Window")
+    # Model actions cannot bind key equivalents other than quit, so bind them
+    # directly to mimic a menu that already owns Cmd-W and Cmd-M.
+    _visible(window_menu)[0].setKeyEquivalent_("w")
+    _visible(window_menu)[1].setKeyEquivalent_("m")
+    host.augment_window_menu(window_menu)
+    assert [item.title() for item in _visible(window_menu)] == ["Close", "Minimize"]
+    assert len(window_menu.itemArray()) == 2
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
