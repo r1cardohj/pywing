@@ -11,7 +11,6 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
-from urllib.request import pathname2url
 
 import win32con
 import win32gui
@@ -128,7 +127,8 @@ def resolve_url(url: str, base_dir: Path) -> str:
             )
         raise FileNotFoundError(f"UI path does not exist: {path}.{hint}")
 
-    return "file:" + pathname2url(str(path))
+    # pathlib's as_uri avoids urllib.request (and its OpenSSL dependency).
+    return path.resolve().as_uri()
 
 
 def _create_webview_environment(native: Native, user_data: Path) -> None:

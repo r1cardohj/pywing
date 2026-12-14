@@ -9,8 +9,6 @@ import socket
 import subprocess
 import threading
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Callable
 
@@ -60,6 +58,11 @@ def _port_open(host: str, port: int) -> bool:
 
 
 def wait_http(url: str, *, timeout_s: float = 60.0) -> None:
+    # Imported lazily: urllib.request pulls in ssl and ~9 MB of OpenSSL when
+    # an app is packaged, and only dev-mode needs this probe.
+    import urllib.error
+    import urllib.request
+
     deadline = time.time() + timeout_s
     last_err = ""
     while time.time() < deadline:

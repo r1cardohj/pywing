@@ -70,6 +70,9 @@ pyw build     # vite build → Nuitka onefile (~8–10 MB)
 
 `pyw build` ships a windowed exe by default. Pass `--console` if you need logs while debugging a packaged build.
 
+Builds bundle only the modules your app imports. Use `--full-package` if dynamic
+imports (e.g. a plugin loader) leave modules missing at runtime.
+
 ## Frontend URL
 
 ```python
@@ -211,10 +214,11 @@ Memory = whole process tree, private bytes, sampled after the page settles.
 | **First visible content (native splash)** | **~0.65 s** |
 | Startup to interactive, packaged onefile exe | ~1.35 s (median of 5 runs) |
 | Startup to interactive, running from source | ~1.2 s |
-| Onefile exe size | 8.64 MiB |
-| Standalone folder size | 31.4 MiB |
+| Onefile exe size | 7.80 MiB |
+| Standalone folder size | 28.1 MiB |
 | Memory, packaged exe | ~140 MB |
 
 Reproduce: `uv run --with psutil python scripts/bench/measure.py --runs 5`.
 Most of the remaining startup time and about two thirds of the memory are
-WebView2 itself, not Python.
+WebView2 itself, not Python. For the size breakdown and why OpenSSL is a fixed
+cost, see [docs/packaging.md](docs/packaging.md).

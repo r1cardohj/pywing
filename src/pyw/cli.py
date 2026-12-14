@@ -173,6 +173,11 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     help="Attach a console window (off by default for shipping builds).",
 )
 @click.option(
+    "--full-package",
+    is_flag=True,
+    help="Bundle the whole pyw package instead of only imported modules.",
+)
+@click.option(
     "--skip-frontend",
     is_flag=True,
     help="Skip npm/vite build (use existing dist-frontend).",
@@ -181,6 +186,7 @@ def build_cmd(
     project_path: Path | None,
     mode: str | None,
     console: bool,
+    full_package: bool,
     skip_frontend: bool,
 ) -> None:
     """Build frontend (Vite) then package the app with Nuitka."""
@@ -223,7 +229,9 @@ def build_cmd(
         "--assume-yes-for-downloads",
         f"--output-dir={out_dir}",
         f"--output-filename={exe_name}",
-        "--include-package=pyw",
+        # Default: only modules the app actually imports (smaller exe).
+        # --full-package is the escape hatch for dynamic imports.
+        *(["--include-package=pyw"] if full_package else []),
         "--include-package-data=pyw",
         f"--include-data-files={native_dll}=pyw/platforms/win/bin/pyw_native.dll",
         f"--include-data-files={native_bin / 'WebView2Loader.dll'}=pyw/platforms/win/bin/WebView2Loader.dll",
