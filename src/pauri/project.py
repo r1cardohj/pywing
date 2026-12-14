@@ -141,12 +141,6 @@ def load_project(root: Path | None = None) -> PauriProject:
     )
 
 
-def webview2_package_dir() -> Path:
-    import WebView2
-
-    return Path(WebView2.__file__).resolve().parent
-
-
 def is_windows() -> bool:
     return sys.platform == "win32"
 

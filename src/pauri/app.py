@@ -7,8 +7,9 @@ from pathlib import Path
 from pauri.commands import CommandRegistry, get_global_registry
 from pauri.ipc import IpcRouter
 from pauri.menu import Menu
+from pauri.splash import SplashOptions
 from pauri.tray import TrayOptions
-from pauri.window import WindowOptions
+from pauri.window import WindowOptions, parse_hex_color
 from pauri.window_api import install_window_commands
 
 logger = logging.getLogger("pauri")
@@ -30,6 +31,8 @@ class App:
         close_to_tray: bool = False,
         tray: TrayOptions | bool | None = None,
         menu: Menu | None = None,
+        splash: SplashOptions | bool | None = True,
+        background: str | None = None,
     ) -> None:
         self.options = WindowOptions(
             title=title,
@@ -51,6 +54,15 @@ class App:
         if self.options.close_to_tray and self.tray is None:
             self.tray = TrayOptions(tooltip=title)
         self.menu = menu
+        # Native splash covers the window until WebView2 exists; background is
+        # also used as the WebView2 default background to avoid a white flash.
+        if splash is True:
+            self.splash: SplashOptions | None = SplashOptions()
+        elif splash is False or splash is None:
+            self.splash = None
+        else:
+            self.splash = splash
+        self.background_rgb = parse_hex_color(background) if background else None
 
     def run(self) -> None:
         if sys.platform != "win32":
@@ -59,7 +71,7 @@ class App:
                 f"(got {sys.platform!r})"
             )
 
-        # Must precede any pythonnet/CLR import in the Windows host.
+        # STA is required by the WebView2 UI thread.
         if not hasattr(sys, "coinit_flags"):
             sys.coinit_flags = 2  # COINIT_APARTMENTTHREADED
 

@@ -1,0 +1,13 @@
+[app]
+name = "pauri-bench"
+entry = "src-pauri/main.py"
+title = "pauri bench"
+width = 800
+height = 600
+url = "pauri://localhost/"
+
+[build]
+mode = "onefile"
+output = "dist"
+frontend_dir = "dist-frontend"
+frontend_dist = "dist-frontend"

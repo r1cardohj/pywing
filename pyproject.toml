@@ -5,15 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "pauri"
 version = "0.1.0"
-description = "A minimal Windows-first Python desktop framework (WebView2 + IPC)."
+description = "A minimal Windows-first Python desktop framework (native WebView2, no CLR)."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 authors = [{ name = "pauri contributors" }]
 dependencies = [
   "click>=8.1",
-  "pythonnet>=3.0.3",
-  "dotnet-WebView2.WinForms>=1.0.2903.40",
   "pywin32>=308",
   "watchdog>=4.0",
 ]
@@ -29,6 +27,8 @@ packages = ["src/pauri"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "src/pauri/assets/bridge.js" = "pauri/assets/bridge.js"
+"src/pauri/platforms/win/bin/pauri_native.dll" = "pauri/platforms/win/bin/pauri_native.dll"
+"src/pauri/platforms/win/bin/WebView2Loader.dll" = "pauri/platforms/win/bin/WebView2Loader.dll"
 "src/pauri/templates/app/package.json" = "pauri/templates/app/package.json"
 "src/pauri/templates/app/vite.config.js" = "pauri/templates/app/vite.config.js"
 "src/pauri/templates/app/index.html" = "pauri/templates/app/index.html"

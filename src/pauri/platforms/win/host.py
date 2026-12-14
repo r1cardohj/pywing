@@ -5,6 +5,8 @@ import logging
 import os
 import queue
 import tempfile
+import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -23,6 +25,7 @@ from pauri.devprotocol import (
 )
 from pauri.events import EMITTER
 from pauri.menu import Menu, MenuItem
+from pauri.platforms.win.native import Native
 from pauri.platforms.win.native_menu import (
     build_menu_bar,
     build_popup_menu,
@@ -58,6 +61,27 @@ if TYPE_CHECKING:
 logger = logging.getLogger("pauri.win")
 
 WM_WEBVIEW_READY = win32con.WM_APP + 1
+SPLASH_TIMER_ID = 0x50
+
+# PAURI_TRACE=1 logs wall-clock timestamps of startup phases. With
+# PAURI_TRACE_OUT=<file> they are appended to that file instead of stdout,
+# which also works for windowed (console-less) packaged apps.
+_TRACE = os.environ.get("PAURI_TRACE") == "1"
+_TRACE_OUT = os.environ.get("PAURI_TRACE_OUT")
+
+
+def _trace(label: str) -> None:
+    if not _TRACE:
+        return
+    line = f"{time.time():.6f} {label}"
+    if _TRACE_OUT:
+        try:
+            with open(_TRACE_OUT, "a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+        except OSError:
+            pass
+    else:
+        print(f"[pauri trace] {line}", flush=True)
 
 
 def _bridge_source() -> str:
@@ -110,55 +134,22 @@ def resolve_url(url: str, base_dir: Path) -> str:
     return "file:" + pathname2url(str(path))
 
 
-def _create_webview_environment(user_data: Path) -> Any:
-    from Microsoft.Web.WebView2.Core import (
-        CoreWebView2CustomSchemeRegistration,
-        CoreWebView2Environment,
-        CoreWebView2EnvironmentOptions,
-    )
-    from System.Collections.Generic import List
-
-    from pauri.platforms.win.loop import wait_dotnet_task
-
-    reg = CoreWebView2CustomSchemeRegistration(PAURI_SCHEME)
-    reg.TreatAsSecure = True
-    reg.HasAuthorityComponent = True
-    reg.AllowedOrigins.Add(PAURI_ORIGIN)
-    reg.AllowedOrigins.Add("*")
-
-    regs = List[CoreWebView2CustomSchemeRegistration]()
-    regs.Add(reg)
-    options = CoreWebView2EnvironmentOptions("", "", "", False, regs)
-    task = CoreWebView2Environment.CreateAsync(None, str(user_data), options)
-    return wait_dotnet_task(task)
-
-
-def _load_clr() -> None:
-    import sys
-
-    if not hasattr(sys, "coinit_flags"):
-        sys.coinit_flags = 2  # COINIT_APARTMENTTHREADED
-    os.environ.setdefault("PYTHONNET_RUNTIME", "netfx")
-
-    try:
-        import clr
-        import WebView2  # noqa: F401 — loads Core (+ loader) into the CLR
-    except ImportError as exc:
-        raise RuntimeError(
-            "Missing dependency. Install with: uv sync\n"
-            f"Underlying error: {exc}"
-        ) from exc
-
-    clr.AddReference("System.Drawing")
-    clr.AddReference("System.Threading")
+def _create_webview_environment(native: Native, user_data: Path) -> None:
+    """Shared WebView2 environment, with the pauri:// custom scheme."""
+    native.create_environment(user_data, PAURI_SCHEME, [PAURI_ORIGIN, "*"])
 
 
 def _run_ui_on_current_thread(app: App) -> None:
     import pythoncom
-    from System import IntPtr
-    from System.Drawing import Rectangle
 
-    from pauri.platforms.win.loop import run_message_loop, wait_dotnet_task
+    from pauri.platforms.win.loop import run_message_loop
+    from pauri.platforms.win import gdiplus
+    from pauri.platforms.win.splash_renderer import (
+        SplashRenderer,
+        splash_colors,
+        start_animation_timer,
+        stop_animation_timer,
+    )
     from pauri.platforms.win.win32_window import (
         close_window,
         create_main_window,
@@ -168,6 +159,10 @@ def _run_ui_on_current_thread(app: App) -> None:
     )
 
     pythoncom.CoInitialize()
+    native = Native()
+    gdi_token = 0
+    if app.splash and (app.splash.image_path or app.splash.animation_path):
+        gdi_token = gdiplus.startup()
 
     bridge_js = _bridge_source()
     user_data = Path(tempfile.gettempdir()) / "pauri" / "webview2"
@@ -191,7 +186,7 @@ def _run_ui_on_current_thread(app: App) -> None:
     # hwnd -> window state
     windows: dict[int, dict[str, Any]] = {}
     primary_hwnd = 0
-    env: Any = None
+    env_ready = False
     quitting = False
     menu_id_map: dict[int, MenuItem] = {}
     tray_menu_model: Menu | None = (
@@ -199,15 +194,16 @@ def _run_ui_on_current_thread(app: App) -> None:
     )
     win_ctrl = get_window()
     win_ctrl.configure(default_url=primary_url, default_debug=app.options.debug)
+    splash_bg, splash_fg = splash_colors(app.background_rgb)
 
     def post_response(hwnd: int, payload: dict[str, Any]) -> None:
         state = windows.get(hwnd)
         if not state:
             return
-        core = state.get("core")
-        if core is None:
+        view = state.get("view")
+        if not view:
             return
-        core.PostWebMessageAsJson(json.dumps(payload, default=str))
+        native.post_message(view, json.dumps(payload, default=str))
 
     def flush_ipc_replies() -> None:
         while True:
@@ -237,112 +233,102 @@ def _run_ui_on_current_thread(app: App) -> None:
 
     def sync_bounds(hwnd: int) -> None:
         state = windows.get(hwnd)
-        if not state or state.get("controller") is None:
+        if not state or not state.get("view"):
             return
         w, h = get_client_size(hwnd)
-        state["controller"].Bounds = Rectangle(0, 0, w, h)
+        native.set_bounds(state["view"], w, h)
 
     def inject_bridge(hwnd: int) -> None:
         state = windows.get(hwnd)
-        if not state or state.get("core") is None:
+        if not state or not state.get("view"):
             return
-        _ = state["core"].ExecuteScriptAsync(bridge_js)
+        native.execute_script(state["view"], bridge_js)
 
     def reload_ui(hwnd: int | None = None) -> None:
         targets = [hwnd] if hwnd else list(windows)
         for wh in targets:
             state = windows.get(wh or 0)
-            if not state or state.get("core") is None:
+            if not state or not state.get("view"):
                 continue
             try:
-                state["core"].Reload()
+                native.reload(state["view"])
             except Exception:  # noqa: BLE001
                 logger.exception("dev: WebView reload failed")
 
-    def on_web_resource_requested(_sender: Any, args: Any) -> None:
-        if env is None or asset_root is None:
+    def on_web_resource_requested(args: int) -> None:
+        if asset_root is None:
             return
         try:
-            uri = str(args.Request.Uri)
+            uri = native.resource_uri(args)
             if not is_pauri_url(uri):
                 return
             path = map_pauri_uri(uri, asset_root)
-            from System.IO import FileAccess, FileMode, FileShare, FileStream
-
             if path is None or not path.is_file():
-                args.Response = env.CreateWebResourceResponse(
-                    None, 404, "Not Found", ""
-                )
+                native.respond_status(args, 404, "Not Found")
                 return
-            stream = FileStream(
-                str(path), FileMode.Open, FileAccess.Read, FileShare.Read
-            )
             headers = (
                 f"Content-Type: {guess_mime(path)}\n"
                 "Access-Control-Allow-Origin: *\n"
                 "Cache-Control: no-cache"
             )
-            args.Response = env.CreateWebResourceResponse(stream, 200, "OK", headers)
+            native.respond_file(args, path, 200, headers)
         except Exception:  # noqa: BLE001
             logger.exception("pauri:// resource failed")
             try:
-                if env is not None:
-                    args.Response = env.CreateWebResourceResponse(
-                        None, 500, "Error", ""
-                    )
+                native.respond_status(args, 500, "Error")
             except Exception:  # noqa: BLE001
                 pass
 
-    def attach_webview(hwnd: int, controller: Any, options: WindowOptions) -> None:
-        from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceContext
-
-        core = controller.CoreWebView2
-        windows[hwnd]["controller"] = controller
-        windows[hwnd]["core"] = core
+    def attach_webview(hwnd: int, view: int, options: WindowOptions) -> None:
+        windows[hwnd]["view"] = view
+        dispose_splash(hwnd)
         # Deliver anything queued before this window had a WebView.
         flush_ipc_replies()
 
-        settings = core.Settings
-        settings.IsWebMessageEnabled = True
-        settings.AreDevToolsEnabled = bool(options.debug)
-        settings.AreDefaultContextMenusEnabled = bool(options.debug)
-        settings.IsStatusBarEnabled = False
-
-        def on_web_message(_sender: Any, args: Any, *, _hwnd: int = hwnd) -> None:
+        native.settings(
+            view,
+            devtools=bool(options.debug),
+            context_menus=bool(options.debug),
+        )
+        if app.background_rgb is not None:
             try:
-                raw = args.WebMessageAsJson
+                native.set_background(view, app.background_rgb)
+            except Exception:  # noqa: BLE001 — older runtimes lack Controller2
+                logger.debug("DefaultBackgroundColor unsupported", exc_info=True)
+
+        def on_web_message(raw: str) -> None:
+            try:
                 message = json.loads(raw)
                 if isinstance(message, str):
                     message = json.loads(message)
                 app.router.dispatch(
                     message,
                     runtime=runtime,
-                    on_done=lambda payload, h=_hwnd: queue_ipc_reply(h, payload),
+                    on_done=lambda payload, h=hwnd: queue_ipc_reply(h, payload),
                 )
             except Exception:  # noqa: BLE001
                 logger.exception("failed to handle web message")
 
-        def on_navigation_completed(_sender: Any, _args: Any, *, _hwnd: int = hwnd) -> None:
-            inject_bridge(_hwnd)
+        def on_navigation_completed() -> None:
+            _trace("navigation-completed")
+            inject_bridge(hwnd)
 
-        core.WebMessageReceived += on_web_message
-        core.NavigationCompleted += on_navigation_completed
-        _ = core.AddScriptToExecuteOnDocumentCreatedAsync(bridge_js)
+        native.on_web_message(view, on_web_message)
+        native.on_navigation_completed(view, on_navigation_completed)
+        native.add_init_script(view, bridge_js)
 
         if asset_root is not None:
             # MS docs use "<scheme>:*" (not "scheme://*").
-            core.AddWebResourceRequestedFilter(
-                f"{PAURI_SCHEME}:*",
-                CoreWebView2WebResourceContext.All,
-            )
-            core.WebResourceRequested += on_web_resource_requested
+            native.add_resource_filter(view, f"{PAURI_SCHEME}:*")
+            native.on_resource_requested(view, on_web_resource_requested)
 
         sync_bounds(hwnd)
-        controller.IsVisible = True
+        native.set_visible(view, True)
+        _trace("webview-visible")
 
         target_url = resolve_url(options.url, app.base_dir)
         try:
-            core.Navigate(target_url)
+            native.navigate(view, target_url)
         except Exception as exc:  # noqa: BLE001
             logger.exception("navigation failed")
             message_box_error(
@@ -352,17 +338,20 @@ def _run_ui_on_current_thread(app: App) -> None:
             close_window(hwnd)
 
     def start_webview_for(hwnd: int) -> None:
-        nonlocal env
+        nonlocal env_ready
         state = windows.get(hwnd)
         if state is None:
             return
         options: WindowOptions = state["options"]
         try:
-            if env is None:
-                env = _create_webview_environment(user_data)
-            ctrl_task = env.CreateCoreWebView2ControllerAsync(IntPtr(hwnd))
-            controller = wait_dotnet_task(ctrl_task)
-            attach_webview(hwnd, controller, options)
+            if not env_ready:
+                _trace("environment-create-begin")
+                _create_webview_environment(native, user_data)
+                env_ready = True
+                _trace("environment-ready")
+            view = native.create_webview(hwnd)
+            _trace("controller-ready")
+            attach_webview(hwnd, view, options)
         except Exception as exc:  # noqa: BLE001
             logger.exception("WebView2 initialization failed")
             message_box_error(
@@ -374,18 +363,29 @@ def _run_ui_on_current_thread(app: App) -> None:
             )
             close_window(hwnd)
 
+    def dispose_splash(hwnd: int) -> None:
+        state = windows.get(hwnd)
+        if state is None:
+            return
+        try:
+            stop_animation_timer(hwnd, SPLASH_TIMER_ID)
+        except Exception:  # noqa: BLE001
+            pass
+        renderer = state.pop("splash_renderer", None)
+        if renderer is not None:
+            renderer.dispose()
+
     def destroy_webview(hwnd: int) -> None:
         state = windows.get(hwnd)
         if not state:
             return
-        controller = state.get("controller")
-        if controller is not None:
+        view = state.get("view")
+        if view:
             try:
-                controller.Close()
+                native.destroy(view)
             except Exception:  # noqa: BLE001
                 logger.exception("controller close failed")
-        state["controller"] = None
-        state["core"] = None
+        state["view"] = None
 
     def show_primary() -> None:
         if primary_hwnd and win32gui.IsWindow(primary_hwnd):
@@ -427,6 +427,31 @@ def _run_ui_on_current_thread(app: App) -> None:
         nonlocal primary_hwnd, menu_id_map
 
         def wndproc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
+            if msg == win32con.WM_PAINT and app.splash is not None:
+                state = windows.get(hwnd)
+                if state is not None and not state.get("view"):
+                    # Until the WebView exists, only GDI can put pixels up.
+                    renderer = state.get("splash_renderer")
+                    if renderer is None:
+                        renderer = SplashRenderer(
+                            app.splash,
+                            options.title,
+                            background=splash_bg,
+                            foreground=splash_fg,
+                        )
+                        state["splash_renderer"] = renderer
+                        _trace("first-visible")
+                    renderer.paint(hwnd)
+                    return 0
+
+            if msg == win32con.WM_TIMER and wparam == SPLASH_TIMER_ID:
+                state = windows.get(hwnd)
+                renderer = state.get("splash_renderer") if state else None
+                if renderer is not None and not state.get("view"):
+                    renderer.advance()
+                    win32gui.InvalidateRect(hwnd, None, False)
+                return 0
+
             if msg == win32con.WM_SIZE:
                 sync_bounds(hwnd)
                 return 0
@@ -493,6 +518,7 @@ def _run_ui_on_current_thread(app: App) -> None:
                 return 0
 
             if msg == win32con.WM_DESTROY:
+                dispose_splash(hwnd)
                 destroy_webview(hwnd)
                 windows.pop(hwnd, None)
                 if hwnd == primary_hwnd:
@@ -518,8 +544,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         )
         hwnd = native.hwnd
         windows[hwnd] = {
-            "controller": None,
-            "core": None,
+            "view": None,
             "options": options,
             "primary": primary,
         }
@@ -541,6 +566,9 @@ def _run_ui_on_current_thread(app: App) -> None:
                 )
 
         show_window(hwnd)
+        _trace("window-shown")
+        if app.splash is not None and app.splash.animation_path is not None:
+            start_animation_timer(hwnd, SPLASH_TIMER_ID, app.splash.frame_interval_ms)
         win32gui.PostMessage(hwnd, WM_WEBVIEW_READY, 0, 0)
         return hwnd
 
@@ -558,17 +586,14 @@ def _run_ui_on_current_thread(app: App) -> None:
         win_ctrl.unbind()
         EMITTER.set_transport(None)
         runtime.stop()
+        gdiplus.shutdown(gdi_token)
         pythoncom.CoUninitialize()
 
 
 def run_windows_app(app: App) -> None:
-    """Start the Windows host on a dedicated .NET STA thread."""
-    _load_clr()
-
-    from System.Threading import ApartmentState, ManualResetEventSlim, Thread, ThreadStart
-
+    """Run the UI on a dedicated Python STA thread (no CLR involved)."""
     error_box: list[BaseException] = []
-    done = ManualResetEventSlim(False)
+    done = threading.Event()
 
     def thread_main() -> None:
         try:
@@ -577,15 +602,12 @@ def run_windows_app(app: App) -> None:
             error_box.append(exc)
             logger.exception("UI thread crashed")
         finally:
-            done.Set()
+            done.set()
 
-    thread = Thread(ThreadStart(thread_main))
-    thread.SetApartmentState(ApartmentState.STA)
-    thread.IsBackground = False
-    thread.Name = "pauri-ui"
-    thread.Start()
-    done.Wait()
-    thread.Join()
+    thread = threading.Thread(target=thread_main, name="pauri-ui")
+    thread.start()
+    done.wait()
+    thread.join()
 
     if error_box:
         raise RuntimeError(f"Win32 UI failed: {error_box[0]}") from error_box[0]

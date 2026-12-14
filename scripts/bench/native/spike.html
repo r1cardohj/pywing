@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8"><title>native spike</title></head>
+  <body style="font: 16px system-ui; margin: 2rem">
+    <p>Native WebView2, driven by Python without any CLR.</p>
+    <pre id="log">waiting…</pre>
+    <script>
+      const log = (text) => { document.querySelector("#log").textContent = text; };
+      window.chrome.webview.addEventListener("message", (event) => {
+        log("python replied: " + JSON.stringify(event.data));
+        window.chrome.webview.postMessage({ cmd: "done", received: event.data });
+      });
+      log("sending ping to python");
+      window.chrome.webview.postMessage({ cmd: "ping", at: Date.now() });
+    </script>
+  </body>
+</html>

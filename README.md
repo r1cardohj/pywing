@@ -1,6 +1,10 @@
 # pauri
 
-Windows-first Python desktop apps (Win32 + WebView2 + `@command` IPC).
+Windows-first Python desktop apps (Win32 + native WebView2 COM + `@command` IPC).
+
+**No CLR, no pythonnet, no .NET assemblies.** WebView2 is driven through a small
+C++ shim (`pauri_native.dll`, ~40 KB) called via ctypes; windows, menus, trays
+and the message pump are plain pywin32.
 
 Tauri-like layout: **Vite frontend** + **Python backend**.
 
@@ -23,6 +27,24 @@ Needs:
 
 - [Node.js](https://nodejs.org/) (frontend toolchain)
 - [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (usually already on Windows 10/11)
+
+No .NET runtime or SDK is required, not even for building apps.
+
+## Native shim
+
+The prebuilt `pauri_native.dll` and `WebView2Loader.dll` ship in
+`src/pauri/platforms/win/bin/` and are bundled into packaged apps automatically,
+so using pauri needs no C++ toolchain.
+
+To change the shim itself:
+
+- Source: `native/pauri_native.cpp` (WebView2 COM via WRL)
+- Python bindings: `src/pauri/platforms/win/native.py` (ctypes)
+- Build: `scripts/build_native.bat` — needs MSVC and the WebView2 native SDK
+  headers/libs (`WebView2.h`, `WebView2EnvironmentOptions.h`, `WebView2Loader.dll.lib`)
+
+The shim owns only WebView2. Both create calls pump messages until their COM
+callback fires; every other call returns immediately on the UI thread.
 
 ## Main path
 
@@ -95,6 +117,42 @@ unlisten(); // stop receiving; safe to call twice
 - Broadcasts to every open window; `emit("progress", data, hwnd=...)` targets one.
 - Dropped (returns `False`) when no app is running, so a worker that outlives its window doesn't crash. Events sent before a listener is registered are not queued.
 
+## Startup splash and background
+
+Until the WebView2 controller exists no HTML can be rendered, so pauri paints a
+**native GDI splash** as soon as the window shows. The page paints over it once
+loaded. `App(splash=False)` disables it.
+
+```python
+from pauri import App, SplashOptions
+
+app = App(
+    title="my-app",
+    background="#1e1e1e",  # splash + WebView2 DefaultBackgroundColor
+    splash=SplashOptions(
+        text="My App",                    # default: the window title
+        subtitle="正在启动…",              # default "Loading…"; None hides it
+        image="assets/logo.png",          # optional static logo
+        animation="assets/loading.gif",   # optional GIF, played via GDI+
+        animation_fps=12,
+    ),
+)
+```
+
+- Text color is picked from the background's luminance.
+- Images are decoded with GDI+ (PNG/BMP/JPEG/GIF) — no imaging dependency.
+- GIF frames advance on a `WM_TIMER` at a fixed `animation_fps`; per-frame GIF
+  delays are not read. Painting is double-buffered, so it does not flicker.
+- A missing or unreadable asset logs a warning and falls back to text only;
+  it never blocks startup.
+- Put splash assets in the frontend's `public/` so Vite copies them into
+  `dist-frontend/` and they get bundled into the exe (see `examples/hello`).
+
+`PAURI_TRACE=1` logs startup marks with wall-clock timestamps; set
+`PAURI_TRACE_OUT=<file>` to write them to a file instead (works for console-less
+packaged apps). Marks: `window-shown`, `first-visible`, `environment-ready`,
+`controller-ready`, `webview-visible`, `navigation-completed`.
+
 ## Window chrome
 
 ```python
@@ -134,3 +192,22 @@ app = App(
 uv run pauri dev --path examples\hello
 uv run pauri build --path examples\hello
 ```
+
+## Performance
+
+Windows 11 Pro 26100, WebView2 Runtime already installed, warm start.
+Startup = process create → frontend bridge ready (stricter than "window shown").
+Memory = whole process tree, private bytes, sampled after the page settles.
+
+| Metric | Result |
+|---|---|
+| **First visible content (native splash)** | **~0.65 s** |
+| Startup to interactive, packaged onefile exe | ~1.35 s (median of 5 runs) |
+| Startup to interactive, running from source | ~1.2 s |
+| Onefile exe size | 8.64 MiB |
+| Standalone folder size | 31.4 MiB |
+| Memory, packaged exe | ~140 MB |
+
+Reproduce: `uv run --with psutil python scripts/bench/measure.py --runs 5`.
+Most of the remaining startup time and about two thirds of the memory are
+WebView2 itself, not Python.

@@ -13,7 +13,6 @@ from pauri.project import (
     DEFAULT_TOML,
     is_windows,
     load_project,
-    webview2_package_dir,
 )
 
 TEMPLATES = Path(__file__).resolve().parent / "templates" / "app"
@@ -203,15 +202,18 @@ def build_cmd(
     elif skip_frontend:
         click.echo("[pauri] skipping frontend build (--skip-frontend)")
 
-    try:
-        wv = webview2_package_dir()
-    except ImportError as exc:
-        raise click.ClickException(
-            "WebView2 package missing. Install project deps first (uv sync)."
-        ) from exc
-
     exe_name = f"{project.name}-onefile" if build_mode == "onefile" else project.name
     console_mode = "attach" if console else "disable"
+
+    native_bin = (
+        Path(__file__).resolve().parent / "platforms" / "win" / "bin"
+    )
+    native_dll = native_bin / "pauri_native.dll"
+    if not native_dll.is_file():
+        raise click.ClickException(
+            f"Native shim missing: {native_dll}\n"
+            "Build it with scripts/build_native.bat."
+        )
 
     cmd = [
         sys.executable,
@@ -223,15 +225,8 @@ def build_cmd(
         f"--output-filename={exe_name}",
         "--include-package=pauri",
         "--include-package-data=pauri",
-        "--include-package=WebView2",
-        "--include-package-data=WebView2",
-        f"--include-data-files={wv / 'Microsoft.Web.WebView2.Core.dll'}=WebView2/Microsoft.Web.WebView2.Core.dll",
-        f"--include-data-files={wv / 'Microsoft.Web.WebView2.WinForms.dll'}=WebView2/Microsoft.Web.WebView2.WinForms.dll",
-        f"--include-data-files={wv / 'runtimes' / 'win-x64' / 'native' / 'WebView2Loader.dll'}=WebView2/runtimes/win-x64/native/WebView2Loader.dll",
-        f"--include-data-files={wv / '__init__.py'}=WebView2/__init__.py",
-        "--include-package=clr_loader",
-        "--include-module=clr",
-        "--include-module=pythonnet",
+        f"--include-data-files={native_dll}=pauri/platforms/win/bin/pauri_native.dll",
+        f"--include-data-files={native_bin / 'WebView2Loader.dll'}=pauri/platforms/win/bin/WebView2Loader.dll",
         "--include-module=pythoncom",
         "--include-module=pywintypes",
         "--include-module=win32api",

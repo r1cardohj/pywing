@@ -10,6 +10,7 @@ from pauri import (
     App,
     Menu,
     MenuItem,
+    SplashOptions,
     TrayOptions,
     command,
     emit,
@@ -74,6 +75,13 @@ if __name__ == "__main__":
         url=frontend_url(),
         base_dir=ROOT,
         debug=os.environ.get("PAURI_DEV") == "1",
+        background="#eef3ef",
+        # Vite copies public/ into dist-frontend, so the GIF is bundled too.
+        splash=SplashOptions(
+            subtitle="Starting pauri…",
+            animation=ROOT / "dist-frontend" / "splash.gif",
+            animation_fps=12,
+        ),
         close_to_tray=True,
         tray=TrayOptions(
             tooltip="pauri hello",

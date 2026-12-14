@@ -1,0 +1,29 @@
+"""Native shim presence/load checks (no window is created)."""
+
+from __future__ import annotations
+
+import sys
+
+import pytest
+
+from pauri.platforms.win.native import DLL_PATH, Native
+
+pytestmark = pytest.mark.skipif(
+    sys.platform != "win32" or not DLL_PATH.is_file(),
+    reason="native shim is Windows-only; build it with scripts/build_native.bat",
+)
+
+
+def test_native_dll_loads() -> None:
+    native = Native()
+    # Loading must not require the CLR or create any WebView2 state.
+    assert native.dll.pn_env_create is not None
+    assert native.dll.pn_webview_create is not None
+    assert native.dll.pn_respond_file is not None
+
+
+def test_native_error_on_bad_hresult() -> None:
+    native = Native()
+    with pytest.raises(Exception, match="HRESULT"):
+        native._check(-1, "unit test")
+    native._check(0, "unit test")  # S_OK must not raise
