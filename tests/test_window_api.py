@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from pauri.commands import CommandRegistry
-from pauri.menu import Menu, MenuItem
-from pauri.tray import TrayOptions
-from pauri.window_api import install_window_commands
+from pyw.commands import CommandRegistry
+from pyw.menu import Menu, MenuItem
+from pyw.tray import TrayOptions
+from pyw.window_api import install_window_commands
 
 
 def test_install_window_commands() -> None:

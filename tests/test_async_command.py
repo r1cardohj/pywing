@@ -3,9 +3,9 @@ from __future__ import annotations
 import asyncio
 import time
 
-from pauri.async_runtime import AsyncRuntime
-from pauri.commands import CommandRegistry, call_command, run_command
-from pauri.ipc import IpcRouter
+from pyw.async_runtime import AsyncRuntime
+from pyw.commands import CommandRegistry, call_command, run_command
+from pyw.ipc import IpcRouter
 
 
 def test_async_command_via_handle_message() -> None:

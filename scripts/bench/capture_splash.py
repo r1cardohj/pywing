@@ -16,17 +16,17 @@ BENCH = ROOT / "scripts" / "bench"
 OUT = ROOT / "scripts" / "bench" / "splash.png"
 
 CODE = """
-from pauri import App, SplashOptions
+from pyw import App, SplashOptions
 app = App(
-    title="pauri splash",
+    title="pyw splash",
     width=640,
     height=400,
-    url="pauri://localhost/",
+    url="pyw://localhost/",
     base_dir=r"%s",
     background="#eef3ef",
     splash=SplashOptions(
-        text="pauri hello",
-        subtitle="Starting pauri…",
+        text="pyw hello",
+        subtitle="Starting pyw…",
         animation=r"%s",
         animation_fps=12,
     ),
@@ -50,11 +50,11 @@ def find_window(title: str) -> int:
 def main() -> int:
     if "--exe" in sys.argv:
         # Packaged hello: proves splash assets survive onefile bundling.
-        cmd = [str(ROOT / "examples" / "hello" / "dist" / "pauri-hello-onefile.exe")]
-        title = "pauri hello"
+        cmd = [str(ROOT / "examples" / "hello" / "dist" / "pyw-hello-onefile.exe")]
+        title = "pyw hello"
     else:
         cmd = [sys.executable, "-c", CODE]
-        title = "pauri splash"
+        title = "pyw splash"
     proc = subprocess.Popen(cmd, cwd=str(BENCH))
     try:
         hwnd = 0
@@ -86,7 +86,7 @@ def main() -> int:
             pass  # foreground stealing is often denied; TOPMOST is enough
         time.sleep(0.15)
 
-        # Screenshot only the pauri window, never the rest of the screen.
+        # Screenshot only the pyw window, never the rest of the screen.
         rect = win32gui.GetWindowRect(hwnd)
         image = ImageGrab.grab(bbox=rect)
         image.save(OUT)

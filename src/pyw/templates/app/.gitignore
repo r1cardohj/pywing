@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-frontend/
+.pyw-dev/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+*.log

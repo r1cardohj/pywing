@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from pauri.platforms.win.native import DLL_PATH, Native
+from pyw.platforms.win.native import DLL_PATH, Native
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "win32" or not DLL_PATH.is_file(),

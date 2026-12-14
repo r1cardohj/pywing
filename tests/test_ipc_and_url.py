@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pauri.commands import CommandRegistry, call_command, command, get_global_registry
-from pauri.ipc import IpcRouter
-from pauri.platforms.win.host import resolve_url
+from pyw.commands import CommandRegistry, call_command, command, get_global_registry
+from pyw.ipc import IpcRouter
+from pyw.platforms.win.host import resolve_url
 
 
 def test_resolve_http_passthrough() -> None:
@@ -15,7 +15,7 @@ def test_resolve_local_file(tmp_path: Path) -> None:
     html = tmp_path / "index.html"
     html.write_text("<html></html>", encoding="utf-8")
     uri = resolve_url("index.html", tmp_path)
-    assert uri == "pauri://localhost/index.html"
+    assert uri == "pyw://localhost/index.html"
 
 
 def test_command_and_router() -> None:

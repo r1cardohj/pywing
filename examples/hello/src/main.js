@@ -3,7 +3,7 @@ import "./style.css";
 const app = document.querySelector("#app");
 app.innerHTML = `
   <div class="shell">
-    <p class="brand">pauri</p>
+    <p class="brand">pyw</p>
     <p class="lede">Python desktop shell with a Vite front and live bridge.</p>
 
     <div class="field">
@@ -30,11 +30,11 @@ app.innerHTML = `
 const out = document.querySelector("#out");
 
 async function waitForBridge(timeoutMs = 5000) {
-  if (window.pauri) return;
+  if (window.pyw) return;
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("bridge timeout")), timeoutMs);
     window.addEventListener(
-      "pauri-ready",
+      "pyw-ready",
       () => {
         clearTimeout(timer);
         resolve();
@@ -59,31 +59,31 @@ async function run(_label, fn) {
 
 document.querySelector("#greet").addEventListener("click", () => {
   const name = document.querySelector("#name").value || "world";
-  run("greet", () => pauri.greet({ name }));
+  run("greet", () => pyw.greet({ name }));
 });
 
 document.querySelector("#slow").addEventListener("click", () => {
   const name = document.querySelector("#name").value || "world";
-  run("async", () => pauri.slow_greet({ name, delay_ms: 500 }));
+  run("async", () => pyw.slow_greet({ name, delay_ms: 500 }));
 });
 
 document.querySelector("#stream").addEventListener("click", () => {
   const name = document.querySelector("#name").value || "world";
-  run("stream", () => pauri.stream_greet({ name, steps: 5 }));
+  run("stream", () => pyw.stream_greet({ name, steps: 5 }));
 });
 
 document.querySelector("#hide").addEventListener("click", () => {
-  run("hide", () => pauri.hide_window());
+  run("hide", () => pyw.hide_window());
 });
 
 document.querySelector("#open").addEventListener("click", () => {
   run("open", () =>
-    pauri.open_window({ title: "pauri about", width: 420, height: 320 })
+    pyw.open_window({ title: "pyw about", width: 420, height: 320 })
   );
 });
 
 document.querySelector("#quit").addEventListener("click", () => {
-  run("quit", () => pauri.quit_app());
+  run("quit", () => pyw.quit_app());
 });
 
 waitForBridge()
@@ -91,7 +91,7 @@ waitForBridge()
     out.className = "ok";
     out.textContent = "Bridge ready.";
     // Python -> JS events, pushed while stream_greet is still running.
-    pauri.listen("greet-progress", ({ payload }) => {
+    pyw.listen("greet-progress", ({ payload }) => {
       out.className = "";
       out.textContent = `Streaming ${payload.step}/${payload.total}…`;
     });

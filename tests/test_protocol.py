@@ -4,12 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from pauri.frontend import frontend_url
-from pauri.platforms.win.host import resolve_url
-from pauri.protocol import (
-    PAURI_INDEX_URL,
+from pyw.frontend import frontend_url
+from pyw.platforms.win.host import resolve_url
+from pyw.protocol import (
+    PYW_INDEX_URL,
     guess_mime,
-    map_pauri_uri,
+    map_pyw_uri,
     resolve_asset_root,
 )
 
@@ -24,9 +24,9 @@ def _frontend_tree(root: Path) -> Path:
     return dist
 
 
-def test_frontend_url_default_is_pauri(monkeypatch) -> None:
-    monkeypatch.delenv("PAURI_DEV_URL", raising=False)
-    assert frontend_url() == PAURI_INDEX_URL
+def test_frontend_url_default_is_pyw(monkeypatch) -> None:
+    monkeypatch.delenv("PYW_DEV_URL", raising=False)
+    assert frontend_url() == PYW_INDEX_URL
 
 
 def test_resolve_asset_root(tmp_path: Path) -> None:
@@ -34,22 +34,22 @@ def test_resolve_asset_root(tmp_path: Path) -> None:
     assert resolve_asset_root(tmp_path) == dist.resolve()
 
 
-def test_map_pauri_uri(tmp_path: Path) -> None:
+def test_map_pyw_uri(tmp_path: Path) -> None:
     dist = _frontend_tree(tmp_path)
-    index = map_pauri_uri("pauri://localhost/", dist)
+    index = map_pyw_uri("pyw://localhost/", dist)
     assert index == dist / "index.html"
-    js = map_pauri_uri("pauri://localhost/assets/app.js", dist)
+    js = map_pyw_uri("pyw://localhost/assets/app.js", dist)
     assert js == dist / "assets" / "app.js"
 
 
-def test_map_pauri_blocks_traversal(tmp_path: Path) -> None:
+def test_map_pyw_blocks_traversal(tmp_path: Path) -> None:
     dist = _frontend_tree(tmp_path)
-    assert map_pauri_uri("pauri://localhost/../secret.txt", dist) is None
+    assert map_pyw_uri("pyw://localhost/../secret.txt", dist) is None
 
 
 def test_map_rejects_other_host(tmp_path: Path) -> None:
     dist = _frontend_tree(tmp_path)
-    assert map_pauri_uri("pauri://evil/index.html", dist) is None
+    assert map_pyw_uri("pyw://evil/index.html", dist) is None
 
 
 def test_guess_mime() -> None:
@@ -58,11 +58,11 @@ def test_guess_mime() -> None:
     assert guess_mime(Path("x.html")) == "text/html"
 
 
-def test_resolve_url_to_pauri(tmp_path: Path) -> None:
+def test_resolve_url_to_pyw(tmp_path: Path) -> None:
     _frontend_tree(tmp_path)
     uri = resolve_url("dist-frontend/index.html", tmp_path)
-    assert uri == "pauri://localhost/index.html"
-    assert resolve_url("pauri://localhost/", tmp_path) == "pauri://localhost/"
+    assert uri == "pyw://localhost/index.html"
+    assert resolve_url("pyw://localhost/", tmp_path) == "pyw://localhost/"
 
 
 def test_resolve_url_missing(tmp_path: Path) -> None:

@@ -22,26 +22,26 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function run() {
   const wait = () => new Promise((resolve, reject) => {
-    if (window.pauri) return resolve();
+    if (window.pyw) return resolve();
     const t = setTimeout(() => reject(new Error("bridge timeout")), 8000);
-    window.addEventListener("pauri-ready", () => { clearTimeout(t); resolve(); }, { once: true });
+    window.addEventListener("pyw-ready", () => { clearTimeout(t); resolve(); }, { once: true });
   });
   try {
     await wait();
     const seen = [];
-    const unlisten = pauri.listen("tick", (event) => seen.push(event.payload));
+    const unlisten = pyw.listen("tick", (event) => seen.push(event.payload));
 
-    await pauri._smoke_stream();
+    await pyw._smoke_stream();
     await sleep(400);
     const afterStream = seen.length;
 
     unlisten();
-    await pauri._smoke_after_unlisten();
+    await pyw._smoke_after_unlisten();
     await sleep(300);
 
-    await pauri._smoke_finish({ msg: JSON.stringify({ seen, afterStream }) });
+    await pyw._smoke_finish({ msg: JSON.stringify({ seen, afterStream }) });
   } catch (e) {
-    await pauri._smoke_finish({ error: String(e && e.message ? e.message : e) });
+    await pyw._smoke_finish({ error: String(e && e.message ? e.message : e) });
   }
 }
 run();
@@ -51,7 +51,7 @@ run();
     encoding="utf-8",
 )
 
-from pauri import App, command, emit  # noqa: E402
+from pyw import App, command, emit  # noqa: E402
 
 RESULT: dict[str, object] = {"ok": False, "error": "timeout"}
 
@@ -90,7 +90,7 @@ def _smoke_finish(msg: str | None = None, error: str | None = None) -> str:
 
     def _enum(hwnd, _):
         if win32gui.IsWindowVisible(hwnd):
-            if win32gui.GetWindowText(hwnd) == "pauri events smoke":
+            if win32gui.GetWindowText(hwnd) == "pyw events smoke":
                 win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
         return True
 
@@ -125,7 +125,7 @@ def main() -> int:
     threading.Thread(target=watchdog, daemon=True).start()
 
     app = App(
-        title="pauri events smoke",
+        title="pyw events smoke",
         width=640,
         height=400,
         url=str(HTML),

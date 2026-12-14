@@ -19,15 +19,15 @@ HTML.write_text(
 <script>
 async function run() {
   const wait = () => new Promise((resolve, reject) => {
-    if (window.pauri) return resolve();
+    if (window.pyw) return resolve();
     const t = setTimeout(() => reject(new Error("bridge timeout")), 8000);
-    window.addEventListener("pauri-ready", () => { clearTimeout(t); resolve(); }, { once: true });
+    window.addEventListener("pyw-ready", () => { clearTimeout(t); resolve(); }, { once: true });
   });
   try {
     await wait();
-    await pauri._smoke_echo();
+    await pyw._smoke_echo();
   } catch (e) {
-    await pauri._smoke_fail({ error: String(e && e.message ? e.message : e) });
+    await pyw._smoke_fail({ error: String(e && e.message ? e.message : e) });
   }
 }
 run();
@@ -37,7 +37,7 @@ run();
     encoding="utf-8",
 )
 
-from pauri import App, command, get_window  # noqa: E402
+from pyw import App, command, get_window  # noqa: E402
 
 RESULT: dict[str, object] = {"ok": False, "error": "timeout", "echoes": 0}
 
@@ -48,7 +48,7 @@ def _smoke_echo() -> str:
     RESULT["echoes"] = echoes
     if echoes == 1:
         # Default URL is inherited from the primary window.
-        get_window().open(title="pauri smoke second", width=480, height=320)
+        get_window().open(title="pyw smoke second", width=480, height=320)
     elif echoes >= 2:
         RESULT["ok"] = True
         RESULT["error"] = None
@@ -75,7 +75,7 @@ def main() -> int:
     threading.Thread(target=watchdog, daemon=True).start()
 
     app = App(
-        title="pauri windows smoke",
+        title="pyw windows smoke",
         width=640,
         height=400,
         url=str(HTML),

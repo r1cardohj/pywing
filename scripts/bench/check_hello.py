@@ -9,14 +9,14 @@ from pathlib import Path
 import psutil
 import win32gui
 
-EXE = Path(__file__).resolve().parents[2] / "examples" / "hello" / "dist" / "pauri-hello-onefile.exe"
+EXE = Path(__file__).resolve().parents[2] / "examples" / "hello" / "dist" / "pyw-hello-onefile.exe"
 
 
 def find_hello_window() -> int:
     found: list[int] = []
 
     def _enum(hwnd: int, _) -> bool:
-        if win32gui.IsWindowVisible(hwnd) and win32gui.GetWindowText(hwnd) == "pauri hello":
+        if win32gui.IsWindowVisible(hwnd) and win32gui.GetWindowText(hwnd) == "pyw hello":
             found.append(hwnd)
         return True
 
@@ -39,11 +39,16 @@ def main() -> int:
             print("FAIL: hello window never appeared")
             return 1
 
-        # Let WebView2 finish attaching before checking the window is alive.
-        time.sleep(3)
+        # Wait for WebView2 to attach; a fresh exe's first run can be slow
+        # (AV scan), so poll instead of assuming a fixed delay is enough.
+        webviews = []
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            webviews = [p for p in ps.children(recursive=True) if "webview" in p.name().lower()]
+            if webviews:
+                break
+            time.sleep(0.5)
         menu = win32gui.GetMenu(hwnd)
-        children = ps.children(recursive=True)
-        webviews = [p for p in children if "webview" in p.name().lower()]
         print(f"window hwnd={hwnd}")
         print(f"native menu handle={menu} ({'present' if menu else 'MISSING'})")
         print(f"webview child processes={len(webviews)}")

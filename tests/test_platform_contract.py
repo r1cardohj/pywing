@@ -11,11 +11,11 @@ from pathlib import Path
 
 import pytest
 
-import pauri
-from pauri.events import EMITTER, EventEmitter
-from pauri.platforms import create_host
-from pauri.platforms.base import WindowController
-from pauri.window_api import (
+import pyw
+from pyw.events import EMITTER, EventEmitter
+from pyw.platforms import create_host
+from pyw.platforms.base import WindowController
+from pyw.window_api import (
     get_window,
     install_window_controller,
     reset_window_controller,
@@ -48,7 +48,7 @@ def _reset_globals():
 
 
 def test_public_layer_has_no_os_specific_imports() -> None:
-    root = Path(pauri.__file__).parent
+    root = Path(pyw.__file__).parent
     offenders = []
     for rel in PUBLIC_MODULES:
         for line in (root / rel).read_text(encoding="utf-8").splitlines():
@@ -109,7 +109,7 @@ def test_emit_window_id_and_hwnd_alias() -> None:
 
 
 def test_create_host_rejects_unsupported_platform(monkeypatch) -> None:
-    from pauri import App
+    from pyw import App
 
     monkeypatch.setattr(sys, "platform", "darwin")
     with pytest.raises(NotImplementedError, match="no backend"):

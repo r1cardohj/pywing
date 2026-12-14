@@ -4,13 +4,13 @@ import sys
 
 import pytest
 
-from pauri.menu import Menu, MenuItem
+from pyw.menu import Menu, MenuItem
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Win32 menus only")
 
 
 def test_build_menu_bar_with_submenu() -> None:
-    from pauri.platforms.win.native_menu import build_menu_bar
+    from pyw.platforms.win.native_menu import build_menu_bar
 
     menu = Menu(
         (

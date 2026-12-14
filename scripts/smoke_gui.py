@@ -16,16 +16,16 @@ HTML.write_text(
 <script>
 async function run() {
   const wait = () => new Promise((resolve, reject) => {
-    if (window.pauri) return resolve();
+    if (window.pyw) return resolve();
     const t = setTimeout(() => reject(new Error("bridge timeout")), 8000);
-    window.addEventListener("pauri-ready", () => { clearTimeout(t); resolve(); }, { once: true });
+    window.addEventListener("pyw-ready", () => { clearTimeout(t); resolve(); }, { once: true });
   });
   try {
     await wait();
-    const msg = await pauri._smoke_echo({ value: "gui" });
-    await pauri._smoke_finish({ msg });
+    const msg = await pyw._smoke_echo({ value: "gui" });
+    await pyw._smoke_finish({ msg });
   } catch (e) {
-    await pauri._smoke_finish({ error: String(e && e.message ? e.message : e) });
+    await pyw._smoke_finish({ error: String(e && e.message ? e.message : e) });
   }
 }
 run();
@@ -35,7 +35,7 @@ run();
     encoding="utf-8",
 )
 
-from pauri import App, command  # noqa: E402
+from pyw import App, command  # noqa: E402
 
 RESULT: dict[str, object] = {"ok": False, "error": "timeout"}
 
@@ -61,7 +61,7 @@ def _smoke_finish(msg: str | None = None, error: str | None = None) -> str:
     def _enum(hwnd, _):
         if win32gui.IsWindowVisible(hwnd):
             title = win32gui.GetWindowText(hwnd)
-            if title == "pauri smoke":
+            if title == "pyw smoke":
                 win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
         return True
 
@@ -81,7 +81,7 @@ def main() -> int:
     threading.Thread(target=watchdog, daemon=True).start()
 
     app = App(
-        title="pauri smoke",
+        title="pyw smoke",
         width=640,
         height=400,
         url=str(HTML),

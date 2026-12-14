@@ -5,7 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(
-  path.join(__dirname, "..", "..", "src", "pauri", "assets", "bridge.js"),
+  path.join(__dirname, "..", "..", "src", "pyw", "assets", "bridge.js"),
   "utf8"
 );
 
@@ -37,7 +37,7 @@ function createBridge() {
   });
   vm.runInContext(source, context);
   return {
-    pauri: window.pauri,
+    pyw: window.pyw,
     posted,
     errors,
     receive: (data) => handlers.forEach((handler) => handler({ data })),
@@ -49,7 +49,7 @@ async function main() {
   {
     const bridge = createBridge();
     const seen = [];
-    bridge.pauri.listen("progress", (event) => seen.push(event));
+    bridge.pyw.listen("progress", (event) => seen.push(event));
     assert.equal(bridge.posted.length, 0);
 
     bridge.receive({ event: "progress", payload: { step: 1 } });
@@ -63,7 +63,7 @@ async function main() {
   {
     const bridge = createBridge();
     let count = 0;
-    const unlisten = bridge.pauri.listen("tick", () => {
+    const unlisten = bridge.pyw.listen("tick", () => {
       count += 1;
     });
     bridge.receive({ event: "tick" });
@@ -77,7 +77,7 @@ async function main() {
   {
     const bridge = createBridge();
     let count = 0;
-    bridge.pauri.listen("a", () => {
+    bridge.pyw.listen("a", () => {
       count += 1;
     });
     bridge.receive({ event: "b" });
@@ -89,10 +89,10 @@ async function main() {
   {
     const bridge = createBridge();
     let count = 0;
-    bridge.pauri.listen("tick", () => {
+    bridge.pyw.listen("tick", () => {
       throw new Error("boom");
     });
-    bridge.pauri.listen("tick", () => {
+    bridge.pyw.listen("tick", () => {
       count += 1;
     });
     bridge.receive({ event: "tick" });
@@ -104,7 +104,7 @@ async function main() {
   {
     const bridge = createBridge();
     let count = 0;
-    const unlisten = await bridge.pauri.listen("tick", () => {
+    const unlisten = await bridge.pyw.listen("tick", () => {
       count += 1;
     });
     bridge.receive({ event: "tick" });
@@ -116,16 +116,16 @@ async function main() {
   {
     const bridge = createBridge();
     let events = 0;
-    bridge.pauri.listen("greet", () => {
+    bridge.pyw.listen("greet", () => {
       events += 1;
     });
-    const promise = bridge.pauri.invoke("greet", { name: "world" });
+    const promise = bridge.pyw.invoke("greet", { name: "world" });
     assert.equal(bridge.posted[0].cmd, "greet");
     bridge.receive({ id: bridge.posted[0].id, ok: true, result: "hi" });
     assert.equal(await promise, "hi");
     assert.equal(events, 0);
 
-    const failing = bridge.pauri.invoke("greet", {});
+    const failing = bridge.pyw.invoke("greet", {});
     bridge.receive({ id: bridge.posted[1].id, ok: false, error: "nope" });
     await assert.rejects(failing, /nope/);
   }
@@ -134,8 +134,8 @@ async function main() {
   {
     const bridge = createBridge();
     // Errors come from the VM realm, so match messages instead of prototypes.
-    assert.throws(() => bridge.pauri.listen("tick", null), /must be a function/);
-    assert.throws(() => bridge.pauri.listen("", () => {}), /non-empty string/);
+    assert.throws(() => bridge.pyw.listen("tick", null), /must be a function/);
+    assert.throws(() => bridge.pyw.listen("", () => {}), /non-empty string/);
   }
 
   console.log("bridge.js event tests passed");

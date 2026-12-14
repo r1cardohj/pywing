@@ -4,7 +4,7 @@ import threading
 
 import pytest
 
-from pauri.events import EMITTER, EventEmitter, emit
+from pyw.events import EMITTER, EventEmitter, emit
 
 
 @pytest.fixture(autouse=True)
