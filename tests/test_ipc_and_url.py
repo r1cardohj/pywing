@@ -4,7 +4,7 @@ from pathlib import Path
 
 from pyw.commands import CommandRegistry, call_command, command, get_global_registry
 from pyw.ipc import IpcRouter
-from pyw.platforms.win.host import resolve_url
+from pyw.protocol import resolve_url
 
 
 def test_resolve_http_passthrough() -> None:

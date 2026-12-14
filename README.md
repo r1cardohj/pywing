@@ -1,8 +1,8 @@
 # pyw
 
-Python desktop apps (OS(API) + native WebView2 COM + `@command` IPC).
+Python desktop apps (OS API + native WebView2/WKWebView + `@command` IPC).
 
-WebView2 is driven through a small C++ shim (`pyw_native.dll`, ~40 KB) called via ctypes; windows, menus, trays and the message pump are plain pywin32.
+On Windows, WebView2 is driven through a small C++ shim (`pyw_native.dll`, ~40 KB) called via ctypes; windows, menus, trays and the message pump are plain pywin32. On macOS, AppKit and WKWebView are used through PyObjC.
 
 Tauri-like layout: **Vite frontend** + **Python backend**.
 
@@ -17,18 +17,20 @@ my-app/
 
 ## Setup
 
-```powershell
+```bash
 uv sync --group dev
 ```
 
 Needs:
 
+- Windows 10/11 or macOS
 - [Node.js](https://nodejs.org/) (frontend toolchain)
-- [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (usually already on Windows 10/11)
+- Windows only: [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (usually already installed)
 
+The dependency markers install pywin32 only on Windows and PyObjC only on macOS.
 No .NET runtime or SDK is required, not even for building apps.
 
-## Native shim
+## Windows native shim
 
 The prebuilt `pyw_native.dll` and `WebView2Loader.dll` ship in
 `src/pyw/platforms/win/bin/` and are bundled into packaged apps automatically,
@@ -46,11 +48,11 @@ callback fires; every other call returns immediately on the UI thread.
 
 ## Cross-platform
 
-Windows-first, not Windows-only. The public API never imports OS-specific
+Windows and macOS are supported. The public API never imports OS-specific
 modules; everything native lives behind the backend contract in
 `pyw/platforms/` (`Host`, `WindowController`, event transport, dev reload).
-See [docs/cross-platform.md](docs/cross-platform.md) for the rules and the
-checklist a macOS/Linux backend has to implement.
+See [docs/cross-platform.md](docs/cross-platform.md) for the rules and backend
+implementation details.
 
 ## Main path
 
@@ -58,7 +60,8 @@ checklist a macOS/Linux backend has to implement.
 pyw new my-app
 cd my-app
 pyw dev       # auto npm install → Vite → desktop window
-pyw build     # vite build → Nuitka onefile (~8–10 MB)
+pyw build     # vite build → Nuitka onefile (.exe on Windows, single binary on macOS)
+pyw build --app   # macOS: wrap the build in a .app bundle for release
 ```
 
 | Command | What it does |
@@ -68,7 +71,10 @@ pyw build     # vite build → Nuitka onefile (~8–10 MB)
 | `pyw build` | Frontend build then Nuitka |
 | `pyw init` | Write `pyw.toml` only |
 
-`pyw build` ships a windowed exe by default. Pass `--console` if you need logs while debugging a packaged build.
+`pyw build` ships a single binary by default: a windowed `.exe` on Windows, a
+self-extracting binary on macOS. On macOS, `--app` wraps the build in a `.app`
+bundle for release. Pass `--console` if you need logs while debugging a packaged
+build (Windows and macOS `.app` only).
 
 Builds bundle only the modules your app imports. Use `--full-package` if dynamic
 imports (e.g. a plugin loader) leave modules missing at runtime.
@@ -124,14 +130,15 @@ unlisten(); // stop receiving; safe to call twice
 
 - Callable from any thread: commands, asyncio tasks, plain workers.
 - Broadcasts to every open window; `emit("progress", data, window=<id>)` targets
-  one window id (the HWND on Windows; `hwnd=` still accepted as an alias).
+  one window id (the HWND on Windows, an opaque integer on macOS; `hwnd=` is
+  still accepted as an alias).
 - Dropped (returns `False`) when no app is running, so a worker that outlives its window doesn't crash. Events sent before a listener is registered are not queued.
 
 ## Startup splash and background
 
-Until the WebView2 controller exists no HTML can be rendered, so pyw paints a
-**native GDI splash** as soon as the window shows. The page paints over it once
-loaded. `App(splash=False)` disables it.
+Until the web controller exists no HTML can be rendered, so pyw paints a
+**native splash** as soon as the window shows (GDI on Windows, AppKit on macOS).
+The page paints over it once loaded. `App(splash=False)` disables it.
 
 ```python
 from pyw import App, SplashOptions
@@ -150,9 +157,11 @@ app = App(
 ```
 
 - Text color is picked from the background's luminance.
-- Images are decoded with GDI+ (PNG/BMP/JPEG/GIF) — no imaging dependency.
-- GIF frames advance on a `WM_TIMER` at a fixed `animation_fps`; per-frame GIF
+- On Windows, images are decoded with GDI+ (PNG/BMP/JPEG/GIF) — no imaging dependency.
+- On Windows, GIF frames advance on a `WM_TIMER` at a fixed `animation_fps`; per-frame GIF
   delays are not read. Painting is double-buffered, so it does not flicker.
+- On macOS, an animated GIF currently falls back to a static image; fixed-FPS
+  animation is Windows-only for now.
 - A missing or unreadable asset logs a warning and falls back to text only;
   it never blocks startup.
 - Put splash assets in the frontend's `public/` so Vite copies them into

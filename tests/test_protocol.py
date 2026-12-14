@@ -5,12 +5,12 @@ from pathlib import Path
 import pytest
 
 from pyw.frontend import frontend_url
-from pyw.platforms.win.host import resolve_url
 from pyw.protocol import (
     PYW_INDEX_URL,
     guess_mime,
     map_pyw_uri,
     resolve_asset_root,
+    resolve_url,
 )
 
 

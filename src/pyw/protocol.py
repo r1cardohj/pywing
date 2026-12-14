@@ -56,6 +56,47 @@ def resolve_asset_root(base_dir: Path) -> Path:
     )
 
 
+def resolve_url(url: str, base_dir: Path) -> str:
+    """Resolve an app URL to an absolute http(s)/pyw/file/about URI."""
+    raw = url.strip()
+    if not raw:
+        return "about:blank"
+
+    parsed = urlparse(raw)
+    if parsed.scheme in {"http", "https", "about", "data", PYW_SCHEME, "file"}:
+        return raw
+
+    path = Path(raw)
+    path = path.resolve() if path.is_absolute() else (base_dir / path).resolve()
+
+    if path.is_file() and path.suffix.lower() in {".html", ".htm"}:
+        try:
+            asset_root = resolve_asset_root(base_dir)
+            rel = path.resolve().relative_to(asset_root)
+            return f"{PYW_ORIGIN}/{rel.as_posix()}"
+        except (FileNotFoundError, ValueError):
+            pass
+
+    if path.is_dir() and (path / "index.html").is_file():
+        try:
+            if path.resolve() == resolve_asset_root(base_dir):
+                return PYW_INDEX_URL
+        except FileNotFoundError:
+            pass
+
+    if not path.exists():
+        hint = ""
+        if "dist-frontend" in str(path).replace("\\", "/"):
+            hint = (
+                " Run `pyw build` without --skip-frontend, or confirm "
+                "dist-frontend was bundled into the app."
+            )
+        raise FileNotFoundError(f"UI path does not exist: {path}.{hint}")
+
+    # pathlib's as_uri avoids urllib.request (and its OpenSSL dependency).
+    return path.resolve().as_uri()
+
+
 def map_pyw_uri(uri: str, asset_root: Path) -> Path | None:
     """Map ``pyw://localhost/...`` to a file under ``asset_root``.
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from pyw.cli import main
@@ -67,3 +68,85 @@ def test_dev_missing_project_is_clean(tmp_path: Path) -> None:
     assert result.exit_code != 0
     assert "pyw.toml" in result.output
     assert "Traceback" not in result.output
+
+
+def _demo_project(tmp_path: Path, build_mode: str) -> Path:
+    app_dir = tmp_path / "demo"
+    (app_dir / "src-pyw").mkdir(parents=True)
+    (app_dir / "dist-frontend").mkdir()
+    (app_dir / "src-pyw" / "main.py").write_text("", encoding="utf-8")
+    (app_dir / "dist-frontend" / "index.html").write_text("", encoding="utf-8")
+    (app_dir / "pyw.toml").write_text(
+        '[app]\nname = "demo"\nentry = "src-pyw/main.py"\n'
+        f'title = "Demo"\n\n[build]\nmode = "{build_mode}"\n',
+        encoding="utf-8",
+    )
+    return app_dir
+
+
+def _run_build(monkeypatch, app_dir: Path, *extra: str):
+    monkeypatch.setattr("pyw.cli.sys.platform", "darwin")
+    commands = []
+
+    def fake_run(cmd, **kwargs):
+        commands.append(cmd)
+
+    monkeypatch.setattr("pyw.cli.subprocess.run", fake_run)
+    result = CliRunner().invoke(
+        main, ["build", "--path", str(app_dir), "--skip-frontend", *extra]
+    )
+    return result, commands
+
+
+@pytest.mark.parametrize(
+    ("build_mode", "nuitka_mode", "folder_name"),
+    [("onefile", "--onefile", None), ("standalone", "--standalone", "demo.dist")],
+)
+def test_macos_build_defaults_to_single_binary(
+    monkeypatch, tmp_path: Path, build_mode: str, nuitka_mode: str, folder_name: str | None
+) -> None:
+    app_dir = _demo_project(tmp_path, build_mode)
+    result, commands = _run_build(monkeypatch, app_dir)
+
+    assert result.exit_code == 0, result.output
+    assert len(commands) == 1
+    cmd = commands[0]
+    assert nuitka_mode in cmd
+    assert "--include-package=pyw.platforms.mac" in cmd
+    # Nuitka blocks PyObjC's Foundation outside app mode; pyw opts out.
+    assert "--disable-plugin=options-nanny" in cmd
+    # No app bundle unless it is asked for.
+    assert not any(arg.startswith(("--mode=app", "--macos-app")) for arg in cmd)
+    assert not any("windows-console-mode" in arg for arg in cmd)
+    assert (f"--output-folder-name={folder_name}" in cmd) is (folder_name is not None)
+
+
+@pytest.mark.parametrize(
+    ("build_mode", "nuitka_mode", "artifact_name"),
+    [("onefile", "app", "demo-onefile"), ("standalone", "app-dist", "demo")],
+)
+def test_macos_build_app_bundle(
+    monkeypatch, tmp_path: Path, build_mode: str, nuitka_mode: str, artifact_name: str
+) -> None:
+    app_dir = _demo_project(tmp_path, build_mode)
+    result, commands = _run_build(monkeypatch, app_dir, "--app")
+
+    assert result.exit_code == 0, result.output
+    assert len(commands) == 1
+    cmd = commands[0]
+    assert f"--mode={nuitka_mode}" in cmd
+    assert f"--output-folder-name={artifact_name}.app" in cmd
+    assert "--macos-app-name=Demo" in cmd
+    assert "--macos-app-mode=gui" in cmd
+    assert "--include-package=pyw.platforms.mac" in cmd
+    assert "--disable-plugin=options-nanny" not in cmd
+
+
+def test_app_flag_rejected_off_macos(monkeypatch, tmp_path: Path) -> None:
+    app_dir = _demo_project(tmp_path, "onefile")
+    monkeypatch.setattr("pyw.cli.sys.platform", "win32")
+    result = CliRunner().invoke(
+        main, ["build", "--path", str(app_dir), "--skip-frontend", "--app"]
+    )
+    assert result.exit_code != 0
+    assert "--app" in result.output

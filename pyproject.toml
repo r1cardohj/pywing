@@ -5,14 +5,16 @@ build-backend = "hatchling.build"
 [project]
 name = "pyw"
 version = "0.1.0"
-description = "A minimal Windows-first Python desktop framework (native WebView2, no CLR)."
+description = "A minimal Python desktop framework with native webviews (WebView2 and WKWebView)."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 authors = [{ name = "pyw contributors" }]
 dependencies = [
   "click>=8.1",
-  "pywin32>=308",
+  "pywin32>=308; sys_platform == 'win32'",
+  "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
+  "pyobjc-framework-WebKit>=10.0; sys_platform == 'darwin'",
   "watchdog>=4.0",
 ]
 

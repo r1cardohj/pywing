@@ -1,7 +1,7 @@
 """GUI smoke for multiple windows on the native backend.
 
 The first window's IPC opens a second window; the run only passes when the
-second window also finishes WebView2 init and completes its own IPC round trip.
+second window also finishes webview init and completes its own IPC round trip.
 """
 
 from __future__ import annotations

@@ -10,7 +10,6 @@ import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
 
 import win32con
 import win32gui
@@ -32,13 +31,13 @@ from pyw.platforms.win.tray_icon import (
     remove_tray_icon,
 )
 from pyw.protocol import (
-    PYW_INDEX_URL,
     PYW_ORIGIN,
     PYW_SCHEME,
     guess_mime,
     is_pyw_url,
     map_pyw_uri,
     resolve_asset_root,
+    resolve_url,
 )
 from pyw.platforms.win.window_controller import (
     OP_HIDE,
@@ -83,52 +82,6 @@ def _trace(label: str) -> None:
 def _bridge_source() -> str:
     path = Path(__file__).resolve().parents[2] / "assets" / "bridge.js"
     return path.read_text(encoding="utf-8")
-
-
-def resolve_url(url: str, base_dir: Path) -> str:
-    """Resolve app url to an absolute http(s)/pyw/file/about URI."""
-    raw = url.strip()
-    if not raw:
-        return "about:blank"
-
-    parsed = urlparse(raw)
-    if parsed.scheme in {"http", "https", "about", "data", PYW_SCHEME}:
-        return raw
-    if parsed.scheme == "file":
-        return raw
-
-    path = Path(raw)
-    if not path.is_absolute():
-        path = (base_dir / path).resolve()
-    else:
-        path = path.resolve()
-
-    if path.is_file() and path.suffix.lower() in {".html", ".htm"}:
-        try:
-            asset_root = resolve_asset_root(base_dir)
-            rel = path.resolve().relative_to(asset_root)
-            return f"{PYW_ORIGIN}/{rel.as_posix()}"
-        except (FileNotFoundError, ValueError):
-            pass
-
-    if path.is_dir() and (path / "index.html").is_file():
-        try:
-            if path.resolve() == resolve_asset_root(base_dir):
-                return PYW_INDEX_URL
-        except FileNotFoundError:
-            pass
-
-    if not path.exists():
-        hint = ""
-        if "dist-frontend" in str(path).replace("\\", "/"):
-            hint = (
-                " Run `pyw build` without --skip-frontend, or confirm "
-                "dist-frontend was bundled into the exe."
-            )
-        raise FileNotFoundError(f"UI path does not exist: {path}.{hint}")
-
-    # pathlib's as_uri avoids urllib.request (and its OpenSSL dependency).
-    return path.resolve().as_uri()
 
 
 def _create_webview_environment(native: Native, user_data: Path) -> None:

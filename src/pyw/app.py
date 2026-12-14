@@ -15,7 +15,7 @@ logger = logging.getLogger("pyw")
 
 
 class App:
-    """Application entrypoint. Windows-only for the MVP."""
+    """Application entrypoint backed by the current OS's native webview."""
 
     def __init__(
         self,
