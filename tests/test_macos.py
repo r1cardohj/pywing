@@ -98,6 +98,52 @@ def test_mac_tray_image_fits_the_menu_bar(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+def test_mac_main_menu_has_a_standard_edit_menu() -> None:
+    from AppKit import NSApplication
+    from pyw import Menu, MenuItem
+    from pyw.platforms.mac.host import MacHost, MenuActionHandler
+
+    def install(menu):
+        app = SimpleNamespace(menu=menu, options=SimpleNamespace(title="pyw hello"))
+        host = MacHost(app)
+        host._menu_handler = MenuActionHandler.alloc().initWithHost_(host)
+        host.install_main_menu(NSApplication.sharedApplication())
+        main_menu = NSApplication.sharedApplication().mainMenu()
+        return [item.title() for item in main_menu.itemArray()]
+
+    custom = Menu(
+        (
+            MenuItem("window", "Window", submenu=Menu(())),
+            MenuItem("app", "App", submenu=Menu(())),
+        )
+    )
+    assert install(custom) == ["Window", "Edit", "App"]
+    assert install(None) == ["pyw hello", "Edit"]
+
+    # An app that brings its own top-level "edit" menu keeps it.
+    own = Menu(
+        (
+            MenuItem("app", "App", submenu=Menu(())),
+            MenuItem("edit", "Own Edit", submenu=Menu(())),
+        )
+    )
+    assert install(own) == ["App", "Own Edit"]
+
+    host = MacHost(SimpleNamespace(menu=None, options=SimpleNamespace(title="x")))
+    items = [item for item in host.build_edit_menu().itemArray() if not item.isSeparatorItem()]
+    assert [(item.title(), str(item.action()), item.keyEquivalent()) for item in items] == [
+        ("Undo", "undo:", "z"),
+        ("Redo", "redo:", "Z"),
+        ("Cut", "cut:", "x"),
+        ("Copy", "copy:", "c"),
+        ("Paste", "paste:", "v"),
+        ("Select All", "selectAll:", "a"),
+    ]
+    # No target: the action travels up the responder chain to the web view.
+    assert all(item.target() is None for item in items)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_splash_stacks_image_and_text_without_overlap(tmp_path: Path) -> None:
     from pyw import SplashOptions
     from pyw.platforms.mac.host import MacHost

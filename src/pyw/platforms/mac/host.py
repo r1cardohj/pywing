@@ -466,7 +466,45 @@ class MacHost:
                 )
             )
         main_menu = self.build_menu(model, title="")
+        if not any(entry is not None and entry.id == "edit" for entry in model.items):
+            item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                "Edit", None, ""
+            )
+            item.setSubmenu_(self.build_edit_menu())
+            # After the app menu, which by convention is the first item.
+            index = 1 if main_menu.numberOfItems() else 0
+            main_menu.insertItem_atIndex_(item, index)
         ns_app.setMainMenu_(main_menu)
+
+    def build_edit_menu(self):
+        """Standard Edit menu: macOS routes the clipboard shortcuts through it.
+
+        A WKWebView implements copy:/paste:/selectAll: and friends but never
+        sees Cmd-C, Cmd-V, Cmd-X, Cmd-A or Cmd-Z unless the main menu has
+        items with those key equivalents. An app that defines its own
+        top-level menu with the id "edit" keeps it.
+        """
+        edit = NSMenu.alloc().initWithTitle_("Edit")
+        for label, selector, key in (
+            ("Undo", "undo:", "z"),
+            ("Redo", "redo:", "Z"),
+            (None, None, None),
+            ("Cut", "cut:", "x"),
+            ("Copy", "copy:", "c"),
+            ("Paste", "paste:", "v"),
+            ("Select All", "selectAll:", "a"),
+        ):
+            if label is None:
+                edit.addItem_(NSMenuItem.separatorItem())
+                continue
+            # No target: AppKit sends the action up the responder chain, which
+            # ends at the focused web view.
+            edit.addItem_(
+                NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                    label, selector, key
+                )
+            )
+        return edit
 
     def build_menu(self, model: Menu, *, title: str):
         native = NSMenu.alloc().initWithTitle_(title)
