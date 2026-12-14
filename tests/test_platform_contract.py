@@ -138,7 +138,7 @@ def test_emit_window_id_and_hwnd_alias() -> None:
 def test_create_host_rejects_unsupported_platform(monkeypatch) -> None:
     from pyw import App
 
-    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "platform", "freebsd")
     with pytest.raises(NotImplementedError, match="no backend"):
         create_host(App())
 
@@ -158,4 +158,22 @@ def test_create_host_selects_macos_lazily(monkeypatch) -> None:
     app = App()
     host = create_host(app)
     assert isinstance(host, FakeMacHost)
+    assert host.app is app
+
+
+def test_create_host_selects_linux_lazily(monkeypatch) -> None:
+    from pyw import App
+
+    module = types.ModuleType("pyw.platforms.linux.host")
+
+    class FakeLinuxHost:
+        def __init__(self, app) -> None:
+            self.app = app
+
+    module.LinuxHost = FakeLinuxHost
+    monkeypatch.setitem(sys.modules, "pyw.platforms.linux.host", module)
+    monkeypatch.setattr(sys, "platform", "linux")
+    app = App()
+    host = create_host(app)
+    assert isinstance(host, FakeLinuxHost)
     assert host.app is app

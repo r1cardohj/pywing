@@ -111,8 +111,12 @@ def new_cmd(name: str, parent: Path) -> None:
 )
 def dev_cmd(project_path: Path | None, reload: bool) -> None:
     """Run Vite + the app in development mode."""
-    if sys.platform not in {"win32", "darwin"}:
-        raise click.ClickException("pyw currently supports Windows and macOS")
+    if sys.platform not in {"win32", "darwin"} and not sys.platform.startswith(
+        "linux"
+    ):
+        raise click.ClickException(
+            "pyw currently supports Windows, macOS, and Linux"
+        )
 
     project = _load_project_or_die(project_path)
     click.echo(f"dev: {project.entry} ({project.title})")
@@ -193,8 +197,12 @@ def build_cmd(
     skip_frontend: bool,
 ) -> None:
     """Build frontend (Vite) then package the app with Nuitka."""
-    if sys.platform not in {"win32", "darwin"}:
-        raise click.ClickException("pyw currently supports Windows and macOS")
+    if sys.platform not in {"win32", "darwin"} and not sys.platform.startswith(
+        "linux"
+    ):
+        raise click.ClickException(
+            "pyw currently supports Windows, macOS, and Linux"
+        )
     if app_bundle and sys.platform != "darwin":
         raise click.ClickException("--app is only supported on macOS")
 
