@@ -317,6 +317,71 @@ async function main() {
     assert.equal(await nonePromise, null);
   }
 
+  // Built-in plugin wrappers use Tauri-style plugin:<name>|<command> keys.
+  {
+    const bridge = createBridge();
+    const last = () => bridge.posted[bridge.posted.length - 1];
+    const reply = (result) => bridge.receive({ id: last().id, ok: true, result });
+
+    const openPromise = bridge.pywing.plugins.dialogs.openFile({
+      title: "Pick",
+      defaultPath: "C:/tmp",
+      filters: [{ name: "Text", extensions: ["txt"] }],
+    });
+    assert.equal(last().cmd, "plugin:dialogs|open_file");
+    assert.deepEqual(last().args, {
+      title: "Pick",
+      default_path: "C:/tmp",
+      filters: [{ name: "Text", extensions: ["txt"] }],
+      window: "__self__",
+    });
+    reply("C:/tmp/a.txt");
+    assert.equal(await openPromise, "C:/tmp/a.txt");
+
+    const openFilesPromise = bridge.pywing.plugins.dialogs.openFiles();
+    assert.equal(last().cmd, "plugin:dialogs|open_files");
+    assert.deepEqual(last().args, { window: "__self__" });
+    reply(["a", "b"]);
+    assert.deepEqual(await openFilesPromise, ["a", "b"]);
+
+    const savePromise = bridge.pywing.plugins.dialogs.saveFile({
+      default_path: "x.txt",
+    });
+    assert.equal(last().cmd, "plugin:dialogs|save_file");
+    assert.deepEqual(last().args, { default_path: "x.txt", window: "__self__" });
+    reply(null);
+    assert.equal(await savePromise, null);
+
+    const dirPromise = bridge.pywing.plugins.dialogs.pickDirectory({
+      title: "Dir",
+    });
+    assert.equal(last().cmd, "plugin:dialogs|pick_directory");
+    assert.deepEqual(last().args, { title: "Dir", window: "__self__" });
+    reply("C:/dir");
+    assert.equal(await dirPromise, "C:/dir");
+
+    const readPromise = bridge.pywing.plugins.clipboard.readText();
+    assert.equal(last().cmd, "plugin:clipboard|read_text");
+    assert.deepEqual(last().args, {});
+    reply("hello");
+    assert.equal(await readPromise, "hello");
+
+    const writePromise = bridge.pywing.plugins.clipboard.writeText("hello");
+    assert.equal(last().cmd, "plugin:clipboard|write_text");
+    assert.deepEqual(last().args, { text: "hello" });
+    reply(null);
+    assert.equal(await writePromise, undefined);
+
+    const notePromise = bridge.pywing.plugins.notifications.send({
+      title: "Hi",
+      body: "There",
+    });
+    assert.equal(last().cmd, "plugin:notifications|send");
+    assert.deepEqual(last().args, { title: "Hi", body: "There" });
+    reply(null);
+    assert.equal(await notePromise, undefined);
+  }
+
   console.log("bridge.js event tests passed");
 }
 

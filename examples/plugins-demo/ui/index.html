@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>pywing plugins demo</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <div>
+          <p class="eyebrow">pywing.plugins</p>
+          <h1>Plugins playground</h1>
+          <p class="lede">
+            Native dialogs, clipboard, notifications and single-instance
+            behavior through <code>App(plugins=[...])</code>.
+          </p>
+        </div>
+        <div class="badge" id="badge">
+          <span class="dot"></span>
+          <span id="status">connecting…</span>
+        </div>
+      </header>
+
+      <section class="grid">
+        <article class="card">
+          <h2>File dialogs</h2>
+          <div class="row">
+            <button class="btn btn-primary" id="open-file" type="button">Open file</button>
+            <button class="btn" id="open-files" type="button">Open files</button>
+            <button class="btn" id="save-file" type="button">Save file</button>
+            <button class="btn" id="pick-dir" type="button">Pick directory</button>
+          </div>
+          <pre class="result" id="dialog-result">—</pre>
+        </article>
+
+        <article class="card">
+          <h2>Clipboard</h2>
+          <textarea id="clip-text" rows="3" placeholder="Clipboard text…"></textarea>
+          <div class="row">
+            <button class="btn btn-primary" id="clip-write" type="button">Write</button>
+            <button class="btn" id="clip-read" type="button">Read</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <h2>Notification</h2>
+          <label class="field"><span>Title</span><input id="note-title" value="pywing" /></label>
+          <label class="field"><span>Body</span><input id="note-body" value="Hello from the notification plugin!" /></label>
+          <div class="row">
+            <button class="btn btn-primary" id="notify" type="button">Send notification</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <h2>Single instance</h2>
+          <p class="hint">
+            While this app is running, launch the same app again (for example
+            <code>pyw dev --path examples/plugins-demo</code>). The second
+            process forwards its args/cwd here and exits.
+          </p>
+          <pre class="result" id="instance-result">waiting…</pre>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Activity</h2>
+          <button class="btn btn-small" id="clear-log" type="button">Clear</button>
+        </div>
+        <ol class="log" id="log"></ol>
+      </section>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>

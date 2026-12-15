@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Sequence
 from pathlib import Path
 
 from pywing.commands import CommandRegistry, get_global_registry
 from pywing.ipc import IpcRouter
 from pywing.menu import Menu
+from pywing.plugins.base import Plugin, PluginManager
 from pywing.splash import SplashOptions
 from pywing.tray import TrayOptions
 from pywing.window import WindowOptions, parse_hex_color
@@ -33,6 +35,7 @@ class App:
         menu: Menu | None = None,
         splash: SplashOptions | bool | None = True,
         background: str | None = None,
+        plugins: Sequence[Plugin] | None = None,
     ) -> None:
         self.base_dir = Path(base_dir) if base_dir else Path.cwd()
 
@@ -100,9 +103,15 @@ class App:
         else:
             self.splash = splash
         self.background_rgb = parse_hex_color(background) if background else None
+        self.plugins = PluginManager(plugins)
+
+    def register_plugin(self, plugin: Plugin) -> None:
+        """Add a plugin before ``run()`` (commands are namespaced per plugin)."""
+        self.plugins.add(plugin)
 
     def run(self) -> None:
         install_window_commands(self.registry)
+        self.plugins.install_commands(self.registry)
 
         from pywing.platforms import create_host
 

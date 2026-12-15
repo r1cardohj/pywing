@@ -192,6 +192,21 @@ class LinuxHost:
 
         self.runtime.start()
         self._dispatcher = MainThreadDispatcher()
+        from pywing.platforms.linux.capabilities import create_linux_services
+
+        services = create_linux_services(
+            call_on_main=self._dispatcher.call,
+            resolve_window=lambda ref: self._state(ref).window,
+        )
+        if not self.app.plugins.startup(
+            app=self.app,
+            registry=self.app.registry,
+            base_dir=self.app.base_dir,
+            services=services,
+        ):
+            self.app.plugins.shutdown()
+            self.runtime.stop()
+            return
         self._controller = LinuxWindowController(self._dispatcher.call)
         self._controller.bind(
             self,
@@ -413,6 +428,7 @@ class LinuxHost:
         else:
             webview.load_uri(target_url)
         _trace("webview-visible")
+        self.app.plugins.window_ready(window_id)
         return window_id
 
     def create_splash(self, options: WindowOptions) -> Gtk.Widget:
@@ -1050,6 +1066,7 @@ class LinuxHost:
             Gtk.main_quit()
 
     def shutdown(self) -> None:
+        self.app.plugins.shutdown()
         EMITTER.set_transport(None)
         if self._reload_server is not None:
             self._reload_server.close()

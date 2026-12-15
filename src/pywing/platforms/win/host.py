@@ -310,6 +310,8 @@ def _run_ui_on_current_thread(app: App) -> None:
                 f"Failed to navigate to:\n{target_url}\n\n{exc}",
             )
             close_window(hwnd)
+        else:
+            app.plugins.window_ready(hwnd)
 
     def start_webview_for(hwnd: int) -> None:
         nonlocal env_ready
@@ -512,6 +514,8 @@ def _run_ui_on_current_thread(app: App) -> None:
         }
 
     def run_window_op(op: str, payload: dict[str, Any]) -> Any:
+        if op == "ui_call":
+            return payload["fn"]()
         if op == "open":
             return create_window(payload["options"], primary=False)
         if op == "list":
@@ -859,6 +863,24 @@ def _run_ui_on_current_thread(app: App) -> None:
         win32gui.PostMessage(hwnd, WM_WEBVIEW_READY, 0, 0)
         return hwnd
 
+    from pywing.platforms.win.capabilities import create_windows_services
+
+    services = create_windows_services(
+        call_on_ui=lambda fn: win_ctrl._call("ui_call", fn=fn),
+        resolve_window=resolve_window,
+    )
+    if not app.plugins.startup(
+        app=app,
+        registry=app.registry,
+        base_dir=app.base_dir,
+        services=services,
+    ):
+        app.plugins.shutdown()
+        runtime.stop()
+        gdiplus.shutdown(gdi_token)
+        pythoncom.CoUninitialize()
+        return
+
     EMITTER.set_transport(queue_ipc_reply)
     create_window(app.options, primary=True)
     if is_dev_mode() and primary_hwnd:
@@ -868,6 +890,7 @@ def _run_ui_on_current_thread(app: App) -> None:
     try:
         run_message_loop()
     finally:
+        app.plugins.shutdown()
         if app.tray is not None and primary_hwnd and win32gui.IsWindow(primary_hwnd):
             remove_tray_icon(primary_hwnd)
         win_ctrl.unbind()

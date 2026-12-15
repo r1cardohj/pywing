@@ -31,6 +31,12 @@ PUBLIC_MODULES = [
     "frontend.py",
     "ipc.py",
     "menu.py",
+    "plugins/__init__.py",
+    "plugins/base.py",
+    "plugins/clipboard.py",
+    "plugins/dialogs.py",
+    "plugins/notifications.py",
+    "plugins/single_instance.py",
     "protocol.py",
     "splash.py",
     "tray.py",
@@ -55,7 +61,15 @@ def test_public_layer_has_no_os_specific_imports() -> None:
         for line in (root / rel).read_text(encoding="utf-8").splitlines():
             stripped = line.strip()
             if stripped.startswith(("import ", "from ")) and any(
-                token in stripped for token in ("win32", "ctypes", "pythoncom")
+                token in stripped
+                for token in (
+                    "win32",
+                    "ctypes",
+                    "pythoncom",
+                    "AppKit",
+                    "objc",
+                    "gi.repository",
+                )
             ):
                 offenders.append(f"{rel}: {stripped}")
     assert not offenders, "OS-specific imports in the public layer:\n" + "\n".join(offenders)

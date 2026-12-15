@@ -269,6 +269,7 @@ def build_cmd(
                 "--include-module=pythoncom",
                 "--include-module=pywintypes",
                 "--include-module=win32api",
+                "--include-module=win32clipboard",
                 "--include-module=win32con",
                 "--include-module=win32gui",
                 "--include-module=win32timezone",

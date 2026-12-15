@@ -254,6 +254,67 @@
       ),
   };
 
+  function pluginCall(name, command, args = {}, { withWindow = false } = {}) {
+    const payload = { ...(args || {}) };
+    if (withWindow) {
+      payload.window = SELF_WINDOW;
+    }
+    return invoke(`plugin:${name}|${command}`, payload);
+  }
+
+  function dialogOptions(options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    return compact({
+      title: opts.title,
+      default_path: opts.defaultPath ?? opts.default_path,
+      filters: opts.filters,
+    });
+  }
+
+  function directoryOptions(options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    return compact({
+      title: opts.title,
+      default_path: opts.defaultPath ?? opts.default_path,
+    });
+  }
+
+  const pluginsApi = {
+    dialogs: {
+      openFile: (options) =>
+        pluginCall("dialogs", "open_file", dialogOptions(options), {
+          withWindow: true,
+        }),
+      openFiles: (options) =>
+        pluginCall("dialogs", "open_files", dialogOptions(options), {
+          withWindow: true,
+        }),
+      saveFile: (options) =>
+        pluginCall("dialogs", "save_file", dialogOptions(options), {
+          withWindow: true,
+        }),
+      pickDirectory: (options) =>
+        pluginCall("dialogs", "pick_directory", directoryOptions(options), {
+          withWindow: true,
+        }),
+    },
+    clipboard: {
+      readText: () => pluginCall("clipboard", "read_text"),
+      writeText: (text) =>
+        pluginCall("clipboard", "write_text", { text }).then(() => undefined),
+    },
+    notifications: {
+      send: (options = {}) => {
+        const opts = typeof options === "string" ? { title: options } : options || {};
+        return pluginCall(
+          "notifications",
+          "send",
+          compact({ title: opts.title, body: opts.body })
+        ).then(() => undefined);
+      },
+    },
+  };
+
   function positionSizeResult(result) {
     return {
       x: result.x,
@@ -266,8 +327,9 @@
   // await pywing.greet({ name: "world" })
   // await pywing.invoke("greet", { name: "world" })
   // await pywing.window.setTitle("Settings")
+  // await pywing.plugins.dialogs.openFile({ title: "Pick a file" })
   window.pywing = new Proxy(
-    { invoke, listen, window: windowApi },
+    { invoke, listen, window: windowApi, plugins: pluginsApi },
     {
       get(target, prop, receiver) {
         if (prop in target) {

@@ -1,0 +1,319 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from pywing import App
+from pywing.commands import CommandRegistry, call_command
+from pywing.events import EMITTER
+from pywing.platforms.capabilities import NotSupportedError, PlatformServices
+from pywing.plugins import clipboard, dialogs, notifications, single_instance
+from pywing.plugins.base import Plugin, PluginContext, PluginManager
+from pywing.window_api import reset_window_controller
+
+
+class _RecorderPlugin(Plugin):
+    def __init__(self, name: str, *, startup: bool | None = True) -> None:
+        super().__init__()
+        self.name = name
+        self.startup_result = startup
+        self.events: list[tuple] = []
+
+    def commands(self):
+        return {f"cmd_{self.name}": lambda value="": f"{self.name}:{value}"}
+
+    def on_startup(self, ctx: PluginContext):
+        self.events.append(("startup", ctx.base_dir))
+        super().on_startup(ctx)
+        return self.startup_result
+
+    def on_window_ready(self, window_id: int) -> None:
+        self.events.append(("window_ready", window_id))
+
+    def on_shutdown(self) -> None:
+        self.events.append(("shutdown",))
+
+
+def _ctx(tmp_path: Path, services: PlatformServices | None = None) -> PluginContext:
+    app = App(base_dir=tmp_path)
+    return PluginContext(
+        app=app,
+        registry=app.registry,
+        base_dir=tmp_path,
+        services=services or PlatformServices(),
+    )
+
+
+def test_plugin_manager_registers_namespaced_commands() -> None:
+    manager = PluginManager([_RecorderPlugin("alpha"), _RecorderPlugin("beta")])
+    registry = CommandRegistry()
+    manager.install_commands(registry)
+    assert registry.names() == [
+        "plugin:alpha|cmd_alpha",
+        "plugin:beta|cmd_beta",
+    ]
+    assert call_command(registry, "plugin:alpha|cmd_alpha", {"value": "x"}) == "alpha:x"
+
+    with pytest.raises(RuntimeError, match="after App.run"):
+        manager.add(_RecorderPlugin("gamma"))
+
+
+def test_plugin_manager_rejects_bad_or_duplicate_names() -> None:
+    manager = PluginManager()
+    with pytest.raises(ValueError, match="non-empty"):
+        manager.add(_RecorderPlugin(""))
+    with pytest.raises(ValueError, match="must not contain"):
+        manager.add(_RecorderPlugin("bad|name"))
+    manager.add(_RecorderPlugin("dup"))
+    with pytest.raises(ValueError, match="already registered"):
+        manager.add(_RecorderPlugin("dup"))
+
+    registry = CommandRegistry()
+    registry.register("plugin:alpha|cmd_alpha", lambda: None)
+    with pytest.raises(ValueError, match="already registered"):
+        PluginManager([_RecorderPlugin("alpha")]).install_commands(registry)
+
+
+def test_plugin_startup_abort_and_shutdown_order(tmp_path: Path) -> None:
+    first = _RecorderPlugin("first")
+    aborting = _RecorderPlugin("second", startup=False)
+    third = _RecorderPlugin("third")
+    manager = PluginManager([first, aborting, third])
+    ctx = _ctx(tmp_path)
+
+    assert manager.startup(
+        app=ctx.app, registry=ctx.registry, base_dir=ctx.base_dir, services=ctx.services
+    ) is False
+    assert third.events == []  # not started after abort
+    manager.shutdown()
+    manager.shutdown()  # idempotent
+    assert [event[0] for event in first.events] == ["startup", "shutdown"]
+    assert [event[0] for event in aborting.events] == ["startup", "shutdown"]
+    assert third.events == []
+
+
+def test_window_ready_and_shutdown_errors_are_isolated(tmp_path: Path) -> None:
+    class Bad(Plugin):
+        name = "bad"
+
+        def on_window_ready(self, window_id: int) -> None:
+            raise RuntimeError("boom")
+
+        def on_shutdown(self) -> None:
+            raise RuntimeError("cleanup boom")
+
+    good = _RecorderPlugin("good")
+    manager = PluginManager([Bad(), good])
+    ctx = _ctx(tmp_path)
+    manager.startup(
+        app=ctx.app, registry=ctx.registry, base_dir=ctx.base_dir, services=ctx.services
+    )
+    manager.window_ready(7)
+    assert good.events[-1] == ("window_ready", 7)
+    manager.shutdown()
+    assert good.events[-1] == ("shutdown",)
+
+
+def test_app_plugins_registration_and_run(monkeypatch, tmp_path: Path) -> None:
+    import pywing.platforms as platforms
+
+    plugin = _RecorderPlugin("demo")
+    app = App(base_dir=tmp_path, plugins=[plugin])
+    app.register_plugin(_RecorderPlugin("extra"))
+
+    class FakeHost:
+        def __init__(self, app) -> None:
+            self.app = app
+
+        def run(self) -> None:
+            assert self.app.registry.get("plugin:demo|cmd_demo") is not None
+            assert self.app.registry.get("plugin:extra|cmd_extra") is not None
+            assert self.app.registry.get("window_get_info") is not None
+
+    monkeypatch.setattr(platforms, "create_host", lambda app: FakeHost(app))
+    app.run()
+
+
+# ---------------------------------------------------------------------------
+# Built-in plugins with fake platform services
+# ---------------------------------------------------------------------------
+
+
+class FakeDialogs:
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    def open_file(self, **kwargs):
+        self.calls.append(("open_file", kwargs))
+        return "/tmp/a.txt"
+
+    def open_files(self, **kwargs):
+        self.calls.append(("open_files", kwargs))
+        return ["/tmp/a.txt", "/tmp/b.txt"]
+
+    def save_file(self, **kwargs):
+        self.calls.append(("save_file", kwargs))
+        return "/tmp/out.txt"
+
+    def pick_directory(self, **kwargs):
+        self.calls.append(("pick_directory", kwargs))
+        return "/tmp/dir"
+
+
+class FakeClipboard:
+    def __init__(self) -> None:
+        self.value = ""
+
+    def read_text(self) -> str:
+        return self.value
+
+    def write_text(self, text: str) -> None:
+        self.value = text
+
+
+class FakeNotifications:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, str]] = []
+
+    def send(self, title: str, body: str = "") -> None:
+        self.sent.append((title, body))
+
+
+class FakeSingleInstance:
+    def __init__(self, primary: bool = True) -> None:
+        self.primary = primary
+        self.acquired: list[tuple[str, object]] = []
+        self.released = 0
+
+    def acquire(self, app_id: str, callback) -> bool:
+        self.acquired.append((app_id, callback))
+        return self.primary
+
+    def release(self) -> None:
+        self.released += 1
+
+
+def _started_plugin(plugin: Plugin, services: PlatformServices, tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, services)
+    assert plugin.on_startup(ctx) is not False
+
+
+def test_dialogs_plugin_delegates_and_normalizes_filters(tmp_path: Path) -> None:
+    service = FakeDialogs()
+    plugin = dialogs()
+    _started_plugin(plugin, PlatformServices(dialogs=service), tmp_path)
+
+    assert plugin.open_file(
+        window=5,
+        title="Open",
+        default_path="/tmp",
+        filters=[{"name": "Text", "extensions": ["*.txt", "md"]}],
+    ) == "/tmp/a.txt"
+    assert service.calls[0] == (
+        "open_file",
+        {
+            "window": 5,
+            "title": "Open",
+            "default_path": "/tmp",
+            "filters": [{"name": "Text", "extensions": ["txt", "md"]}],
+        },
+    )
+    assert plugin.open_files() == ["/tmp/a.txt", "/tmp/b.txt"]
+    assert plugin.save_file() == "/tmp/out.txt"
+    assert plugin.pick_directory() == "/tmp/dir"
+
+
+def test_builtin_plugins_raise_when_unavailable(tmp_path: Path) -> None:
+    for plugin in (dialogs(), clipboard(), notifications(), single_instance("x")):
+        ctx = _ctx(tmp_path)
+        with pytest.raises((NotSupportedError, RuntimeError)):
+            if plugin.name == "single_instance":
+                plugin.on_startup(ctx)
+            else:
+                if hasattr(plugin, "on_startup"):
+                    plugin.on_startup(ctx)
+                # calling before/without service must fail cleanly
+                if plugin.name == "dialogs":
+                    plugin.open_file()
+                elif plugin.name == "clipboard":
+                    plugin.read_text()
+                else:
+                    plugin.send("t")
+
+    with pytest.raises(RuntimeError, match="not started"):
+        dialogs().open_file()
+
+
+def test_clipboard_and_notification_plugins(tmp_path: Path) -> None:
+    clip = FakeClipboard()
+    notes = FakeNotifications()
+    clip_plugin, note_plugin = clipboard(), notifications()
+    services = PlatformServices(clipboard=clip, notifications=notes)
+    _started_plugin(clip_plugin, services, tmp_path)
+    _started_plugin(note_plugin, services, tmp_path)
+
+    clip_plugin.write_text("hello")
+    assert clip_plugin.read_text() == "hello"
+    note_plugin.send("Title", "Body")
+    assert notes.sent == [("Title", "Body")]
+
+
+def test_single_instance_plugin_forwarding_and_activation(monkeypatch, tmp_path: Path) -> None:
+    service = FakeSingleInstance(primary=True)
+    calls: list[object] = []
+    events: list[tuple] = []
+
+    class FakeWindow:
+        def show(self) -> None:
+            calls.append("show")
+
+    monkeypatch.setattr("pywing.window_api.get_window", lambda: FakeWindow())
+    EMITTER.set_transport(lambda target, message: events.append((target, message)))
+    try:
+        received: list[tuple[list[str], str]] = []
+        plugin = single_instance(
+            "test-app", lambda args, cwd: received.append((args, cwd))
+        )
+        _started_plugin(plugin, PlatformServices(single_instance=service), tmp_path)
+        assert plugin.app_id == "test-app"
+        assert service.acquired[0][0] == "test-app"
+
+        callback = service.acquired[0][1]
+        callback({"args": ["--open", "x"], "cwd": "/work"})
+        assert received == [(["--open", "x"], "/work")]
+        assert events[-1][1]["event"] == "second-instance"
+        assert events[-1][1]["payload"] == {"args": ["--open", "x"], "cwd": "/work"}
+        assert calls == ["show"]
+
+        plugin.on_shutdown()
+        assert service.released == 1
+    finally:
+        EMITTER.set_transport(None)
+        reset_window_controller()
+
+
+def test_single_instance_secondary_aborts_startup(tmp_path: Path) -> None:
+    service = FakeSingleInstance(primary=False)
+    plugin = single_instance("test-app")
+    manager = PluginManager([plugin])
+    ctx = _ctx(tmp_path, PlatformServices(single_instance=service))
+    assert manager.startup(
+        app=ctx.app, registry=ctx.registry, base_dir=ctx.base_dir, services=ctx.services
+    ) is False
+    manager.shutdown()
+    assert service.released == 1
+
+
+def test_single_instance_derives_app_id(tmp_path: Path) -> None:
+    (tmp_path / "pywing.toml").write_text(
+        '[app]\nname = "My App!"\nentry = "src-pywing/main.py"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src-pywing").mkdir()
+    (tmp_path / "src-pywing" / "main.py").write_text("", encoding="utf-8")
+    service = FakeSingleInstance()
+    plugin = single_instance()
+    ctx = _ctx(tmp_path, PlatformServices(single_instance=service))
+    plugin.on_startup(ctx)
+    assert plugin.app_id == "My-App"

@@ -509,6 +509,21 @@ class MacHost:
 
         self.runtime.start()
         self._dispatcher = MainThreadDispatcher.alloc().init()
+        from pywing.platforms.mac.capabilities import create_mac_services
+
+        services = create_mac_services(
+            call_on_main=self._dispatcher.call,
+            resolve_window=lambda ref: self._state(ref).window,
+        )
+        if not self.app.plugins.startup(
+            app=self.app,
+            registry=self.app.registry,
+            base_dir=self.app.base_dir,
+            services=services,
+        ):
+            self.app.plugins.shutdown()
+            self.runtime.stop()
+            return
         self._controller = MacWindowController(self._dispatcher.call)
         self._controller.bind(
             self,
@@ -678,6 +693,7 @@ class MacHost:
         else:
             webview.loadRequest_(NSURLRequest.requestWithURL_(target))
         _trace("webview-visible")
+        self.app.plugins.window_ready(window_id)
         return window_id
 
     def create_splash(self, options: WindowOptions, width: int, height: int):
@@ -1416,6 +1432,7 @@ class MacHost:
             self.stop_running_app()
 
     def shutdown(self) -> None:
+        self.app.plugins.shutdown()
         EMITTER.set_transport(None)
         if self._reload_server is not None:
             self._reload_server.close()
