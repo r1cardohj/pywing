@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@pywing/api": "^0.0.3",
     "vue": "^3.5.13"
   },
   "devDependencies": {

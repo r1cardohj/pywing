@@ -45,6 +45,10 @@ def test_pywing_new_and_load(tmp_path: Path) -> None:
     pkg = (app_dir / "package.json").read_text(encoding="utf-8")
     assert "demo-app" in pkg
     assert "vite" in pkg
+    assert '"@pywing/api": "^0.0.3"' in pkg
+    main_js = (app_dir / "src" / "main.js").read_text(encoding="utf-8")
+    assert 'from "@pywing/api"' in main_js
+    assert 'invoke("greet"' in main_js
 
     project = load_project(app_dir)
     assert project.name == "demo-app"

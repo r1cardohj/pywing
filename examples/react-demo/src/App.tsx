@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { getCurrentWindow } from "@pywing/api";
 import { greet, onGreeted, type GreetedPayload } from "./plugins/greeter";
 
 interface WindowSummary {
@@ -20,10 +21,9 @@ export default function App() {
       setEvents((previous) => [payload, ...previous].slice(0, 5));
     });
     let cancelled = false;
-    window.pywing.window
+    getCurrentWindow()
       .getInfo()
-      .then((info) => {
-        if (!cancelled) {
+      .then((info) => {        if (!cancelled) {
           setWindowInfo({
             label: info.label,
             width: info.bounds.width,

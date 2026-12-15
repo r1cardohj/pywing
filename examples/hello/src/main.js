@@ -1,4 +1,5 @@
 import "./style.css";
+import { invoke, listen, whenBridgeReady } from "@pywing/api";
 
 const app = document.querySelector("#app");
 app.innerHTML = `
@@ -29,24 +30,9 @@ app.innerHTML = `
 
 const out = document.querySelector("#out");
 
-async function waitForBridge(timeoutMs = 5000) {
-  if (window.pywing) return;
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("bridge timeout")), timeoutMs);
-    window.addEventListener(
-      "pywing-ready",
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true }
-    );
-  });
-}
-
 async function run(_label, fn) {
   try {
-    await waitForBridge();
+    await whenBridgeReady();
     out.className = "";
     out.textContent = "…";
     out.textContent = String(await fn());
@@ -59,39 +45,39 @@ async function run(_label, fn) {
 
 document.querySelector("#greet").addEventListener("click", () => {
   const name = document.querySelector("#name").value || "world";
-  run("greet", () => pywing.greet({ name }));
+  run("greet", () => invoke("greet", { name }));
 });
 
 document.querySelector("#slow").addEventListener("click", () => {
   const name = document.querySelector("#name").value || "world";
-  run("async", () => pywing.slow_greet({ name, delay_ms: 500 }));
+  run("async", () => invoke("slow_greet", { name, delay_ms: 500 }));
 });
 
 document.querySelector("#stream").addEventListener("click", () => {
   const name = document.querySelector("#name").value || "world";
-  run("stream", () => pywing.stream_greet({ name, steps: 5 }));
+  run("stream", () => invoke("stream_greet", { name, steps: 5 }));
 });
 
 document.querySelector("#hide").addEventListener("click", () => {
-  run("hide", () => pywing.hide_window());
+  run("hide", () => invoke("hide_window"));
 });
 
 document.querySelector("#open").addEventListener("click", () => {
   run("open", () =>
-    pywing.open_window({ title: "pywing about", width: 420, height: 320 })
+    invoke("open_window", { title: "pywing about", width: 420, height: 320 })
   );
 });
 
 document.querySelector("#quit").addEventListener("click", () => {
-  run("quit", () => pywing.quit_app());
+  run("quit", () => invoke("quit_app"));
 });
 
-waitForBridge()
+whenBridgeReady()
   .then(() => {
     out.className = "ok";
     out.textContent = "Bridge ready.";
     // Python -> JS events, pushed while stream_greet is still running.
-    pywing.listen("greet-progress", ({ payload }) => {
+    listen("greet-progress", ({ payload }) => {
       out.className = "";
       out.textContent = `Streaming ${payload.step}/${payload.total}…`;
     });

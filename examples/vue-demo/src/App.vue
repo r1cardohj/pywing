@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
+import { getCurrentWindow } from "@pywing/api";
 import { greet, onGreeted, type GreetedPayload } from "./plugins/greeter";
 
 const name = ref("world");
@@ -15,7 +16,7 @@ onMounted(async () => {
     events.value = [payload, ...events.value].slice(0, 5);
   });
   try {
-    const info = await window.pywing.window.getInfo();
+    const info = await getCurrentWindow().getInfo();
     windowInfo.value = {
       label: info.label,
       width: info.bounds.width,

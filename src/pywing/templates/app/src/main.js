@@ -1,4 +1,5 @@
 import "./style.css";
+import { invoke, whenBridgeReady } from "@pywing/api";
 
 const app = document.querySelector("#app");
 app.innerHTML = `
@@ -22,24 +23,9 @@ app.innerHTML = `
 
 const out = document.querySelector("#out");
 
-async function waitForBridge(timeoutMs = 5000) {
-  if (window.pywing) return;
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("bridge timeout")), timeoutMs);
-    window.addEventListener(
-      "pywing-ready",
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true }
-    );
-  });
-}
-
 async function run(_label, fn) {
   try {
-    await waitForBridge();
+    await whenBridgeReady();
     out.className = "";
     out.textContent = "…";
     out.textContent = String(await fn());
@@ -52,15 +38,15 @@ async function run(_label, fn) {
 
 document.querySelector("#greet").addEventListener("click", () => {
   const name = document.querySelector("#name").value || "world";
-  run("greet", () => pywing.greet({ name }));
+  run("greet", () => invoke("greet", { name }));
 });
 
 document.querySelector("#slow").addEventListener("click", () => {
   const name = document.querySelector("#name").value || "world";
-  run("async", () => pywing.slow_greet({ name }));
+  run("async", () => invoke("slow_greet", { name }));
 });
 
-waitForBridge()
+whenBridgeReady()
   .then(() => {
     out.className = "ok";
     out.textContent = "Bridge ready.";
