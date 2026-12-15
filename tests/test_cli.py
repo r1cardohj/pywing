@@ -216,7 +216,11 @@ def test_linux_build_flags(
         arg.startswith("--include-data-files=") and arg.endswith("=pyw.toml")
         for arg in cmd
     )
-    assert not any(arg.endswith(".exe") for arg in cmd)
+    # Artifact name must not be a Windows .exe (sys.executable may be python.exe).
+    output_name = next(
+        arg.split("=", 1)[1] for arg in cmd if arg.startswith("--output-filename=")
+    )
+    assert not output_name.endswith(".exe")
     assert (f"--output-folder-name={folder_name}" in cmd) is (folder_name is not None)
     assert "Built" in result.output or "Build finished" in result.output
 
