@@ -19,6 +19,7 @@ from pywing.platforms.capabilities import (
     PlatformServices,
     SecondInstanceCallback,
 )
+from pywing.platforms.win.shortcuts import WindowsGlobalShortcutService
 
 logger = logging.getLogger("pywing.win.capabilities")
 
@@ -581,6 +582,7 @@ def create_windows_services(
         clipboard=WindowsClipboardService(),
         notifications=WindowsNotificationService(call_on_ui, resolve_window),
         single_instance=WindowsSingleInstanceService(),
+        global_shortcut=WindowsGlobalShortcutService(call_on_ui),
     )
 
 

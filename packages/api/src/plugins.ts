@@ -5,6 +5,7 @@ import type {
   NotificationOptions,
   Plugin,
   PluginCommands,
+  ShortcutHandler,
 } from "./types.js";
 
 export interface DialogsApi {
@@ -23,12 +24,23 @@ export interface NotificationsApi {
   send(options?: NotificationOptions | string): Promise<void>;
 }
 
+export interface GlobalShortcutApi {
+  register(
+    shortcuts: string | string[],
+    handler: ShortcutHandler
+  ): Promise<void>;
+  unregister(shortcuts: string | string[]): Promise<void>;
+  unregisterAll(): Promise<void>;
+  isRegistered(shortcut: string): Promise<boolean>;
+}
+
 export interface PluginsApi {
   list(): Promise<string[]>;
   isAvailable(name: string): Promise<boolean>;
   dialogs: DialogsApi;
   clipboard: ClipboardApi;
   notifications: NotificationsApi;
+  globalShortcut: GlobalShortcutApi;
 }
 
 export function listPlugins(): Promise<string[]> {
@@ -65,10 +77,21 @@ export const notifications: NotificationsApi = {
   send: (options) => requireBridge().plugins.notifications.send(options),
 };
 
+export const globalShortcut: GlobalShortcutApi = {
+  register: (shortcuts, handler) =>
+    requireBridge().plugins.globalShortcut.register(shortcuts, handler),
+  unregister: (shortcuts) =>
+    requireBridge().plugins.globalShortcut.unregister(shortcuts),
+  unregisterAll: () => requireBridge().plugins.globalShortcut.unregisterAll(),
+  isRegistered: (shortcut) =>
+    requireBridge().plugins.globalShortcut.isRegistered(shortcut),
+};
+
 export const plugins: PluginsApi = {
   list: listPlugins,
   isAvailable: isPluginAvailable,
   dialogs,
   clipboard,
   notifications,
+  globalShortcut,
 };

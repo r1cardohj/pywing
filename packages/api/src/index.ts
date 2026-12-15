@@ -9,6 +9,7 @@ export {
 export {
   clipboard,
   dialogs,
+  globalShortcut,
   isPluginAvailable,
   listPlugins,
   notifications,
@@ -16,6 +17,7 @@ export {
   plugins,
   type ClipboardApi,
   type DialogsApi,
+  type GlobalShortcutApi,
   type NotificationsApi,
   type PluginsApi,
 } from "./plugins.js";

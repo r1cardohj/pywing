@@ -47,6 +47,10 @@ BUILTIN_PLUGINS: dict[str, tuple[str, str]] = {
     "clipboard": ("pywing.plugins.clipboard", "clipboard"),
     "notifications": ("pywing.plugins.notifications", "notifications"),
     "single_instance": ("pywing.plugins.single_instance", "single_instance"),
+    "global_shortcut": (
+        "pywing.plugins.global_shortcut",
+        "global_shortcut",
+    ),
 }
 
 BUILTIN_DESCRIPTIONS: dict[str, str] = {
@@ -54,6 +58,7 @@ BUILTIN_DESCRIPTIONS: dict[str, str] = {
     "clipboard": "Clipboard text read/write",
     "notifications": "System notifications",
     "single_instance": "Single-instance lock and activation",
+    "global_shortcut": "Global keyboard shortcut registration and events",
 }
 
 

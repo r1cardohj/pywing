@@ -304,6 +304,49 @@ loaded and are excluded from `pyw build`. Use `factory` only for app-local
 plugins or when you need to point at a specific module manually; installed
 packages are resolved by name.
 
+### Built-in global shortcuts
+
+The bundled `global_shortcut` plugin registers OS-level keyboard shortcuts:
+
+```toml
+[plugins.global_shortcut]
+enabled = true
+# optional shortcuts registered when the first window is ready:
+# shortcuts = ["CommandOrControl+Shift+Space"]
+```
+
+```ts
+import { plugins, whenBridgeReady } from "@pywing/api";
+
+await whenBridgeReady();
+await plugins.globalShortcut.register(
+  "CommandOrControl+Shift+Space",
+  (event) => {
+    // event: { shortcut: string, id: number, state: "Pressed" | "Released" }
+    if (event.state === "Pressed") {
+      console.log(event.shortcut, event.id);
+    }
+  }
+);
+await plugins.globalShortcut.register(["Ctrl+Alt+K", "Ctrl+Alt+L"], (event) => {
+  console.log(event.shortcut, event.state);
+});
+await plugins.globalShortcut.isRegistered("CommandOrControl+Shift+Space");
+await plugins.globalShortcut.unregister("CommandOrControl+Shift+Space");
+await plugins.globalShortcut.unregisterAll();
+```
+
+`register` accepts a single shortcut or an array and returns `Promise<void>` when
+the shortcut is registered; the handler is scoped to that registration and
+receives `Pressed` and `Released` states. The raw `global-shortcut` event is also
+available through `listen("global-shortcut", ...)` with the same payload.
+
+Accelerators support `Ctrl`/`Control`, `Alt`/`Option`, `Shift`,
+`Command`/`Cmd`/`Super`/`Win`/`Meta`, and `CommandOrControl`/`CmdOrCtrl`, plus
+letters, digits, `F1`–`F24` and common named keys (`Space`, `Enter`, `Tab`,
+`Escape`, arrows, `PageUp`, `PageDown`, etc.). On Wayland without X11, global
+shortcuts report `NotSupportedError`.
+
 ## Testing and publishing
 
 1. Install the backend package in editable mode:

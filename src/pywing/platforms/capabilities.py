@@ -69,6 +69,19 @@ class SingleInstanceService(Protocol):
     def release(self) -> None: ...
 
 
+GlobalShortcutCallback = Callable[[str], None]  # state: "Pressed" | "Released"
+
+
+class GlobalShortcutService(Protocol):
+    def register(
+        self, shortcut_id: str, accelerator: str, callback: GlobalShortcutCallback
+    ) -> None: ...
+
+    def unregister(self, shortcut_id: str) -> bool: ...
+
+    def unregister_all(self) -> None: ...
+
+
 @dataclass
 class PlatformServices:
     """Capability implementations provided by the active platform host."""
@@ -77,3 +90,4 @@ class PlatformServices:
     clipboard: ClipboardService | None = None
     notifications: NotificationService | None = None
     single_instance: SingleInstanceService | None = None
+    global_shortcut: GlobalShortcutService | None = None

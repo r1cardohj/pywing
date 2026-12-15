@@ -18,6 +18,7 @@ from pywing.platforms.capabilities import (
     PlatformServices,
     SecondInstanceCallback,
 )
+from pywing.platforms.linux.shortcuts import LinuxGlobalShortcutService
 
 logger = logging.getLogger("pywing.linux.capabilities")
 
@@ -351,4 +352,5 @@ def create_linux_services(
         clipboard=LinuxClipboardService(call_on_main),
         notifications=LinuxNotificationService(call_on_main),
         single_instance=LinuxSingleInstanceService(),
+        global_shortcut=LinuxGlobalShortcutService(),
     )

@@ -284,6 +284,93 @@
     return Array.isArray(names) ? names.map(String) : [];
   }
 
+  function shortcutList(value) {
+    if (typeof value === "string") {
+      const shortcut = value.trim();
+      if (!shortcut) {
+        throw new TypeError("shortcut must be a non-empty string");
+      }
+      return [shortcut];
+    }
+    if (Array.isArray(value)) {
+      if (!value.length) {
+        throw new TypeError("shortcut list must not be empty");
+      }
+      return value.map((item) => {
+        if (typeof item !== "string" || !item.trim()) {
+          throw new TypeError("each shortcut must be a non-empty string");
+        }
+        return item.trim();
+      });
+    }
+    throw new TypeError("shortcut must be a string or an array of strings");
+  }
+
+  function singleShortcut(value) {
+    if (typeof value !== "string" || !value.trim()) {
+      throw new TypeError("shortcut must be a non-empty string");
+    }
+    return value.trim();
+  }
+
+  const shortcutUnsubscribers = new Map();
+
+  async function registerGlobalShortcuts(shortcuts, handler) {
+    if (typeof handler !== "function") {
+      throw new TypeError("shortcut handler must be a function");
+    }
+    for (const shortcut of shortcutList(shortcuts)) {
+      const off = listen("global-shortcut", (event) => {
+        const payload = event && event.payload;
+        if (payload && payload.shortcut === shortcut) {
+          handler(payload);
+        }
+      });
+      try {
+        await pluginCall("global_shortcut", "register", {
+          accelerator: shortcut,
+        });
+      } catch (err) {
+        off();
+        throw err;
+      }
+      const previous = shortcutUnsubscribers.get(shortcut);
+      if (previous) {
+        previous();
+      }
+      shortcutUnsubscribers.set(shortcut, off);
+    }
+  }
+
+  async function unregisterGlobalShortcuts(shortcuts) {
+    for (const shortcut of shortcutList(shortcuts)) {
+      const off = shortcutUnsubscribers.get(shortcut);
+      if (off) {
+        off();
+        shortcutUnsubscribers.delete(shortcut);
+      }
+      await pluginCall("global_shortcut", "unregister", {
+        accelerator: shortcut,
+      });
+    }
+  }
+
+  async function unregisterAllGlobalShortcuts() {
+    for (const off of shortcutUnsubscribers.values()) {
+      off();
+    }
+    shortcutUnsubscribers.clear();
+    await pluginCall("global_shortcut", "unregister_all", {});
+  }
+
+  async function isGlobalShortcutRegistered(shortcut) {
+    return Boolean(
+      await pluginCall("global_shortcut", "is_registered", {
+        accelerator: singleShortcut(shortcut),
+      })
+    );
+  }
+
   const pluginsApi = {
     list: () => listPlugins(),
     isAvailable: async (name) => (await listPlugins()).includes(String(name)),
@@ -319,6 +406,13 @@
           compact({ title: opts.title, body: opts.body })
         ).then(() => undefined);
       },
+    },
+    globalShortcut: {
+      register: (shortcuts, handler) =>
+        registerGlobalShortcuts(shortcuts, handler),
+      unregister: (shortcuts) => unregisterGlobalShortcuts(shortcuts),
+      unregisterAll: () => unregisterAllGlobalShortcuts(),
+      isRegistered: (shortcut) => isGlobalShortcutRegistered(shortcut),
     },
   };
 

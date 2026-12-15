@@ -19,6 +19,7 @@ from pywing.platforms.capabilities import (
     PlatformServices,
     SecondInstanceCallback,
 )
+from pywing.platforms.mac.shortcuts import MacGlobalShortcutService
 
 logger = logging.getLogger("pywing.mac.capabilities")
 
@@ -328,4 +329,5 @@ def create_mac_services(
         clipboard=MacClipboardService(),
         notifications=MacNotificationService(),
         single_instance=MacSingleInstanceService(),
+        global_shortcut=MacGlobalShortcutService(call_on_main),
     )

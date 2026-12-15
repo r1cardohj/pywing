@@ -299,6 +299,47 @@ factory = "plugins.my_tool:create"
 插件也可以写 `enabled = false` 禁用；禁用的插件不会加载，也不会被 `pyw build` 打进包。
 `factory` 只用于应用内本地插件或需要手动指定模块的场景；安装的插件包按名字自动解析。
 
+### 内置全局快捷键
+
+内置的 `global_shortcut` 插件用于注册系统级快捷键：
+
+```toml
+[plugins.global_shortcut]
+enabled = true
+# 可选：在第一个窗口就绪时自动注册
+# shortcuts = ["CommandOrControl+Shift+Space"]
+```
+
+```ts
+import { plugins, whenBridgeReady } from "@pywing/api";
+
+await whenBridgeReady();
+await plugins.globalShortcut.register(
+  "CommandOrControl+Shift+Space",
+  (event) => {
+    // event: { shortcut: string, id: number, state: "Pressed" | "Released" }
+    if (event.state === "Pressed") {
+      console.log(event.shortcut, event.id);
+    }
+  }
+);
+await plugins.globalShortcut.register(["Ctrl+Alt+K", "Ctrl+Alt+L"], (event) => {
+  console.log(event.shortcut, event.state);
+});
+await plugins.globalShortcut.isRegistered("CommandOrControl+Shift+Space");
+await plugins.globalShortcut.unregister("CommandOrControl+Shift+Space");
+await plugins.globalShortcut.unregisterAll();
+```
+
+`register` 支持单个快捷键字符串或字符串数组，注册完成后返回 `Promise<void>`；
+handler 只接收对应注册项的 `Pressed`/`Released` 事件。底层 `global-shortcut`
+事件也可以通过 `listen("global-shortcut", ...)` 收到同样的 payload。
+
+快捷键支持 `Ctrl`/`Control`、`Alt`/`Option`、`Shift`、
+`Command`/`Cmd`/`Super`/`Win`/`Meta`、`CommandOrControl`/`CmdOrCtrl`，以及字母、数字、
+`F1`–`F24` 和常见命名按键（`Space`、`Enter`、`Tab`、`Escape`、方向键、`PageUp`、
+`PageDown` 等）。没有 X11 的 Wayland 环境会返回 `NotSupportedError`。
+
 ## 测试与发布
 
 1. 以 editable 方式安装后端包：

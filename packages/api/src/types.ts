@@ -86,6 +86,16 @@ export interface NotificationOptions {
   body?: string;
 }
 
+export type ShortcutState = "Pressed" | "Released";
+
+export interface ShortcutEvent {
+  shortcut: string;
+  id: number;
+  state: ShortcutState;
+}
+
+export type ShortcutHandler = (event: ShortcutEvent) => void;
+
 export type Unlisten = () => void;
 
 export interface PywingEvent<T = unknown> {
@@ -164,6 +174,15 @@ export interface PluginsBridgeApi {
   };
   notifications: {
     send(options?: NotificationOptions | string): Promise<void>;
+  };
+  globalShortcut: {
+    register(
+      shortcuts: string | string[],
+      handler: ShortcutHandler
+    ): Promise<void>;
+    unregister(shortcuts: string | string[]): Promise<void>;
+    unregisterAll(): Promise<void>;
+    isRegistered(shortcut: string): Promise<boolean>;
   };
 }
 

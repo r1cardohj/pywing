@@ -59,3 +59,46 @@ def test_windows_single_instance_acquire_and_forward() -> None:
         assert isinstance(received[0]["args"], list)
     finally:
         primary.release()
+
+
+def test_windows_global_shortcut_parse_and_dispatch() -> None:
+    import win32con
+    import win32gui
+
+    from pywing.platforms.win.shortcuts import (
+        WindowsGlobalShortcutService,
+        parse_accelerator,
+    )
+
+    assert parse_accelerator("Ctrl+Shift+Space") == (0x0002 | 0x0004, 0x20)
+    assert parse_accelerator("CommandOrControl+Alt+F12") == (0x0002 | 0x0001, 0x7B)
+    with pytest.raises(ValueError, match="unknown modifier"):
+        parse_accelerator("Hyper+K")
+    with pytest.raises(ValueError, match="unknown key"):
+        parse_accelerator("Ctrl+NoSuchKey")
+
+    service = WindowsGlobalShortcutService(lambda fn: fn())
+    fired: list[str] = []
+    try:
+        try:
+            service.register(
+                "test",
+                "Ctrl+Alt+Shift+F11",
+                lambda state: fired.append(state),
+            )
+        except OSError as exc:
+            pytest.skip(f"global shortcut unavailable: {exc}")
+        hotkey_id = next(iter(service._callbacks))
+        win32gui.SendMessage(
+            service._hwnd, win32con.WM_HOTKEY, hotkey_id, 0
+        )
+        assert fired == ["Pressed"]
+        assert service._timer_active is True
+        service._poll_released(service._hwnd)
+        assert fired == ["Pressed", "Released"]
+        assert service._timer_active is False
+        assert service.unregister("test") is True
+    finally:
+        service.unregister_all()
+        if service._hwnd and win32gui.IsWindow(service._hwnd):
+            win32gui.DestroyWindow(service._hwnd)

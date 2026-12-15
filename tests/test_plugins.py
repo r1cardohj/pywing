@@ -560,3 +560,110 @@ def test_single_instance_derives_app_id(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path, PlatformServices(single_instance=service))
     plugin.on_startup(ctx)
     assert plugin.app_id == "My-App"
+
+
+def test_global_shortcut_plugin_registers_commands_and_emits_events(tmp_path: Path):
+    from pywing.events import EMITTER
+    from pywing.platforms.capabilities import PlatformServices
+    from pywing.plugins.global_shortcut import global_shortcut
+
+    class FakeShortcutService:
+        def __init__(self) -> None:
+            self.registered: dict[str, object] = {}
+
+        def register(self, shortcut_id, accelerator, callback) -> None:
+            self.registered[shortcut_id] = callback
+
+        def unregister(self, shortcut_id) -> bool:
+            return self.registered.pop(shortcut_id, None) is not None
+
+        def unregister_all(self) -> None:
+            self.registered.clear()
+
+    service = FakeShortcutService()
+    plugin = global_shortcut(["Ctrl+Shift+Space"])
+    manager = PluginManager([plugin])
+    registry = CommandRegistry()
+    manager.install_commands(registry)
+    app = App(base_dir=tmp_path)
+    events: list[tuple] = []
+    EMITTER.set_transport(lambda target, message: events.append((target, message)))
+    try:
+        assert manager.startup(
+            app=app,
+            registry=registry,
+            base_dir=tmp_path,
+            services=PlatformServices(global_shortcut=service),
+        )
+        # Configured shortcuts are registered once a window is ready.
+        assert service.registered == {}
+        manager.window_ready(1)
+        assert set(service.registered) == {"Ctrl+Shift+Space"}
+
+        result = call_command(
+            registry,
+            "plugin:global_shortcut|register",
+            {"accelerator": "Ctrl+Alt+K"},
+        )
+        assert result["shortcut"] == "Ctrl+Alt+K"
+        assert isinstance(result["id"], int)
+        assert call_command(
+            registry,
+            "plugin:global_shortcut|is_registered",
+            {"accelerator": "Ctrl+Alt+K"},
+        ) is True
+        assert call_command(
+            registry,
+            "plugin:global_shortcut|is_registered",
+            {"accelerator": "ctrl+shift+space"},
+        ) is True
+
+        # Triggering the platform callback pushes Pressed/Released events.
+        toggle_callback = service.registered["Ctrl+Shift+Space"]
+        toggle_callback("Pressed")
+        toggle_callback("Released")
+        assert [message["event"] for _, message in events] == [
+            "global-shortcut",
+            "global-shortcut",
+        ]
+        assert [message["payload"]["state"] for _, message in events] == [
+            "Pressed",
+            "Released",
+        ]
+        assert events[0][1]["payload"]["shortcut"] == "Ctrl+Shift+Space"
+        assert isinstance(events[0][1]["payload"]["id"], int)
+
+        with pytest.raises(ValueError, match="already registered"):
+            call_command(
+                registry,
+                "plugin:global_shortcut|register",
+                {"accelerator": "ctrl+shift+space"},
+            )
+
+        assert call_command(
+            registry,
+            "plugin:global_shortcut|unregister",
+            {"accelerator": "Ctrl+Alt+K"},
+        ) is True
+        assert "Ctrl+Alt+K" not in service.registered
+        call_command(registry, "plugin:global_shortcut|unregister_all", {})
+        assert service.registered == {}
+        manager.shutdown()
+        assert plugin._service is None
+    finally:
+        EMITTER.set_transport(None)
+
+
+def test_global_shortcut_plugin_requires_platform_service(tmp_path: Path) -> None:
+    from pywing.platforms.capabilities import NotSupportedError, PlatformServices
+    from pywing.plugins.global_shortcut import global_shortcut
+
+    plugin = global_shortcut()
+    ctx = PluginContext(
+        app=App(base_dir=tmp_path),
+        registry=CommandRegistry(),
+        base_dir=tmp_path,
+        services=PlatformServices(),
+    )
+    with pytest.raises(NotSupportedError, match="global shortcuts"):
+        plugin.on_startup(ctx)

@@ -396,6 +396,93 @@ async function main() {
     assert.deepEqual(last().args, { title: "Hi", body: "There" });
     reply(null);
     assert.equal(await notePromise, undefined);
+
+    const shortcutEvents = [];
+    const registerPromise = bridge.pywing.plugins.globalShortcut.register(
+      "Ctrl+Shift+Space",
+      (event) => shortcutEvents.push(event)
+    );
+    assert.equal(last().cmd, "plugin:global_shortcut|register");
+    assert.deepEqual(last().args, { accelerator: "Ctrl+Shift+Space" });
+    reply({ shortcut: "Ctrl+Shift+Space", id: 123 });
+    assert.equal(await registerPromise, undefined);
+
+    bridge.receive({
+      event: "global-shortcut",
+      payload: { shortcut: "Ctrl+Shift+Space", id: 123, state: "Pressed" },
+    });
+    bridge.receive({
+      event: "global-shortcut",
+      payload: { shortcut: "Other+Key", id: 9, state: "Pressed" },
+    });
+    bridge.receive({
+      event: "global-shortcut",
+      payload: { shortcut: "Ctrl+Shift+Space", id: 123, state: "Released" },
+    });
+    assert.deepEqual(shortcutEvents, [
+      { shortcut: "Ctrl+Shift+Space", id: 123, state: "Pressed" },
+      { shortcut: "Ctrl+Shift+Space", id: 123, state: "Released" },
+    ]);
+
+    const isRegisteredPromise =
+      bridge.pywing.plugins.globalShortcut.isRegistered("Ctrl+Shift+Space");
+    assert.equal(last().cmd, "plugin:global_shortcut|is_registered");
+    assert.deepEqual(last().args, { accelerator: "Ctrl+Shift+Space" });
+    reply(true);
+    assert.equal(await isRegisteredPromise, true);
+
+    const unregisterPromise = bridge.pywing.plugins.globalShortcut.unregister(
+      "Ctrl+Shift+Space"
+    );
+    assert.equal(last().cmd, "plugin:global_shortcut|unregister");
+    assert.deepEqual(last().args, { accelerator: "Ctrl+Shift+Space" });
+    reply(true);
+    assert.equal(await unregisterPromise, undefined);
+    bridge.receive({
+      event: "global-shortcut",
+      payload: { shortcut: "Ctrl+Shift+Space", id: 123, state: "Pressed" },
+    });
+    assert.equal(shortcutEvents.length, 2);
+
+    const batchEvents = [];
+    const batchPromise = bridge.pywing.plugins.globalShortcut.register(
+      ["Ctrl+A", "Ctrl+B"],
+      (event) => batchEvents.push(event)
+    );
+    assert.equal(last().cmd, "plugin:global_shortcut|register");
+    assert.deepEqual(last().args, { accelerator: "Ctrl+A" });
+    reply({ shortcut: "Ctrl+A", id: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(last().cmd, "plugin:global_shortcut|register");
+    assert.deepEqual(last().args, { accelerator: "Ctrl+B" });
+    reply({ shortcut: "Ctrl+B", id: 2 });
+    assert.equal(await batchPromise, undefined);
+    bridge.receive({
+      event: "global-shortcut",
+      payload: { shortcut: "Ctrl+B", id: 2, state: "Pressed" },
+    });
+    assert.equal(batchEvents.length, 1);
+    assert.equal(batchEvents[0].state, "Pressed");
+
+    const allPromise = bridge.pywing.plugins.globalShortcut.unregisterAll();
+    assert.equal(last().cmd, "plugin:global_shortcut|unregister_all");
+    assert.deepEqual(last().args, {});
+    reply(null);
+    assert.equal(await allPromise, undefined);
+    bridge.receive({
+      event: "global-shortcut",
+      payload: { shortcut: "Ctrl+B", id: 2, state: "Released" },
+    });
+    assert.equal(batchEvents.length, 1);
+
+    await assert.rejects(
+      bridge.pywing.plugins.globalShortcut.register("Ctrl+X", null),
+      /handler must be a function/
+    );
+    await assert.rejects(
+      bridge.pywing.plugins.globalShortcut.register([], () => {}),
+      /must not be empty/
+    );
   }
 
   // Generic pywing.plugin(name) proxy maps methods to plugin:<name>|<command>.

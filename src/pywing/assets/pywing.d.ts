@@ -136,6 +136,28 @@ declare global {
     body?: string;
   }
 
+  type PywingUnlisten = () => void;
+
+  type PywingShortcutState = "Pressed" | "Released";
+
+  interface PywingShortcutEvent {
+    shortcut: string;
+    id: number;
+    state: PywingShortcutState;
+  }
+
+  type PywingShortcutHandler = (event: PywingShortcutEvent) => void;
+
+  interface PywingGlobalShortcutApi {
+    register(
+      shortcuts: string | string[],
+      handler: PywingShortcutHandler
+    ): Promise<void>;
+    unregister(shortcuts: string | string[]): Promise<void>;
+    unregisterAll(): Promise<void>;
+    isRegistered(shortcut: string): Promise<boolean>;
+  }
+
   interface PywingPluginsApi {
     list(): Promise<string[]>;
     isAvailable(name: string): Promise<boolean>;
@@ -152,9 +174,8 @@ declare global {
     notifications: {
       send(options: PywingNotificationOptions | string): Promise<void>;
     };
+    globalShortcut: PywingGlobalShortcutApi;
   }
-
-  type PywingUnlisten = () => void;
 
   interface PywingEvent<T = unknown> {
     event: string;

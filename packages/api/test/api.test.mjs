@@ -9,6 +9,7 @@ import {
   clipboard,
   dialogs,
   getCurrentWindow,
+  globalShortcut,
   invoke,
   isBridgeAvailable,
   isPluginAvailable,
@@ -149,6 +150,12 @@ function installMockBridge() {
         },
       }
     ),
+    globalShortcut: {
+      register: record("plugins.globalShortcut.register", undefined),
+      unregister: record("plugins.globalShortcut.unregister", undefined),
+      unregisterAll: record("plugins.globalShortcut.unregisterAll", undefined),
+      isRegistered: record("plugins.globalShortcut.isRegistered", true),
+    },
   };
   const bridge = {
     invoke: record("invoke", (cmd, args) => ({ cmd, args })),
@@ -254,6 +261,13 @@ test("plugin APIs delegate to the bridge", async () => {
   assert.equal(await dialogs.openFile({ title: "Pick" }), "/tmp/a.txt");
   assert.equal(await clipboard.readText(), "hi");
   assert.equal(await notifications.send({ title: "Hi" }), undefined);
+  assert.equal(
+    await globalShortcut.register("Ctrl+Shift+Space", () => {}),
+    undefined
+  );
+  assert.equal(await globalShortcut.unregister("Ctrl+Shift+Space"), undefined);
+  assert.equal(await globalShortcut.isRegistered("Ctrl+Shift+Space"), true);
+  assert.equal(await globalShortcut.unregisterAll(), undefined);
   const handle = plugin("my_tool");
   assert.equal(await handle.ping({ value: "x" }), "pong");
   // Keep the mock reference alive for future assertions.
@@ -267,6 +281,7 @@ test("plugins namespace aggregates the plugin helpers", async () => {
   assert.equal(plugins.dialogs, dialogs);
   assert.equal(plugins.clipboard, clipboard);
   assert.equal(plugins.notifications, notifications);
+  assert.equal(plugins.globalShortcut, globalShortcut);
 });
 
 test("package facade matches the real injected bridge.js", async () => {

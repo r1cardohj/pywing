@@ -36,6 +36,7 @@ PUBLIC_MODULES = [
     "plugins/clipboard.py",
     "plugins/config.py",
     "plugins/dialogs.py",
+    "plugins/global_shortcut.py",
     "plugins/notifications.py",
     "plugins/single_instance.py",
     "protocol.py",

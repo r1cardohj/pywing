@@ -306,6 +306,7 @@ def test_build_includes_configured_plugin_modules(monkeypatch, tmp_path: Path) -
     toml_path.write_text(
         toml_path.read_text(encoding="utf-8")
         + '\n[plugins]\nclipboard = true\ndialogs = false\n'
+        + 'global_shortcut = true\n'
         + '[plugins.single_instance]\napp_id = "com.example.demo"\n',
         encoding="utf-8",
     )
@@ -313,6 +314,7 @@ def test_build_includes_configured_plugin_modules(monkeypatch, tmp_path: Path) -
     assert result.exit_code == 0, result.output
     cmd = commands[0]
     assert "--include-module=pywing.plugins.clipboard" in cmd
+    assert "--include-module=pywing.plugins.global_shortcut" in cmd
     assert "--include-module=pywing.plugins.single_instance" in cmd
     assert "--include-module=pywing.plugins.dialogs" not in cmd
     assert "--include-module=pywing.plugins.notifications" not in cmd
@@ -326,6 +328,7 @@ def test_plugin_list_without_project(tmp_path: Path, monkeypatch) -> None:
     assert {item["name"] for item in data["builtins"]} == {
         "clipboard",
         "dialogs",
+        "global_shortcut",
         "notifications",
         "single_instance",
     }
