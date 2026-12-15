@@ -1,0 +1,20 @@
+{
+  "name": "pywing-package-plugin-demo",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@pywing/api": "^0.0.3",
+    "pywing-plugin-counter": "file:../pywing-plugin-counter/js"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vite": "^6.3.5"
+  }
+}

@@ -450,7 +450,12 @@ def _plugin_row_label(row: dict) -> str:
     return status + (f" ({', '.join(extra)})" if extra else "")
 
 
-_PLUGIN_TEMPLATE = '''"""Local pywing plugin: __NAME__."""
+_PLUGIN_GUIDE_URL = "https://github.com/r1cardohj/pywing/blob/master/docs/plugins.md"
+
+_PLUGIN_TEMPLATE = '''"""Local pywing plugin: __NAME__.
+
+Guide: __GUIDE__
+"""
 
 from __future__ import annotations
 
@@ -480,6 +485,7 @@ def create() -> Plugin:
 '''
 
 _PLUGIN_JS_TEMPLATE = '''// Frontend wrapper for the "__NAME__" pywing plugin.
+// Guide: __GUIDE__
 // Import from your frontend, for example:
 //   import { ping } from "./plugins/__NAME__.js";
 
@@ -496,6 +502,7 @@ export async function ping(value = "") {
 
 _PLUGIN_TS_TEMPLATE = '''/// <reference path="../pywing.d.ts" />
 // Frontend wrapper for the "__NAME__" pywing plugin.
+// Guide: __GUIDE__
 // Import from your frontend, for example:
 //   import { ping } from "./plugins/__NAME__";
 
@@ -508,6 +515,23 @@ export async function ping(value: string = ""): Promise<string> {
 }
 '''
 
+_PLUGINS_README_TEMPLATE = """# Local pywing plugins
+
+This directory contains app-local Python plugins created with `pyw plugin new`.
+Each module has a `create()` factory and is registered in `pywing.toml`:
+
+```toml
+[plugins.my_tool]
+factory = "plugins.my_tool:create"
+```
+
+Frontend wrappers live in the app's frontend `plugins/` directory (for example
+`src/plugins/`). Publishable plugin packages are generated with
+`pyw plugin new <name> --package`.
+
+Full guide: __GUIDE__
+"""
+
 
 @plugin.command("new")
 @click.argument("name")
@@ -515,21 +539,70 @@ export async function ping(value: string = ""): Promise<string> {
     "--ts/--js",
     "use_ts",
     default=None,
-    help="Generate a TypeScript or JavaScript wrapper "
+    help="Generate a TypeScript or JavaScript wrapper for app-local plugins "
     "(default: TypeScript when tsconfig.json exists).",
+)
+@click.option(
+    "--package",
+    "as_package",
+    is_flag=True,
+    help="Create a standalone, pip-installable plugin package.",
 )
 @click.option(
     "--path",
     "project_path",
     type=click.Path(file_okay=False, path_type=Path),
     default=None,
-    help="App directory containing pywing.toml (default: walk up from cwd).",
+    help="App directory containing pywing.toml (local mode), or parent "
+    "directory for --package (default: walk up from cwd / cwd).",
 )
 def plugin_new_cmd(
-    name: str, project_path: Path | None, use_ts: bool | None
+    name: str,
+    project_path: Path | None,
+    use_ts: bool | None,
+    as_package: bool,
 ) -> None:
-    """Scaffold a local plugin in an app project and register it in pywing.toml."""
+    """Scaffold a local app plugin or a distributable plugin package."""
     from pywing.plugins.config import BUILTIN_PLUGINS
+
+    if as_package:
+        from pywing.plugins.package_template import (
+            normalize_package_input,
+            render_plugin_package,
+        )
+
+        try:
+            plugin_name, dist_name, module_name = normalize_package_input(name)
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
+        if plugin_name in BUILTIN_PLUGINS:
+            raise click.ClickException(
+                f"{plugin_name!r} is a built-in plugin name; choose another name"
+            )
+        parent = project_path.resolve() if project_path else Path.cwd()
+        target = (parent / dist_name).resolve()
+        if target.exists():
+            raise click.ClickException(f"already exists: {target}")
+        files = render_plugin_package(name)
+        for rel, content in files.items():
+            path = target / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+
+        click.echo(f"Created plugin package {dist_name}")
+        click.echo(f"  directory: {target}")
+        click.echo(f"  backend:   {target / 'src' / module_name / '__init__.py'}")
+        click.echo(f"  frontend:  {target / 'js'} (npm package)")
+        click.echo(f"  readme:    {target / 'README.md'}")
+        click.echo("Next:")
+        click.echo(f"  cd {target.name}")
+        click.echo("  uv pip install -e .    # or: python -m pip install -e .")
+        click.echo("  cd js && npm install && npm run build")
+        click.echo("  # add to your app's pywing.toml:")
+        click.echo("  [plugins]")
+        click.echo(f"  {plugin_name} = true")
+        click.echo(f"  # in your app frontend: npm install {dist_name}")
+        return
 
     project = _load_project_or_die(project_path)
     canonical = name.strip().lower().replace("-", "_")
@@ -572,14 +645,25 @@ def plugin_new_cmd(
     init_path = plugins_dir / "__init__.py"
     if not init_path.exists():
         init_path.write_text('"""Local pywing plugins."""\n', encoding="utf-8")
+    plugins_readme = plugins_dir / "README.md"
+    if not plugins_readme.exists():
+        plugins_readme.write_text(
+            _PLUGINS_README_TEMPLATE.replace("__GUIDE__", _PLUGIN_GUIDE_URL),
+            encoding="utf-8",
+        )
     module_path.write_text(
-        _PLUGIN_TEMPLATE.replace("__NAME__", canonical).replace("__CLASS__", class_name),
+        _PLUGIN_TEMPLATE.replace("__NAME__", canonical)
+        .replace("__CLASS__", class_name)
+        .replace("__GUIDE__", _PLUGIN_GUIDE_URL),
         encoding="utf-8",
     )
     wrapper_path.parent.mkdir(parents=True, exist_ok=True)
     if use_ts:
         wrapper_path.write_text(
-            _PLUGIN_TS_TEMPLATE.replace("__NAME__", canonical), encoding="utf-8"
+            _PLUGIN_TS_TEMPLATE.replace("__NAME__", canonical).replace(
+                "__GUIDE__", _PLUGIN_GUIDE_URL
+            ),
+            encoding="utf-8",
         )
         dts_source = Path(__file__).resolve().parent / "assets" / "pywing.d.ts"
         dts_path = project.frontend_dir / "pywing.d.ts"
@@ -589,7 +673,10 @@ def plugin_new_cmd(
             )
     else:
         wrapper_path.write_text(
-            _PLUGIN_JS_TEMPLATE.replace("__NAME__", canonical), encoding="utf-8"
+            _PLUGIN_JS_TEMPLATE.replace("__NAME__", canonical).replace(
+                "__GUIDE__", _PLUGIN_GUIDE_URL
+            ),
+            encoding="utf-8",
         )
 
     toml_path = project.root / "pywing.toml"

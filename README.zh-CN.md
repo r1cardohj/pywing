@@ -12,3 +12,5 @@
 pywing 是一个使用 Python（而不是 Rust）构建的轻量级跨平台桌面应用框架：采用 Vite 前端 + Python 后端，直接调用系统原生 API 和系统 WebView（Windows 上为 WebView2，macOS 上为 WKWebView，Linux 上为 WebKitGTK）。打包产物很小：Windows、macOS、Linux 的单文件构建均约 7–8 MB，运行时同样保持轻量。
 
 > **注意：** 项目正在快速迭代，API 随时可能变更。
+
+插件开发指南：[编写 pywing 插件](docs/plugins.zh-CN.md)

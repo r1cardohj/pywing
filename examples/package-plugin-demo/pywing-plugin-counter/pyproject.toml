@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pywing-plugin-counter"
+version = "0.1.0"
+description = "A pywing plugin package."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+  "pywing>=0.0.3",
+]
+
+[project.entry-points."pywing.plugins"]
+counter = "pywing_plugin_counter:create"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pywing_plugin_counter"]

@@ -180,6 +180,96 @@ def test_load_configured_plugins_rejects_bad_config() -> None:
         load_configured_plugins({"x": {"factory": "bad"}})
     with pytest.raises(ValueError, match="must be true, false, or a table"):
         load_configured_plugins({"dialogs": "yes"})
+
+
+def test_load_configured_plugins_resolves_installed_package_entry_point(
+    monkeypatch,
+) -> None:
+    import importlib.metadata
+    from types import SimpleNamespace
+
+    from pywing.plugins.config import (
+        load_configured_plugins,
+        plugin_import_targets,
+        plugin_overview,
+    )
+
+    module = types.ModuleType("pywing_plugin_external")
+
+    class External(Plugin):
+        name = "external"
+
+        def __init__(self, label: str = "") -> None:
+            super().__init__()
+            self.label = label
+
+    module.create = lambda label="": External(label)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "pywing_plugin_external", module)
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda **kwargs: [
+            SimpleNamespace(
+                name="external", value="pywing_plugin_external:create"
+            )
+        ],
+    )
+
+    assert load_configured_plugins({"external": True})[0].name == "external"
+    plugin = load_configured_plugins({"external": {"label": "hi"}})[0]
+    assert plugin.label == "hi"
+    assert plugin_import_targets({"external": True}) == ["pywing_plugin_external"]
+
+    rows = plugin_overview({"external": {"label": "hi"}})
+    row = next(item for item in rows if item["name"] == "external")
+    assert row["kind"] == "custom"
+    assert row["enabled"] is True
+    assert row["module"] == "pywing_plugin_external"
+    assert row["options"] == {"label": "hi"}
+    assert row["factory"] is None
+
+    # Disabled plugin packages are not resolved or imported.
+    assert load_configured_plugins({"external": False}) == []
+    assert plugin_import_targets({"external": False}) == []
+
+
+def test_load_configured_plugins_uses_convention_without_entry_points(
+    monkeypatch, tmp_path: Path
+) -> None:
+    import importlib.metadata
+
+    from pywing.plugins.config import load_configured_plugins
+
+    package = tmp_path / "pywing_plugin_convcheck"
+    package.mkdir()
+    (package / "__init__.py").write_text(
+        "from pywing.plugins.base import Plugin\n"
+        "class ConvPlugin(Plugin):\n"
+        '    name = "convcheck"\n'
+        "def create() -> Plugin:\n"
+        "    return ConvPlugin()\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(importlib.metadata, "entry_points", lambda **kwargs: [])
+
+    plugins = load_configured_plugins({"convcheck": True})
+    assert [plugin.name for plugin in plugins] == ["convcheck"]
+
+
+def test_load_configured_plugins_reports_missing_package_plugin() -> None:
+    from pywing.plugins.config import load_configured_plugins, plugin_import_targets
+
+    with pytest.raises(ValueError, match="not installed") as excinfo:
+        load_configured_plugins({"definitely_missing_pkg": True})
+    message = str(excinfo.value)
+    assert "unknown plugin" in message
+    assert "pywing.plugins" in message
+    assert "pywing-plugin-definitely-missing-pkg" in message
+    with pytest.raises(ValueError, match="not installed"):
+        plugin_import_targets({"definitely_missing_pkg": True})
+    with pytest.raises(ValueError, match="must be true, false, or a table"):
+        load_configured_plugins({"dialogs": "yes"})
     with pytest.raises(ValueError, match="enabled must be a boolean"):
         load_configured_plugins({"dialogs": {"enabled": "yes"}})
     with pytest.raises(TypeError, match="invalid options"):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -378,14 +379,21 @@ def test_plugin_new_scaffolds_and_registers(tmp_path: Path) -> None:
     module_path = app_dir / "src-pywing" / "plugins" / "my_tool.py"
     assert module_path.is_file()
     assert (app_dir / "src-pywing" / "plugins" / "__init__.py").is_file()
+    plugins_readme = app_dir / "src-pywing" / "plugins" / "README.md"
+    assert plugins_readme.is_file()
+    readme_text = plugins_readme.read_text(encoding="utf-8")
+    assert "docs/plugins.md" in readme_text
+    assert "[plugins.my_tool]" in readme_text
     text = module_path.read_text(encoding="utf-8")
     assert 'name = "my_tool"' in text
     assert "def create() -> Plugin" in text
+    assert "docs/plugins.md" in text
     js_path = app_dir / "src" / "plugins" / "my_tool.js"
     assert js_path.is_file()
     js_text = js_path.read_text(encoding="utf-8")
     assert 'plugin:my_tool|ping' in js_text
     assert "export async function ping" in js_text
+    assert "docs/plugins.md" in js_text
 
     project = load_project(app_dir)
     assert project.plugins == {
@@ -424,6 +432,7 @@ def test_plugin_new_typescript_wrapper(tmp_path: Path) -> None:
     assert 'reference path="../pywing.d.ts"' in text
     assert "Promise<string>" in text
     assert 'window.pywing.invoke<string>("plugin:my_tool|ping"' in text
+    assert "docs/plugins.md" in text
 
     dts_path = app_dir / "src" / "pywing.d.ts"
     assert dts_path.is_file()
@@ -447,6 +456,125 @@ def test_plugin_new_typescript_wrapper(tmp_path: Path) -> None:
     assert (other / "src" / "pywing.d.ts").is_file()
 
 
+def test_plugin_new_keeps_existing_plugins_readme(tmp_path: Path) -> None:
+    app_dir = _demo_project(tmp_path, "onefile")
+    plugins_dir = app_dir / "src-pywing" / "plugins"
+    plugins_dir.mkdir(parents=True)
+    readme = plugins_dir / "README.md"
+    readme.write_text("custom readme\n", encoding="utf-8")
+    result = CliRunner().invoke(
+        main, ["plugin", "new", "my-tool", "--path", str(app_dir)]
+    )
+    assert result.exit_code == 0, result.output
+    assert readme.read_text(encoding="utf-8") == "custom readme\n"
+
+
+def test_plugin_new_package_scaffolds_distributable(tmp_path: Path) -> None:
+    runner = CliRunner()
+    result = runner.invoke(
+        main, ["plugin", "new", "my-tool", "--package", "--path", str(tmp_path)]
+    )
+    assert result.exit_code == 0, result.output
+
+    package = tmp_path / "pywing-plugin-my-tool"
+    assert package.is_dir()
+    assert (package / "README.md").is_file()
+    assert (package / ".gitignore").is_file()
+    assert (package / "pyproject.toml").is_file()
+    module = package / "src" / "pywing_plugin_my_tool"
+    init_py = module / "__init__.py"
+    assert init_py.is_file()
+    assert not (module / "frontend").exists()
+    js_package = package / "js"
+    assert (js_package / "package.json").is_file()
+    assert (js_package / "tsconfig.json").is_file()
+    frontend_ts = js_package / "src" / "index.ts"
+    assert frontend_ts.is_file()
+
+    metadata = tomllib.loads((package / "pyproject.toml").read_text(encoding="utf-8"))
+    assert metadata["project"]["name"] == "pywing-plugin-my-tool"
+    assert metadata["project"]["dependencies"] == ["pywing>=0.0.3"]
+    assert metadata["project"]["entry-points"]["pywing.plugins"] == {
+        "my_tool": "pywing_plugin_my_tool:create"
+    }
+    assert metadata["build-system"]["build-backend"] == "hatchling.build"
+
+    init_text = init_py.read_text(encoding="utf-8")
+    assert 'name = "my_tool"' in init_text
+    assert "class MyToolPlugin(Plugin):" in init_text
+    assert "def create() -> Plugin:" in init_text
+
+    js_meta = json.loads((js_package / "package.json").read_text(encoding="utf-8"))
+    assert js_meta["name"] == "pywing-plugin-my-tool"
+    assert js_meta["types"] == "./dist/index.d.ts"
+    assert js_meta["peerDependencies"]["@pywing/api"] == ">=0.0.3"
+    assert js_meta["devDependencies"]["typescript"]
+    assert js_meta["scripts"]["build"] == "tsc -p tsconfig.json"
+
+    frontend_text = frontend_ts.read_text(encoding="utf-8")
+    assert 'from "@pywing/api"' in frontend_text
+    assert "plugin:my_tool|ping" in frontend_text
+    assert "export function ping" in frontend_text
+    assert "Promise<string>" in frontend_text
+
+    readme = (package / "README.md").read_text(encoding="utf-8")
+    assert "pip install -e ." in readme
+    assert "my_tool = true" in readme
+    assert "npm install pywing-plugin-my-tool" in readme
+    assert "npm publish" in readme
+    assert "@pywing/api" in readme
+
+    assert "Created plugin package pywing-plugin-my-tool" in result.output
+    assert "uv pip install -e ." in result.output
+    assert "cd js && npm install && npm run build" in result.output
+    assert "[plugins]" in result.output
+    assert "my_tool = true" in result.output
+
+
+def test_plugin_new_package_name_normalization(tmp_path: Path) -> None:
+    runner = CliRunner()
+    result = runner.invoke(
+        main,
+        [
+            "plugin",
+            "new",
+            "pywing-plugin-my-tool",
+            "--package",
+            "--path",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    package = tmp_path / "pywing-plugin-my-tool"
+    frontend = package / "js" / "src" / "index.ts"
+    assert frontend.is_file()
+    text = frontend.read_text(encoding="utf-8")
+    assert 'from "@pywing/api"' in text
+    assert "plugin:my_tool|ping" in text
+
+
+def test_plugin_new_package_rejects_conflicts(tmp_path: Path) -> None:
+    runner = CliRunner()
+    first = runner.invoke(
+        main, ["plugin", "new", "my-tool", "--package", "--path", str(tmp_path)]
+    )
+    assert first.exit_code == 0, first.output
+    dup = runner.invoke(
+        main, ["plugin", "new", "my-tool", "--package", "--path", str(tmp_path)]
+    )
+    assert dup.exit_code != 0
+    assert "already exists" in dup.output
+    builtin = runner.invoke(
+        main, ["plugin", "new", "dialogs", "--package", "--path", str(tmp_path)]
+    )
+    assert builtin.exit_code != 0
+    assert "built-in" in builtin.output
+    bad = runner.invoke(
+        main, ["plugin", "new", "1bad", "--package", "--path", str(tmp_path)]
+    )
+    assert bad.exit_code != 0
+
+
 def test_plugin_list_rejects_invalid_config(tmp_path: Path) -> None:
     app_dir = _demo_project(tmp_path, "onefile")
     toml_path = app_dir / "pywing.toml"
@@ -457,6 +585,47 @@ def test_plugin_list_rejects_invalid_config(tmp_path: Path) -> None:
     result = CliRunner().invoke(main, ["plugin", "list", "--path", str(app_dir)])
     assert result.exit_code != 0
     assert "unknown plugin" in result.output
+
+
+def test_package_plugin_config_resolves_for_list_and_build(
+    monkeypatch, tmp_path: Path
+) -> None:
+    import importlib.metadata
+    import sys
+    import types
+    from types import SimpleNamespace
+
+    app_dir = _demo_project(tmp_path, "onefile")
+    toml_path = app_dir / "pywing.toml"
+    toml_path.write_text(
+        toml_path.read_text(encoding="utf-8") + "\n[plugins]\nexternal = true\n",
+        encoding="utf-8",
+    )
+    module = types.ModuleType("pywing_plugin_external")
+    module.create = lambda: object()  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "pywing_plugin_external", module)
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda **kwargs: [
+            SimpleNamespace(
+                name="external", value="pywing_plugin_external:create"
+            )
+        ],
+    )
+
+    listed = CliRunner().invoke(
+        main, ["plugin", "list", "--path", str(app_dir), "--json"]
+    )
+    assert listed.exit_code == 0, listed.output
+    rows = {row["name"]: row for row in json.loads(listed.output)["project"]["plugins"]}
+    assert rows["external"]["enabled"] is True
+    assert rows["external"]["factory"] is None
+    assert rows["external"]["module"] == "pywing_plugin_external"
+
+    result, commands = _run_build_on(monkeypatch, "linux", app_dir)
+    assert result.exit_code == 0, result.output
+    assert "--include-module=pywing_plugin_external" in commands[0]
 
 
 def test_linux_app_flag_rejected(monkeypatch, tmp_path: Path) -> None:

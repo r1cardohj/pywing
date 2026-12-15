@@ -1,0 +1,19 @@
+[app]
+name = "pywing-package-plugin-demo"
+entry = "src-pywing/main.py"
+title = "pywing package plugin demo"
+width = 760
+height = 600
+url = "pywing://localhost/"
+
+[build]
+mode = "onefile"
+output = "dist"
+frontend_dir = "src"
+frontend_dist = "dist-frontend"
+dev_url = "http://127.0.0.1:5173"
+before_dev_command = "npm run dev"
+before_build_command = "npm run build"
+
+[plugins]
+counter = true
