@@ -164,7 +164,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
-  "pywing>=0.0.3",
+  "pywing>=0.0.4",
 ]
 
 [project.entry-points."pywing.plugins"]
@@ -229,10 +229,10 @@ def create() -> Plugin:
     "prepack": "npm run build"
   }},
   "peerDependencies": {{
-    "@pywing/api": ">=0.0.3"
+    "@pywing/api": ">=0.0.4"
   }},
   "devDependencies": {{
-    "@pywing/api": "^0.0.3",
+    "@pywing/api": "^0.0.4",
     "typescript": "^5.7.2"
   }}
 }}

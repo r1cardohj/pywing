@@ -48,7 +48,7 @@ to your own npm scope) before publishing if you prefer.
 name = "pywing-plugin-github"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["pywing>=0.0.3"]
+dependencies = ["pywing>=0.0.4"]
 
 [project.entry-points."pywing.plugins"]
 github = "pywing_plugin_github:create"

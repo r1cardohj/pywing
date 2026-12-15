@@ -26,4 +26,4 @@ __all__ = [
     "get_window",
     "__version__",
 ]
-__version__ = "0.0.3"
+__version__ = "0.0.4"
