@@ -25,7 +25,12 @@ def _echo_safe(message: str = "", *, err: bool = False) -> None:
         safe = message.encode(encoding, errors="replace").decode(
             encoding, errors="replace"
         )
-        click.echo(safe, err=err)
+        try:
+            stream.write(safe + "\n")
+            stream.flush()
+        except UnicodeEncodeError:
+            # Last resort: ASCII-only output can be written to any code page.
+            click.echo(message.encode("ascii", errors="replace").decode("ascii"), err=err)
 
 
 def _load_project_or_die(project_path: Path | None):
@@ -87,6 +92,10 @@ def new_cmd(name: str, parent: Path) -> None:
         "__PYWING_TITLE__": title,
         "__PYWING_NAME__": slug,
     }
+    dts_source = Path(__file__).resolve().parent / "assets" / "pywing.d.ts"
+    (target / "src" / "pywing.d.ts").write_text(
+        dts_source.read_text(encoding="utf-8"), encoding="utf-8"
+    )
     for rel in (
         "src-pywing/main.py",
         "index.html",
@@ -147,7 +156,7 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     # Single-shot: still start Vite if present, then run entry in-process.
     vite_proc = None
     try:
-        if project.has_vite:
+        if project.uses_dev_server:
             from pywing.frontend import start_vite_dev, stop_process
 
             vite_proc, url = start_vite_dev(project, log=_echo_safe)
@@ -225,7 +234,7 @@ def build_cmd(
     out_dir = project.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    if not skip_frontend and (project.root / "package.json").is_file():
+    if not skip_frontend and project.before_build_command:
         from pywing.frontend import build_frontend
 
         try:
@@ -234,6 +243,10 @@ def build_cmd(
             raise click.ClickException(str(exc)) from exc
     elif skip_frontend:
         click.echo("[pywing] skipping frontend build (--skip-frontend)")
+    elif not project.before_build_command:
+        click.echo(
+            "[pywing] no before_build_command configured; skipping frontend build"
+        )
 
     exe_name = f"{project.name}-onefile" if build_mode == "onefile" else project.name
 
@@ -332,19 +345,17 @@ def build_cmd(
         if build_mode == "standalone":
             cmd.append(f"--output-folder-name={exe_name}.dist")
 
-    # Bundle Vite output (or legacy static dir) next to the app.
-    assets = project.ui_dir
-    if assets is not None:
-        dest = assets.name
-        cmd.append(f"--include-data-dir={assets}={dest}")
-        click.echo(f"[pywing] bundling UI: {assets.name}/")
-    else:
-        click.echo(
-            "Warning: no frontend dist found "
-            f"(expected {project.frontend_dist.name}/index.html). "
-            "Packaged app may open blank. Run without --skip-frontend, "
-            "or build the frontend first."
+    # Bundle the configured frontend_dist directory next to the app.
+    assets = project.frontend_dist
+    if not (assets / "index.html").is_file():
+        raise click.ClickException(
+            f"frontend assets not found: {assets / 'index.html'}. "
+            "Configure [build] frontend_dist in pywing.toml and build the "
+            "frontend first."
         )
+    dest = assets.name
+    cmd.append(f"--include-data-dir={assets}={dest}")
+    click.echo(f"[pywing] bundling UI: {assets} -> {dest}/")
 
     # Packaged App() reads window defaults from pywing.toml when kwargs are omitted.
     toml_path = project.root / "pywing.toml"
@@ -437,6 +448,172 @@ def _plugin_row_label(row: dict) -> str:
     else:
         status = "disabled"
     return status + (f" ({', '.join(extra)})" if extra else "")
+
+
+_PLUGIN_TEMPLATE = '''"""Local pywing plugin: __NAME__."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pywing.plugins.base import Plugin, PluginContext
+
+
+class __CLASS__(Plugin):
+    name = "__NAME__"
+
+    def commands(self) -> dict[str, Any]:
+        return {"ping": self.ping}
+
+    def on_startup(self, ctx: PluginContext) -> bool | None:
+        super().on_startup(ctx)
+        return True
+
+    def ping(self, value: str = "") -> str:
+        """Example command; call from JS via pywing.invoke()."""
+        return f"pong:{value}" if value else "pong"
+
+
+def create() -> Plugin:
+    """Factory registered in pywing.toml under [plugins.__NAME__]."""
+    return __CLASS__()
+'''
+
+_PLUGIN_JS_TEMPLATE = '''// Frontend wrapper for the "__NAME__" pywing plugin.
+// Import from your frontend, for example:
+//   import { ping } from "./plugins/__NAME__.js";
+
+/**
+ * Example command exposed by the __NAME__ plugin.
+ * Equivalent to window.pywing.plugin("__NAME__").ping({ value }).
+ * @param {string} [value]
+ * @returns {Promise<string>}
+ */
+export async function ping(value = "") {
+  return window.pywing.invoke("plugin:__NAME__|ping", { value });
+}
+'''
+
+_PLUGIN_TS_TEMPLATE = '''/// <reference path="../pywing.d.ts" />
+// Frontend wrapper for the "__NAME__" pywing plugin.
+// Import from your frontend, for example:
+//   import { ping } from "./plugins/__NAME__";
+
+/**
+ * Example command exposed by the __NAME__ plugin.
+ * Equivalent to window.pywing.plugin("__NAME__").ping({ value }).
+ */
+export async function ping(value: string = ""): Promise<string> {
+  return window.pywing.invoke<string>("plugin:__NAME__|ping", { value });
+}
+'''
+
+
+@plugin.command("new")
+@click.argument("name")
+@click.option(
+    "--ts/--js",
+    "use_ts",
+    default=None,
+    help="Generate a TypeScript or JavaScript wrapper "
+    "(default: TypeScript when tsconfig.json exists).",
+)
+@click.option(
+    "--path",
+    "project_path",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="App directory containing pywing.toml (default: walk up from cwd).",
+)
+def plugin_new_cmd(
+    name: str, project_path: Path | None, use_ts: bool | None
+) -> None:
+    """Scaffold a local plugin in an app project and register it in pywing.toml."""
+    from pywing.plugins.config import BUILTIN_PLUGINS
+
+    project = _load_project_or_die(project_path)
+    canonical = name.strip().lower().replace("-", "_")
+    if (
+        not canonical
+        or not canonical.isascii()
+        or not canonical[0].isalpha()
+        or not all(ch.isalnum() or ch == "_" for ch in canonical)
+    ):
+        raise click.ClickException(
+            f"invalid plugin name {name!r}: use letters, digits and underscores "
+            "(hyphens are converted to underscores)"
+        )
+    if canonical in BUILTIN_PLUGINS:
+        raise click.ClickException(
+            f"{canonical!r} is a built-in plugin name; choose another name"
+        )
+    if canonical in project.plugins:
+        raise click.ClickException(
+            f"plugin {canonical!r} is already configured in {project.root / 'pywing.toml'}"
+        )
+
+    plugins_dir = project.entry.parent / "plugins"
+    module_path = plugins_dir / f"{canonical}.py"
+    if use_ts is None:
+        use_ts = (project.root / "tsconfig.json").is_file()
+    wrapper_ext = ".ts" if use_ts else ".js"
+    wrapper_path = project.frontend_dir / "plugins" / f"{canonical}{wrapper_ext}"
+    for existing in (
+        project.frontend_dir / "plugins" / f"{canonical}.js",
+        project.frontend_dir / "plugins" / f"{canonical}.ts",
+    ):
+        if existing.exists():
+            raise click.ClickException(f"plugin frontend module already exists: {existing}")
+    if module_path.exists():
+        raise click.ClickException(f"plugin module already exists: {module_path}")
+
+    class_name = "".join(part.capitalize() for part in canonical.split("_") if part) + "Plugin"
+    plugins_dir.mkdir(parents=True, exist_ok=True)
+    init_path = plugins_dir / "__init__.py"
+    if not init_path.exists():
+        init_path.write_text('"""Local pywing plugins."""\n', encoding="utf-8")
+    module_path.write_text(
+        _PLUGIN_TEMPLATE.replace("__NAME__", canonical).replace("__CLASS__", class_name),
+        encoding="utf-8",
+    )
+    wrapper_path.parent.mkdir(parents=True, exist_ok=True)
+    if use_ts:
+        wrapper_path.write_text(
+            _PLUGIN_TS_TEMPLATE.replace("__NAME__", canonical), encoding="utf-8"
+        )
+        dts_source = Path(__file__).resolve().parent / "assets" / "pywing.d.ts"
+        dts_path = project.frontend_dir / "pywing.d.ts"
+        if not dts_path.exists():
+            dts_path.write_text(
+                dts_source.read_text(encoding="utf-8"), encoding="utf-8"
+            )
+    else:
+        wrapper_path.write_text(
+            _PLUGIN_JS_TEMPLATE.replace("__NAME__", canonical), encoding="utf-8"
+        )
+
+    toml_path = project.root / "pywing.toml"
+    existing = toml_path.read_text(encoding="utf-8")
+    separator = "" if existing.endswith("\n") else "\n"
+    addition = (
+        f"{separator}\n[plugins.{canonical}]\n"
+        f'factory = "plugins.{canonical}:create"\n'
+    )
+    toml_path.write_text(existing + addition, encoding="utf-8")
+
+    click.echo(f"Created plugin {canonical}")
+    click.echo(f"  backend:  {module_path}")
+    click.echo(f"  frontend: {wrapper_path}")
+    click.echo(f"  config:   {toml_path} [plugins.{canonical}]")
+    click.echo("Next:")
+    click.echo("  pyw plugin list")
+    import_spec = (
+        f"./plugins/{canonical}" if use_ts else f"./plugins/{canonical}.js"
+    )
+    click.echo(f'  import {{ ping }} from "{import_spec}"; await ping("hi")')
+    click.echo(
+        f'  or: await pywing.plugin("{canonical}").ping({{ value: "hi" }})'
+    )
 
 
 @plugin.command("list")

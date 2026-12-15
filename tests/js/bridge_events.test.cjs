@@ -398,6 +398,38 @@ async function main() {
     assert.equal(await notePromise, undefined);
   }
 
+  // Generic pywing.plugin(name) proxy maps methods to plugin:<name>|<command>.
+  {
+    const bridge = createBridge();
+    const last = () => bridge.posted[bridge.posted.length - 1];
+    const reply = (result) => bridge.receive({ id: last().id, ok: true, result });
+    const myTool = bridge.pywing.plugin("my_tool");
+
+    const pingPromise = myTool.ping({ value: "hi" });
+    assert.equal(last().cmd, "plugin:my_tool|ping");
+    assert.deepEqual(last().args, { value: "hi" });
+    reply("pong:hi");
+    assert.equal(await pingPromise, "pong:hi");
+
+    const helloPromise = myTool.hello();
+    assert.equal(last().cmd, "plugin:my_tool|hello");
+    assert.deepEqual(last().args, {});
+    reply("ok");
+    assert.equal(await helloPromise, "ok");
+
+    const availablePromise = myTool.isAvailable();
+    assert.equal(last().cmd, "__pywing_plugins");
+    assert.deepEqual(last().args, {});
+    reply(["my_tool"]);
+    assert.equal(await availablePromise, true);
+
+    const missingPromise = myTool.isAvailable();
+    reply([]);
+    assert.equal(await missingPromise, false);
+
+    assert.throws(() => bridge.pywing.plugin(""), /non-empty string/);
+  }
+
   console.log("bridge.js event tests passed");
 }
 

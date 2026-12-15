@@ -103,3 +103,30 @@ def test_start_vite_dev_reuses_open_port(monkeypatch, tmp_path: Path) -> None:
     assert proc is None
     assert url == project.dev_url
     assert called["popen"] == 0
+
+
+def test_start_vite_dev_external_url_without_command(
+    monkeypatch, tmp_path: Path
+) -> None:
+    (tmp_path / "src-pywing").mkdir()
+    (tmp_path / "src-pywing" / "main.py").write_text("", encoding="utf-8")
+    (tmp_path / "pywing.toml").write_text(
+        '[app]\nname = "demo"\nentry = "src-pywing/main.py"\n\n'
+        '[build]\ndev_url = "http://127.0.0.1:5173"\n',
+        encoding="utf-8",
+    )
+    project = load_project(tmp_path)
+    assert project.uses_dev_server
+    monkeypatch.setattr("pywing.frontend._port_open", lambda host, port: True)
+    monkeypatch.setattr("pywing.frontend.wait_http", lambda *a, **k: None)
+    proc, url = start_vite_dev(project, log=lambda _m: None)
+    assert proc is None
+    assert url == "http://127.0.0.1:5173"
+
+    monkeypatch.setattr("pywing.frontend._port_open", lambda host, port: False)
+    try:
+        start_vite_dev(project, log=lambda _m: None)
+    except RuntimeError as exc:
+        assert "before_dev_command is empty" in str(exc)
+    else:
+        raise AssertionError("expected unreachable external dev server to fail")

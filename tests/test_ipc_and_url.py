@@ -14,7 +14,7 @@ def test_resolve_http_passthrough() -> None:
 def test_resolve_local_file(tmp_path: Path) -> None:
     html = tmp_path / "index.html"
     html.write_text("<html></html>", encoding="utf-8")
-    uri = resolve_url("index.html", tmp_path)
+    uri = resolve_url("index.html", tmp_path, asset_root=tmp_path)
     assert uri == "pywing://localhost/index.html"
 
 

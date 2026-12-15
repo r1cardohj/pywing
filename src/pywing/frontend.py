@@ -182,7 +182,8 @@ def start_vite_dev(
 ) -> tuple[subprocess.Popen[bytes] | None, str]:
     """Start the frontend via ``before_dev_command`` and return ``(process|None, dev_url)``."""
     say = log or (lambda m: print(m, flush=True))
-    ensure_npm_install(project, log=say)
+    if project.dev_url is None:
+        raise RuntimeError("pywing.toml [build] dev_url is not configured")
 
     host = project.dev_host
     port = project.dev_port
@@ -192,6 +193,15 @@ def start_vite_dev(
         say(f"[pywing] reusing frontend at {url}")
         wait_http(url)
         return None, url
+
+    if not project.before_dev_command:
+        raise RuntimeError(
+            f"dev server at {url} is not reachable and "
+            "[build] before_dev_command is empty"
+        )
+
+    if (project.root / "package.json").is_file():
+        ensure_npm_install(project, log=say)
 
     env = os.environ.copy()
     env.setdefault("BROWSER", "none")
@@ -247,7 +257,10 @@ def start_vite_dev(
 
 def build_frontend(project: PywingProject, *, log: LogFn | None = None) -> Path:
     say = log or (lambda m: print(m, flush=True))
-    ensure_npm_install(project, log=say)
+    if not project.before_build_command:
+        raise RuntimeError("pywing.toml [build] before_build_command is not configured")
+    if (project.root / "package.json").is_file():
+        ensure_npm_install(project, log=say)
     say(f"[pywing] {project.before_build_command}")
     _run_shell(project.before_build_command, cwd=project.root)
     out = project.frontend_dist

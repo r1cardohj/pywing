@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>pywing plugin demo</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <div>
+          <p class="eyebrow">pywing plugin demo</p>
+          <h1>Notes plugin</h1>
+          <p class="lede">
+            A local plugin registered in <code>pywing.toml</code>, with a Python
+            backend, a JS wrapper in <code>ui/plugins/notes.js</code> and live
+            <code>notes-changed</code> events.
+          </p>
+        </div>
+        <div class="badge" id="badge">
+          <span class="dot"></span>
+          <span id="status">connecting…</span>
+        </div>
+      </header>
+
+      <section class="panel">
+        <div class="composer">
+          <input id="note-input" type="text" placeholder="Write a note and press Enter…" autocomplete="off" />
+          <button class="btn btn-primary" id="add" type="button">Add note</button>
+          <button class="btn" id="clear" type="button">Clear</button>
+        </div>
+        <p class="count" id="count">0 notes</p>
+        <ul class="notes" id="notes"></ul>
+        <p class="empty" id="empty">No notes yet — add one above.</p>
+      </section>
+
+      <section class="panel info">
+        <h2>How it works</h2>
+        <pre>pywing.toml
+  [plugins.notes]
+  factory = "plugins.notes:create"
+
+src-pywing/plugins/notes.py
+  commands: add_note / list_notes / clear_notes
+  emits:    notes-changed
+
+ui/plugins/notes.js
+  addNote(text)  ->  window.pywing.invoke("plugin:notes|add_note", { text })
+
+Generic proxy (no wrapper required)
+  window.pywing.plugin("notes").list_notes({})</pre>
+      </section>
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

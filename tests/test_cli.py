@@ -22,6 +22,7 @@ def test_pywing_new_and_load(tmp_path: Path) -> None:
     assert (app_dir / "index.html").is_file()
     assert (app_dir / "src" / "main.js").is_file()
     assert (app_dir / "src" / "style.css").is_file()
+    assert (app_dir / "src" / "pywing.d.ts").is_file()
     assert (app_dir / "src-pywing" / "main.py").is_file()
 
     main_text = (app_dir / "src-pywing" / "main.py").read_text(encoding="utf-8")
@@ -56,7 +57,8 @@ def test_pywing_new_and_load(tmp_path: Path) -> None:
     assert project.before_build_command == "npm run build"
     assert project.frontend_dist.name == "dist-frontend"
     assert project.dev_port == 5173
-    assert project.has_vite
+    assert project.dev_url == "http://127.0.0.1:5173"
+    assert project.uses_dev_server
 
 
 def test_cli_help() -> None:
@@ -226,6 +228,73 @@ def test_linux_build_flags(
     assert "Built" in result.output or "Build finished" in result.output
 
 
+def test_static_build_bundles_configured_frontend_dist(monkeypatch, tmp_path: Path) -> None:
+    app_dir = tmp_path / "static-demo"
+    (app_dir / "src-pywing").mkdir(parents=True)
+    (app_dir / "src").mkdir()
+    (app_dir / "src-pywing" / "main.py").write_text("", encoding="utf-8")
+    (app_dir / "src" / "index.html").write_text("<html></html>", encoding="utf-8")
+    (app_dir / "pywing.toml").write_text(
+        '[app]\nname = "static-demo"\nentry = "src-pywing/main.py"\n\n'
+        '[build]\nfrontend_dir = "src"\nfrontend_dist = "src"\n',
+        encoding="utf-8",
+    )
+    result, commands = _run_build_on(
+        monkeypatch, "linux", app_dir, "--skip-frontend"
+    )
+    assert result.exit_code == 0, result.output
+    cmd = commands[0]
+    assert any(
+        arg.startswith("--include-data-dir=") and "src=src" in arg for arg in cmd
+    )
+
+
+def test_build_fails_when_frontend_dist_missing(monkeypatch, tmp_path: Path) -> None:
+    app_dir = tmp_path / "missing-ui"
+    (app_dir / "src-pywing").mkdir(parents=True)
+    (app_dir / "src-pywing" / "main.py").write_text("", encoding="utf-8")
+    (app_dir / "pywing.toml").write_text(
+        '[app]\nname = "missing-ui"\nentry = "src-pywing/main.py"\n\n'
+        '[build]\nfrontend_dist = "web"\n',
+        encoding="utf-8",
+    )
+    result, commands = _run_build_on(
+        monkeypatch, "linux", app_dir, "--skip-frontend"
+    )
+    assert result.exit_code != 0
+    assert "frontend assets not found" in result.output
+    assert "frontend_dist" in result.output
+    assert commands == []
+
+
+def test_build_skips_frontend_command_when_not_configured(
+    monkeypatch, tmp_path: Path
+) -> None:
+    app_dir = _demo_project(tmp_path, "onefile")
+    monkeypatch.setattr("pywing.cli.sys.platform", "linux")
+    commands = []
+    monkeypatch.setattr(
+        "pywing.cli.subprocess.run",
+        lambda cmd, **kwargs: commands.append(cmd),
+    )
+    result = CliRunner().invoke(main, ["build", "--path", str(app_dir)])
+    assert result.exit_code == 0, result.output
+    assert "no before_build_command configured" in result.output
+    assert len(commands) == 1
+
+
+def test_before_dev_command_requires_dev_url(tmp_path: Path) -> None:
+    (tmp_path / "src-pywing").mkdir()
+    (tmp_path / "src-pywing" / "main.py").write_text("", encoding="utf-8")
+    (tmp_path / "pywing.toml").write_text(
+        '[app]\nname = "x"\nentry = "src-pywing/main.py"\n\n'
+        '[build]\nbefore_dev_command = "npm run dev"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="requires dev_url"):
+        load_project(tmp_path)
+
+
 def test_build_includes_configured_plugin_modules(monkeypatch, tmp_path: Path) -> None:
     app_dir = _demo_project(tmp_path, "onefile")
     toml_path = app_dir / "pywing.toml"
@@ -293,6 +362,85 @@ def test_plugin_list_project_status(tmp_path: Path) -> None:
     assert "enabled (app_id=\"com.example.app\")" in text.output
     assert "custom" in text.output
     assert "factory=my_app.plugins:create" in text.output
+
+
+def test_plugin_new_scaffolds_and_registers(tmp_path: Path) -> None:
+    app_dir = _demo_project(tmp_path, "onefile")
+    runner = CliRunner()
+    result = runner.invoke(
+        main, ["plugin", "new", "my-tool", "--path", str(app_dir)]
+    )
+    assert result.exit_code == 0, result.output
+    module_path = app_dir / "src-pywing" / "plugins" / "my_tool.py"
+    assert module_path.is_file()
+    assert (app_dir / "src-pywing" / "plugins" / "__init__.py").is_file()
+    text = module_path.read_text(encoding="utf-8")
+    assert 'name = "my_tool"' in text
+    assert "def create() -> Plugin" in text
+    js_path = app_dir / "src" / "plugins" / "my_tool.js"
+    assert js_path.is_file()
+    js_text = js_path.read_text(encoding="utf-8")
+    assert 'plugin:my_tool|ping' in js_text
+    assert "export async function ping" in js_text
+
+    project = load_project(app_dir)
+    assert project.plugins == {
+        "my_tool": {"factory": "plugins.my_tool:create"}
+    }
+    listed = runner.invoke(
+        main, ["plugin", "list", "--path", str(app_dir), "--json"]
+    )
+    assert listed.exit_code == 0, listed.output
+    rows = {row["name"]: row for row in json.loads(listed.output)["project"]["plugins"]}
+    assert rows["my_tool"]["kind"] == "custom"
+    assert rows["my_tool"]["factory"] == "plugins.my_tool:create"
+
+    # Duplicate names / built-in names are rejected.
+    dup = runner.invoke(main, ["plugin", "new", "my-tool", "--path", str(app_dir)])
+    assert dup.exit_code != 0
+    builtin = runner.invoke(main, ["plugin", "new", "dialogs", "--path", str(app_dir)])
+    assert builtin.exit_code != 0
+    assert "built-in" in builtin.output
+    bad = runner.invoke(main, ["plugin", "new", "1bad", "--path", str(app_dir)])
+    assert bad.exit_code != 0
+
+
+def test_plugin_new_typescript_wrapper(tmp_path: Path) -> None:
+    app_dir = _demo_project(tmp_path, "onefile")
+    (app_dir / "tsconfig.json").write_text("{}", encoding="utf-8")
+    runner = CliRunner()
+    result = runner.invoke(
+        main, ["plugin", "new", "my-tool", "--path", str(app_dir)]
+    )
+    assert result.exit_code == 0, result.output
+    ts_path = app_dir / "src" / "plugins" / "my_tool.ts"
+    assert ts_path.is_file()
+    assert not (app_dir / "src" / "plugins" / "my_tool.js").exists()
+    text = ts_path.read_text(encoding="utf-8")
+    assert 'reference path="../pywing.d.ts"' in text
+    assert "Promise<string>" in text
+    assert 'window.pywing.invoke<string>("plugin:my_tool|ping"' in text
+
+    dts_path = app_dir / "src" / "pywing.d.ts"
+    assert dts_path.is_file()
+    assert "interface PywingBridge" in dts_path.read_text(encoding="utf-8")
+
+    # --js overrides the tsconfig auto-detection.
+    js_result = runner.invoke(
+        main, ["plugin", "new", "js-tool", "--path", str(app_dir), "--js"]
+    )
+    assert js_result.exit_code == 0, js_result.output
+    assert (app_dir / "src" / "plugins" / "js_tool.js").is_file()
+    assert not (app_dir / "src" / "plugins" / "js_tool.ts").exists()
+
+    # --ts works even without tsconfig.json (e.g. a Vue/React TS project).
+    other = _demo_project(tmp_path / "other", "onefile")
+    forced = runner.invoke(
+        main, ["plugin", "new", "typed", "--path", str(other), "--ts"]
+    )
+    assert forced.exit_code == 0, forced.output
+    assert (other / "src" / "plugins" / "typed.ts").is_file()
+    assert (other / "src" / "pywing.d.ts").is_file()
 
 
 def test_plugin_list_rejects_invalid_config(tmp_path: Path) -> None:

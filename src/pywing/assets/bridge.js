@@ -322,6 +322,32 @@
     },
   };
 
+  // const myPlugin = pywing.plugin("my_plugin");
+  // await myPlugin.ping({ value: "hi" });  // -> plugin:my_plugin|ping
+  function pluginProxy(name) {
+    if (typeof name !== "string" || !name) {
+      throw new TypeError("plugin name must be a non-empty string");
+    }
+    return new Proxy(
+      {
+        isAvailable: () =>
+          listPlugins().then((names) => names.includes(name)),
+      },
+      {
+        get(target, prop, receiver) {
+          if (prop in target) {
+            return Reflect.get(target, prop, receiver);
+          }
+          if (typeof prop === "symbol" || prop === "then") {
+            return undefined;
+          }
+          return (args = {}) =>
+            invoke(`plugin:${name}|${String(prop)}`, args ?? {});
+        },
+      }
+    );
+  }
+
   function positionSizeResult(result) {
     return {
       x: result.x,
@@ -336,7 +362,7 @@
   // await pywing.window.setTitle("Settings")
   // await pywing.plugins.dialogs.openFile({ title: "Pick a file" })
   window.pywing = new Proxy(
-    { invoke, listen, window: windowApi, plugins: pluginsApi },
+    { invoke, listen, window: windowApi, plugins: pluginsApi, plugin: pluginProxy },
     {
       get(target, prop, receiver) {
         if (prop in target) {

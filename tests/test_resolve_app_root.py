@@ -21,6 +21,31 @@ def test_resolve_flat_nuitka_layout(tmp_path: Path) -> None:
     assert resolve_app_root(entry) == tmp_path.resolve()
 
 
+def test_resolve_explicit_static_layout(tmp_path: Path) -> None:
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "index.html").write_text("<html></html>", encoding="utf-8")
+    (tmp_path / "pywing.toml").write_text(
+        '[build]\nfrontend_dist = "src"\n', encoding="utf-8"
+    )
+    nested = tmp_path / "pkg"
+    nested.mkdir()
+    entry = nested / "main.py"
+    entry.write_text("pass\n", encoding="utf-8")
+    assert resolve_app_root(entry) == tmp_path.resolve()
+
+
+def test_resolve_does_not_guess_src_without_config(tmp_path: Path) -> None:
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "index.html").write_text("<html></html>", encoding="utf-8")
+    nested = tmp_path / "pkg"
+    nested.mkdir()
+    entry = nested / "main.py"
+    entry.write_text("pass\n", encoding="utf-8")
+    assert resolve_app_root(entry) == nested.resolve()
+
+
 def test_resolve_nested_without_src_pywing_name(tmp_path: Path) -> None:
     nested = tmp_path / "pkg"
     nested.mkdir()

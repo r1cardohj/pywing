@@ -42,6 +42,12 @@ class App:
         from pywing.project import try_load_project
 
         project = try_load_project(self.base_dir)
+        self.project = project
+        self.frontend_dist = (
+            project.frontend_dist
+            if project is not None
+            else (self.base_dir / "dist-frontend").resolve()
+        )
 
         resolved_title = (
             title

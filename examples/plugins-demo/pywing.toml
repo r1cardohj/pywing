@@ -9,7 +9,8 @@ url = "pywing://localhost/"
 [build]
 mode = "onefile"
 output = "dist"
-frontend_dir = "ui"
+frontend_dir = "src"
+frontend_dist = "src"
 
 [plugins]
 dialogs = true

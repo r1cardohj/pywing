@@ -134,13 +134,15 @@ def _run_ui_on_current_thread(app: App) -> None:
     user_data = Path(tempfile.gettempdir()) / "pywing" / "webview2"
     user_data.mkdir(parents=True, exist_ok=True)
 
-    primary_url = resolve_url(app.options.url, app.base_dir)
     asset_root: Path | None = None
+    asset_error: FileNotFoundError | None = None
     try:
-        asset_root = resolve_asset_root(app.base_dir)
-    except FileNotFoundError:
-        if is_pywing_url(primary_url):
-            raise
+        asset_root = resolve_asset_root(app.base_dir, app.frontend_dist)
+    except FileNotFoundError as exc:
+        asset_error = exc
+    primary_url = resolve_url(app.options.url, app.base_dir, asset_root=asset_root)
+    if asset_root is None and is_pywing_url(primary_url) and asset_error is not None:
+        raise asset_error
 
     runtime = AsyncRuntime()
     runtime.start()
@@ -300,7 +302,9 @@ def _run_ui_on_current_thread(app: App) -> None:
         native.set_visible(view, True)
         _trace("webview-visible")
 
-        target_url = resolve_url(options.url, app.base_dir)
+        target_url = resolve_url(
+            options.url, app.base_dir, asset_root=asset_root
+        )
         try:
             native.navigate(view, target_url)
         except Exception as exc:  # noqa: BLE001

@@ -59,3 +59,16 @@ def test_app_dev_url_env_beats_explicit_url(tmp_path: Path, monkeypatch) -> None
     _write_project(tmp_path)
     app = App(url="pywing://localhost/", base_dir=tmp_path)
     assert app.options.url == "http://127.0.0.1:5173"
+
+
+def test_app_reads_frontend_dist_from_toml(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("PYWING_DEV_URL", raising=False)
+    (tmp_path / "src-pywing").mkdir()
+    (tmp_path / "src-pywing" / "main.py").write_text("# entry\n", encoding="utf-8")
+    (tmp_path / "pywing.toml").write_text(
+        '[app]\nname = "static"\nentry = "src-pywing/main.py"\n\n'
+        '[build]\nfrontend_dist = "web"\n',
+        encoding="utf-8",
+    )
+    app = App(base_dir=tmp_path)
+    assert app.frontend_dist == (tmp_path / "web").resolve()

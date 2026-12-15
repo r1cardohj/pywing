@@ -183,12 +183,22 @@ class LinuxHost:
             )
         self._gtk_ready = True
 
-        self._primary_url = resolve_url(self.app.options.url, self.app.base_dir)
+        self._asset_root = None
+        asset_error: FileNotFoundError | None = None
         try:
-            self._asset_root = resolve_asset_root(self.app.base_dir)
-        except FileNotFoundError:
-            if is_pywing_url(self._primary_url):
-                raise
+            self._asset_root = resolve_asset_root(
+                self.app.base_dir, self.app.frontend_dist
+            )
+        except FileNotFoundError as exc:
+            asset_error = exc
+        self._primary_url = resolve_url(
+            self.app.options.url,
+            self.app.base_dir,
+            asset_root=self._asset_root,
+        )
+        if self._asset_root is None:
+            if is_pywing_url(self._primary_url) and asset_error is not None:
+                raise asset_error
 
         self.runtime.start()
         self._dispatcher = MainThreadDispatcher()
@@ -422,7 +432,9 @@ class LinuxHost:
             window.fullscreen()
         _trace("window-shown")
 
-        target_url = resolve_url(options.url, self.app.base_dir)
+        target_url = resolve_url(
+            options.url, self.app.base_dir, asset_root=self._asset_root
+        )
         if target_url == "about:blank":
             webview.load_html("", None)
         else:

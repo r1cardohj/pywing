@@ -1,0 +1,16 @@
+[app]
+name = "pywing-vue-demo"
+entry = "src-pywing/main.py"
+title = "pywing vue demo"
+width = 820
+height = 640
+url = "pywing://localhost/"
+
+[build]
+mode = "onefile"
+output = "dist"
+frontend_dir = "src"
+frontend_dist = "dist-frontend"
+
+[plugins.greeter]
+factory = "plugins.greeter:create"

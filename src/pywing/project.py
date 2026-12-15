@@ -7,6 +7,10 @@ from pathlib import Path
 from typing import Any
 
 
+DEFAULT_FRONTEND_DIR = "src"
+DEFAULT_FRONTEND_DIST = "dist-frontend"
+
+
 @dataclass(frozen=True)
 class PywingProject:
     root: Path
@@ -18,6 +22,7 @@ class PywingProject:
     url: str
     frontend_dir: Path
     frontend_dist: Path
+    dev_url: str | None
     dev_host: str
     dev_port: int
     build_mode: str
@@ -27,24 +32,13 @@ class PywingProject:
     plugins: dict[str, Any] = field(default_factory=dict)
 
     @property
-    def dev_url(self) -> str:
-        return f"http://{self.dev_host}:{self.dev_port}"
+    def uses_dev_server(self) -> bool:
+        """Explicit frontend dev-server mode (``dev_url``/``before_dev_command``)."""
+        return bool(self.dev_url or self.before_dev_command)
 
     @property
-    def ui_dir(self) -> Path | None:
-        """Static assets to bundle. Prefer Vite build output, else legacy folders."""
-        if self.frontend_dist.is_dir() and (self.frontend_dist / "index.html").is_file():
-            return self.frontend_dist
-        if self.frontend_dir.is_dir():
-            return self.frontend_dir
-        legacy = self.root / "ui"
-        return legacy if legacy.is_dir() else None
-
-    @property
-    def has_vite(self) -> bool:
-        return (self.root / "vite.config.js").is_file() or (
-            self.root / "vite.config.ts"
-        ).is_file() or (self.root / "package.json").is_file()
+    def assets_ready(self) -> bool:
+        return (self.frontend_dist / "index.html").is_file()
 
 
 DEFAULT_TOML = """\
@@ -119,13 +113,28 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
     if mode not in {"onefile", "standalone"}:
         raise ValueError("build.mode must be 'onefile' or 'standalone'")
 
-    frontend_rel = str(build.get("frontend_dir") or app.get("frontend_dir") or "src")
+    frontend_rel = str(
+        build.get("frontend_dir") or app.get("frontend_dir") or DEFAULT_FRONTEND_DIR
+    )
     frontend_dir = (project_root / frontend_rel).resolve()
     frontend_dist = (
-        project_root / str(build.get("frontend_dist") or "dist-frontend")
+        project_root
+        / str(build.get("frontend_dist") or DEFAULT_FRONTEND_DIST)
     ).resolve()
 
-    host, port = _parse_dev_url(str(build.get("dev_url") or "http://127.0.0.1:5173"))
+    raw_dev_url = build.get("dev_url") or app.get("dev_url")
+    dev_url = str(raw_dev_url).strip().rstrip("/") if raw_dev_url else None
+    if dev_url == "":
+        dev_url = None
+    host, port = (
+        _parse_dev_url(dev_url) if dev_url is not None else ("127.0.0.1", 5173)
+    )
+    before_dev_command = str(build.get("before_dev_command") or "").strip()
+    before_build_command = str(build.get("before_build_command") or "").strip()
+    if before_dev_command and dev_url is None:
+        raise ValueError(
+            "pywing.toml [build] before_dev_command requires dev_url"
+        )
 
     return PywingProject(
         root=project_root,
@@ -137,12 +146,13 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
         url=str(app.get("url") or "pywing://localhost/"),
         frontend_dir=frontend_dir,
         frontend_dist=frontend_dist,
+        dev_url=dev_url,
         dev_host=host,
         dev_port=port,
         build_mode=mode,
         output_dir=(project_root / str(build.get("output") or "dist")).resolve(),
-        before_dev_command=str(build.get("before_dev_command") or "npm run dev"),
-        before_build_command=str(build.get("before_build_command") or "npm run build"),
+        before_dev_command=before_dev_command,
+        before_build_command=before_build_command,
         plugins=dict(plugins),
     )
 
@@ -190,12 +200,11 @@ def resolve_app_root(entry_file: Path) -> Path:
         return here.parent
 
     def _looks_like_root(path: Path) -> bool:
-        return (
-            (path / "dist-frontend").is_dir()
-            or (path / "pywing.toml").is_file()
-            or (path / "ui").is_dir()
-            or ((path / "src").is_dir() and (path / "package.json").is_file())
-        )
+        # Packaged apps always ship pywing.toml; dist-frontend is the default
+        # frontend_dist kept for flat layouts without config.
+        return (path / "pywing.toml").is_file() or (
+            path / DEFAULT_FRONTEND_DIST
+        ).is_dir()
 
     # Packaged / flat: assets sit beside the entry script.
     if _looks_like_root(here):

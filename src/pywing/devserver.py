@@ -131,15 +131,15 @@ def run_with_reload(
 
     say = log or (lambda msg: print(msg, flush=True))
     root = project.root.resolve()
-    use_vite = project.has_vite and (project.root / "package.json").is_file()
+    use_vite = project.uses_dev_server
 
     vite_proc: subprocess.Popen[bytes] | None = None
     dev_url: str | None = None
     if use_vite:
         vite_proc, dev_url = start_vite_dev(project, log=say)
-        say("[pywing dev] frontend HMR via Vite; python changes restart the app")
+        say("[pywing dev] frontend dev server HMR; python changes restart the app")
     else:
-        say("[pywing dev] no Vite config — static frontend mode")
+        say("[pywing dev] static frontend mode")
 
     lock = threading.Lock()
     state: dict[str, object] = {
@@ -162,7 +162,7 @@ def run_with_reload(
     def soft_reload_ui(reason: str) -> None:
         # With Vite, the page already hot-updates; only soft-reload for static mode.
         if use_vite:
-            say(f"[pywing dev] frontend change ({reason}) — Vite HMR")
+            say(f"[pywing dev] frontend change ({reason}) — dev server HMR")
             return
         say(f"[pywing dev] hot reload ui ({reason})")
         if not request_ui_reload(root):

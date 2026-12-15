@@ -1,0 +1,16 @@
+[app]
+name = "pywing-react-demo"
+entry = "src-pywing/main.py"
+title = "pywing react demo"
+width = 820
+height = 640
+url = "pywing://localhost/"
+
+[build]
+mode = "onefile"
+output = "dist"
+frontend_dir = "src"
+frontend_dist = "dist-frontend"
+
+[plugins.greeter]
+factory = "plugins.greeter:create"
