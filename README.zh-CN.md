@@ -13,7 +13,7 @@ pywing 是一个使用 Python（而不是 Rust）构建的轻量级跨平台桌�
 
 > **注意：** 项目正在快速迭代，API 随时可能变更。
 
-## 主路径
+## QuickStart
 
 ```bash
 uv init my-app && cd my-app

@@ -13,7 +13,7 @@ pywing is a lightweight, cross-platform desktop app framework built in Python in
 
 > **Warn:** pywing is under rapid development — the API may change at any time.
 
-## Main path
+## QuickStart
 
 ```bash
 uv init my-app && cd my-app
