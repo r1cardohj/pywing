@@ -14,6 +14,19 @@ from pywing.project import DEFAULT_TOML, load_project
 TEMPLATES = Path(__file__).resolve().parent / "templates" / "app"
 
 
+def _echo_safe(message: str = "", *, err: bool = False) -> None:
+    """Echo without crashing on console code pages that cannot encode a char."""
+    try:
+        click.echo(message, err=err)
+    except UnicodeEncodeError:
+        stream = click.get_text_stream("stderr" if err else "stdout")
+        encoding = getattr(stream, "encoding", None) or "utf-8"
+        safe = message.encode(encoding, errors="replace").decode(
+            encoding, errors="replace"
+        )
+        click.echo(safe, err=err)
+
+
 def _load_project_or_die(project_path: Path | None):
     try:
         return load_project(project_path.resolve() if project_path else None)
@@ -125,7 +138,7 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
         from pywing.devserver import run_with_reload
 
         try:
-            run_with_reload(project, log=click.echo)
+            run_with_reload(project, log=_echo_safe)
         except RuntimeError as exc:
             raise click.ClickException(str(exc)) from exc
         return
@@ -136,7 +149,7 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
         if project.has_vite:
             from pywing.frontend import start_vite_dev, stop_process
 
-            vite_proc, url = start_vite_dev(project, log=click.echo)
+            vite_proc, url = start_vite_dev(project, log=_echo_safe)
             os.environ["PYWING_DEV"] = "1"
             os.environ["PYWING_DEV_URL"] = url
             os.environ["PYWING_PROJECT_ROOT"] = str(project.root)
@@ -215,7 +228,7 @@ def build_cmd(
         from pywing.frontend import build_frontend
 
         try:
-            build_frontend(project, log=click.echo)
+            build_frontend(project, log=_echo_safe)
         except Exception as exc:  # noqa: BLE001
             raise click.ClickException(str(exc)) from exc
     elif skip_frontend:
