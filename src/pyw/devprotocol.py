@@ -113,4 +113,8 @@ def request_ui_reload(root: Path, *, retries: int = 40, delay_s: float = 0.05) -
         from pyw.platforms.mac.dev import request_ui_reload as impl
 
         return impl(root, retries=retries, delay_s=delay_s)
+    if sys.platform.startswith("linux"):
+        from pyw.platforms.linux.dev import request_ui_reload as impl
+
+        return impl(root, retries=retries, delay_s=delay_s)
     raise NotImplementedError(f"dev reload is not implemented for {sys.platform}")

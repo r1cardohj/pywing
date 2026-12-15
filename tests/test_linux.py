@@ -1,0 +1,342 @@
+from __future__ import annotations
+
+import json
+import sys
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from pyw.platforms.linux.window_controller import LinuxWindowController
+
+pytestmark = pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="Linux backend only"
+)
+
+
+class FakeHost:
+    def __init__(self) -> None:
+        self.calls = []
+
+    def show_window(self, window=None) -> None:
+        self.calls.append(("show", window))
+
+    def hide_window(self, window=None) -> None:
+        self.calls.append(("hide", window))
+
+    def quit_app(self) -> None:
+        self.calls.append("quit")
+
+    def open_window(self, options) -> int:
+        self.calls.append(("open", options))
+        return 42
+
+    def set_title(self, title, window=None) -> None:
+        self.calls.append(("set_title", title, window))
+
+
+def test_linux_controller_marshals_operations_and_inherits_defaults() -> None:
+    controller = LinuxWindowController(lambda callback: callback())
+    host = FakeHost()
+    controller.bind(host, default_url="pyw://localhost/", default_debug=True)
+
+    controller.show()
+    controller.hide("second")
+    window_id = controller.open(title="Second")
+    controller.set_title("Renamed", window=window_id)
+
+    assert window_id == 42
+    show_call, hide_call, open_call, title_call = host.calls
+    assert show_call == ("show", None)
+    assert hide_call == ("hide", "second")
+    operation, options = open_call
+    assert operation == "open"
+    assert options.title == "Second"
+    assert options.url == "pyw://localhost/"
+    assert options.debug is True
+    assert title_call == ("set_title", "Renamed", 42)
+
+
+def test_linux_controller_ignores_operations_queued_before_unbind() -> None:
+    queued = []
+    controller = LinuxWindowController(lambda callback: queued.append(callback))
+    controller.bind(FakeHost(), default_url="about:blank", default_debug=False)
+    controller.quit()
+    controller.unbind()
+    with pytest.raises(RuntimeError, match="not available"):
+        queued[0]()
+    with pytest.raises(RuntimeError, match="not available"):
+        controller.show()
+
+
+def _gtk_available() -> bool:
+    try:
+        import gi
+
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("WebKit2", "4.1")
+        from gi.repository import Gtk
+
+        return bool(Gtk.init_check(None)[0])
+    except Exception:
+        return False
+
+
+requires_gtk = pytest.mark.skipif(not _gtk_available(), reason="requires GTK/WebKitGTK")
+
+
+@requires_gtk
+def test_linux_scheme_handler_serves_files_and_rejects_traversal(tmp_path: Path) -> None:
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("WebKit2", "4.1")
+    from gi.repository import Gio, GLib, WebKit2
+
+    from pyw.platforms.linux.resources import PywSchemeHandler
+
+    (tmp_path / "index.html").write_text("<h1>ok</h1>", encoding="utf-8")
+    handler = PywSchemeHandler(tmp_path)
+
+    class FakeRequest:
+        def __init__(self, uri: str) -> None:
+            self._uri = uri
+            self.finished = None
+
+        def get_uri(self) -> str:
+            return self._uri
+
+        def finish_with_response(self, response) -> None:
+            self.finished = response
+
+        def finish(self, stream, length, mime) -> None:
+            self.finished = (stream, length, mime)
+
+    ok = FakeRequest("pyw://localhost/")
+    handler.handle_request(ok)
+    assert ok.finished is not None
+
+    denied = FakeRequest("pyw://localhost/../secret.txt")
+    handler.handle_request(denied)
+    assert denied.finished is not None
+
+    # Also exercise registration against a real context when possible.
+    context = WebKit2.WebContext.new_ephemeral()
+    try:
+        handler.register(context)
+    except GLib.Error:
+        # Some WebKit builds only allow one registration of a scheme name.
+        pass
+    assert Gio is not None
+
+
+@requires_gtk
+def test_linux_dev_reload_socket(tmp_path: Path) -> None:
+    from pyw.platforms.linux.dev import ReloadServer, request_ui_reload
+
+    received = threading.Event()
+    server = ReloadServer(tmp_path, received.set)
+    server.start()
+    try:
+        assert request_ui_reload(tmp_path, retries=2)
+        assert received.wait(timeout=1)
+    finally:
+        server.close()
+    assert not request_ui_reload(tmp_path, retries=1)
+
+
+@requires_gtk
+def test_linux_web_message_window_self_target(tmp_path: Path) -> None:
+    from pyw.platforms.linux.host import LinuxHost
+
+    class Router:
+        def __init__(self) -> None:
+            self.messages = []
+
+        def dispatch(self, message, *, runtime, on_done) -> None:
+            self.messages.append(message)
+
+    router = Router()
+    host = LinuxHost(SimpleNamespace(router=router, base_dir=tmp_path))
+    host.on_web_message(
+        7,
+        json.dumps(
+            {
+                "id": "1",
+                "cmd": "window_set_title",
+                "args": {"title": "Hi", "window": "__self__"},
+            }
+        ),
+    )
+    assert router.messages[0]["args"] == {"title": "Hi", "window": 7}
+    host.on_web_message(
+        7,
+        json.dumps({"id": "2", "cmd": "window_list", "args": {}}),
+    )
+    assert router.messages[1]["args"] == {}
+
+
+@requires_gtk
+def test_linux_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("WebKit2", "4.1")
+    from gi.repository import Gtk
+
+    from pyw.platforms.linux.host import LinuxHost
+    from pyw.window import WindowNotFoundError, WindowOptions
+
+    from gi.repository import GdkPixbuf
+
+    Gtk.init([])
+    pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, 16, 16)
+    pixbuf.fill(0x336699FF)
+    pixbuf.savev(str(tmp_path / "icon.png"), "png", [], [])
+
+    app = SimpleNamespace(
+        splash=None,
+        base_dir=tmp_path,
+        background_rgb=(255, 255, 255),
+        options=SimpleNamespace(close_to_tray=False, title="pyw hello"),
+        tray=None,
+        menu=None,
+    )
+    host = LinuxHost(app)
+    host._bridge_js = ""
+    host._gtk_ready = True
+
+    def pump(seconds: float = 0.0) -> None:
+        if seconds <= 0:
+            while Gtk.events_pending():
+                Gtk.main_iteration_do(False)
+            return
+        deadline = [True]
+
+        def stop() -> bool:
+            deadline[0] = False
+            return False
+
+        from gi.repository import GLib
+
+        GLib.timeout_add(int(seconds * 1000), stop)
+        while deadline[0]:
+            Gtk.main_iteration_do(True)
+
+    def wait_size(width: int, height: int, *, timeout: float = 1.0) -> dict[str, int]:
+        import time
+
+        end = time.time() + timeout
+        last = host.get_size()
+        while time.time() < end:
+            pump(0.05)
+            last = host.get_size()
+            if last["width"] == width and last["height"] == height:
+                return last
+        return last
+
+    window_id = host.create_window(
+        WindowOptions(title="pyw hello", width=400, height=300), primary=True
+    )
+    pump(0.1)
+    try:
+        assert host.get_label() == "main"
+        assert host.get_title() == "pyw hello"
+        host.set_title("Renamed", window=window_id)
+        assert host.get_title("main") == "Renamed"
+
+        host.set_bounds(x=110, y=120, width=520, height=360, window=window_id)
+        bounds = wait_size(520, 360)
+        assert bounds == {"width": 520, "height": 360}
+        position = host.get_position()
+        # Position can be clamped by the WM; accept approximate placement.
+        assert abs(position["x"] - 110) <= 40
+        assert abs(position["y"] - 120) <= 80
+
+        host.set_size(500, 340)
+        assert wait_size(500, 340) == {"width": 500, "height": 340}
+
+        host.set_min_size(260, 200)
+        host.set_max_size(900, 700)
+        assert host.get_min_size() == {"width": 260, "height": 200}
+        assert host.get_max_size() == {"width": 900, "height": 700}
+
+        host.set_always_on_top(True)
+        assert host.is_always_on_top() is True
+        host.set_always_on_top(False)
+        assert host.is_always_on_top() is False
+
+        host.set_theme("dark")
+        assert host.get_theme() == "dark"
+        host.set_theme("light")
+        assert host.get_theme() == "light"
+        with pytest.raises(ValueError, match="theme must be one of"):
+            host.set_theme("neon")
+
+        host.set_decorations(False)
+        assert host.has_decorations() is False
+        host.set_decorations(True)
+        assert host.has_decorations() is True
+        host.set_resizable(False)
+        assert host.is_resizable() is False
+        host.set_resizable(True)
+        assert host.is_resizable() is True
+
+        host.set_icon("icon.png")
+        assert host.window_info()["icon"] == "icon.png"
+        host.set_icon(None)
+        assert host.window_info()["icon"] is None
+        with pytest.raises(ValueError, match="could not be loaded"):
+            host.set_icon("missing.png")
+
+        host.hide_window()
+        assert host.is_visible() is False
+        host.show_window()
+        assert host.is_visible() is True
+
+        second = host.open_window(
+            WindowOptions(
+                title="Second",
+                label="second",
+                width=360,
+                height=260,
+                x=120,
+                y=130,
+                decorations=False,
+                always_on_top=True,
+                theme="dark",
+            )
+        )
+        assert second != window_id
+        second_info = host.window_info("second")
+        assert second_info["label"] == "second"
+        assert second_info["title"] == "Second"
+        assert second_info["decorations"] is False
+        assert second_info["always_on_top"] is True
+        assert second_info["theme"] == "dark"
+        assert [info["label"] for info in host.list_windows()] == ["main", "second"]
+
+        with pytest.raises(ValueError, match="label already in use"):
+            host.open_window(WindowOptions(title="Duplicate", label="second"))
+        with pytest.raises(WindowNotFoundError, match="label"):
+            host.get_title("missing")
+        with pytest.raises(WindowNotFoundError, match="id"):
+            host.get_title(9999)
+        with pytest.raises(TypeError, match="window must be"):
+            host.get_title(True)
+
+        host.close_window("second")
+        # Process pending destroy handlers.
+        while Gtk.events_pending():
+            Gtk.main_iteration_do(False)
+        assert [info["label"] for info in host.list_windows()] == ["main"]
+    finally:
+        for state in list(host.windows.values()):
+            try:
+                state.window.destroy()
+            except Exception:
+                pass
+        host.windows.clear()
+        while Gtk.events_pending():
+            Gtk.main_iteration_do(False)

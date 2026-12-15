@@ -1,8 +1,8 @@
 # pyw
 
-Python desktop apps (OS API + native WebView2/WKWebView + `@command` IPC).
+Python desktop apps (OS API + native WebView2/WKWebView/WebKitGTK + `@command` IPC).
 
-On Windows, WebView2 is driven through a small C++ shim (`pyw_native.dll`, ~40 KB) called via ctypes; windows, menus, trays and the message pump are plain pywin32. On macOS, AppKit and WKWebView are used through PyObjC.
+On Windows, WebView2 is driven through a small C++ shim (`pyw_native.dll`, ~40 KB) called via ctypes; windows, menus, trays and the message pump are plain pywin32. On macOS, AppKit and WKWebView are used through PyObjC. On Linux, GTK 3 and WebKitGTK are used through system PyGObject.
 
 Tauri-like layout: **Vite frontend** + **Python backend**.
 
@@ -23,11 +23,14 @@ uv sync --group dev
 
 Needs:
 
-- Windows 10/11 or macOS
+- Windows 10/11, macOS, or Linux (X11/Wayland with WebKitGTK)
 - [Node.js](https://nodejs.org/) (frontend toolchain)
 - Windows only: [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (usually already installed)
+- Linux only: system packages `python3-gi`, `gir1.2-gtk-3.0`, and
+  `gir1.2-webkit2-4.1` (or distro equivalents)
 
 The dependency markers install pywin32 only on Windows and PyObjC only on macOS.
+Linux uses the system PyGObject stack rather than a pip wheel.
 No .NET runtime or SDK is required, not even for building apps.
 
 ## Windows native shim
@@ -48,8 +51,8 @@ callback fires; every other call returns immediately on the UI thread.
 
 ## Cross-platform
 
-Windows and macOS are supported. The public API never imports OS-specific
-modules; everything native lives behind the backend contract in
+Windows, macOS, and Linux are supported. The public API never imports
+OS-specific modules; everything native lives behind the backend contract in
 `pyw/platforms/` (`Host`, `WindowController`, event transport, dev reload).
 See [docs/cross-platform.md](docs/cross-platform.md) for the rules and backend
 implementation details.
@@ -60,7 +63,7 @@ implementation details.
 pyw new my-app
 cd my-app
 pyw dev       # auto npm install → Vite → desktop window
-pyw build     # vite build → Nuitka onefile (.exe on Windows, single binary on macOS)
+pyw build     # vite build → Nuitka onefile (.exe on Windows, binary on macOS/Linux)
 pyw build --app   # macOS: wrap the build in a .app bundle for release
 ```
 
@@ -74,7 +77,7 @@ pyw build --app   # macOS: wrap the build in a .app bundle for release
 `pyw build` ships a single binary by default: a windowed `.exe` on Windows, a
 self-extracting binary on macOS. On macOS, `--app` wraps the build in a `.app`
 bundle for release. Pass `--console` if you need logs while debugging a packaged
-build (Windows and macOS `.app` only).
+build (Windows and macOS `.app` only; Linux binaries need system WebKitGTK).
 
 Builds bundle only the modules your app imports. Use `--full-package` if dynamic
 imports (e.g. a plugin loader) leave modules missing at runtime.

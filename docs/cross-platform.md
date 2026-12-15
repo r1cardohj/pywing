@@ -26,7 +26,7 @@ Backend contract
 Backends (one package per OS)
   platforms/win/   Win32 + native WebView2 COM shim (no CLR)
   platforms/mac/   AppKit + WKWebView through PyObjC
-  platforms/linux/ (planned) WebKitGTK
+  platforms/linux/ GTK 3 + WebKitGTK through PyGObject
 ```
 
 ## Rules
@@ -77,8 +77,14 @@ which each host rewrites to the calling window's id before routing the command.
   `WM_GETMINMAXINFO`, fullscreen, decorations, always-on-top, theme, icons) are
   queued onto the UI thread through `Win32WindowController` and drained from
   `WM_PYW_WIN_OP`.
-- **Linux**: planned through GObject Introspection (`gi.repository.WebKit`),
-  with `webkit://` scheme registration and `evaluate_javascript`.
+- **Linux**: GTK 3 + WebKitGTK (`gi.repository.Gtk` / `WebKit2`) through
+  system PyGObject. A custom `pyw://` URI scheme serves packaged assets;
+  `UserContentManager` script messages receive invokes and
+  `evaluate_javascript` delivers replies/events. Window ops are marshalled
+  onto the GTK main loop. Native menus and a `Gtk.StatusIcon` tray are
+  supported when the desktop provides them. Animated splash GIFs are not
+  stepped yet (static image / text splash only). Packaging via Nuitka on
+  Linux is experimental compared with Windows/macOS.
 
 Unsupported platforms fail in `create_host` with a pointer here rather than
 letting an OS-specific import fail later.

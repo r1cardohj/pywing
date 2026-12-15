@@ -111,8 +111,12 @@ def new_cmd(name: str, parent: Path) -> None:
 )
 def dev_cmd(project_path: Path | None, reload: bool) -> None:
     """Run Vite + the app in development mode."""
-    if sys.platform not in {"win32", "darwin"}:
-        raise click.ClickException("pyw currently supports Windows and macOS")
+    if sys.platform not in {"win32", "darwin"} and not sys.platform.startswith(
+        "linux"
+    ):
+        raise click.ClickException(
+            "pyw currently supports Windows, macOS, and Linux"
+        )
 
     project = _load_project_or_die(project_path)
     click.echo(f"dev: {project.entry} ({project.title})")
@@ -193,8 +197,12 @@ def build_cmd(
     skip_frontend: bool,
 ) -> None:
     """Build frontend (Vite) then package the app with Nuitka."""
-    if sys.platform not in {"win32", "darwin"}:
-        raise click.ClickException("pyw currently supports Windows and macOS")
+    if sys.platform not in {"win32", "darwin"} and not sys.platform.startswith(
+        "linux"
+    ):
+        raise click.ClickException(
+            "pyw currently supports Windows, macOS, and Linux"
+        )
     if app_bundle and sys.platform != "darwin":
         raise click.ClickException("--app is only supported on macOS")
 
@@ -256,7 +264,7 @@ def build_cmd(
                 f"--windows-console-mode={console_mode}",
             ]
         )
-    else:
+    elif sys.platform == "darwin":
         # macOS default is a single self-extracting binary, like Windows
         # onefile. --app wraps the build in a .app bundle for release; a bundle
         # needs it for Dock activation, high-DPI rendering and Finder launches,
@@ -287,6 +295,17 @@ def build_cmd(
             cmd.append("--disable-plugin=options-nanny")
             if build_mode == "standalone":
                 cmd.append(f"--output-folder-name={exe_name}.dist")
+    else:
+        # Linux: self-extracting onefile / standalone folder. GTK + WebKitGTK
+        # come from the system (PyGObject); do not pull macOS PyObjC packages.
+        cmd.extend(
+            [
+                f"--{build_mode}",
+                "--include-package=pyw.platforms.linux",
+            ]
+        )
+        if build_mode == "standalone":
+            cmd.append(f"--output-folder-name={exe_name}.dist")
 
     # Bundle Vite output (or legacy static dir) next to the app.
     assets = project.ui_dir
@@ -327,10 +346,15 @@ def build_cmd(
             artifact = out_dir / exe_name
         else:
             artifact = out_dir / f"{exe_name}.dist" / exe_name
+    elif sys.platform == "win32":
+        if build_mode == "onefile":
+            artifact = out_dir / f"{exe_name}.exe"
+        else:
+            artifact = out_dir / f"{project.entry.stem}.dist" / f"{exe_name}.exe"
     elif build_mode == "onefile":
-        artifact = out_dir / f"{exe_name}.exe"
+        artifact = out_dir / exe_name
     else:
-        artifact = out_dir / f"{project.entry.stem}.dist" / f"{exe_name}.exe"
+        artifact = out_dir / f"{exe_name}.dist" / exe_name
 
     if artifact.is_file():
         size = artifact.stat().st_size
@@ -344,6 +368,11 @@ def build_cmd(
         click.echo(f"Built {artifact} ({mb:.2f} MB)")
         if not console and sys.platform == "win32":
             click.echo("Tip: use --console if the window fails to open and you need logs.")
+        elif sys.platform.startswith("linux"):
+            click.echo(
+                "Note: the binary still needs system GTK 3 + WebKitGTK "
+                "(gir1.2-gtk-3.0, gir1.2-webkit2-4.1 / distro equivalents)."
+            )
     else:
         click.echo(f"Build finished. Output under {out_dir}")
 
