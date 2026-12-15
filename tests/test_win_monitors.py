@@ -25,7 +25,7 @@ def _assert_monitor_shape(monitor: dict) -> None:
 
 
 def test_available_monitors_and_primary() -> None:
-    from pyw.platforms.win import monitors
+    from pywing.platforms.win import monitors
 
     available = monitors.available_monitors()
     for monitor in available:
@@ -41,7 +41,7 @@ def test_available_monitors_and_primary() -> None:
 def test_current_monitor_for_window() -> None:
     import win32gui
 
-    from pyw.platforms.win import monitors
+    from pywing.platforms.win import monitors
 
     monitor = monitors.current_monitor(win32gui.GetDesktopWindow())
     if monitors.available_monitors():

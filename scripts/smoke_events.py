@@ -22,26 +22,26 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function run() {
   const wait = () => new Promise((resolve, reject) => {
-    if (window.pyw) return resolve();
+    if (window.pywing) return resolve();
     const t = setTimeout(() => reject(new Error("bridge timeout")), 8000);
-    window.addEventListener("pyw-ready", () => { clearTimeout(t); resolve(); }, { once: true });
+    window.addEventListener("pywing-ready", () => { clearTimeout(t); resolve(); }, { once: true });
   });
   try {
     await wait();
     const seen = [];
-    const unlisten = pyw.listen("tick", (event) => seen.push(event.payload));
+    const unlisten = pywing.listen("tick", (event) => seen.push(event.payload));
 
-    await pyw._smoke_stream();
+    await pywing._smoke_stream();
     await sleep(400);
     const afterStream = seen.length;
 
     unlisten();
-    await pyw._smoke_after_unlisten();
+    await pywing._smoke_after_unlisten();
     await sleep(300);
 
-    await pyw._smoke_finish({ msg: JSON.stringify({ seen, afterStream }) });
+    await pywing._smoke_finish({ msg: JSON.stringify({ seen, afterStream }) });
   } catch (e) {
-    await pyw._smoke_finish({ error: String(e && e.message ? e.message : e) });
+    await pywing._smoke_finish({ error: String(e && e.message ? e.message : e) });
   }
 }
 run();
@@ -51,7 +51,7 @@ run();
     encoding="utf-8",
 )
 
-from pyw import App, command, emit, get_window  # noqa: E402
+from pywing import App, command, emit, get_window  # noqa: E402
 
 RESULT: dict[str, object] = {"ok": False, "error": "timeout"}
 
@@ -115,7 +115,7 @@ def main() -> int:
     threading.Thread(target=watchdog, daemon=True).start()
 
     app = App(
-        title="pyw events smoke",
+        title="pywing events smoke",
         width=640,
         height=400,
         url=str(HTML),

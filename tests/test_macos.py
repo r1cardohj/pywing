@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from pyw.platforms.mac.window_controller import MacWindowController
+from pywing.platforms.mac.window_controller import MacWindowController
 
 
 def _write_png(path: Path, width: int, height: int) -> None:
@@ -48,7 +48,7 @@ class FakeHost:
 def test_mac_controller_marshals_operations_and_inherits_defaults() -> None:
     controller = MacWindowController(lambda callback: callback())
     host = FakeHost()
-    controller.bind(host, default_url="pyw://localhost/", default_debug=True)
+    controller.bind(host, default_url="pywing://localhost/", default_debug=True)
 
     controller.show()
     controller.hide("second")
@@ -62,7 +62,7 @@ def test_mac_controller_marshals_operations_and_inherits_defaults() -> None:
     operation, options = open_call
     assert operation == "open"
     assert options.title == "Second"
-    assert options.url == "pyw://localhost/"
+    assert options.url == "pywing://localhost/"
     assert options.debug is True
     assert title_call == ("set_title", "Renamed", 42)
 
@@ -82,7 +82,7 @@ def test_mac_controller_ignores_operations_queued_before_unbind() -> None:
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_tray_image_fits_the_menu_bar(tmp_path: Path) -> None:
     from AppKit import NSImage, NSMakeSize
-    from pyw.platforms.mac import host as mac_host
+    from pywing.platforms.mac import host as mac_host
 
     # No icon: a template symbol, never the 128pt application icon.
     fallback = mac_host._tray_image(None, tmp_path)
@@ -103,9 +103,9 @@ def test_mac_tray_image_fits_the_menu_bar(tmp_path: Path) -> None:
     assert mac_host._tray_image("missing.png", tmp_path) is not None
 
 
-def _install_menu(menu, title: str = "pyw hello"):
+def _install_menu(menu, title: str = "pywing hello"):
     from AppKit import NSApplication
-    from pyw.platforms.mac.host import MacHost, MenuActionHandler
+    from pywing.platforms.mac.host import MacHost, MenuActionHandler
 
     app = SimpleNamespace(menu=menu, options=SimpleNamespace(title=title))
     host = MacHost(app)
@@ -128,8 +128,8 @@ def _visible(menu):
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_main_menu_has_a_standard_edit_menu() -> None:
-    from pyw import Menu, MenuItem
-    from pyw.platforms.mac.host import MacHost
+    from pywing import Menu, MenuItem
+    from pywing.platforms.mac.host import MacHost
 
     custom = Menu(
         (
@@ -143,7 +143,7 @@ def test_mac_main_menu_has_a_standard_edit_menu() -> None:
     assert [item.title() for item in main_menu.itemArray()] == ["App", "Edit", "Window"]
     _, _, main_menu = _install_menu(None)
     assert [item.title() for item in main_menu.itemArray()] == [
-        "pyw hello",
+        "pywing hello",
         "Edit",
         "Window",
     ]
@@ -179,17 +179,17 @@ def test_mac_main_menu_has_a_standard_edit_menu() -> None:
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_default_menu_has_app_and_window_items() -> None:
     from AppKit import NSEventModifierFlagCommand, NSEventModifierFlagOption
-    from pyw.platforms.mac.host import MacHost
+    from pywing.platforms.mac.host import MacHost
 
     host, ns_app, main_menu = _install_menu(None)
     app_menu = main_menu.itemAtIndex_(0).submenu()
     app_items = _visible(app_menu)
     assert [item.title() for item in app_items] == [
-        "About pyw hello",
-        "Hide pyw hello",
+        "About pywing hello",
+        "Hide pywing hello",
         "Hide Others",
         "Show All",
-        "Quit pyw hello",
+        "Quit pywing hello",
     ]
     about, hide, hide_others, show_all, quit_item = app_items
     assert (str(about.action()), about.target()) == ("showAbout:", host._menu_handler)
@@ -229,7 +229,7 @@ def test_mac_default_menu_has_app_and_window_items() -> None:
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_custom_menu_gets_standard_items_and_keeps_user_order() -> None:
-    from pyw import Menu, MenuItem
+    from pywing import Menu, MenuItem
 
     def open_about() -> None:
         pass
@@ -253,8 +253,8 @@ def test_mac_custom_menu_gets_standard_items_and_keeps_user_order() -> None:
 
     app_menu = main_menu.itemAtIndex_(0).submenu()
     assert [item.title() for item in _visible(app_menu)] == [
-        "About pyw hello",
-        "Hide pyw hello",
+        "About pywing hello",
+        "Hide pywing hello",
         "Hide Others",
         "Show All",
         "Quit",
@@ -281,7 +281,7 @@ def test_mac_custom_menu_gets_standard_items_and_keeps_user_order() -> None:
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_custom_menu_without_quit_gets_one() -> None:
-    from pyw import Menu, MenuItem
+    from pywing import Menu, MenuItem
 
     model = Menu(
         (
@@ -290,16 +290,16 @@ def test_mac_custom_menu_without_quit_gets_one() -> None:
     )
     _, _, main_menu = _install_menu(model)
     app_items = _visible(main_menu.itemAtIndex_(0).submenu())
-    assert [item.title() for item in app_items][-1] == "Quit pyw hello"
+    assert [item.title() for item in app_items][-1] == "Quit pywing hello"
     assert app_items[-1].keyEquivalent() == "q"
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_custom_window_menu_keeps_its_own_shortcuts() -> None:
-    from pyw import Menu, MenuItem
-    from pyw.platforms.mac.host import MacHost, MenuActionHandler
+    from pywing import Menu, MenuItem
+    from pywing.platforms.mac.host import MacHost, MenuActionHandler
 
-    app = SimpleNamespace(menu=None, options=SimpleNamespace(title="pyw hello"))
+    app = SimpleNamespace(menu=None, options=SimpleNamespace(title="pywing hello"))
     host = MacHost(app)
     host._menu_handler = MenuActionHandler.alloc().initWithHost_(host)
     custom_window = Menu(
@@ -320,9 +320,9 @@ def test_mac_custom_window_menu_keeps_its_own_shortcuts() -> None:
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_splash_stacks_image_and_text_without_overlap(tmp_path: Path) -> None:
-    from pyw import SplashOptions
-    from pyw.platforms.mac.host import MacHost
-    from pyw.window import WindowOptions
+    from pywing import SplashOptions
+    from pywing.platforms.mac.host import MacHost
+    from pywing.window import WindowOptions
 
     _write_png(tmp_path / "logo.png", 96, 96)
     width, height = 720, 480
@@ -336,7 +336,7 @@ def test_mac_splash_stacks_image_and_text_without_overlap(tmp_path: Path) -> Non
             splash=splash, base_dir=tmp_path, background_rgb=(255, 255, 255)
         )
         view, animator = MacHost(app).create_splash(
-            WindowOptions(title="pyw hello"), width, height
+            WindowOptions(title="pywing hello"), width, height
         )
         assert animator is None
 
@@ -357,10 +357,10 @@ def test_mac_splash_stacks_image_and_text_without_overlap(tmp_path: Path) -> Non
 def test_mac_splash_plays_a_gif_and_stops_on_request(tmp_path: Path) -> None:
     from AppKit import NSImageView
     from Foundation import NSDate, NSRunLoop
-    from pyw import SplashOptions
-    from pyw.platforms.mac.gif import decode_gif
-    from pyw.platforms.mac.host import MacHost
-    from pyw.window import WindowOptions
+    from pywing import SplashOptions
+    from pywing.platforms.mac.gif import decode_gif
+    from pywing.platforms.mac.host import MacHost
+    from pywing.window import WindowOptions
 
     gif_path = (
         Path(__file__).resolve().parents[1]
@@ -374,7 +374,7 @@ def test_mac_splash_plays_a_gif_and_stops_on_request(tmp_path: Path) -> None:
         base_dir=tmp_path,
         background_rgb=(255, 255, 255),
     )
-    view, animator = MacHost(app).create_splash(WindowOptions(title="pyw hello"), 720, 480)
+    view, animator = MacHost(app).create_splash(WindowOptions(title="pywing hello"), 720, 480)
     assert animator is not None
     image_view = next(sub for sub in view.subviews() if isinstance(sub, NSImageView))
 
@@ -400,12 +400,12 @@ def test_mac_splash_plays_a_gif_and_stops_on_request(tmp_path: Path) -> None:
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_splash_falls_back_to_a_still_image(tmp_path: Path) -> None:
     from AppKit import NSImageView
-    from pyw import SplashOptions
-    from pyw.platforms.mac.host import MacHost
-    from pyw.window import WindowOptions
+    from pywing import SplashOptions
+    from pywing.platforms.mac.host import MacHost
+    from pywing.window import WindowOptions
 
     _write_png(tmp_path / "logo.png", 96, 96)
-    options = WindowOptions(title="pyw hello")
+    options = WindowOptions(title="pywing hello")
     # A still image named as the animation shows as one frame.
     app = SimpleNamespace(
         splash=SplashOptions(animation="logo.png"),
@@ -430,9 +430,9 @@ def test_mac_splash_falls_back_to_a_still_image(tmp_path: Path) -> None:
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_create_window_attaches_and_stops_the_splash_animator(tmp_path: Path) -> None:
     from AppKit import NSApplication
-    from pyw import SplashOptions
-    from pyw.platforms.mac.host import MacHost
-    from pyw.window import WindowOptions
+    from pywing import SplashOptions
+    from pywing.platforms.mac.host import MacHost
+    from pywing.window import WindowOptions
 
     gif_path = (
         Path(__file__).resolve().parents[1]
@@ -451,7 +451,7 @@ def test_mac_create_window_attaches_and_stops_the_splash_animator(tmp_path: Path
     )
     host = MacHost(app)
     host._bridge_js = ""
-    options = WindowOptions(title="pyw hello", url=html.as_uri())
+    options = WindowOptions(title="pywing hello", url=html.as_uri())
     window_id = host.create_window(options, primary=True)
 
     state = host.windows[window_id]
@@ -467,7 +467,7 @@ def test_mac_create_window_attaches_and_stops_the_splash_animator(tmp_path: Path
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS sockets")
 def test_mac_dev_reload_socket(tmp_path: Path) -> None:
-    from pyw.platforms.mac.dev import ReloadServer, request_ui_reload
+    from pywing.platforms.mac.dev import ReloadServer, request_ui_reload
 
     received = threading.Event()
     server = ReloadServer(tmp_path, received.set)
@@ -483,7 +483,7 @@ def test_mac_dev_reload_socket(tmp_path: Path) -> None:
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_scheme_handler_serves_files_and_rejects_traversal(tmp_path: Path) -> None:
     from Foundation import NSURL
-    from pyw.platforms.mac.resources import PywSchemeHandler
+    from pywing.platforms.mac.resources import PywingSchemeHandler
 
     (tmp_path / "index.html").write_text("<h1>ok</h1>", encoding="utf-8")
 
@@ -505,15 +505,15 @@ def test_mac_scheme_handler_serves_files_and_rejects_traversal(tmp_path: Path) -
         def didFinish(self) -> None:
             self.finished = True
 
-    handler = PywSchemeHandler.alloc().initWithAssetRoot_(tmp_path)
-    ok = FakeTask("pyw://localhost/")
+    handler = PywingSchemeHandler.alloc().initWithAssetRoot_(tmp_path)
+    ok = FakeTask("pywing://localhost/")
     handler.webView_startURLSchemeTask_(None, ok)
     assert ok.responses[0].statusCode() == 200
     assert ok.responses[0].allHeaderFields()["Content-Type"] == "text/html"
     assert b"<h1>ok</h1>" in b"".join(ok.data)
     assert ok.finished
 
-    denied = FakeTask("pyw://localhost/../secret.txt")
+    denied = FakeTask("pywing://localhost/../secret.txt")
     handler.webView_startURLSchemeTask_(None, denied)
     assert denied.responses[0].statusCode() == 404
 
@@ -525,8 +525,8 @@ def test_mac_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
         NSResizableWindowMask,
         NSTitledWindowMask,
     )
-    from pyw.platforms.mac.host import MacHost
-    from pyw.window import WindowNotFoundError, WindowOptions
+    from pywing.platforms.mac.host import MacHost
+    from pywing.window import WindowNotFoundError, WindowOptions
 
     _write_png(tmp_path / "icon.png", 16, 16)
     NSApplication.sharedApplication()
@@ -541,12 +541,12 @@ def test_mac_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
     host._bridge_js = ""
 
     window_id = host.create_window(
-        WindowOptions(title="pyw hello", width=400, height=300), primary=True
+        WindowOptions(title="pywing hello", width=400, height=300), primary=True
     )
     try:
         assert host.get_label() == "main"
         assert host.get_label(window=window_id) == "main"
-        assert host.get_title() == "pyw hello"
+        assert host.get_title() == "pywing hello"
         host.set_title("Renamed", window=window_id)
         assert host.get_title("main") == "Renamed"
 
@@ -686,7 +686,7 @@ def test_mac_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
 def test_mac_web_message_window_self_target(tmp_path: Path) -> None:
     import json
 
-    from pyw.platforms.mac.host import MacHost
+    from pywing.platforms.mac.host import MacHost
 
     class Router:
         def __init__(self) -> None:

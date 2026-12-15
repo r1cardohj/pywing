@@ -1,4 +1,4 @@
-"""Measure pyw startup time and memory, packaged exe or from source.
+"""Measure pywing startup time and memory, packaged exe or from source.
 
 Usage:
   uv run --with psutil python scripts/bench/measure.py --runs 5
@@ -67,7 +67,7 @@ def _sample_memory(proc: psutil.Process) -> dict:
 
 
 def _read_trace(path: Path, launch_wall: float) -> dict[str, float]:
-    """Host startup marks (PYW_TRACE_OUT), as ms since process launch."""
+    """Host startup marks (PYWING_TRACE_OUT), as ms since process launch."""
     marks: dict[str, float] = {}
     if not path.is_file():
         return marks
@@ -83,15 +83,15 @@ def _read_trace(path: Path, launch_wall: float) -> dict[str, float]:
 
 
 def run_once(cmd: list[str], cwd: Path, index: int) -> dict:
-    tmp = Path(tempfile.mkdtemp(prefix="pyw-bench-"))
+    tmp = Path(tempfile.mkdtemp(prefix="pywing-bench-"))
     out = tmp / "ready.json"
     env = dict(
         os.environ,
-        PYW_BENCH_OUT=str(out),
-        PYW_TRACE="1",
-        PYW_TRACE_OUT=str(tmp / "trace.log"),
+        PYWING_BENCH_OUT=str(out),
+        PYWING_TRACE="1",
+        PYWING_TRACE_OUT=str(tmp / "trace.log"),
     )
-    env.pop("PYW_DEV_URL", None)
+    env.pop("PYWING_DEV_URL", None)
 
     launch_wall = time.time()
     proc = subprocess.Popen(cmd, cwd=str(cwd), env=env)
@@ -167,10 +167,10 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.dev:
-        cmd = [sys.executable, str(BENCH_ROOT / "src-pyw" / "main.py")]
+        cmd = [sys.executable, str(BENCH_ROOT / "src-pywing" / "main.py")]
         mode = "source"
     else:
-        exe = args.exe or BENCH_ROOT / "dist" / "pyw-bench-onefile.exe"
+        exe = args.exe or BENCH_ROOT / "dist" / "pywing-bench-onefile.exe"
         if not exe.is_file():
             print(f"exe not found: {exe}")
             return 1
@@ -211,7 +211,7 @@ def main() -> int:
     output = {
         "mode": mode,
         "exe_bytes": (
-            (args.exe or BENCH_ROOT / "dist" / "pyw-bench-onefile.exe").stat().st_size
+            (args.exe or BENCH_ROOT / "dist" / "pywing-bench-onefile.exe").stat().st_size
             if not args.dev
             else None
         ),

@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from pyw.window import colorref, parse_hex_color
+from pywing.window import colorref, parse_hex_color
 
 
 def test_parse_hex_color() -> None:
@@ -27,7 +27,7 @@ def test_colorref_byte_order() -> None:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="uses system colors")
 def test_splash_colors_contrast() -> None:
-    from pyw.platforms.win.splash_renderer import splash_colors
+    from pywing.platforms.win.splash_renderer import splash_colors
 
     dark_bg, dark_fg = splash_colors((30, 30, 30))
     assert dark_fg == 0x00FFFFFF  # light text on a dark splash
@@ -40,7 +40,7 @@ def test_splash_colors_contrast() -> None:
 
 
 def test_splash_options_defaults() -> None:
-    from pyw import SplashOptions
+    from pywing import SplashOptions
 
     options = SplashOptions()
     assert options.subtitle == "Loading…"
@@ -50,7 +50,7 @@ def test_splash_options_defaults() -> None:
 
 
 def test_splash_options_paths_and_fps() -> None:
-    from pyw import SplashOptions
+    from pywing import SplashOptions
 
     options = SplashOptions(image="a.png", animation="b.gif", animation_fps=30)
     assert options.image_path is not None
@@ -61,7 +61,7 @@ def test_splash_options_paths_and_fps() -> None:
 
 
 def test_app_splash_normalization() -> None:
-    from pyw import App, SplashOptions
+    from pywing import App, SplashOptions
 
     assert isinstance(App().splash, SplashOptions)
     assert App(splash=False).splash is None

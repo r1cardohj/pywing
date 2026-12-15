@@ -1,12 +1,12 @@
 @echo off
-rem Build pyw_native.dll into the Python package (no CLR, MSVC only).
+rem Build pywing_native.dll into the Python package (no CLR, MSVC only).
 rem Usage: scripts\build_native.bat
 rem Optional: set VCVARS64 to a vcvars64.bat path to override compiler detection.
 setlocal
 set ROOT=%~dp0..
-set SRC=%ROOT%\native\pyw_native.cpp
+set SRC=%ROOT%\native\pywing_native.cpp
 set SDK=%ROOT%\scripts\bench\native\sdk\pkg\build\native
-set OUT=%ROOT%\src\pyw\platforms\win\bin
+set OUT=%ROOT%\src\pywing\platforms\win\bin
 if not exist "%SDK%\include\WebView2.h" (
   echo WebView2 SDK headers not found at %SDK%
   echo Run: pwsh scripts/fetch_webview2_sdk.ps1
@@ -27,7 +27,7 @@ if not exist "%VCVARS%" (
 call "%VCVARS%" >nul || exit /b 1
 
 cd /d "%ROOT%\native\build"
-cl /nologo /std:c++17 /EHsc /MD /W3 /LD /I"%SDK%\include" "%SRC%" /Fe:pyw_native.dll /link /LIBPATH:"%SDK%\x64" WebView2Loader.dll.lib user32.lib ole32.lib shlwapi.lib || exit /b 1
-copy /y pyw_native.dll "%OUT%\" >nul
+cl /nologo /std:c++17 /EHsc /MD /W3 /LD /I"%SDK%\include" "%SRC%" /Fe:pywing_native.dll /link /LIBPATH:"%SDK%\x64" WebView2Loader.dll.lib user32.lib ole32.lib shlwapi.lib || exit /b 1
+copy /y pywing_native.dll "%OUT%\" >nul
 copy /y "%SDK%\x64\WebView2Loader.dll" "%OUT%\" >nul
-echo built %OUT%\pyw_native.dll
+echo built %OUT%\pywing_native.dll

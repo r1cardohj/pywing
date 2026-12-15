@@ -5,32 +5,32 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from pyw.cli import main
-from pyw.project import load_project
+from pywing.cli import main
+from pywing.project import load_project
 
 
-def test_pyw_new_and_load(tmp_path: Path) -> None:
+def test_pywing_new_and_load(tmp_path: Path) -> None:
     runner = CliRunner()
     result = runner.invoke(main, ["new", "demo-app", "--path", str(tmp_path)])
     assert result.exit_code == 0, result.output
 
     app_dir = tmp_path / "demo-app"
-    assert (app_dir / "pyw.toml").is_file()
+    assert (app_dir / "pywing.toml").is_file()
     assert (app_dir / "package.json").is_file()
     assert (app_dir / "vite.config.js").is_file()
     assert (app_dir / "index.html").is_file()
     assert (app_dir / "src" / "main.js").is_file()
     assert (app_dir / "src" / "style.css").is_file()
-    assert (app_dir / "src-pyw" / "main.py").is_file()
+    assert (app_dir / "src-pywing" / "main.py").is_file()
 
-    main_text = (app_dir / "src-pyw" / "main.py").read_text(encoding="utf-8")
-    assert "__PYW_TITLE__" not in main_text
+    main_text = (app_dir / "src-pywing" / "main.py").read_text(encoding="utf-8")
+    assert "__PYWING_TITLE__" not in main_text
     assert "title=" not in main_text
     assert "width=" not in main_text
     assert "height=" not in main_text
     assert "base_dir=ROOT" in main_text
 
-    toml_text = (app_dir / "pyw.toml").read_text(encoding="utf-8")
+    toml_text = (app_dir / "pywing.toml").read_text(encoding="utf-8")
     assert 'title = "demo-app"' in toml_text
     assert "width = 960" in toml_text
     assert "height = 640" in toml_text
@@ -46,11 +46,11 @@ def test_pyw_new_and_load(tmp_path: Path) -> None:
 
     project = load_project(app_dir)
     assert project.name == "demo-app"
-    assert project.entry.parent.name == "src-pyw"
+    assert project.entry.parent.name == "src-pywing"
     assert project.title == "demo-app"
     assert project.width == 960
     assert project.height == 640
-    assert project.url == "pyw://localhost/"
+    assert project.url == "pywing://localhost/"
     assert project.before_dev_command == "npm run dev"
     assert project.before_build_command == "npm run build"
     assert project.frontend_dist.name == "dist-frontend"
@@ -67,14 +67,14 @@ def test_cli_help() -> None:
     assert "build" in result.output
 
 
-def test_pyw_new_sets_dev_only_debug(tmp_path: Path) -> None:
+def test_pywing_new_sets_dev_only_debug(tmp_path: Path) -> None:
     runner = CliRunner()
     result = runner.invoke(main, ["new", "dbg-app", "--path", str(tmp_path)])
     assert result.exit_code == 0, result.output
-    main_text = (tmp_path / "dbg-app" / "src-pyw" / "main.py").read_text(
+    main_text = (tmp_path / "dbg-app" / "src-pywing" / "main.py").read_text(
         encoding="utf-8"
     )
-    assert 'os.environ.get("PYW_DEV") == "1"' in main_text
+    assert 'os.environ.get("PYWING_DEV") == "1"' in main_text
     assert "debug=True" not in main_text
 
 
@@ -82,18 +82,18 @@ def test_dev_missing_project_is_clean(tmp_path: Path) -> None:
     runner = CliRunner()
     result = runner.invoke(main, ["dev", "--path", str(tmp_path)])
     assert result.exit_code != 0
-    assert "pyw.toml" in result.output
+    assert "pywing.toml" in result.output
     assert "Traceback" not in result.output
 
 
 def _demo_project(tmp_path: Path, build_mode: str) -> Path:
     app_dir = tmp_path / "demo"
-    (app_dir / "src-pyw").mkdir(parents=True)
+    (app_dir / "src-pywing").mkdir(parents=True)
     (app_dir / "dist-frontend").mkdir()
-    (app_dir / "src-pyw" / "main.py").write_text("", encoding="utf-8")
+    (app_dir / "src-pywing" / "main.py").write_text("", encoding="utf-8")
     (app_dir / "dist-frontend" / "index.html").write_text("", encoding="utf-8")
-    (app_dir / "pyw.toml").write_text(
-        '[app]\nname = "demo"\nentry = "src-pyw/main.py"\n'
+    (app_dir / "pywing.toml").write_text(
+        '[app]\nname = "demo"\nentry = "src-pywing/main.py"\n'
         f'title = "Demo"\n\n[build]\nmode = "{build_mode}"\n',
         encoding="utf-8",
     )
@@ -101,13 +101,13 @@ def _demo_project(tmp_path: Path, build_mode: str) -> Path:
 
 
 def _run_build(monkeypatch, app_dir: Path, *extra: str):
-    monkeypatch.setattr("pyw.cli.sys.platform", "darwin")
+    monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
     commands = []
 
     def fake_run(cmd, **kwargs):
         commands.append(cmd)
 
-    monkeypatch.setattr("pyw.cli.subprocess.run", fake_run)
+    monkeypatch.setattr("pywing.cli.subprocess.run", fake_run)
     result = CliRunner().invoke(
         main, ["build", "--path", str(app_dir), "--skip-frontend", *extra]
     )
@@ -128,12 +128,12 @@ def test_macos_build_defaults_to_single_binary(
     assert len(commands) == 1
     cmd = commands[0]
     assert nuitka_mode in cmd
-    assert "--include-package=pyw.platforms.mac" in cmd
+    assert "--include-package=pywing.platforms.mac" in cmd
     assert any(
-        arg.startswith("--include-data-files=") and arg.endswith("=pyw.toml")
+        arg.startswith("--include-data-files=") and arg.endswith("=pywing.toml")
         for arg in cmd
     )
-    # Nuitka blocks PyObjC's Foundation outside app mode; pyw opts out.
+    # Nuitka blocks PyObjC's Foundation outside app mode; pywing opts out.
     assert "--disable-plugin=options-nanny" in cmd
     # No app bundle unless it is asked for.
     assert not any(arg.startswith(("--mode=app", "--macos-app")) for arg in cmd)
@@ -158,17 +158,17 @@ def test_macos_build_app_bundle(
     assert f"--output-folder-name={artifact_name}.app" in cmd
     assert "--macos-app-name=Demo" in cmd
     assert "--macos-app-mode=gui" in cmd
-    assert "--include-package=pyw.platforms.mac" in cmd
+    assert "--include-package=pywing.platforms.mac" in cmd
     assert "--disable-plugin=options-nanny" not in cmd
     assert any(
-        arg.startswith("--include-data-files=") and arg.endswith("=pyw.toml")
+        arg.startswith("--include-data-files=") and arg.endswith("=pywing.toml")
         for arg in cmd
     )
 
 
 def test_app_flag_rejected_off_macos(monkeypatch, tmp_path: Path) -> None:
     app_dir = _demo_project(tmp_path, "onefile")
-    monkeypatch.setattr("pyw.cli.sys.platform", "win32")
+    monkeypatch.setattr("pywing.cli.sys.platform", "win32")
     result = CliRunner().invoke(
         main, ["build", "--path", str(app_dir), "--skip-frontend", "--app"]
     )
@@ -177,13 +177,13 @@ def test_app_flag_rejected_off_macos(monkeypatch, tmp_path: Path) -> None:
 
 
 def _run_build_on(monkeypatch, platform: str, app_dir: Path, *extra: str):
-    monkeypatch.setattr("pyw.cli.sys.platform", platform)
+    monkeypatch.setattr("pywing.cli.sys.platform", platform)
     commands = []
 
     def fake_run(cmd, **kwargs):
         commands.append(cmd)
 
-    monkeypatch.setattr("pyw.cli.subprocess.run", fake_run)
+    monkeypatch.setattr("pywing.cli.subprocess.run", fake_run)
     result = CliRunner().invoke(
         main, ["build", "--path", str(app_dir), "--skip-frontend", *extra]
     )
@@ -204,16 +204,16 @@ def test_linux_build_flags(
     assert len(commands) == 1
     cmd = commands[0]
     assert nuitka_mode in cmd
-    assert "--include-package=pyw.platforms.linux" in cmd
+    assert "--include-package=pywing.platforms.linux" in cmd
     assert "--include-package=objc" not in cmd
     assert "--include-package=AppKit" not in cmd
-    assert "--include-package=pyw.platforms.mac" not in cmd
+    assert "--include-package=pywing.platforms.mac" not in cmd
     assert any(
         arg.startswith("--include-data-dir=") and "dist-frontend=dist-frontend" in arg
         for arg in cmd
     )
     assert any(
-        arg.startswith("--include-data-files=") and arg.endswith("=pyw.toml")
+        arg.startswith("--include-data-files=") and arg.endswith("=pywing.toml")
         for arg in cmd
     )
     # Artifact name must not be a Windows .exe (sys.executable may be python.exe).

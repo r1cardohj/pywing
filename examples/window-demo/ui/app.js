@@ -1,11 +1,11 @@
-/* Interactive demo of the pyw.window frontend API. */
+/* Interactive demo of the pywing.window frontend API. */
 (() => {
   const $ = (selector) => document.querySelector(selector);
-  const w = () => window.pyw.window;
+  const w = () => window.pywing.window;
 
   const state = {
     info: null,
-    defaultTitle: "pyw window demo",
+    defaultTitle: "pywing window demo",
     busy: false,
     titleDirty: false,
     geometryDirty: false,
@@ -29,13 +29,13 @@
   }
 
   async function waitForBridge() {
-    if (window.pyw) {
+    if (window.pywing) {
       return;
     }
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("bridge timeout")), 5000);
       window.addEventListener(
-        "pyw-ready",
+        "pywing-ready",
         () => {
           clearTimeout(timer);
           resolve();
@@ -263,7 +263,7 @@
           });
         } else if (action === "pulse-hide") {
           // Python command: hide, sleep on the worker thread, show.
-          run("hide → show", () => window.pyw.pulse_hide({ delay_ms: 700 }));
+          run("hide → show", () => window.pywing.pulse_hide({ delay_ms: 700 }));
         }
       });
     }
@@ -319,13 +319,13 @@
       const focusBtn = event.target.closest("[data-focus]");
       if (focusBtn) {
         const label = focusBtn.dataset.focus;
-        run(`focus ${label}`, () => window.pyw.invoke("window_focus", { window: label }));
+        run(`focus ${label}`, () => window.pywing.invoke("window_focus", { window: label }));
         return;
       }
       const closeBtn = event.target.closest("[data-close]");
       if (closeBtn) {
         const label = closeBtn.dataset.close;
-        run(`close ${label}`, () => window.pyw.invoke("window_close", { window: label }));
+        run(`close ${label}`, () => window.pywing.invoke("window_close", { window: label }));
       }
     });
 

@@ -3,18 +3,18 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
-from pyw.frontend import _with_vite_bind_flags, start_vite_dev
-from pyw.project import load_project
+from pywing.frontend import _with_vite_bind_flags, start_vite_dev
+from pywing.project import load_project
 
 
 def _project(tmp_path: Path, before_dev: str = "pnpm run dev") -> Path:
-    (tmp_path / "src-pyw").mkdir()
-    (tmp_path / "src-pyw" / "main.py").write_text("", encoding="utf-8")
+    (tmp_path / "src-pywing").mkdir()
+    (tmp_path / "src-pywing" / "main.py").write_text("", encoding="utf-8")
     (tmp_path / "package.json").write_text('{"name":"demo"}', encoding="utf-8")
-    (tmp_path / "pyw.toml").write_text(
+    (tmp_path / "pywing.toml").write_text(
         "[app]\n"
         'name = "demo"\n'
-        'entry = "src-pyw/main.py"\n'
+        'entry = "src-pywing/main.py"\n'
         "\n"
         "[build]\n"
         'dev_url = "http://127.0.0.1:5173"\n'
@@ -56,12 +56,12 @@ def test_start_vite_dev_runs_before_dev_command(monkeypatch, tmp_path: Path) -> 
         captured["kwargs"] = kwargs
         return FakeProc()
 
-    monkeypatch.setattr("pyw.frontend.ensure_npm_install", lambda *a, **k: None)
-    monkeypatch.setattr("pyw.frontend._port_open", lambda host, port: False)
-    monkeypatch.setattr("pyw.frontend.wait_http", lambda *a, **k: None)
-    monkeypatch.setattr("pyw.frontend.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("pywing.frontend.ensure_npm_install", lambda *a, **k: None)
+    monkeypatch.setattr("pywing.frontend._port_open", lambda host, port: False)
+    monkeypatch.setattr("pywing.frontend.wait_http", lambda *a, **k: None)
+    monkeypatch.setattr("pywing.frontend.subprocess.Popen", fake_popen)
     monkeypatch.setattr(
-        "pyw.frontend.threading.Thread",
+        "pywing.frontend.threading.Thread",
         lambda *a, **k: type("T", (), {"start": lambda self: None})(),
     )
 
@@ -89,15 +89,15 @@ def test_start_vite_dev_reuses_open_port(monkeypatch, tmp_path: Path) -> None:
     project = load_project(root)
     called = {"popen": 0}
 
-    monkeypatch.setattr("pyw.frontend.ensure_npm_install", lambda *a, **k: None)
-    monkeypatch.setattr("pyw.frontend._port_open", lambda host, port: True)
-    monkeypatch.setattr("pyw.frontend.wait_http", lambda *a, **k: None)
+    monkeypatch.setattr("pywing.frontend.ensure_npm_install", lambda *a, **k: None)
+    monkeypatch.setattr("pywing.frontend._port_open", lambda host, port: True)
+    monkeypatch.setattr("pywing.frontend.wait_http", lambda *a, **k: None)
 
     def boom(*args, **kwargs):
         called["popen"] += 1
         raise AssertionError("should not start frontend when port is open")
 
-    monkeypatch.setattr("pyw.frontend.subprocess.Popen", boom)
+    monkeypatch.setattr("pywing.frontend.subprocess.Popen", boom)
 
     proc, url = start_vite_dev(project, log=lambda _m: None)
     assert proc is None

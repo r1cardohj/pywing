@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
-import pyw
-from pyw.events import EMITTER, EventEmitter
-from pyw.platforms import create_host
-from pyw.platforms.base import WindowController
-from pyw.window_api import (
+import pywing
+from pywing.events import EMITTER, EventEmitter
+from pywing.platforms import create_host
+from pywing.platforms.base import WindowController
+from pywing.window_api import (
     get_window,
     install_window_controller,
     reset_window_controller,
@@ -49,7 +49,7 @@ def _reset_globals():
 
 
 def test_public_layer_has_no_os_specific_imports() -> None:
-    root = Path(pyw.__file__).parent
+    root = Path(pywing.__file__).parent
     offenders = []
     for rel in PUBLIC_MODULES:
         for line in (root / rel).read_text(encoding="utf-8").splitlines():
@@ -107,7 +107,7 @@ def test_install_and_reset_controller() -> None:
 
 
 def test_unbound_controller_covers_window_surface() -> None:
-    from pyw.window import WindowNotFoundError, normalize_theme
+    from pywing.window import WindowNotFoundError, normalize_theme
 
     assert normalize_theme(None) == "system"
     assert normalize_theme(" Dark ") == "dark"
@@ -136,7 +136,7 @@ def test_emit_window_id_and_hwnd_alias() -> None:
 
 
 def test_create_host_rejects_unsupported_platform(monkeypatch) -> None:
-    from pyw import App
+    from pywing import App
 
     monkeypatch.setattr(sys, "platform", "freebsd")
     with pytest.raises(NotImplementedError, match="no backend"):
@@ -144,16 +144,16 @@ def test_create_host_rejects_unsupported_platform(monkeypatch) -> None:
 
 
 def test_create_host_selects_macos_lazily(monkeypatch) -> None:
-    from pyw import App
+    from pywing import App
 
-    module = types.ModuleType("pyw.platforms.mac.host")
+    module = types.ModuleType("pywing.platforms.mac.host")
 
     class FakeMacHost:
         def __init__(self, app) -> None:
             self.app = app
 
     module.MacHost = FakeMacHost
-    monkeypatch.setitem(sys.modules, "pyw.platforms.mac.host", module)
+    monkeypatch.setitem(sys.modules, "pywing.platforms.mac.host", module)
     monkeypatch.setattr(sys, "platform", "darwin")
     app = App()
     host = create_host(app)
@@ -162,16 +162,16 @@ def test_create_host_selects_macos_lazily(monkeypatch) -> None:
 
 
 def test_create_host_selects_linux_lazily(monkeypatch) -> None:
-    from pyw import App
+    from pywing import App
 
-    module = types.ModuleType("pyw.platforms.linux.host")
+    module = types.ModuleType("pywing.platforms.linux.host")
 
     class FakeLinuxHost:
         def __init__(self, app) -> None:
             self.app = app
 
     module.LinuxHost = FakeLinuxHost
-    monkeypatch.setitem(sys.modules, "pyw.platforms.linux.host", module)
+    monkeypatch.setitem(sys.modules, "pywing.platforms.linux.host", module)
     monkeypatch.setattr(sys, "platform", "linux")
     app = App()
     host = create_host(app)

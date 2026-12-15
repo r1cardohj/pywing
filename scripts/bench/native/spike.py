@@ -1,6 +1,6 @@
 """Drive the native WebView2 spike with ctypes. No CLR is loaded in this process.
 
-Run after building pyw_native.dll:
+Run after building pywing_native.dll:
   uv run python scripts/bench/native/spike.py
 """
 
@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 BUILD = HERE / "build"
 
 os.add_dll_directory(str(BUILD))
-dll = ctypes.CDLL(str(BUILD / "pyw_native.dll"))
+dll = ctypes.CDLL(str(BUILD / "pywing_native.dll"))
 
 CALLBACK = ctypes.CFUNCTYPE(None, ctypes.c_char_p)
 dll.pn_run.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, CALLBACK]

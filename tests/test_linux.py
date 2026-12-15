@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from pyw.platforms.linux.window_controller import LinuxWindowController
+from pywing.platforms.linux.window_controller import LinuxWindowController
 
 pytestmark = pytest.mark.skipif(
     not sys.platform.startswith("linux"), reason="Linux backend only"
@@ -39,7 +39,7 @@ class FakeHost:
 def test_linux_controller_marshals_operations_and_inherits_defaults() -> None:
     controller = LinuxWindowController(lambda callback: callback())
     host = FakeHost()
-    controller.bind(host, default_url="pyw://localhost/", default_debug=True)
+    controller.bind(host, default_url="pywing://localhost/", default_debug=True)
 
     controller.show()
     controller.hide("second")
@@ -53,7 +53,7 @@ def test_linux_controller_marshals_operations_and_inherits_defaults() -> None:
     operation, options = open_call
     assert operation == "open"
     assert options.title == "Second"
-    assert options.url == "pyw://localhost/"
+    assert options.url == "pywing://localhost/"
     assert options.debug is True
     assert title_call == ("set_title", "Renamed", 42)
 
@@ -94,10 +94,10 @@ def test_linux_scheme_handler_serves_files_and_rejects_traversal(tmp_path: Path)
     gi.require_version("WebKit2", "4.1")
     from gi.repository import Gio, GLib, WebKit2
 
-    from pyw.platforms.linux.resources import PywSchemeHandler
+    from pywing.platforms.linux.resources import PywingSchemeHandler
 
     (tmp_path / "index.html").write_text("<h1>ok</h1>", encoding="utf-8")
-    handler = PywSchemeHandler(tmp_path)
+    handler = PywingSchemeHandler(tmp_path)
 
     class FakeRequest:
         def __init__(self, uri: str) -> None:
@@ -113,11 +113,11 @@ def test_linux_scheme_handler_serves_files_and_rejects_traversal(tmp_path: Path)
         def finish(self, stream, length, mime) -> None:
             self.finished = (stream, length, mime)
 
-    ok = FakeRequest("pyw://localhost/")
+    ok = FakeRequest("pywing://localhost/")
     handler.handle_request(ok)
     assert ok.finished is not None
 
-    denied = FakeRequest("pyw://localhost/../secret.txt")
+    denied = FakeRequest("pywing://localhost/../secret.txt")
     handler.handle_request(denied)
     assert denied.finished is not None
 
@@ -133,7 +133,7 @@ def test_linux_scheme_handler_serves_files_and_rejects_traversal(tmp_path: Path)
 
 @requires_gtk
 def test_linux_dev_reload_socket(tmp_path: Path) -> None:
-    from pyw.platforms.linux.dev import ReloadServer, request_ui_reload
+    from pywing.platforms.linux.dev import ReloadServer, request_ui_reload
 
     received = threading.Event()
     server = ReloadServer(tmp_path, received.set)
@@ -148,7 +148,7 @@ def test_linux_dev_reload_socket(tmp_path: Path) -> None:
 
 @requires_gtk
 def test_linux_web_message_window_self_target(tmp_path: Path) -> None:
-    from pyw.platforms.linux.host import LinuxHost
+    from pywing.platforms.linux.host import LinuxHost
 
     class Router:
         def __init__(self) -> None:
@@ -185,8 +185,8 @@ def test_linux_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
     gi.require_version("WebKit2", "4.1")
     from gi.repository import Gtk
 
-    from pyw.platforms.linux.host import LinuxHost
-    from pyw.window import WindowNotFoundError, WindowOptions
+    from pywing.platforms.linux.host import LinuxHost
+    from pywing.window import WindowNotFoundError, WindowOptions
 
     from gi.repository import GdkPixbuf
 
@@ -199,7 +199,7 @@ def test_linux_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
         splash=None,
         base_dir=tmp_path,
         background_rgb=(255, 255, 255),
-        options=SimpleNamespace(close_to_tray=False, title="pyw hello"),
+        options=SimpleNamespace(close_to_tray=False, title="pywing hello"),
         tray=None,
         menu=None,
     )
@@ -237,12 +237,12 @@ def test_linux_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
         return last
 
     window_id = host.create_window(
-        WindowOptions(title="pyw hello", width=400, height=300), primary=True
+        WindowOptions(title="pywing hello", width=400, height=300), primary=True
     )
     pump(0.1)
     try:
         assert host.get_label() == "main"
-        assert host.get_title() == "pyw hello"
+        assert host.get_title() == "pywing hello"
         host.set_title("Renamed", window=window_id)
         assert host.get_title("main") == "Renamed"
 

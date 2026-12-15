@@ -1,0 +1,169 @@
+"""ctypes bindings for pywing_native.dll — WebView2 without the CLR.
+
+The shim owns only WebView2 COM objects; pywin32 keeps the window, menu,
+tray and message pump. All calls must happen on the UI thread.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import os
+from collections.abc import Callable
+from pathlib import Path
+
+BIN_DIR = Path(__file__).resolve().parent / "bin"
+DLL_PATH = BIN_DIR / "pywing_native.dll"
+
+MESSAGE_HANDLER = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_char_p)
+SIMPLE_HANDLER = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
+RESOURCE_HANDLER = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)
+
+
+class NativeError(RuntimeError):
+    """Raised when the shim is missing or a COM call returns an error."""
+
+
+class Native:
+    """Thin typed wrapper; keeps Python callbacks alive per WebView."""
+
+    def __init__(self) -> None:
+        if not DLL_PATH.is_file():
+            raise NativeError(
+                f"Native shim not found: {DLL_PATH}\n"
+                "Build it with scripts/build_native.bat (MSVC + WebView2 SDK)."
+            )
+        os.add_dll_directory(str(BIN_DIR))
+        self.dll = ctypes.CDLL(str(DLL_PATH))
+        self._declare()
+        # view handle -> callback objects, so the GC cannot free them
+        self._callbacks: dict[int, list[object]] = {}
+
+    def _declare(self) -> None:
+        d = self.dll
+        c = ctypes
+        d.pn_env_create.argtypes = [
+            c.c_wchar_p,
+            c.c_wchar_p,
+            c.POINTER(c.c_wchar_p),
+            c.c_int,
+        ]
+        d.pn_env_create.restype = c.c_long
+        d.pn_webview_create.argtypes = [c.c_void_p, c.POINTER(c.c_void_p)]
+        d.pn_webview_create.restype = c.c_long
+        d.pn_settings.argtypes = [c.c_void_p, c.c_int, c.c_int]
+        d.pn_settings.restype = c.c_long
+        d.pn_on_web_message.argtypes = [c.c_void_p, MESSAGE_HANDLER, c.c_void_p]
+        d.pn_on_navigation_completed.argtypes = [c.c_void_p, SIMPLE_HANDLER]
+        d.pn_on_resource_requested.argtypes = [c.c_void_p, RESOURCE_HANDLER]
+        d.pn_add_resource_filter.argtypes = [c.c_void_p, c.c_wchar_p]
+        d.pn_add_resource_filter.restype = c.c_long
+        d.pn_resource_uri.argtypes = [c.c_void_p]
+        d.pn_resource_uri.restype = c.c_wchar_p
+        for name in ("pn_respond_file",):
+            fn = getattr(d, name)
+            fn.argtypes = [c.c_void_p, c.c_wchar_p, c.c_int, c.c_wchar_p]
+            fn.restype = c.c_long
+        d.pn_respond_status.argtypes = [c.c_void_p, c.c_int, c.c_wchar_p]
+        d.pn_respond_status.restype = c.c_long
+        for name in ("pn_add_init_script", "pn_execute_script", "pn_navigate"):
+            fn = getattr(d, name)
+            fn.argtypes = [c.c_void_p, c.c_wchar_p]
+            fn.restype = c.c_long
+        d.pn_reload.argtypes = [c.c_void_p]
+        d.pn_reload.restype = c.c_long
+        d.pn_post_message.argtypes = [c.c_void_p, c.c_wchar_p]
+        d.pn_post_message.restype = c.c_long
+        d.pn_set_bounds.argtypes = [c.c_void_p, c.c_int, c.c_int]
+        d.pn_set_bounds.restype = c.c_long
+        d.pn_set_visible.argtypes = [c.c_void_p, c.c_int]
+        d.pn_set_visible.restype = c.c_long
+        d.pn_set_background.argtypes = [c.c_void_p, c.c_int, c.c_int, c.c_int]
+        d.pn_set_background.restype = c.c_long
+        d.pn_destroy.argtypes = [c.c_void_p]
+        d.pn_destroy.restype = None
+
+    @staticmethod
+    def _check(hr: int, what: str) -> None:
+        if hr < 0:
+            raise NativeError(f"{what} failed (HRESULT 0x{hr & 0xFFFFFFFF:08X})")
+
+    def create_environment(
+        self, user_data: Path, scheme: str, origins: list[str]
+    ) -> None:
+        array = (ctypes.c_wchar_p * len(origins))(*origins)
+        hr = self.dll.pn_env_create(str(user_data), scheme, array, len(origins))
+        self._check(hr, "WebView2 environment creation")
+
+    def create_webview(self, hwnd: int) -> int:
+        view = ctypes.c_void_p()
+        hr = self.dll.pn_webview_create(ctypes.c_void_p(hwnd), ctypes.byref(view))
+        self._check(hr, "WebView2 controller creation")
+        return int(view.value or 0)
+
+    def settings(self, view: int, *, devtools: bool, context_menus: bool) -> None:
+        self._check(
+            self.dll.pn_settings(view, int(devtools), int(context_menus)),
+            "WebView2 settings",
+        )
+
+    def on_web_message(self, view: int, handler: Callable[[str], None]) -> None:
+        def _relay(_user: int, raw: bytes) -> None:
+            handler(raw.decode("utf-8"))
+
+        callback = MESSAGE_HANDLER(_relay)
+        self._callbacks.setdefault(view, []).append(callback)
+        self.dll.pn_on_web_message(view, callback, None)
+
+    def on_navigation_completed(self, view: int, handler: Callable[[], None]) -> None:
+        callback = SIMPLE_HANDLER(lambda _user: handler())
+        self._callbacks.setdefault(view, []).append(callback)
+        self.dll.pn_on_navigation_completed(view, callback)
+
+    def on_resource_requested(self, view: int, handler: Callable[[int], None]) -> None:
+        callback = RESOURCE_HANDLER(lambda _user, args: handler(int(args or 0)))
+        self._callbacks.setdefault(view, []).append(callback)
+        self.dll.pn_on_resource_requested(view, callback)
+
+    def add_resource_filter(self, view: int, uri_filter: str) -> None:
+        self._check(self.dll.pn_add_resource_filter(view, uri_filter), "resource filter")
+
+    def resource_uri(self, args: int) -> str:
+        return self.dll.pn_resource_uri(args) or ""
+
+    def respond_file(self, args: int, path: Path, status: int, headers: str) -> None:
+        self._check(
+            self.dll.pn_respond_file(args, str(path), status, headers),
+            f"resource response for {path}",
+        )
+
+    def respond_status(self, args: int, status: int, reason: str) -> None:
+        self._check(self.dll.pn_respond_status(args, status, reason), "resource response")
+
+    def add_init_script(self, view: int, js: str) -> None:
+        self._check(self.dll.pn_add_init_script(view, js), "init script")
+
+    def execute_script(self, view: int, js: str) -> None:
+        self._check(self.dll.pn_execute_script(view, js), "ExecuteScript")
+
+    def navigate(self, view: int, url: str) -> None:
+        self._check(self.dll.pn_navigate(view, url), f"navigation to {url}")
+
+    def reload(self, view: int) -> None:
+        self._check(self.dll.pn_reload(view), "reload")
+
+    def post_message(self, view: int, json_text: str) -> None:
+        self._check(self.dll.pn_post_message(view, json_text), "PostWebMessageAsJson")
+
+    def set_bounds(self, view: int, width: int, height: int) -> None:
+        self._check(self.dll.pn_set_bounds(view, width, height), "bounds")
+
+    def set_visible(self, view: int, visible: bool) -> None:
+        self._check(self.dll.pn_set_visible(view, int(visible)), "visibility")
+
+    def set_background(self, view: int, rgb: tuple[int, int, int]) -> None:
+        r, g, b = rgb
+        self._check(self.dll.pn_set_background(view, r, g, b), "background color")
+
+    def destroy(self, view: int) -> None:
+        self.dll.pn_destroy(view)
+        self._callbacks.pop(view, None)

@@ -16,16 +16,16 @@ HTML.write_text(
 <script>
 async function run() {
   const wait = () => new Promise((resolve, reject) => {
-    if (window.pyw) return resolve();
+    if (window.pywing) return resolve();
     const t = setTimeout(() => reject(new Error("bridge timeout")), 8000);
-    window.addEventListener("pyw-ready", () => { clearTimeout(t); resolve(); }, { once: true });
+    window.addEventListener("pywing-ready", () => { clearTimeout(t); resolve(); }, { once: true });
   });
   try {
     await wait();
-    const msg = await pyw._smoke_echo({ value: "gui" });
-    await pyw._smoke_finish({ msg });
+    const msg = await pywing._smoke_echo({ value: "gui" });
+    await pywing._smoke_finish({ msg });
   } catch (e) {
-    await pyw._smoke_finish({ error: String(e && e.message ? e.message : e) });
+    await pywing._smoke_finish({ error: String(e && e.message ? e.message : e) });
   }
 }
 run();
@@ -35,7 +35,7 @@ run();
     encoding="utf-8",
 )
 
-from pyw import App, command, get_window  # noqa: E402
+from pywing import App, command, get_window  # noqa: E402
 
 RESULT: dict[str, object] = {"ok": False, "error": "timeout"}
 
@@ -69,7 +69,7 @@ def main() -> int:
     threading.Thread(target=watchdog, daemon=True).start()
 
     app = App(
-        title="pyw smoke",
+        title="pywing smoke",
         width=640,
         height=400,
         url=str(HTML),

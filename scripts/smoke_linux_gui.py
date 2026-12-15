@@ -22,7 +22,7 @@ HTML.write_text(
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>pyw linux smoke</title>
+  <title>pywing linux smoke</title>
   <style>
     html, body {
       margin: 0; height: 100%;
@@ -51,7 +51,7 @@ HTML.write_text(
 </head>
 <body>
 <main>
-  <h1>pyw on Linux</h1>
+  <h1>pywing on Linux</h1>
   <p>WebKitGTK host + Python &#64;command IPC</p>
   <div id="status">waiting for bridge…</div>
 </main>
@@ -59,19 +59,19 @@ HTML.write_text(
 async function run() {
   const status = document.getElementById("status");
   const wait = () => new Promise((resolve, reject) => {
-    if (window.pyw) return resolve();
+    if (window.pywing) return resolve();
     const t = setTimeout(() => reject(new Error("bridge timeout")), 10000);
-    window.addEventListener("pyw-ready", () => { clearTimeout(t); resolve(); }, { once: true });
+    window.addEventListener("pywing-ready", () => { clearTimeout(t); resolve(); }, { once: true });
   });
   try {
     await wait();
     status.textContent = "bridge ready — invoking greet…";
-    const msg = await pyw._smoke_echo({ value: "linux" });
+    const msg = await pywing._smoke_echo({ value: "linux" });
     status.textContent = "IPC ok: " + msg;
-    await pyw._smoke_ready({ msg });
+    await pywing._smoke_ready({ msg });
   } catch (e) {
     status.textContent = "error: " + String(e && e.message ? e.message : e);
-    await pyw._smoke_ready({ error: String(e && e.message ? e.message : e) });
+    await pywing._smoke_ready({ error: String(e && e.message ? e.message : e) });
   }
 }
 run();
@@ -82,7 +82,7 @@ run();
     encoding="utf-8",
 )
 
-from pyw import App, command, get_window  # noqa: E402
+from pywing import App, command, get_window  # noqa: E402
 
 RESULT: dict[str, object] = {"ok": False, "error": "timeout"}
 SHOTS: list[str] = []
@@ -169,7 +169,7 @@ def main() -> int:
     threading.Thread(target=early_shot, daemon=True).start()
 
     app = App(
-        title="pyw linux smoke",
+        title="pywing linux smoke",
         width=720,
         height=480,
         url=str(HTML),

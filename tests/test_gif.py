@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from pyw.platforms.mac import gif as gif_module
-from pyw.platforms.mac.gif import GifError, decode_gif
+from pywing.platforms.mac import gif as gif_module
+from pywing.platforms.mac.gif import GifError, decode_gif
 
 RED = b"\xff\x00\x00"
 GREEN = b"\x00\xff\x00"

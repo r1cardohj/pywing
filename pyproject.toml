@@ -3,13 +3,13 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "pyw"
-version = "0.1.0"
+name = "pywing"
+version = "0.0.1"
 description = "A minimal Python desktop framework with native webviews (WebView2, WKWebView, and WebKitGTK)."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
-authors = [{ name = "pyw contributors" }]
+authors = [{ name = "pywing contributors" }]
 dependencies = [
   "click>=8.1",
   "pywin32>=308; sys_platform == 'win32'",
@@ -19,25 +19,25 @@ dependencies = [
 ]
 
 [project.scripts]
-pyw = "pyw.cli:main"
+pyw = "pywing.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/pyw"]
+packages = ["src/pywing"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"src/pyw/assets/bridge.js" = "pyw/assets/bridge.js"
-"src/pyw/platforms/win/bin/pyw_native.dll" = "pyw/platforms/win/bin/pyw_native.dll"
-"src/pyw/platforms/win/bin/WebView2Loader.dll" = "pyw/platforms/win/bin/WebView2Loader.dll"
-"src/pyw/templates/app/package.json" = "pyw/templates/app/package.json"
-"src/pyw/templates/app/vite.config.js" = "pyw/templates/app/vite.config.js"
-"src/pyw/templates/app/index.html" = "pyw/templates/app/index.html"
-"src/pyw/templates/app/src/main.js" = "pyw/templates/app/src/main.js"
-"src/pyw/templates/app/src/style.css" = "pyw/templates/app/src/style.css"
-"src/pyw/templates/app/src_pyw/main.py.tmpl" = "pyw/templates/app/src_pyw/main.py.tmpl"
-"src/pyw/templates/app/.gitignore" = "pyw/templates/app/.gitignore"
+"src/pywing/assets/bridge.js" = "pywing/assets/bridge.js"
+"src/pywing/platforms/win/bin/pywing_native.dll" = "pywing/platforms/win/bin/pywing_native.dll"
+"src/pywing/platforms/win/bin/WebView2Loader.dll" = "pywing/platforms/win/bin/WebView2Loader.dll"
+"src/pywing/templates/app/package.json" = "pywing/templates/app/package.json"
+"src/pywing/templates/app/vite.config.js" = "pywing/templates/app/vite.config.js"
+"src/pywing/templates/app/index.html" = "pywing/templates/app/index.html"
+"src/pywing/templates/app/src/main.js" = "pywing/templates/app/src/main.js"
+"src/pywing/templates/app/src/style.css" = "pywing/templates/app/src/style.css"
+"src/pywing/templates/app/src_pywing/main.py.tmpl" = "pywing/templates/app/src_pywing/main.py.tmpl"
+"src/pywing/templates/app/.gitignore" = "pywing/templates/app/.gitignore"
 
 [tool.uv]
 package = true

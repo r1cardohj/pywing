@@ -1,4 +1,4 @@
-"""Isolated cost of the CLR side of pyw startup (no window, no WebView2).
+"""Isolated cost of the CLR side of pywing startup (no window, no WebView2).
 
 This is the upper bound of what removing pythonnet could ever save.
 Run: uv run python scripts/bench/clr_cost.py
@@ -10,7 +10,7 @@ import os
 import sys
 import time
 
-sys.coinit_flags = 2  # COINIT_APARTMENTTHREADED, same as pyw.app
+sys.coinit_flags = 2  # COINIT_APARTMENTTHREADED, same as pywing.app
 os.environ.setdefault("PYTHONNET_RUNTIME", "netfx")
 
 _marks: list[tuple[str, float]] = []

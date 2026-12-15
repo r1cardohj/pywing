@@ -4,10 +4,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from pyw.commands import CommandRegistry, call_command
-from pyw.menu import Menu, MenuItem
-from pyw.tray import TrayOptions
-from pyw.window_api import (
+from pywing.commands import CommandRegistry, call_command
+from pywing.menu import Menu, MenuItem
+from pywing.tray import TrayOptions
+from pywing.window_api import (
     install_window_commands,
     install_window_controller,
     reset_window_controller,

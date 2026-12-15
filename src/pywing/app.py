@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+
+from pywing.commands import CommandRegistry, get_global_registry
+from pywing.ipc import IpcRouter
+from pywing.menu import Menu
+from pywing.splash import SplashOptions
+from pywing.tray import TrayOptions
+from pywing.window import WindowOptions, parse_hex_color
+from pywing.window_api import install_window_commands
+
+logger = logging.getLogger("pywing")
+
+
+class App:
+    """Application entrypoint backed by the current OS's native webview."""
+
+    def __init__(
+        self,
+        *,
+        title: str | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        url: str | None = None,
+        debug: bool = False,
+        base_dir: str | Path | None = None,
+        registry: CommandRegistry | None = None,
+        close_to_tray: bool = False,
+        tray: TrayOptions | bool | None = None,
+        menu: Menu | None = None,
+        splash: SplashOptions | bool | None = True,
+        background: str | None = None,
+    ) -> None:
+        self.base_dir = Path(base_dir) if base_dir else Path.cwd()
+
+        needs_project = (
+            title is None or width is None or height is None or url is None
+        )
+        project = None
+        if needs_project:
+            from pywing.project import try_load_project
+
+            project = try_load_project(self.base_dir)
+
+        resolved_title = (
+            title
+            if title is not None
+            else (project.title if project is not None else "pywing")
+        )
+        resolved_width = (
+            width
+            if width is not None
+            else (project.width if project is not None else 960)
+        )
+        resolved_height = (
+            height
+            if height is not None
+            else (project.height if project is not None else 640)
+        )
+
+        # URL: PYWING_DEV_URL > explicit url= > toml app.url > pywing://localhost/
+        env_url = os.environ.get("PYWING_DEV_URL")
+        if env_url:
+            resolved_url = env_url
+        elif url is not None:
+            resolved_url = url
+        else:
+            from pywing.frontend import frontend_url
+
+            resolved_url = frontend_url(base_dir=self.base_dir)
+
+        self.options = WindowOptions(
+            title=resolved_title,
+            width=resolved_width,
+            height=resolved_height,
+            url=resolved_url,
+            debug=debug,
+            close_to_tray=close_to_tray,
+        )
+        self.registry = registry or get_global_registry()
+        self.router = IpcRouter(self.registry)
+        if tray is True:
+            self.tray: TrayOptions | None = TrayOptions(tooltip=resolved_title)
+        elif tray is False:
+            self.tray = None
+        else:
+            self.tray = tray
+        if self.options.close_to_tray and self.tray is None:
+            self.tray = TrayOptions(tooltip=resolved_title)
+        self.menu = menu
+        # Native splash covers the window until WebView2 exists; background is
+        # also used as the WebView2 default background to avoid a white flash.
+        if splash is True:
+            self.splash: SplashOptions | None = SplashOptions()
+        elif splash is False or splash is None:
+            self.splash = None
+        else:
+            self.splash = splash
+        self.background_rgb = parse_hex_color(background) if background else None
+
+    def run(self) -> None:
+        install_window_commands(self.registry)
+
+        from pywing.platforms import create_host
+
+        create_host(self).run()

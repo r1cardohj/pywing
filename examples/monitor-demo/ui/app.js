@@ -1,7 +1,7 @@
-/* Interactive demo of the pyw monitor API. */
+/* Interactive demo of the pywing monitor API. */
 (() => {
   const $ = (selector) => document.querySelector(selector);
-  const w = () => window.pyw.window;
+  const w = () => window.pywing.window;
 
   let latest = null;
   let moving = false;
@@ -146,7 +146,7 @@
   }
 
   async function refresh() {
-    if (!window.pyw) {
+    if (!window.pywing) {
       return;
     }
     const [info, current, primary, monitors] = await Promise.all([

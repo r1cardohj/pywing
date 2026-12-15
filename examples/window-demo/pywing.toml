@@ -1,0 +1,12 @@
+[app]
+name = "pywing-window-demo"
+entry = "src-pywing/main.py"
+title = "pywing window demo"
+width = 780
+height = 640
+url = "pywing://localhost/"
+
+[build]
+mode = "onefile"
+output = "dist"
+frontend_dir = "ui"

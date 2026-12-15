@@ -1,12 +1,12 @@
-# pyw
+# pywing
 
-[![CI](https://github.com/r1cardohj/pyw/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/r1cardohj/pyw/actions/workflows/ci.yml)
+[![CI](https://github.com/r1cardohj/pywing/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/r1cardohj/pywing/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue.svg)](pyproject.toml)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](#)
 
 [English](README.md) | 中文
 
-pyw 是一个使用 Python（而不是 Rust）构建的轻量级跨平台桌面应用框架：采用 Vite 前端 + Python 后端，直接调用系统原生 API 和系统 WebView（Windows 上为 WebView2，macOS 上为 WKWebView，Linux 上为 WebKitGTK）。打包产物很小：Windows、macOS、Linux 的单文件构建均约 7–8 MB，运行时同样保持轻量。
+pywing 是一个使用 Python（而不是 Rust）构建的轻量级跨平台桌面应用框架：采用 Vite 前端 + Python 后端，直接调用系统原生 API 和系统 WebView（Windows 上为 WebView2，macOS 上为 WKWebView，Linux 上为 WebKitGTK）。打包产物很小：Windows、macOS、Linux 的单文件构建均约 7–8 MB，运行时同样保持轻量。
 
 > **注意：** 项目正在快速迭代，API 随时可能变更。

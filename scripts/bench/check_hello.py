@@ -10,7 +10,7 @@ from pathlib import Path
 import psutil
 import win32gui
 
-EXE = Path(__file__).resolve().parents[2] / "examples" / "hello" / "dist" / "pyw-hello-onefile.exe"
+EXE = Path(__file__).resolve().parents[2] / "examples" / "hello" / "dist" / "pywing-hello-onefile.exe"
 if "--exe" in sys.argv:
     EXE = Path(sys.argv[sys.argv.index("--exe") + 1]).resolve()
 
@@ -19,7 +19,7 @@ def find_hello_window() -> int:
     found: list[int] = []
 
     def _enum(hwnd: int, _) -> bool:
-        if win32gui.IsWindowVisible(hwnd) and win32gui.GetWindowText(hwnd) == "pyw hello":
+        if win32gui.IsWindowVisible(hwnd) and win32gui.GetWindowText(hwnd) == "pywing hello":
             found.append(hwnd)
         return True
 

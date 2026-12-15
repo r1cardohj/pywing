@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-import pyw
+import pywing
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows-only")
 
@@ -21,7 +21,7 @@ def test_win32gui_and_win32con_names_exist() -> None:
     import win32con
     import win32gui
 
-    root = Path(pyw.__file__).parent / "platforms" / "win"
+    root = Path(pywing.__file__).parent / "platforms" / "win"
     missing: list[str] = []
     modules = {"win32gui": win32gui, "win32con": win32con}
     for path in sorted(root.glob("*.py")):

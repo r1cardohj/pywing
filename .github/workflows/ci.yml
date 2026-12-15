@@ -29,12 +29,12 @@ jobs:
       - name: Fetch WebView2 native SDK
         shell: pwsh
         run: scripts/fetch_webview2_sdk.ps1
-      - name: Compile pyw_native.dll
+      - name: Compile pywing_native.dll
         shell: cmd
         run: scripts\build_native.bat
       - name: Check the DLL was produced
         shell: cmd
-        run: if not exist src\pyw\platforms\win\bin\pyw_native.dll exit /b 1
+        run: if not exist src\pywing\platforms\win\bin\pywing_native.dll exit /b 1
 
   # These need a real window station. Keep them visible but non-blocking until
   # they prove stable on the hosted runners.

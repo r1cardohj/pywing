@@ -1,12 +1,12 @@
-# pyw
+# pywing
 
-[![CI](https://github.com/r1cardohj/pyw/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/r1cardohj/pyw/actions/workflows/ci.yml)
+[![CI](https://github.com/r1cardohj/pywing/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/r1cardohj/pywing/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue.svg)](pyproject.toml)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](#)
 
 English | [中文](README.zh-CN.md)
 
-pyw is a lightweight, cross-platform desktop app framework built in Python instead of Rust: a Vite frontend with a Python backend using native OS APIs and the system WebView (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux). Packaged apps are small across all platforms (roughly 7–8 MB for a single-file build on Windows, macOS and Linux) and stay lightweight at runtime.
+pywing is a lightweight, cross-platform desktop app framework built in Python instead of Rust: a Vite frontend with a Python backend using native OS APIs and the system WebView (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux). Packaged apps are small across all platforms (roughly 7–8 MB for a single-file build on Windows, macOS and Linux) and stay lightweight at runtime.
 
-> **Warn:** pyw is under rapid development — the API may change at any time.
+> **Warn:** pywing is under rapid development — the API may change at any time.

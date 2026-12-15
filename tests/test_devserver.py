@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pyw.devprotocol import classify_change
-from pyw.devserver import _should_ignore
+from pywing.devprotocol import classify_change
+from pywing.devserver import _should_ignore
 
 
 def test_should_ignore_pycache(tmp_path: Path) -> None:
@@ -17,14 +17,14 @@ def test_should_ignore_pycache(tmp_path: Path) -> None:
 def test_classify_vite_layout(tmp_path: Path) -> None:
     root = tmp_path
     (root / "src").mkdir()
-    (root / "src-pyw").mkdir()
+    (root / "src-pywing").mkdir()
     html = root / "index.html"
     html.write_text("<html></html>", encoding="utf-8")
     js = root / "src" / "main.js"
     js.write_text("console.log(1)\n", encoding="utf-8")
-    py = root / "src-pyw" / "main.py"
+    py = root / "src-pywing" / "main.py"
     py.write_text("print(1)\n", encoding="utf-8")
-    toml = root / "pyw.toml"
+    toml = root / "pywing.toml"
     toml.write_text("[app]\nname='x'\n", encoding="utf-8")
 
     assert classify_change(html, root) == "ui"

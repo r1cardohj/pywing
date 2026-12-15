@@ -1,0 +1,285 @@
+(() => {
+  if (window.pywing) {
+    return;
+  }
+
+  const pending = new Map();
+  // event name -> Set of subscriber callbacks
+  const listeners = new Map();
+
+  function settle(message) {
+    const entry = pending.get(message.id);
+    if (!entry) {
+      return;
+    }
+    pending.delete(message.id);
+    if (message.ok) {
+      entry.resolve(message.result);
+    } else {
+      entry.reject(new Error(message.error || "command failed"));
+    }
+  }
+
+  function publish(message) {
+    const handlers = listeners.get(message.event);
+    if (!handlers) {
+      return;
+    }
+    const event = { event: message.event, payload: message.payload };
+    for (const handler of Array.from(handlers)) {
+      try {
+        handler(event);
+      } catch (err) {
+        // One bad subscriber must not silence the others.
+        console.error(`pywing listener for "${message.event}" failed`, err);
+      }
+    }
+  }
+
+  const webview2 = window.chrome && window.chrome.webview;
+  const wkMessageHandler =
+    window.webkit &&
+    window.webkit.messageHandlers &&
+    window.webkit.messageHandlers.pywing;
+  const postNative = webview2
+    ? (message) => webview2.postMessage(message)
+    : wkMessageHandler
+      ? (message) => wkMessageHandler.postMessage(message)
+      : null;
+
+  function receive(data) {
+    if (typeof data === "string") {
+      try {
+        data = JSON.parse(data);
+      } catch (_) {
+        return;
+      }
+    }
+    if (!data) {
+      return;
+    }
+    if (data.id !== undefined) {
+      settle(data);
+    } else if (typeof data.event === "string") {
+      publish(data);
+    }
+  }
+
+  // Native hosts can deliver replies/events without depending on a browser event.
+  window.__pywingReceive = receive;
+  if (webview2) {
+    webview2.addEventListener("message", (event) => receive(event.data));
+  }
+
+  // const unlisten = pywing.listen("progress", ({ payload }) => { ... });
+  // Returns an idempotent unsubscribe function (awaiting it also works).
+  function listen(event, handler) {
+    if (typeof event !== "string" || !event) {
+      throw new TypeError("event name must be a non-empty string");
+    }
+    if (typeof handler !== "function") {
+      throw new TypeError("listener must be a function");
+    }
+    let handlers = listeners.get(event);
+    if (!handlers) {
+      handlers = new Set();
+      listeners.set(event, handlers);
+    }
+    handlers.add(handler);
+    let active = true;
+    return () => {
+      if (!active) {
+        return;
+      }
+      active = false;
+      handlers.delete(handler);
+      if (handlers.size === 0) {
+        listeners.delete(event);
+      }
+    };
+  }
+
+  function invoke(cmd, args = {}) {
+    return new Promise((resolve, reject) => {
+      if (!postNative) {
+        reject(new Error("pywing native bridge is not available"));
+        return;
+      }
+      const id =
+        (crypto.randomUUID && crypto.randomUUID()) ||
+        `id-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      pending.set(id, { resolve, reject });
+      postNative(JSON.stringify({ id, cmd, args: args || {} }));
+    });
+  }
+
+  // The host swaps this sentinel for the calling window's id, so
+  // pywing.window.* always controls the window that sent the call.
+  const SELF_WINDOW = "__self__";
+
+  function windowCall(method, args = {}) {
+    return invoke(`window_${method}`, { ...(args || {}), window: SELF_WINDOW });
+  }
+
+  function compact(values) {
+    const result = {};
+    for (const [key, value] of Object.entries(values)) {
+      if (value !== undefined && value !== null) {
+        result[key] = value;
+      }
+    }
+    return result;
+  }
+
+  function sizeArgs(width, height) {
+    if (width && typeof width === "object") {
+      return compact({ width: width.width, height: width.height });
+    }
+    return compact({ width, height });
+  }
+
+  function positionArgs(x, y) {
+    if (x && typeof x === "object") {
+      return compact({ x: x.x, y: x.y });
+    }
+    return compact({ x, y });
+  }
+
+  function positionResult(result) {
+    return { x: result.x, y: result.y };
+  }
+
+  function sizeResult(result) {
+    return { width: result.width, height: result.height };
+  }
+
+  // Monitor objects follow Tauri's JS shape: camelCase workArea/scaleFactor.
+  function monitorResult(result) {
+    if (!result) {
+      return null;
+    }
+    return {
+      name: result.name ?? null,
+      position: { x: result.position.x, y: result.position.y },
+      size: { width: result.size.width, height: result.size.height },
+      workArea: {
+        position: {
+          x: result.work_area.position.x,
+          y: result.work_area.position.y,
+        },
+        size: {
+          width: result.work_area.size.width,
+          height: result.work_area.size.height,
+        },
+      },
+      scaleFactor: result.scale_factor,
+    };
+  }
+
+  const windowApi = {
+    show: () => windowCall("show").then(() => undefined),
+    hide: () => windowCall("hide").then(() => undefined),
+    close: () => windowCall("close").then(() => undefined),
+    focus: () => windowCall("focus").then(() => undefined),
+    open: (options = {}) =>
+      invoke("window_open", options && typeof options === "object" ? options : {}),
+    list: () => invoke("window_list", {}),
+    getInfo: () => windowCall("get_info"),
+    getLabel: () => windowCall("get_label"),
+    getTitle: () => windowCall("get_title"),
+    setTitle: (title) => windowCall("set_title", { title }).then(() => undefined),
+    getBounds: () => windowCall("get_bounds").then(positionSizeResult),
+    setBounds: (bounds = {}) =>
+      windowCall(
+        "set_bounds",
+        compact({
+          x: bounds.x,
+          y: bounds.y,
+          width: bounds.width,
+          height: bounds.height,
+        })
+      ).then(() => undefined),
+    getPosition: () => windowCall("get_position").then(positionResult),
+    setPosition: (x, y) =>
+      windowCall("set_position", positionArgs(x, y)).then(() => undefined),
+    getSize: () => windowCall("get_size").then(sizeResult),
+    setSize: (width, height) =>
+      windowCall("set_size", sizeArgs(width, height)).then(() => undefined),
+    center: () => windowCall("center").then(() => undefined),
+    setMinSize: (width, height) =>
+      windowCall("set_min_size", sizeArgs(width, height)).then(() => undefined),
+    setMaxSize: (width, height) =>
+      windowCall("set_max_size", sizeArgs(width, height)).then(() => undefined),
+    getMinSize: () => windowCall("get_min_size").then(sizeResult),
+    getMaxSize: () => windowCall("get_max_size").then(sizeResult),
+    minimize: () => windowCall("minimize").then(() => undefined),
+    maximize: () => windowCall("maximize").then(() => undefined),
+    restore: () => windowCall("restore").then(() => undefined),
+    isMinimized: () => windowCall("is_minimized"),
+    isMaximized: () => windowCall("is_maximized"),
+    setFullscreen: (fullscreen) =>
+      windowCall("set_fullscreen", { fullscreen: Boolean(fullscreen) }).then(
+        () => undefined
+      ),
+    isFullscreen: () => windowCall("is_fullscreen"),
+    setDecorations: (decorations) =>
+      windowCall("set_decorations", { decorations: Boolean(decorations) }).then(
+        () => undefined
+      ),
+    hasDecorations: () => windowCall("has_decorations"),
+    setResizable: (resizable) =>
+      windowCall("set_resizable", { resizable: Boolean(resizable) }).then(
+        () => undefined
+      ),
+    isResizable: () => windowCall("is_resizable"),
+    setAlwaysOnTop: (alwaysOnTop) =>
+      windowCall("set_always_on_top", {
+        always_on_top: Boolean(alwaysOnTop),
+      }).then(() => undefined),
+    isAlwaysOnTop: () => windowCall("is_always_on_top"),
+    setTheme: (theme) =>
+      windowCall("set_theme", { theme }).then(() => undefined),
+    getTheme: () => windowCall("get_theme"),
+    setIcon: (icon) =>
+      windowCall("set_icon", compact({ icon })).then(() => undefined),
+    isFocused: () => windowCall("is_focused"),
+    isVisible: () => windowCall("is_visible"),
+    currentMonitor: () =>
+      windowCall("current_monitor").then(monitorResult),
+    primaryMonitor: () =>
+      invoke("window_primary_monitor", {}).then(monitorResult),
+    availableMonitors: () =>
+      invoke("window_available_monitors", {}).then((monitors) =>
+        (monitors || []).map(monitorResult)
+      ),
+  };
+
+  function positionSizeResult(result) {
+    return {
+      x: result.x,
+      y: result.y,
+      width: result.width,
+      height: result.height,
+    };
+  }
+
+  // await pywing.greet({ name: "world" })
+  // await pywing.invoke("greet", { name: "world" })
+  // await pywing.window.setTitle("Settings")
+  window.pywing = new Proxy(
+    { invoke, listen, window: windowApi },
+    {
+      get(target, prop, receiver) {
+        if (prop in target) {
+          return Reflect.get(target, prop, receiver);
+        }
+        if (typeof prop === "symbol") {
+          return undefined;
+        }
+        return (args) => invoke(String(prop), args ?? {});
+      },
+    }
+  );
+
+  window.dispatchEvent(new Event("pywing-ready"));
+})();
