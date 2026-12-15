@@ -8,6 +8,10 @@ from typing import Any
 CommandHandler = Callable[..., Any]
 
 
+class CommandNotFoundError(LookupError):
+    """Raised when an invoke command is not registered."""
+
+
 class CommandRegistry:
     """Stores named Python callables exposed to the frontend via invoke."""
 
@@ -66,6 +70,12 @@ def prepare_command(
     """Bind frontend args to a handler. Returns ``(handler, args, kwargs)``."""
     handler = registry.get(name)
     if handler is None:
+        if name.startswith("plugin:") and "|" in name:
+            plugin_name = name[len("plugin:") :].split("|", 1)[0]
+            if plugin_name:
+                raise CommandNotFoundError(
+                    f'plugin "{plugin_name}" is not installed'
+                )
         raise KeyError(f"unknown command: {name}")
 
     payload = args or {}

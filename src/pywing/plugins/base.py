@@ -16,6 +16,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("pywing.plugins")
 
+# Internal invoke command returning registered plugin names (for the bridge).
+PLUGIN_LIST_COMMAND = "__pywing_plugins"
+
 
 @dataclass
 class PluginContext:
@@ -97,6 +100,11 @@ class PluginManager:
                     )
                 full_name = f"plugin:{plugin.name}|{short_name}"
                 registry.register(full_name, handler)
+        if registry.get(PLUGIN_LIST_COMMAND) is None:
+            registry.register(
+                PLUGIN_LIST_COMMAND,
+                lambda: [plugin.name for plugin in self._plugins],
+            )
         self._installed = True
 
     def startup(

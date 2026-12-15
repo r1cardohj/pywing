@@ -93,11 +93,13 @@ def test_plugin_manager_registers_namespaced_commands() -> None:
     manager = PluginManager([_RecorderPlugin("alpha"), _RecorderPlugin("beta")])
     registry = CommandRegistry()
     manager.install_commands(registry)
-    assert registry.names() == [
+    assert set(registry.names()) == {
         "plugin:alpha|cmd_alpha",
         "plugin:beta|cmd_beta",
-    ]
+        "__pywing_plugins",
+    }
     assert call_command(registry, "plugin:alpha|cmd_alpha", {"value": "x"}) == "alpha:x"
+    assert call_command(registry, "__pywing_plugins", {}) == ["alpha", "beta"]
 
     with pytest.raises(RuntimeError, match="after App.run"):
         manager.add(_RecorderPlugin("gamma"))
@@ -117,6 +119,22 @@ def test_plugin_manager_rejects_bad_or_duplicate_names() -> None:
     registry.register("plugin:alpha|cmd_alpha", lambda: None)
     with pytest.raises(ValueError, match="already registered"):
         PluginManager([_RecorderPlugin("alpha")]).install_commands(registry)
+
+
+def test_unregistered_plugin_command_has_helpful_error() -> None:
+    from pywing.ipc import IpcRouter
+
+    router = IpcRouter(CommandRegistry())
+    response = router.handle_message(
+        {"id": "1", "cmd": "plugin:dialogs|open_file", "args": {}}
+    )
+    assert response["ok"] is False
+    assert response["error"] == 'plugin "dialogs" is not installed'
+
+    # Unrelated unknown commands keep the generic message.
+    other = router.handle_message({"id": "2", "cmd": "nope", "args": {}})
+    assert other["ok"] is False
+    assert "unknown command: nope" in other["error"]
 
 
 def test_plugin_startup_abort_and_shutdown_order(tmp_path: Path) -> None:

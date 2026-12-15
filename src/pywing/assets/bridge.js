@@ -279,7 +279,14 @@
     });
   }
 
+  async function listPlugins() {
+    const names = await invoke("__pywing_plugins", {});
+    return Array.isArray(names) ? names.map(String) : [];
+  }
+
   const pluginsApi = {
+    list: () => listPlugins(),
+    isAvailable: async (name) => (await listPlugins()).includes(String(name)),
     dialogs: {
       openFile: (options) =>
         pluginCall("dialogs", "open_file", dialogOptions(options), {

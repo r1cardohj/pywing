@@ -323,6 +323,22 @@ async function main() {
     const last = () => bridge.posted[bridge.posted.length - 1];
     const reply = (result) => bridge.receive({ id: last().id, ok: true, result });
 
+    const listPromise = bridge.pywing.plugins.list();
+    assert.equal(last().cmd, "__pywing_plugins");
+    assert.deepEqual(last().args, {});
+    reply(["dialogs", "clipboard"]);
+    assert.deepEqual(await listPromise, ["dialogs", "clipboard"]);
+
+    const availablePromise = bridge.pywing.plugins.isAvailable("dialogs");
+    assert.equal(last().cmd, "__pywing_plugins");
+    reply(["dialogs", "clipboard"]);
+    assert.equal(await availablePromise, true);
+
+    const missingPromise = bridge.pywing.plugins.isAvailable("notifications");
+    assert.equal(last().cmd, "__pywing_plugins");
+    reply(["dialogs", "clipboard"]);
+    assert.equal(await missingPromise, false);
+
     const openPromise = bridge.pywing.plugins.dialogs.openFile({
       title: "Pick",
       defaultPath: "C:/tmp",
