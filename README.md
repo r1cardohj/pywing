@@ -13,4 +13,15 @@ pywing is a lightweight, cross-platform desktop app framework built in Python in
 
 > **Warn:** pywing is under rapid development — the API may change at any time.
 
+## Main path
+
+```bash
+uv init my-app && cd my-app
+uv add pywing
+uv run pyw init
+uv run pyw dev
+```
+
+`pyw init` scaffolds Vite + `src-pywing` into the **current directory** (refuses if those files already exist). To create a subdirectory instead: `uv run pyw new my-app`.
+
 Plugin guide: [Writing plugins](docs/plugins.md)

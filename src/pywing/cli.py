@@ -14,6 +14,23 @@ from pywing.project import DEFAULT_TOML, load_project
 
 TEMPLATES = Path(__file__).resolve().parent / "templates" / "app"
 
+# Top-level files/dirs written by scaffolding (excluding .gitignore, which is merged).
+_SCAFFOLD_ROOT_FILES = (
+    "package.json",
+    "vite.config.js",
+    "index.html",
+    "pywing.toml",
+)
+_SCAFFOLD_ROOT_DIRS = (
+    "src-pywing",
+    "src_pywing",
+)
+_SCAFFOLD_SRC_FILES = (
+    "main.js",
+    "style.css",
+    "pywing.d.ts",
+)
+
 
 def _echo_safe(message: str = "", *, err: bool = False) -> None:
     """Echo without crashing on console code pages that cannot encode a char."""
@@ -42,6 +59,139 @@ def _load_project_or_die(project_path: Path | None):
         raise click.ClickException(str(exc)) from exc
 
 
+def _normalize_app_name(name: str) -> str:
+    slug = name.strip().replace(" ", "-")
+    if not slug or any(ch in slug for ch in r'<>:"/\|?*'):
+        raise click.ClickException(f"invalid app name: {name!r}")
+    return slug
+
+
+def _find_scaffold_conflicts(target: Path) -> list[str]:
+    """Return relative paths that would be overwritten by scaffolding."""
+    conflicts: list[str] = []
+    for name in _SCAFFOLD_ROOT_FILES:
+        if (target / name).exists():
+            conflicts.append(name)
+    for name in _SCAFFOLD_ROOT_DIRS:
+        if (target / name).exists():
+            conflicts.append(name)
+    for name in _SCAFFOLD_SRC_FILES:
+        rel = f"src/{name}"
+        if (target / rel).exists():
+            conflicts.append(rel)
+    return conflicts
+
+
+def _merge_gitignore(target: Path) -> None:
+    """Write or merge the template .gitignore without clobbering existing entries."""
+    template_gi = TEMPLATES / ".gitignore"
+    if not template_gi.is_file():
+        return
+    dest = target / ".gitignore"
+    template_text = template_gi.read_text(encoding="utf-8")
+    if not dest.exists():
+        dest.write_text(template_text, encoding="utf-8")
+        return
+    existing = dest.read_text(encoding="utf-8")
+    existing_lines = set(existing.splitlines())
+    to_add = [
+        line
+        for line in template_text.splitlines()
+        if line and line not in existing_lines
+    ]
+    if not to_add:
+        return
+    suffix = "" if existing.endswith("\n") or not existing else "\n"
+    dest.write_text(
+        existing + suffix + "\n".join(to_add) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _copy_template_tree(src: Path, dest: Path) -> None:
+    """Copy a template directory, merging into an existing dest without clobbering."""
+    dest.mkdir(parents=True, exist_ok=True)
+    for item in src.iterdir():
+        child = dest / item.name
+        if item.is_dir():
+            _copy_template_tree(item, child)
+        else:
+            if child.exists():
+                raise click.ClickException(f"refusing to overwrite existing file: {child}")
+            shutil.copy2(item, child)
+
+
+def _scaffold_into(target: Path, *, name: str, title: str) -> None:
+    """Copy the Vite + src-pywing template into an existing directory."""
+    if not TEMPLATES.is_dir():
+        raise click.ClickException(
+            f"templates missing at {TEMPLATES}. Reinstall pywing (uv sync)."
+        )
+
+    for item in TEMPLATES.iterdir():
+        if item.name == ".gitignore":
+            continue
+        dest = target / item.name
+        if item.is_dir():
+            _copy_template_tree(item, dest)
+        else:
+            if dest.exists():
+                raise click.ClickException(
+                    f"refusing to overwrite existing file: {dest}"
+                )
+            shutil.copy2(item, dest)
+
+    _merge_gitignore(target)
+
+    # Template stores backend as src_pywing/*.tmpl (Nuitka-safe); expose src-pywing/.
+    stored_backend = target / "src_pywing"
+    if stored_backend.is_dir():
+        stored_backend.rename(target / "src-pywing")
+    tmpl = target / "src-pywing" / "main.py.tmpl"
+    if tmpl.is_file():
+        tmpl.rename(target / "src-pywing" / "main.py")
+
+    (target / "pywing.toml").write_text(
+        DEFAULT_TOML.format(name=name, title=title),
+        encoding="utf-8",
+    )
+
+    replacements = {
+        "__PYWING_TITLE__": title,
+        "__PYWING_NAME__": name,
+    }
+    dts_source = Path(__file__).resolve().parent / "assets" / "pywing.d.ts"
+    (target / "src").mkdir(parents=True, exist_ok=True)
+    (target / "src" / "pywing.d.ts").write_text(
+        dts_source.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    for rel in (
+        "src-pywing/main.py",
+        "index.html",
+        "src/main.js",
+        "package.json",
+    ):
+        path = target / rel
+        text = path.read_text(encoding="utf-8")
+        for old, new in replacements.items():
+            text = text.replace(old, new)
+        path.write_text(text, encoding="utf-8")
+
+
+def _echo_scaffold_next_steps(target: Path, *, cd_into: str | None = None) -> None:
+    click.echo(f"Created {target}")
+    click.echo("  frontend: package.json + Vite (index.html, src/)")
+    click.echo("  backend:  src-pywing/")
+    click.echo("Next:")
+    if cd_into:
+        click.echo(f"  cd {cd_into}")
+    click.echo("  pyw dev          # first run will npm install")
+    click.echo("  pyw build        # vite build + Nuitka onefile")
+    click.echo(
+        "Needs: Node.js and a supported desktop OS (Windows, macOS, or Linux)."
+    )
+
+
 @click.group()
 @click.version_option(package_name="pywing")
 def main() -> None:
@@ -59,63 +209,20 @@ def main() -> None:
     help="Directory in which to create the app folder.",
 )
 def new_cmd(name: str, parent: Path) -> None:
-    """Scaffold a new pywing app (Vite frontend + src-pywing backend)."""
-    slug = name.strip().replace(" ", "-")
-    if not slug or any(ch in slug for ch in r'<>:"/\|?*'):
-        raise click.ClickException(f"invalid app name: {name!r}")
-
-    if not TEMPLATES.is_dir():
-        raise click.ClickException(
-            f"templates missing at {TEMPLATES}. Reinstall pywing (uv sync)."
-        )
-
+    """Scaffold a new pywing app into a subdirectory (Vite + src-pywing)."""
+    slug = _normalize_app_name(name)
     target = (parent / slug).resolve()
     if target.exists():
         raise click.ClickException(f"already exists: {target}")
 
-    shutil.copytree(TEMPLATES, target)
-    # Template stores backend as src_pywing/*.tmpl (Nuitka-safe); expose src-pywing/.
-    stored_backend = target / "src_pywing"
-    if stored_backend.is_dir():
-        stored_backend.rename(target / "src-pywing")
-    tmpl = target / "src-pywing" / "main.py.tmpl"
-    if tmpl.is_file():
-        tmpl.rename(target / "src-pywing" / "main.py")
+    target.mkdir(parents=False)
+    try:
+        _scaffold_into(target, name=slug, title=name.strip() or slug)
+    except Exception:
+        shutil.rmtree(target, ignore_errors=True)
+        raise
 
-    title = name.strip() or slug
-    (target / "pywing.toml").write_text(
-        DEFAULT_TOML.format(name=slug, title=title),
-        encoding="utf-8",
-    )
-
-    replacements = {
-        "__PYWING_TITLE__": title,
-        "__PYWING_NAME__": slug,
-    }
-    dts_source = Path(__file__).resolve().parent / "assets" / "pywing.d.ts"
-    (target / "src" / "pywing.d.ts").write_text(
-        dts_source.read_text(encoding="utf-8"), encoding="utf-8"
-    )
-    for rel in (
-        "src-pywing/main.py",
-        "index.html",
-        "src/main.js",
-        "package.json",
-    ):
-        path = target / rel
-        text = path.read_text(encoding="utf-8")
-        for old, new in replacements.items():
-            text = text.replace(old, new)
-        path.write_text(text, encoding="utf-8")
-
-    click.echo(f"Created {target}")
-    click.echo("  frontend: package.json + Vite (index.html, src/)")
-    click.echo("  backend:  src-pywing/")
-    click.echo("Next:")
-    click.echo(f"  cd {slug}")
-    click.echo("  pyw dev          # first run will npm install")
-    click.echo("  pyw build        # vite build + Nuitka onefile")
-    click.echo("Needs: Node.js and a supported desktop OS (Windows or macOS).")
+    _echo_scaffold_next_steps(target, cd_into=slug)
 
 
 @main.command("dev")
@@ -271,7 +378,7 @@ def build_cmd(
         # Plugins loaded dynamically from pywing.toml are invisible to static
         # analysis, so include exactly the modules the config references.
         *[f"--include-module={module}" for module in plugin_modules],
-        # Templates are only for `pyw new`; skip compiling/bundling them into apps.
+        # Templates are only for `pyw new` / `pyw init`; skip bundling them into apps.
         "--nofollow-import-to=pywing.templates",
         "--noinclude-data-files=pywing/templates/**",
     ]
@@ -414,18 +521,34 @@ def build_cmd(
 
 
 @main.command("init")
-@click.option("--force", is_flag=True, help="Overwrite pywing.toml if it exists.")
-def init_cmd(force: bool) -> None:
-    """Create a pywing.toml in the current directory (without scaffolding files)."""
-    root = Path.cwd()
-    target = root / "pywing.toml"
-    if target.exists() and not force:
-        raise click.ClickException("pywing.toml already exists (use --force)")
-    target.write_text(
-        DEFAULT_TOML.format(name=root.name, title=root.name),
-        encoding="utf-8",
-    )
-    click.echo(f"Wrote {target}")
+@click.option(
+    "--name",
+    "app_name",
+    default=None,
+    help="App name for pywing.toml / package.json (default: current directory name).",
+)
+def init_cmd(app_name: str | None) -> None:
+    """Scaffold a pywing app into the current directory (Vite + src-pywing).
+
+    Drops package.json, Vite config, src/, src-pywing/, and pywing.toml into
+    cwd (Django-style). Refuses if those files already exist; .gitignore is
+    merged. Use `pyw new <name>` to create a subdirectory instead.
+    """
+    root = Path.cwd().resolve()
+    slug = _normalize_app_name(app_name if app_name is not None else root.name)
+    title = (app_name.strip() if app_name else None) or root.name
+
+    conflicts = _find_scaffold_conflicts(root)
+    if conflicts:
+        listed = ", ".join(conflicts)
+        raise click.ClickException(
+            f"refusing to scaffold into {root}: already has {listed}. "
+            "Remove the conflicting paths, or use `pyw new <name>` to create "
+            "a subdirectory."
+        )
+
+    _scaffold_into(root, name=slug, title=title)
+    _echo_scaffold_next_steps(root)
 
 
 @main.group()

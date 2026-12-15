@@ -13,4 +13,15 @@ pywing 是一个使用 Python（而不是 Rust）构建的轻量级跨平台桌�
 
 > **注意：** 项目正在快速迭代，API 随时可能变更。
 
+## 主路径
+
+```bash
+uv init my-app && cd my-app
+uv add pywing
+uv run pyw init
+uv run pyw dev
+```
+
+`pyw init` 会把 Vite + `src-pywing` 脚手架写入**当前目录**（若目标文件已存在则拒绝覆盖）。若要新建子目录，可用：`uv run pyw new my-app`。
+
 插件开发指南：[编写 pywing 插件](docs/plugins.zh-CN.md)
