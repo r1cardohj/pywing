@@ -174,3 +174,55 @@ def test_app_flag_rejected_off_macos(monkeypatch, tmp_path: Path) -> None:
     )
     assert result.exit_code != 0
     assert "--app" in result.output
+
+
+def _run_build_on(monkeypatch, platform: str, app_dir: Path, *extra: str):
+    monkeypatch.setattr("pyw.cli.sys.platform", platform)
+    commands = []
+
+    def fake_run(cmd, **kwargs):
+        commands.append(cmd)
+
+    monkeypatch.setattr("pyw.cli.subprocess.run", fake_run)
+    result = CliRunner().invoke(
+        main, ["build", "--path", str(app_dir), "--skip-frontend", *extra]
+    )
+    return result, commands
+
+
+@pytest.mark.parametrize(
+    ("build_mode", "nuitka_mode", "folder_name"),
+    [("onefile", "--onefile", None), ("standalone", "--standalone", "demo.dist")],
+)
+def test_linux_build_flags(
+    monkeypatch, tmp_path: Path, build_mode: str, nuitka_mode: str, folder_name: str | None
+) -> None:
+    app_dir = _demo_project(tmp_path, build_mode)
+    result, commands = _run_build_on(monkeypatch, "linux", app_dir)
+
+    assert result.exit_code == 0, result.output
+    assert len(commands) == 1
+    cmd = commands[0]
+    assert nuitka_mode in cmd
+    assert "--include-package=pyw.platforms.linux" in cmd
+    assert "--include-package=objc" not in cmd
+    assert "--include-package=AppKit" not in cmd
+    assert "--include-package=pyw.platforms.mac" not in cmd
+    assert any(
+        arg.startswith("--include-data-dir=") and "dist-frontend=dist-frontend" in arg
+        for arg in cmd
+    )
+    assert any(
+        arg.startswith("--include-data-files=") and arg.endswith("=pyw.toml")
+        for arg in cmd
+    )
+    assert not any(arg.endswith(".exe") for arg in cmd)
+    assert (f"--output-folder-name={folder_name}" in cmd) is (folder_name is not None)
+    assert "Built" in result.output or "Build finished" in result.output
+
+
+def test_linux_app_flag_rejected(monkeypatch, tmp_path: Path) -> None:
+    app_dir = _demo_project(tmp_path, "onefile")
+    result, _ = _run_build_on(monkeypatch, "linux", app_dir, "--app")
+    assert result.exit_code != 0
+    assert "--app" in result.output

@@ -2,9 +2,22 @@
 
 `pyw build` produces a Nuitka **onefile** app by default (`--mode standalone`
 for an uncompressed folder): an `.exe` on Windows, a single self-extracting
-binary on macOS. Since the import-trimming change, only the modules your app
-actually imports are bundled; `--full-package` restores the old "whole pyw
-package" behavior for apps that rely on dynamic imports.
+binary on macOS and Linux. Since the import-trimming change, only the modules
+your app actually imports are bundled; `--full-package` restores the old
+"whole pyw package" behavior for apps that rely on dynamic imports.
+
+## Linux
+
+Linux builds a plain executable (`dist/<name>-onefile`, about 8.4 MB for
+hello). GTK 3 and WebKitGTK are **not** bundled — install the system packages
+(`python3-gi`, `gir1.2-gtk-3.0`, `gir1.2-webkit2-4.1` or distro equivalents)
+on the machine that runs the binary. Nuitka may warn about Debian `gi`
+packages; that is expected.
+
+```bash
+uv run pyw build --path examples/hello   # dist/pyw-hello-onefile
+./examples/hello/dist/pyw-hello-onefile
+```
 
 ## macOS: single binary and `.app`
 

@@ -63,7 +63,7 @@ implementation details.
 pyw new my-app
 cd my-app
 pyw dev       # auto npm install → Vite → desktop window
-pyw build     # vite build → Nuitka onefile (.exe on Windows, single binary on macOS)
+pyw build     # vite build → Nuitka onefile (.exe on Windows, binary on macOS/Linux)
 pyw build --app   # macOS: wrap the build in a .app bundle for release
 ```
 
@@ -77,7 +77,7 @@ pyw build --app   # macOS: wrap the build in a .app bundle for release
 `pyw build` ships a single binary by default: a windowed `.exe` on Windows, a
 self-extracting binary on macOS. On macOS, `--app` wraps the build in a `.app`
 bundle for release. Pass `--console` if you need logs while debugging a packaged
-build (Windows and macOS `.app` only).
+build (Windows and macOS `.app` only; Linux binaries need system WebKitGTK).
 
 Builds bundle only the modules your app imports. Use `--full-package` if dynamic
 imports (e.g. a plugin loader) leave modules missing at runtime.
