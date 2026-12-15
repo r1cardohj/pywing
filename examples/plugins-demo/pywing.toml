@@ -10,3 +10,11 @@ url = "pywing://localhost/"
 mode = "onefile"
 output = "dist"
 frontend_dir = "ui"
+
+[plugins]
+dialogs = true
+clipboard = true
+notifications = true
+
+[plugins.single_instance]
+app_id = "com.pywing.plugins-demo"

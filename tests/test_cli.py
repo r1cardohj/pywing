@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -223,6 +224,87 @@ def test_linux_build_flags(
     assert not output_name.endswith(".exe")
     assert (f"--output-folder-name={folder_name}" in cmd) is (folder_name is not None)
     assert "Built" in result.output or "Build finished" in result.output
+
+
+def test_build_includes_configured_plugin_modules(monkeypatch, tmp_path: Path) -> None:
+    app_dir = _demo_project(tmp_path, "onefile")
+    toml_path = app_dir / "pywing.toml"
+    toml_path.write_text(
+        toml_path.read_text(encoding="utf-8")
+        + '\n[plugins]\nclipboard = true\ndialogs = false\n'
+        + '[plugins.single_instance]\napp_id = "com.example.demo"\n',
+        encoding="utf-8",
+    )
+    result, commands = _run_build_on(monkeypatch, "linux", app_dir)
+    assert result.exit_code == 0, result.output
+    cmd = commands[0]
+    assert "--include-module=pywing.plugins.clipboard" in cmd
+    assert "--include-module=pywing.plugins.single_instance" in cmd
+    assert "--include-module=pywing.plugins.dialogs" not in cmd
+    assert "--include-module=pywing.plugins.notifications" not in cmd
+
+
+def test_plugin_list_without_project(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(main, ["plugin", "list", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert {item["name"] for item in data["builtins"]} == {
+        "clipboard",
+        "dialogs",
+        "notifications",
+        "single_instance",
+    }
+    assert data["project"] is None
+
+    text = CliRunner().invoke(main, ["plugin", "list"])
+    assert text.exit_code == 0
+    assert "Built-in plugins:" in text.output
+    assert "No pywing.toml found" in text.output
+
+
+def test_plugin_list_project_status(tmp_path: Path) -> None:
+    app_dir = _demo_project(tmp_path, "onefile")
+    toml_path = app_dir / "pywing.toml"
+    toml_path.write_text(
+        toml_path.read_text(encoding="utf-8")
+        + "\n[plugins]\nclipboard = true\ndialogs = false\n"
+        + '[plugins.single_instance]\napp_id = "com.example.app"\n'
+        + '[plugins.my_plugin]\nfactory = "my_app.plugins:create"\nfoo = 1\n',
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(
+        main, ["plugin", "list", "--path", str(app_dir), "--json"]
+    )
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    rows = {row["name"]: row for row in data["project"]["plugins"]}
+    assert rows["clipboard"]["enabled"] is True
+    assert rows["dialogs"]["enabled"] is False
+    assert rows["notifications"]["configured"] is False
+    assert rows["single_instance"]["options"] == {"app_id": "com.example.app"}
+    assert rows["my_plugin"]["kind"] == "custom"
+    assert rows["my_plugin"]["factory"] == "my_app.plugins:create"
+    assert rows["my_plugin"]["options"] == {"foo": 1}
+
+    text = CliRunner().invoke(main, ["plugin", "list", "--path", str(app_dir)])
+    assert text.exit_code == 0
+    assert f"Project: {app_dir.resolve()}" in text.output
+    assert "enabled (app_id=\"com.example.app\")" in text.output
+    assert "custom" in text.output
+    assert "factory=my_app.plugins:create" in text.output
+
+
+def test_plugin_list_rejects_invalid_config(tmp_path: Path) -> None:
+    app_dir = _demo_project(tmp_path, "onefile")
+    toml_path = app_dir / "pywing.toml"
+    toml_path.write_text(
+        toml_path.read_text(encoding="utf-8") + "\n[plugins]\nnope = true\n",
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(main, ["plugin", "list", "--path", str(app_dir)])
+    assert result.exit_code != 0
+    assert "unknown plugin" in result.output
 
 
 def test_linux_app_flag_rejected(monkeypatch, tmp_path: Path) -> None:

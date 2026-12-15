@@ -5,10 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from pywing import App, SplashOptions
-from pywing.plugins.clipboard import clipboard
-from pywing.plugins.dialogs import dialogs
-from pywing.plugins.notifications import notifications
-from pywing.plugins.single_instance import single_instance
 from pywing.project import resolve_app_root
 
 HERE = Path(__file__).resolve()
@@ -24,11 +20,6 @@ if __name__ == "__main__":
         base_dir=ROOT,
         background="#0f1419",
         splash=SplashOptions(subtitle="Loading plugins…"),
-        plugins=[
-            dialogs(),
-            clipboard(),
-            notifications(),
-            single_instance("com.pywing.plugins-demo"),
-        ],
+        # Plugins are registered in pywing.toml under [plugins].
     )
     app.run()

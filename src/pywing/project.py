@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import sys
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,7 @@ class PywingProject:
     output_dir: Path
     before_dev_command: str
     before_build_command: str
+    plugins: dict[str, Any] = field(default_factory=dict)
 
     @property
     def dev_url(self) -> str:
@@ -103,6 +105,9 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
     data = tomllib.loads(toml_path.read_text(encoding="utf-8"))
     app = data.get("app") or {}
     build = data.get("build") or {}
+    plugins = data.get("plugins") or {}
+    if not isinstance(plugins, dict):
+        raise ValueError("pywing.toml [plugins] must be a table")
 
     name = str(app.get("name") or project_root.name)
     entry_rel = str(app.get("entry") or "src-pywing/main.py")
@@ -138,6 +143,7 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
         output_dir=(project_root / str(build.get("output") or "dist")).resolve(),
         before_dev_command=str(build.get("before_dev_command") or "npm run dev"),
         before_build_command=str(build.get("before_build_command") or "npm run build"),
+        plugins=dict(plugins),
     )
 
 

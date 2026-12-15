@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -119,6 +120,96 @@ def test_plugin_manager_rejects_bad_or_duplicate_names() -> None:
     registry.register("plugin:alpha|cmd_alpha", lambda: None)
     with pytest.raises(ValueError, match="already registered"):
         PluginManager([_RecorderPlugin("alpha")]).install_commands(registry)
+
+
+def test_load_configured_plugins_builtins_and_options() -> None:
+    from pywing.plugins.config import load_configured_plugins, plugin_import_targets
+
+    config = {
+        "dialogs": True,
+        "clipboard": {"enabled": True},
+        "notifications": False,
+        "single_instance": {"app_id": "com.example.cfg", "activate": False},
+    }
+    plugins = load_configured_plugins(config)
+    assert [plugin.name for plugin in plugins] == [
+        "dialogs",
+        "clipboard",
+        "single_instance",
+    ]
+    assert plugins[2].app_id == "com.example.cfg"
+    assert plugins[2]._activate is False
+
+    assert plugin_import_targets(config) == [
+        "pywing.plugins.dialogs",
+        "pywing.plugins.clipboard",
+        "pywing.plugins.single_instance",
+    ]
+    # enabled = false disables a plugin just like false.
+    assert load_configured_plugins({"dialogs": {"enabled": False}}) == []
+
+
+def test_load_configured_plugins_custom_factory(monkeypatch) -> None:
+    from pywing.plugins.config import load_configured_plugins, plugin_import_targets
+
+    module = types.ModuleType("my_custom_plugin")
+
+    class Custom(Plugin):
+        name = "custom"
+
+        def __init__(self, label: str = "") -> None:
+            super().__init__()
+            self.label = label
+
+    module.create = lambda label="": Custom(label)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "my_custom_plugin", module)
+
+    config = {"custom": {"factory": "my_custom_plugin:create", "label": "hi"}}
+    plugins = load_configured_plugins(config)
+    assert isinstance(plugins[0], Custom)
+    assert plugins[0].label == "hi"
+    assert plugin_import_targets(config) == ["my_custom_plugin"]
+
+
+def test_load_configured_plugins_rejects_bad_config() -> None:
+    from pywing.plugins.config import load_configured_plugins
+
+    with pytest.raises(ValueError, match="unknown plugin"):
+        load_configured_plugins({"nope": True})
+    with pytest.raises(ValueError, match="module:attribute"):
+        load_configured_plugins({"x": {"factory": "bad"}})
+    with pytest.raises(ValueError, match="must be true, false, or a table"):
+        load_configured_plugins({"dialogs": "yes"})
+    with pytest.raises(ValueError, match="enabled must be a boolean"):
+        load_configured_plugins({"dialogs": {"enabled": "yes"}})
+    with pytest.raises(TypeError, match="invalid options"):
+        load_configured_plugins({"dialogs": {"unknown_option": 1}})
+
+
+def test_app_loads_plugins_from_config(tmp_path: Path) -> None:
+    (tmp_path / "src-pywing").mkdir()
+    (tmp_path / "src-pywing" / "main.py").write_text("", encoding="utf-8")
+    (tmp_path / "pywing.toml").write_text(
+        '[app]\nname = "cfg"\nentry = "src-pywing/main.py"\ntitle = "Cfg"\n'
+        "\n[plugins]\nclipboard = true\nnotifications = false\n",
+        encoding="utf-8",
+    )
+    app = App(base_dir=tmp_path, title="Explicit", width=400, height=300, url="about:blank")
+    assert [plugin.name for plugin in app.plugins.plugins] == ["clipboard"]
+
+    # Explicit plugins are combined with configured ones.
+    combined = App(
+        base_dir=tmp_path,
+        title="Explicit",
+        width=400,
+        height=300,
+        url="about:blank",
+        plugins=[dialogs()],
+    )
+    assert [plugin.name for plugin in combined.plugins.plugins] == [
+        "clipboard",
+        "dialogs",
+    ]
 
 
 def test_unregistered_plugin_command_has_helpful_error() -> None:

@@ -34,6 +34,7 @@ PUBLIC_MODULES = [
     "plugins/__init__.py",
     "plugins/base.py",
     "plugins/clipboard.py",
+    "plugins/config.py",
     "plugins/dialogs.py",
     "plugins/notifications.py",
     "plugins/single_instance.py",

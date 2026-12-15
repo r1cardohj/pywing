@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import runpy
 import shutil
@@ -236,6 +237,13 @@ def build_cmd(
 
     exe_name = f"{project.name}-onefile" if build_mode == "onefile" else project.name
 
+    from pywing.plugins.config import plugin_import_targets
+
+    try:
+        plugin_modules = plugin_import_targets(project.plugins)
+    except ValueError as exc:
+        raise click.ClickException(f"invalid [plugins] config: {exc}") from exc
+
     cmd = [
         sys.executable,
         "-m",
@@ -247,6 +255,9 @@ def build_cmd(
         # --full-package is the escape hatch for dynamic imports.
         *(["--include-package=pywing"] if full_package else []),
         "--include-package-data=pywing",
+        # Plugins loaded dynamically from pywing.toml are invisible to static
+        # analysis, so include exactly the modules the config references.
+        *[f"--include-module={module}" for module in plugin_modules],
         # Templates are only for `pyw new`; skip compiling/bundling them into apps.
         "--nofollow-import-to=pywing.templates",
         "--noinclude-data-files=pywing/templates/**",
@@ -404,6 +415,86 @@ def init_cmd(force: bool) -> None:
         encoding="utf-8",
     )
     click.echo(f"Wrote {target}")
+
+
+@main.group()
+def plugin() -> None:
+    """Inspect plugins."""
+
+
+def _plugin_row_label(row: dict) -> str:
+    extra: list[str] = []
+    if row.get("kind") == "custom":
+        extra.append("custom")
+    if row.get("factory"):
+        extra.append(f"factory={row['factory']}")
+    for key, value in (row.get("options") or {}).items():
+        extra.append(f"{key}={json.dumps(value, ensure_ascii=False)}")
+    if not row.get("configured"):
+        status = "not configured"
+    elif row.get("enabled"):
+        status = "enabled"
+    else:
+        status = "disabled"
+    return status + (f" ({', '.join(extra)})" if extra else "")
+
+
+@plugin.command("list")
+@click.option(
+    "--path",
+    "project_path",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="App directory containing pywing.toml (default: walk up from cwd).",
+)
+@click.option("--json", "as_json", is_flag=True, help="Print machine-readable JSON.")
+def plugin_list_cmd(project_path: Path | None, as_json: bool) -> None:
+    """List built-in plugins and the project's plugin configuration."""
+    from pywing.plugins.config import (
+        BUILTIN_DESCRIPTIONS,
+        BUILTIN_PLUGINS,
+        plugin_overview,
+    )
+    from pywing.project import try_load_project
+
+    if project_path is not None:
+        project = _load_project_or_die(project_path)
+    else:
+        project = try_load_project()
+
+    try:
+        rows = plugin_overview(project.plugins if project is not None else None)
+    except ValueError as exc:
+        raise click.ClickException(f"invalid [plugins] config: {exc}") from exc
+
+    if as_json:
+        payload = {
+            "builtins": [
+                {"name": name, "description": BUILTIN_DESCRIPTIONS[name]}
+                for name in sorted(BUILTIN_PLUGINS)
+            ],
+            "project": None
+            if project is None
+            else {"root": str(project.root), "plugins": rows},
+        }
+        click.echo(json.dumps(payload, indent=2, ensure_ascii=False))
+        return
+
+    width = max(
+        [len(name) for name in BUILTIN_PLUGINS]
+        + [len(str(row["name"])) for row in rows]
+    )
+    click.echo("Built-in plugins:")
+    for name in sorted(BUILTIN_PLUGINS):
+        click.echo(f"  {name:<{width}}  {BUILTIN_DESCRIPTIONS[name]}")
+    if project is None:
+        click.echo("")
+        click.echo("No pywing.toml found; pass --path <app> to inspect a project.")
+        return
+    click.echo("")
+    click.echo(f"Project: {project.root}")
+    for row in rows:
+        click.echo(f"  {row['name']:<{width}}  {_plugin_row_label(row)}")
 
 
 if __name__ == "__main__":

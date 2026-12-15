@@ -39,14 +39,9 @@ class App:
     ) -> None:
         self.base_dir = Path(base_dir) if base_dir else Path.cwd()
 
-        needs_project = (
-            title is None or width is None or height is None or url is None
-        )
-        project = None
-        if needs_project:
-            from pywing.project import try_load_project
+        from pywing.project import try_load_project
 
-            project = try_load_project(self.base_dir)
+        project = try_load_project(self.base_dir)
 
         resolved_title = (
             title
@@ -103,7 +98,13 @@ class App:
         else:
             self.splash = splash
         self.background_rgb = parse_hex_color(background) if background else None
-        self.plugins = PluginManager(plugins)
+
+        configured_plugins: list[Plugin] = []
+        if project is not None and project.plugins:
+            from pywing.plugins.config import load_configured_plugins
+
+            configured_plugins = load_configured_plugins(project.plugins)
+        self.plugins = PluginManager([*configured_plugins, *(plugins or ())])
 
     def register_plugin(self, plugin: Plugin) -> None:
         """Add a plugin before ``run()`` (commands are namespaced per plugin)."""
