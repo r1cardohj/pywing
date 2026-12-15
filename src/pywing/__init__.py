@@ -1,4 +1,4 @@
-"""pywing: Windows-first Python desktop framework (native WebView2, no CLR)."""
+"""pywing: lightweight cross-platform Python desktop framework (native WebView + OS APIs)."""
 
 from pywing.app import App
 from pywing.commands import command

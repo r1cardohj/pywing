@@ -1,7 +1,6 @@
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  // Relative base so packaged file:// loads work (not absolute /assets/...).
   base: "./",
   clearScreen: false,
   server: {
