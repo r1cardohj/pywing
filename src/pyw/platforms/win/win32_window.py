@@ -25,6 +25,8 @@ STYLE_FRAME = (
     | win32con.WS_MAXIMIZEBOX
 )
 STYLE_POPUP = 0x80000000  # WS_POPUP; not exported by some pywin32 builds
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
 SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
 SWP_FRAMECHANGED = 0x0020
@@ -131,6 +133,11 @@ def show_window(hwnd: int) -> None:
 def get_client_size(hwnd: int) -> tuple[int, int]:
     left, top, right, bottom = win32gui.GetClientRect(hwnd)
     return max(0, right - left), max(0, bottom - top)
+
+
+def is_zoomed(hwnd: int) -> bool:
+    """Whether the window is maximized (IsZoomed is missing from win32gui)."""
+    return bool(user32.IsZoomed(wintypes.HWND(hwnd)))
 
 
 def message_box_error(title: str, text: str) -> None:

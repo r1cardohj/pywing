@@ -111,6 +111,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         get_bounds,
         get_client_size,
         get_style,
+        is_zoomed,
         load_window_icon,
         message_box_error,
         monitor_bounds,
@@ -498,7 +499,7 @@ def _run_ui_on_current_thread(app: App) -> None:
             "visible": bool(win32gui.IsWindowVisible(hwnd)),
             "focused": win32gui.GetForegroundWindow() == hwnd,
             "minimized": bool(win32gui.IsIconic(hwnd)),
-            "maximized": bool(win32gui.IsZoomed(hwnd)),
+            "maximized": is_zoomed(hwnd),
             "fullscreen": bool(state.get("fullscreen", False)),
             "decorations": bool(state.get("decorations", True)),
             "resizable": bool(state.get("resizable", True)),
@@ -602,7 +603,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         elif op == "is_minimized":
             return bool(win32gui.IsIconic(hwnd))
         elif op == "is_maximized":
-            return bool(win32gui.IsZoomed(hwnd)) and not state.get("fullscreen", False)
+            return is_zoomed(hwnd) and not state.get("fullscreen", False)
         elif op == "set_fullscreen":
             if bool(payload.get("fullscreen")):
                 _enter_fullscreen(hwnd)
