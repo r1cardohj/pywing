@@ -448,6 +448,7 @@ def test_mac_create_window_attaches_and_stops_the_splash_animator(tmp_path: Path
         splash=SplashOptions(animation=gif_path),
         base_dir=tmp_path,
         background_rgb=(238, 243, 239),
+        plugins=SimpleNamespace(window_ready=lambda *_: None),
     )
     host = MacHost(app)
     host._bridge_js = ""
@@ -536,6 +537,7 @@ def test_mac_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
         background_rgb=(255, 255, 255),
         options=SimpleNamespace(close_to_tray=False),
         tray=None,
+        plugins=SimpleNamespace(window_ready=lambda *_: None),
     )
     host = MacHost(app)
     host._bridge_js = ""

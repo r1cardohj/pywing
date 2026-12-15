@@ -202,6 +202,7 @@ def test_linux_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
         options=SimpleNamespace(close_to_tray=False, title="pywing hello"),
         tray=None,
         menu=None,
+        plugins=SimpleNamespace(window_ready=lambda *_: None),
     )
     host = LinuxHost(app)
     host._bridge_js = ""
