@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pywing"
-version = "0.0.2"
+version = "0.0.3"
 description = "A minimal Python desktop framework with native webviews (WebView2, WKWebView, and WebKitGTK)."
 readme = "README.md"
 requires-python = ">=3.12"
