@@ -7,7 +7,7 @@ name = "pyw"
 version = "0.1.0"
 description = "A minimal Python desktop framework with native webviews (WebView2, WKWebView, and WebKitGTK)."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 license = "MIT"
 authors = [{ name = "pyw contributors" }]
 dependencies = [

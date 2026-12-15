@@ -37,5 +37,5 @@ def create_host(app: App) -> Host:
     raise NotImplementedError(
         f"pyw has no backend for {sys.platform!r} yet "
         f"(supported: {', '.join(SUPPORTED_PLATFORMS)}). "
-        "See docs/cross-platform.md for the backend contract."
+        "See pyw/platforms/base.py for the backend contract."
     )
