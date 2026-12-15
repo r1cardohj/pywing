@@ -309,3 +309,12 @@ class Win32WindowController(WindowController):
 
     def is_visible(self, *, window: WindowRef = None) -> bool:
         return bool(self._call("is_visible", window=window))
+
+    def current_monitor(self, *, window: WindowRef = None) -> dict[str, Any] | None:
+        return self._call("current_monitor", window=window)
+
+    def primary_monitor(self) -> dict[str, Any] | None:
+        return self._call("primary_monitor")
+
+    def available_monitors(self) -> list[dict[str, Any]]:
+        return list(self._call("available_monitors"))

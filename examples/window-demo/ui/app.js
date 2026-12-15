@@ -51,7 +51,7 @@
     )}">${String(value)}</span></div>`;
   }
 
-  function renderState(info, syncInputs = false) {
+  function renderState(info, syncInputs = false, monitor = null, monitors = []) {
     if (!info) {
       return;
     }
@@ -61,6 +61,12 @@
     $("#window-badge").classList.add("ready");
     $("#window-badge").classList.remove("error");
     const effectiveTheme = info.theme;
+    const monitorText = monitor
+      ? `${monitor.name || "display"} · ${monitor.size.width}×${monitor.size.height} @ ${monitor.position.x},${monitor.position.y}`
+      : "none";
+    const workAreaText = monitor
+      ? `${monitor.workArea.position.x},${monitor.workArea.position.y} · ${monitor.workArea.size.width}×${monitor.workArea.size.height} · ${monitor.scaleFactor}×`
+      : "–";
     $("#state-grid").innerHTML = [
       stat("title", info.title),
       stat("bounds", `${b.x}, ${b.y} · ${b.width}×${b.height}`),
@@ -77,6 +83,9 @@
         }×${info.max_size.height || "∞"}`
       ),
       stat("icon", info.icon ? info.icon.split(/[\\/]/).pop() : "none"),
+      stat("monitor", monitorText),
+      stat("work area", workAreaText),
+      stat("displays", `${monitors.length} connected`),
     ].join("");
 
     // Never clobber a field the user is still editing with background polls.
@@ -105,8 +114,12 @@
   }
 
   async function refreshState(syncInputs = false) {
-    const info = await w().getInfo();
-    renderState(info, syncInputs);
+    const [info, monitor, monitors] = await Promise.all([
+      w().getInfo(),
+      w().currentMonitor().catch(() => null),
+      w().availableMonitors().catch(() => []),
+    ]);
+    renderState(info, syncInputs, monitor, monitors);
   }
 
   async function refreshWindows() {

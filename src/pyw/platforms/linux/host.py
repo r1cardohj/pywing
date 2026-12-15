@@ -903,6 +903,72 @@ class LinuxHost:
     def is_visible(self, window=None) -> bool:
         return bool(self._state(window).window.get_visible())
 
+    @staticmethod
+    def _monitor_dict(monitor) -> dict[str, Any] | None:
+        if monitor is None:
+            return None
+        geometry = monitor.get_geometry()
+        try:
+            work_area = monitor.get_workarea()
+        except Exception:  # noqa: BLE001 — older GDK without workarea
+            work_area = geometry
+        name: str | None = None
+        try:
+            model = monitor.get_model()
+            if model:
+                name = str(model)
+        except Exception:  # noqa: BLE001
+            name = None
+        return {
+            "name": name,
+            "position": {"x": int(geometry.x), "y": int(geometry.y)},
+            "size": {"width": int(geometry.width), "height": int(geometry.height)},
+            "work_area": {
+                "position": {"x": int(work_area.x), "y": int(work_area.y)},
+                "size": {
+                    "width": int(work_area.width),
+                    "height": int(work_area.height),
+                },
+            },
+            "scale_factor": float(monitor.get_scale_factor()),
+        }
+
+    def current_monitor(self, window=None) -> dict[str, Any] | None:
+        state = self._state(window)
+        display = state.window.get_display() or Gdk.Display.get_default()
+        gdk_window = state.window.get_window()
+        if display is None or gdk_window is None:
+            return None
+        try:
+            monitor = display.get_monitor_at_window(gdk_window)
+        except Exception:  # noqa: BLE001 — monitor API missing/unsupported
+            return None
+        return self._monitor_dict(monitor)
+
+    def primary_monitor(self) -> dict[str, Any] | None:
+        display = Gdk.Display.get_default()
+        if display is None:
+            return None
+        monitor = None
+        try:
+            monitor = display.get_primary_monitor()
+        except Exception:  # noqa: BLE001 — fall back to the first monitor
+            monitor = None
+        if monitor is None and display.get_n_monitors() > 0:
+            monitor = display.get_monitor(0)
+        return self._monitor_dict(monitor)
+
+    def available_monitors(self) -> list[dict[str, Any]]:
+        display = Gdk.Display.get_default()
+        if display is None:
+            return []
+        monitors: list[dict[str, Any]] = []
+        for index in range(display.get_n_monitors()):
+            item = self._monitor_dict(display.get_monitor(index))
+            if item is not None:
+                monitors.append(item)
+        return monitors
+
     def _window_info(self, state: WindowState) -> dict[str, Any]:
         bounds = self._bounds(state)
         return {

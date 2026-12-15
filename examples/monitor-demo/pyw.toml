@@ -1,0 +1,12 @@
+[app]
+name = "pyw-monitor-demo"
+entry = "src-pyw/main.py"
+title = "pyw monitor demo"
+width = 860
+height = 780
+url = "pyw://localhost/"
+
+[build]
+mode = "onefile"
+output = "dist"
+frontend_dir = "ui"

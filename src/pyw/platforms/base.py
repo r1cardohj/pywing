@@ -249,6 +249,18 @@ class WindowController(ABC):
     def is_visible(self, *, window: WindowRef = None) -> bool:
         ...
 
+    @abstractmethod
+    def current_monitor(self, *, window: WindowRef = None) -> dict[str, Any] | None:
+        """The monitor a window is on, or None if it is not on any monitor."""
+
+    @abstractmethod
+    def primary_monitor(self) -> dict[str, Any] | None:
+        """The primary monitor, or None if there is none."""
+
+    @abstractmethod
+    def available_monitors(self) -> list[dict[str, Any]]:
+        """All connected monitors."""
+
 
 _UNBOUND_METHODS = [
     "show",
@@ -291,6 +303,9 @@ _UNBOUND_METHODS = [
     "set_icon",
     "is_focused",
     "is_visible",
+    "current_monitor",
+    "primary_monitor",
+    "available_monitors",
 ]
 
 

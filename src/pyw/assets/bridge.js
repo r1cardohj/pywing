@@ -153,6 +153,29 @@
     return { width: result.width, height: result.height };
   }
 
+  // Monitor objects follow Tauri's JS shape: camelCase workArea/scaleFactor.
+  function monitorResult(result) {
+    if (!result) {
+      return null;
+    }
+    return {
+      name: result.name ?? null,
+      position: { x: result.position.x, y: result.position.y },
+      size: { width: result.size.width, height: result.size.height },
+      workArea: {
+        position: {
+          x: result.work_area.position.x,
+          y: result.work_area.position.y,
+        },
+        size: {
+          width: result.work_area.size.width,
+          height: result.work_area.size.height,
+        },
+      },
+      scaleFactor: result.scale_factor,
+    };
+  }
+
   const windowApi = {
     show: () => windowCall("show").then(() => undefined),
     hide: () => windowCall("hide").then(() => undefined),
@@ -221,6 +244,14 @@
       windowCall("set_icon", compact({ icon })).then(() => undefined),
     isFocused: () => windowCall("is_focused"),
     isVisible: () => windowCall("is_visible"),
+    currentMonitor: () =>
+      windowCall("current_monitor").then(monitorResult),
+    primaryMonitor: () =>
+      invoke("window_primary_monitor", {}).then(monitorResult),
+    availableMonitors: () =>
+      invoke("window_available_monitors", {}).then((monitors) =>
+        (monitors || []).map(monitorResult)
+      ),
   };
 
   function positionSizeResult(result) {

@@ -263,6 +263,58 @@ async function main() {
     assert.equal(last().cmd, "window_get_label");
     reply("main");
     assert.equal(await label, "main");
+
+    // Monitors follow Tauri's JS shape (workArea / scaleFactor camelCase).
+    const rawMonitor = {
+      name: "DISPLAY1",
+      position: { x: 0, y: 0 },
+      size: { width: 1920, height: 1080 },
+      work_area: {
+        position: { x: 0, y: 40 },
+        size: { width: 1920, height: 1040 },
+      },
+      scale_factor: 1.5,
+    };
+    const currentPromise = bridge.pyw.window.currentMonitor();
+    assert.equal(last().cmd, "window_current_monitor");
+    assert.deepEqual(last().args, { window: "__self__" });
+    reply(rawMonitor);
+    const current = await currentPromise;
+    assert.equal(current.name, "DISPLAY1");
+    // Monitor objects come from the VM realm, so compare via JSON.
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(current)),
+      {
+        name: "DISPLAY1",
+        position: { x: 0, y: 0 },
+        size: { width: 1920, height: 1080 },
+        workArea: {
+          position: { x: 0, y: 40 },
+          size: { width: 1920, height: 1040 },
+        },
+        scaleFactor: 1.5,
+      }
+    );
+    assert.equal(current.position.x, 0);
+    assert.equal(current.scaleFactor, 1.5);
+
+    const primaryPromise = bridge.pyw.window.primaryMonitor();
+    assert.equal(last().cmd, "window_primary_monitor");
+    assert.deepEqual(last().args, {});
+    reply(rawMonitor);
+    assert.equal((await primaryPromise).name, "DISPLAY1");
+
+    const availablePromise = bridge.pyw.window.availableMonitors();
+    assert.equal(last().cmd, "window_available_monitors");
+    reply([rawMonitor]);
+    const available = await availablePromise;
+    assert.equal(available.length, 1);
+    assert.equal(available[0].scaleFactor, 1.5);
+
+    // null (window not on any monitor) passes through unchanged.
+    const nonePromise = bridge.pyw.window.currentMonitor();
+    reply(null);
+    assert.equal(await nonePromise, null);
   }
 
   console.log("bridge.js event tests passed");

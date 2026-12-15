@@ -38,6 +38,9 @@ def test_install_window_commands() -> None:
         "window_set_icon",
         "window_focus",
         "window_list",
+        "window_current_monitor",
+        "window_primary_monitor",
+        "window_available_monitors",
     } <= names
     # idempotent
     count = len(reg.names())
@@ -66,6 +69,19 @@ def test_window_commands_delegate_to_controller() -> None:
     controller.list_windows.return_value = [{"id": 1}]
     controller.get_position.return_value = {"x": 1, "y": 2}
     controller.get_size.return_value = {"width": 300, "height": 200}
+    monitor = {
+        "name": "DISPLAY1",
+        "position": {"x": 0, "y": 0},
+        "size": {"width": 1920, "height": 1080},
+        "work_area": {
+            "position": {"x": 0, "y": 0},
+            "size": {"width": 1920, "height": 1040},
+        },
+        "scale_factor": 1.0,
+    }
+    controller.current_monitor.return_value = monitor
+    controller.primary_monitor.return_value = monitor
+    controller.available_monitors.return_value = [monitor]
     install_window_controller(controller)
 
     reg = CommandRegistry()
@@ -146,6 +162,12 @@ def test_window_commands_delegate_to_controller() -> None:
     assert call_command(reg, "window_get_theme", {}) == "dark"
     assert call_command(reg, "window_is_focused", {}) is False
     assert call_command(reg, "window_is_visible", {}) is True
+    assert call_command(reg, "window_current_monitor", {"window": 9}) == monitor
+    controller.current_monitor.assert_called_with(window=9)
+    assert call_command(reg, "window_primary_monitor", {}) == monitor
+    controller.primary_monitor.assert_called_with()
+    assert call_command(reg, "window_available_monitors", {}) == [monitor]
+    controller.available_monitors.assert_called_with()
 
 
 def test_legacy_window_commands_still_work() -> None:

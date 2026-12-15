@@ -224,6 +224,9 @@ win.set_theme("light")          # "system" | "light" | "dark"
 win.focus(window="about")
 win.get_info(window="about")
 win.list_windows()
+win.current_monitor()           # monitor the window is on
+win.primary_monitor()
+win.available_monitors()
 ```
 
 ```js
@@ -240,6 +243,9 @@ await w.setTheme("dark");
 await w.setIcon("icon.png");
 await w.focus();
 const id = await w.open({ label: "about", title: "About", width: 420, height: 320 });
+const monitor = await w.currentMonitor();      // Monitor | null
+const primary = await w.primaryMonitor();      // Monitor | null
+const all = await w.availableMonitors();       // Monitor[]
 ```
 
 | Group | Python / JS methods |
@@ -250,8 +256,28 @@ const id = await w.open({ label: "about", title: "About", width: 420, height: 32
 | Size limits | `set_min_size`/`setMinSize`, `set_max_size`/`setMaxSize`, `get_min_size`/`getMinSize`, `get_max_size`/`getMaxSize` (`0` clears a limit) |
 | Window state | `minimize`, `maximize`, `restore`, `is_minimized`, `is_maximized`, `set_fullscreen`/`setFullscreen`, `is_fullscreen`, `is_focused`, `is_visible` |
 | Chrome | `set_decorations`/`setDecorations`, `has_decorations`, `set_resizable`/`setResizable`, `is_resizable`, `set_always_on_top`/`setAlwaysOnTop`, `is_always_on_top`, `set_theme`/`setTheme`, `get_theme`/`getTheme`, `set_icon`/`setIcon` |
+| Displays | `current_monitor`/`currentMonitor`, `primary_monitor`/`primaryMonitor`, `available_monitors`/`availableMonitors` |
 
-Coordinates are screen pixels in top-left origin. `get_bounds()` returns the outer window frame (`x`, `y`, `width`, `height`); `setBounds`/`set_size` also act on the outer frame, while `open(width=, height=)` keeps its existing content-size meaning. On macOS there is no per-window title-bar icon, so `set_icon()` sets the image shown for the minimized window (Dock) instead; on Windows it sets the `WM_SETICON` small and large icons. `set_theme()` changes the native window chrome and, where the system web view follows window appearance (WKWebView on macOS), CSS `prefers-color-scheme` as well.
+Coordinates are screen pixels in top-left origin. `get_bounds()` returns the outer window frame (`x`, `y`, `width`, `height`); `setBounds`/`set_size` also act on the outer frame, while `open(width=, height=)` keeps its existing content-size meaning.
+
+Monitor objects follow Tauri's `Monitor` model. Python returns:
+
+```python
+{
+    "name": "\\\\.\\DISPLAY1",          # str or None
+    "position": {"x": 0, "y": 0},
+    "size": {"width": 1920, "height": 1080},
+    "work_area": {
+        "position": {"x": 0, "y": 0},
+        "size": {"width": 1920, "height": 1040},   # excludes taskbar/menu bar/dock
+    },
+    "scale_factor": 1.25,               # DPI / backing scale
+}
+```
+
+The JS bridge exposes the same data with Tauri's camelCase names (`workArea`, `scaleFactor`); `currentMonitor()` returns `null` (Python: `None`) when the window is not on any monitor. On macOS monitor geometry is in screen points, matching `get_bounds()`; on Windows and Linux it uses the native desktop pixel units.
+
+On macOS there is no per-window title-bar icon, so `set_icon()` sets the image shown for the minimized window (Dock) instead; on Windows it sets the `WM_SETICON` small and large icons. `set_theme()` changes the native window chrome and, where the system web view follows window appearance (WKWebView on macOS), CSS `prefers-color-scheme` as well.
 
 ## Hot reload
 
@@ -264,11 +290,19 @@ Coordinates are screen pixels in top-left origin. `get_bounds()` returns the out
 
 `examples/window-demo` is an interactive playground for the window API (title,
 bounds, size limits, fullscreen, decorations, always-on-top, theme, icon,
-multi-window list and focus). It uses a static `ui/` frontend, so `pyw dev`
+monitor info, multi-window list and focus). It uses a static `ui/` frontend, so `pyw dev`
 needs no Vite or npm install:
 
 ```bash
 uv run pyw dev --path examples/window-demo
+```
+
+`examples/monitor-demo` visualizes the display API: it draws every connected
+monitor to scale, highlights the current and primary display, tracks the window
+on the map, and has a button that moves the window to the next monitor:
+
+```bash
+uv run pyw dev --path examples/monitor-demo
 ```
 
 `examples/hello` is the Vite-based starter demo (commands, events, splash GIF,

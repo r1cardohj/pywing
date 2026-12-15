@@ -254,6 +254,15 @@ def install_window_commands(registry: CommandRegistry | None = None) -> None:
     def window_is_visible(window: Any = None) -> bool:
         return get_window().is_visible(window=window)
 
+    def window_current_monitor(window: Any = None) -> dict[str, Any] | None:
+        return get_window().current_monitor(window=window)
+
+    def window_primary_monitor() -> dict[str, Any] | None:
+        return get_window().primary_monitor()
+
+    def window_available_monitors() -> list[dict[str, Any]]:
+        return get_window().available_monitors()
+
     mapping = {
         "show_window": show_window,
         "hide_window": hide_window,
@@ -298,6 +307,9 @@ def install_window_commands(registry: CommandRegistry | None = None) -> None:
         "window_set_icon": window_set_icon,
         "window_is_focused": window_is_focused,
         "window_is_visible": window_is_visible,
+        "window_current_monitor": window_current_monitor,
+        "window_primary_monitor": window_primary_monitor,
+        "window_available_monitors": window_available_monitors,
     }
     for name, handler in mapping.items():
         if name not in existing:

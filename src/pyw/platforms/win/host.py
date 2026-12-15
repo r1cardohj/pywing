@@ -19,6 +19,7 @@ from pyw.devprotocol import clear_dev_state, is_dev_mode, write_hwnd
 from pyw.events import EMITTER
 from pyw.platforms.win.dev import WM_PYW_IPC_REPLY, WM_PYW_RELOAD_UI
 from pyw.menu import Menu, MenuItem
+from pyw.platforms.win import monitors as win32_monitors
 from pyw.platforms.win.native import Native
 from pyw.platforms.win.native_menu import (
     build_menu_bar,
@@ -518,8 +519,14 @@ def _run_ui_on_current_thread(app: App) -> None:
         if op == "quit":
             quit_app()
             return None
+        if op == "primary_monitor":
+            return win32_monitors.primary_monitor()
+        if op == "available_monitors":
+            return win32_monitors.available_monitors()
         hwnd = resolve_window(payload.get("window"))
         state = windows[hwnd]
+        if op == "current_monitor":
+            return win32_monitors.current_monitor(hwnd)
         if op == "show":
             show_window_for(hwnd)
         elif op == "hide":

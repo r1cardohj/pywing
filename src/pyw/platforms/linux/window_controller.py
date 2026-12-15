@@ -241,3 +241,12 @@ class LinuxWindowController(WindowController):
 
     def is_visible(self, *, window: WindowRef = None) -> bool:
         return self._submit(lambda host: host.is_visible(window))
+
+    def current_monitor(self, *, window: WindowRef = None) -> dict[str, Any] | None:
+        return self._submit(lambda host: host.current_monitor(window))
+
+    def primary_monitor(self) -> dict[str, Any] | None:
+        return self._submit(lambda host: host.primary_monitor())
+
+    def available_monitors(self) -> list[dict[str, Any]]:
+        return self._submit(lambda host: host.available_monitors())

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>pyw monitor demo</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <div>
+          <p class="eyebrow">pyw.window monitors</p>
+          <h1>Monitor playground</h1>
+          <p class="lede">
+            <code>currentMonitor()</code>, <code>primaryMonitor()</code> and
+            <code>availableMonitors()</code> mapped to the real screen layout.
+          </p>
+        </div>
+        <div class="badge" id="bridge-badge">
+          <span class="dot"></span>
+          <span id="status">connecting…</span>
+        </div>
+      </header>
+
+      <section class="cards" aria-label="Monitor summary">
+        <article class="card">
+          <span class="label">Current monitor</span>
+          <strong id="current-name">–</strong>
+          <span class="meta" id="current-meta">…</span>
+        </article>
+        <article class="card">
+          <span class="label">Primary monitor</span>
+          <strong id="primary-name">–</strong>
+          <span class="meta" id="primary-meta">…</span>
+        </article>
+        <article class="card">
+          <span class="label">Connected</span>
+          <strong id="count">–</strong>
+          <span class="meta" id="count-meta">…</span>
+        </article>
+      </section>
+
+      <section class="panel map-panel" aria-label="Screen layout">
+        <div class="panel-head">
+          <h2>Screen layout</h2>
+          <span class="hint" id="map-hint">–</span>
+        </div>
+        <div class="map" id="map"></div>
+      </section>
+
+      <section class="grid">
+        <article class="card">
+          <h2>Current monitor details</h2>
+          <dl class="details" id="details"></dl>
+        </article>
+        <article class="card">
+          <h2>Try it</h2>
+          <div class="row">
+            <button class="btn btn-primary" id="next-monitor" type="button">
+              Move to next monitor
+            </button>
+            <button class="btn" id="refresh" type="button">Refresh</button>
+          </div>
+          <p class="hint">
+            Drag the window across displays (or use the button) — the map marker
+            and current monitor update live.
+          </p>
+          <pre class="snippet">const current = await pyw.window.currentMonitor();
+const primary = await pyw.window.primaryMonitor();
+const all = await pyw.window.availableMonitors();</pre>
+        </article>
+      </section>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>

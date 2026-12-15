@@ -171,6 +171,42 @@ def _primary_screen_height() -> float:
     return float(screens[0].frame().size.height)
 
 
+def _screen_to_monitor(screen) -> dict[str, Any]:
+    """Convert an NSScreen into the public monitor dict (top-left coords)."""
+    screen_height = _primary_screen_height()
+    frame = screen.frame()
+    visible = screen.visibleFrame()
+
+    def _rect(rect) -> dict[str, Any]:
+        return {
+            "position": {
+                "x": int(round(float(rect.origin.x))),
+                "y": int(round(screen_height - (rect.origin.y + rect.size.height))),
+            },
+            "size": {
+                "width": int(round(float(rect.size.width))),
+                "height": int(round(float(rect.size.height))),
+            },
+        }
+
+    frame_info = _rect(frame)
+    visible_info = _rect(visible)
+    name: str | None = None
+    try:
+        raw_name = screen.localizedName()
+        if raw_name:
+            name = str(raw_name)
+    except Exception:  # noqa: BLE001 — localizedName is macOS 10.15+
+        name = None
+    return {
+        "name": name,
+        "position": frame_info["position"],
+        "size": frame_info["size"],
+        "work_area": visible_info,
+        "scale_factor": float(screen.backingScaleFactor()),
+    }
+
+
 def _style_mask(decorations: bool, resizable: bool) -> int:
     if not decorations:
         return NSWindowStyleMaskBorderless
@@ -1279,6 +1315,21 @@ class MacHost:
 
     def is_visible(self, window=None) -> bool:
         return bool(self._state(window).window.isVisible())
+
+    def current_monitor(self, window=None) -> dict[str, Any] | None:
+        screen = self._state(window).window.screen()
+        if screen is None:
+            return None
+        return _screen_to_monitor(screen)
+
+    def primary_monitor(self) -> dict[str, Any] | None:
+        screens = NSScreen.screens()
+        if not screens:
+            return None
+        return _screen_to_monitor(screens[0])
+
+    def available_monitors(self) -> list[dict[str, Any]]:
+        return [_screen_to_monitor(screen) for screen in NSScreen.screens()]
 
     def _window_info(self, state: WindowState) -> dict[str, Any]:
         bounds = self._bounds(state)
