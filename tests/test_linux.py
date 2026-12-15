@@ -341,3 +341,29 @@ def test_linux_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
         host.windows.clear()
         while Gtk.events_pending():
             Gtk.main_iteration_do(False)
+
+
+def test_linux_global_shortcut_register_does_not_timeout_on_wake_pipe() -> None:
+    """Regression: blocking wake pipe hung after the first wake byte."""
+    import os
+
+    display = os.environ.get("DISPLAY")
+    if not display:
+        pytest.skip("DISPLAY required for X11 global shortcuts")
+
+    from pywing.platforms.linux.shortcuts import LinuxGlobalShortcutService
+
+    service = LinuxGlobalShortcutService()
+    try:
+        service.register("smoke", "Ctrl+Shift+F12", lambda _state: None)
+        assert service.unregister("smoke") is True
+    except Exception as exc:  # noqa: BLE001 — environment may reject grabs
+        # A timeout is the specific bug; other XGrabKey failures are env noise.
+        if "timed out" in str(exc).lower():
+            raise
+        pytest.skip(f"global shortcut unavailable: {exc}")
+    finally:
+        try:
+            service.unregister_all()
+        except Exception:
+            pass

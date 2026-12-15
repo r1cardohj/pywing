@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import fcntl
 import logging
 import os
 import queue
@@ -247,6 +248,10 @@ class LinuxGlobalShortcutService:
                 )
             request_queue: queue.Queue[_Request] = queue.Queue()
             wake_r, wake_w = os.pipe()
+            # Drain loop uses a non-blocking read; a blocking pipe would hang
+            # forever after the first wake byte and never process grabs.
+            flags = fcntl.fcntl(wake_r, fcntl.F_GETFL)
+            fcntl.fcntl(wake_r, fcntl.F_SETFL, flags | os.O_NONBLOCK)
             self._queue = request_queue
             self._wake_r = wake_r
             self._wake_w = wake_w
