@@ -117,11 +117,58 @@ def _run_shell(command: str, *, cwd: Path) -> None:
 
 
 def _with_vite_bind_flags(command: str, *, host: str, port: int) -> str:
-    """Append host/port/strictPort when the command does not already set --port."""
+    """Ensure Vite bind flags: host, port, and strictPort (Tauri-like, no port hopping)."""
     cmd = command.strip()
-    if "--port" in cmd:
+    extras: list[str] = []
+    if "--host" not in cmd:
+        extras.append(f"--host {host}")
+    if "--port" not in cmd:
+        extras.append(f"--port {port}")
+    # Always require strictPort so Vite fails instead of picking another port.
+    if "--strictPort" not in cmd:
+        extras.append("--strictPort")
+    if not extras:
         return cmd
-    return f"{cmd} -- --host {host} --port {port} --strictPort"
+    if " -- " in cmd:
+        return f"{cmd} {' '.join(extras)}"
+    return f"{cmd} -- {' '.join(extras)}"
+
+
+def _url_port(url: str) -> int | None:
+    """Best-effort port from an http(s) URL (None if missing/unparseable)."""
+    text = url.strip().rstrip("/")
+    if "://" in text:
+        text = text.split("://", 1)[1]
+    # strip path
+    text = text.split("/", 1)[0]
+    # strip userinfo
+    if "@" in text:
+        text = text.rsplit("@", 1)[-1]
+    # IPv6 in brackets: [::1]:5173
+    if text.startswith("["):
+        _, _, rest = text.partition("]")
+        if rest.startswith(":"):
+            try:
+                return int(rest[1:])
+            except ValueError:
+                return None
+        return None
+    if ":" not in text:
+        return None
+    _, _, port_s = text.rpartition(":")
+    try:
+        return int(port_s)
+    except ValueError:
+        return None
+
+
+def _port_busy_error(host: str, port: int, url: str) -> RuntimeError:
+    return RuntimeError(
+        f"dev_url port {port} on {host} is already in use (expected {url}). "
+        "Stop the other process, or change [build] dev_url and vite "
+        "server.port to match. pywing will not reuse an unknown server on "
+        "that port (Tauri-like strictPort)."
+    )
 
 
 def _normalize_npm_command(command: str) -> str:
@@ -190,6 +237,11 @@ def start_vite_dev(
     url = project.dev_url
 
     if _port_open(host, port):
+        # Fail-closed when we own starting the frontend (Tauri-like): never
+        # silently attach to a foreign process on the configured port.
+        if project.before_dev_command:
+            raise _port_busy_error(host, port, url)
+        # External-only mode: no before_dev_command — connect to the given URL.
         say(f"[pywing] reusing frontend at {url}")
         wait_http(url)
         return None, url
@@ -229,6 +281,11 @@ def start_vite_dev(
     while time.time() < deadline:
         if proc.poll() is not None:
             leftover = proc.stdout.read().decode("utf-8", errors="replace")
+            lower = leftover.lower()
+            if "port" in lower and (
+                "already" in lower or "in use" in lower or "eaddrinuse" in lower
+            ):
+                raise _port_busy_error(host, port, url)
             raise RuntimeError(f"frontend exited early:\n{leftover}")
 
         line = proc.stdout.readline()
@@ -238,7 +295,17 @@ def start_vite_dev(
                 say(f"[vite] {text}")
             match = pattern.search(text)
             if match:
-                url = match.group(1).rstrip("/")
+                reported = match.group(1).rstrip("/")
+                reported_port = _url_port(reported)
+                if reported_port is not None and reported_port != port:
+                    stop_process(proc)
+                    raise RuntimeError(
+                        f"frontend bound to {reported} but pywing.toml "
+                        f"expects {project.dev_url}. Enable vite "
+                        "server.strictPort and keep ports in sync — "
+                        "pywing will not follow a different port."
+                    )
+                url = reported
                 ready = True
                 break
         if _port_open(host, port):

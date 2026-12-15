@@ -42,6 +42,8 @@ def test_pywing_new_and_load(tmp_path: Path) -> None:
 
     vite_cfg = (app_dir / "vite.config.js").read_text(encoding="utf-8")
     assert 'base: "./"' in vite_cfg
+    assert "port: 5173" in vite_cfg
+    assert "strictPort: true" in vite_cfg
 
     pkg = (app_dir / "package.json").read_text(encoding="utf-8")
     assert "demo-app" in pkg
@@ -50,6 +52,10 @@ def test_pywing_new_and_load(tmp_path: Path) -> None:
     main_js = (app_dir / "src" / "main.js").read_text(encoding="utf-8")
     assert 'from "@pywing/api"' in main_js
     assert 'invoke("greet"' in main_js
+    assert 'invoke("stream_greet"' in main_js
+    assert 'listen("greet-progress"' in main_js
+    assert "async def stream_greet" in main_text
+    assert "emit(" in main_text
 
     project = load_project(app_dir)
     assert project.name == "demo-app"

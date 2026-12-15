@@ -6,7 +6,7 @@ import asyncio
 import os
 from pathlib import Path
 
-from pywing import App, command
+from pywing import App, command, emit
 from pywing.project import resolve_app_root
 
 HERE = Path(__file__).resolve()
@@ -22,6 +22,16 @@ def greet(name: str = "world") -> str:
 async def slow_greet(name: str = "world") -> str:
     await asyncio.sleep(0.3)
     return f"Hello, {name}! (async)"
+
+
+@command
+async def stream_greet(name: str = "world", steps: int = 5) -> str:
+    """Push progress events while the command is still running."""
+    steps = max(1, int(steps))
+    for i in range(1, steps + 1):
+        await asyncio.sleep(0.2)
+        emit("greet-progress", {"step": i, "total": steps, "name": name})
+    return f"Hello, {name}! (streamed {steps} events)"
 
 
 if __name__ == "__main__":

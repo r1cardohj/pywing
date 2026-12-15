@@ -3,7 +3,9 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
-from pywing.frontend import _with_vite_bind_flags, start_vite_dev
+import pytest
+
+from pywing.frontend import _url_port, _with_vite_bind_flags, start_vite_dev
 from pywing.project import load_project
 
 
@@ -31,9 +33,24 @@ def test_with_vite_bind_flags_appends_when_missing() -> None:
     )
 
 
-def test_with_vite_bind_flags_keeps_existing_port() -> None:
+def test_with_vite_bind_flags_keeps_existing_port_adds_strict() -> None:
     cmd = "npm run dev -- --port 3000"
+    assert (
+        _with_vite_bind_flags(cmd, host="127.0.0.1", port=5173)
+        == "npm run dev -- --port 3000 --host 127.0.0.1 --strictPort"
+    )
+
+
+def test_with_vite_bind_flags_idempotent_when_complete() -> None:
+    cmd = "npm run dev -- --host 127.0.0.1 --port 5173 --strictPort"
     assert _with_vite_bind_flags(cmd, host="127.0.0.1", port=5173) == cmd
+
+
+def test_url_port_parsing() -> None:
+    assert _url_port("http://127.0.0.1:5173/") == 5173
+    assert _url_port("http://localhost:3000") == 3000
+    assert _url_port("http://[::1]:5173/") == 5173
+    assert _url_port("http://127.0.0.1") is None
 
 
 def test_start_vite_dev_runs_before_dev_command(monkeypatch, tmp_path: Path) -> None:
@@ -84,25 +101,59 @@ def test_start_vite_dev_runs_before_dev_command(monkeypatch, tmp_path: Path) -> 
     assert "5173" in joined
 
 
-def test_start_vite_dev_reuses_open_port(monkeypatch, tmp_path: Path) -> None:
+def test_start_vite_dev_fails_when_port_busy_with_before_dev(
+    monkeypatch, tmp_path: Path
+) -> None:
     root = _project(tmp_path)
     project = load_project(root)
-    called = {"popen": 0}
 
     monkeypatch.setattr("pywing.frontend.ensure_npm_install", lambda *a, **k: None)
     monkeypatch.setattr("pywing.frontend._port_open", lambda host, port: True)
-    monkeypatch.setattr("pywing.frontend.wait_http", lambda *a, **k: None)
 
     def boom(*args, **kwargs):
-        called["popen"] += 1
-        raise AssertionError("should not start frontend when port is open")
+        raise AssertionError("should not start frontend when port is busy")
 
     monkeypatch.setattr("pywing.frontend.subprocess.Popen", boom)
 
-    proc, url = start_vite_dev(project, log=lambda _m: None)
-    assert proc is None
-    assert url == project.dev_url
-    assert called["popen"] == 0
+    with pytest.raises(RuntimeError, match="already in use") as excinfo:
+        start_vite_dev(project, log=lambda _m: None)
+    assert "5173" in str(excinfo.value)
+    assert "will not reuse" in str(excinfo.value)
+
+
+def test_start_vite_dev_rejects_local_url_on_wrong_port(
+    monkeypatch, tmp_path: Path
+) -> None:
+    root = _project(tmp_path, before_dev="npm run dev")
+    project = load_project(root)
+
+    class FakeProc:
+        def __init__(self) -> None:
+            self.stdout = io.BytesIO(
+                "  ->  Local: http://127.0.0.1:5174/\n".encode("utf-8")
+            )
+            self.pid = 1
+            self._stopped = False
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            self._stopped = True
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            self._stopped = True
+
+    monkeypatch.setattr("pywing.frontend.ensure_npm_install", lambda *a, **k: None)
+    monkeypatch.setattr("pywing.frontend._port_open", lambda host, port: False)
+    monkeypatch.setattr("pywing.frontend.subprocess.Popen", lambda *a, **k: FakeProc())
+    monkeypatch.setattr("pywing.frontend.stop_process", lambda proc: None)
+
+    with pytest.raises(RuntimeError, match="will not follow a different port"):
+        start_vite_dev(project, log=lambda _m: None)
 
 
 def test_start_vite_dev_external_url_without_command(

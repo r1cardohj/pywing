@@ -1,5 +1,5 @@
 import "./style.css";
-import { invoke, whenBridgeReady } from "@pywing/api";
+import { invoke, listen, whenBridgeReady } from "@pywing/api";
 
 const app = document.querySelector("#app");
 app.innerHTML = `
@@ -15,6 +15,7 @@ app.innerHTML = `
     <div class="actions">
       <button id="greet" class="btn btn-primary" type="button">Greet</button>
       <button id="slow" class="btn btn-ghost" type="button">Async greet</button>
+      <button id="stream" class="btn btn-ghost" type="button">Stream events</button>
     </div>
 
     <div id="out">Connecting…</div>
@@ -46,10 +47,19 @@ document.querySelector("#slow").addEventListener("click", () => {
   run("async", () => invoke("slow_greet", { name }));
 });
 
+document.querySelector("#stream").addEventListener("click", () => {
+  const name = document.querySelector("#name").value || "world";
+  run("stream", () => invoke("stream_greet", { name, steps: 5 }));
+});
+
 whenBridgeReady()
   .then(() => {
     out.className = "ok";
     out.textContent = "Bridge ready.";
+    listen("greet-progress", ({ payload }) => {
+      out.className = "";
+      out.textContent = `Streaming ${payload.step}/${payload.total}…`;
+    });
   })
   .catch(() => {
     out.className = "err";
