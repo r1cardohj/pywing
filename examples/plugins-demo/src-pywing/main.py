@@ -5,7 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from pywing import App, SplashOptions
-from pywing.plugins import clipboard, dialogs, notifications, single_instance
+from pywing.plugins.clipboard import clipboard
+from pywing.plugins.dialogs import dialogs
+from pywing.plugins.notifications import notifications
+from pywing.plugins.single_instance import single_instance
 from pywing.project import resolve_app_root
 
 HERE = Path(__file__).resolve()

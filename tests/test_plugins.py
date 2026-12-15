@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -8,8 +10,11 @@ from pywing import App
 from pywing.commands import CommandRegistry, call_command
 from pywing.events import EMITTER
 from pywing.platforms.capabilities import NotSupportedError, PlatformServices
-from pywing.plugins import clipboard, dialogs, notifications, single_instance
 from pywing.plugins.base import Plugin, PluginContext, PluginManager
+from pywing.plugins.clipboard import clipboard
+from pywing.plugins.dialogs import dialogs
+from pywing.plugins.notifications import notifications
+from pywing.plugins.single_instance import single_instance
 from pywing.window_api import reset_window_controller
 
 
@@ -42,6 +47,45 @@ def _ctx(tmp_path: Path, services: PlatformServices | None = None) -> PluginCont
         registry=app.registry,
         base_dir=tmp_path,
         services=services or PlatformServices(),
+    )
+
+
+def test_plugins_package_only_imports_requested_plugins() -> None:
+    """Importing App or one plugin must not eagerly load the other plugins.
+
+    This keeps Nuitka packaging import-driven: unused built-in plugins stay out
+    of packaged apps.
+    """
+    builtins = {
+        "pywing.plugins.clipboard",
+        "pywing.plugins.dialogs",
+        "pywing.plugins.notifications",
+        "pywing.plugins.single_instance",
+    }
+
+    def loaded_after(statement: str) -> set[str]:
+        code = (
+            "import sys\n"
+            f"{statement}\n"
+            "print(','.join(sorted(m for m in sys.modules if m.startswith('pywing.plugins.'))))"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return set(filter(None, result.stdout.strip().split(",")))
+
+    # Merely using App should pull in no built-in plugin modules.
+    assert builtins.isdisjoint(loaded_after("import pywing.app"))
+    # Importing one plugin includes only that plugin (plus the contract base).
+    loaded = loaded_after("import pywing.plugins.clipboard")
+    assert loaded == {"pywing.plugins.base", "pywing.plugins.clipboard"}
+
+    # Explicit submodule imports from the package namespace still work.
+    assert loaded_after("from pywing.plugins.dialogs import dialogs").issuperset(
+        {"pywing.plugins.dialogs"}
     )
 
 
