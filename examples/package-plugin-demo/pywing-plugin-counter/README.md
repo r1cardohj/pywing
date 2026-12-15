@@ -1,22 +1,11 @@
 # pywing-plugin-counter
 
-A distributable [pywing](https://github.com/r1cardohj/pywing) plugin package
-exposing the `counter` plugin.
+A small distributable [pywing](https://github.com/r1cardohj/pywing) plugin package
+used by `examples/package-plugin-demo`. It keeps an in-memory counter, accepts
+`start` / `step` options, and emits `counter-changed` events.
 
 Plugin development guide:
 https://github.com/r1cardohj/pywing/blob/master/docs/plugins.md
-
-## Layout
-
-```text
-pyproject.toml                  # Python backend package
-src/pywing_plugin_counter/
-  __init__.py
-js/                             # optional npm frontend package
-  package.json
-  tsconfig.json
-  src/index.ts
-```
 
 ## Backend
 
@@ -28,22 +17,25 @@ uv pip install -e .
 # or: python -m pip install -e .
 ```
 
-Register it in the app's `pywing.toml` by name (or with options):
-
-```toml
-[plugins]
-counter = true
-```
+Enable it in the app's `pywing.toml` and pass options:
 
 ```toml
 [plugins.counter]
-example_option = "value"
+start = 1
+step = 2
 ```
 
 pywing resolves the installed package through the `pywing.plugins` entry point
 declared in `pyproject.toml` (with `pywing_plugin_counter:create` as the convention
-fallback in frozen builds). `pyw build` automatically includes `pywing_plugin_counter`
-in the Nuitka build.
+fallback in frozen builds). `pyw build` automatically includes
+`pywing_plugin_counter` in the Nuitka build.
+
+Commands:
+
+- `increment(step?)` — add `step` (or the configured default) and emit
+  `counter-changed`
+- `get_count()` — return `{count, start, step}`
+- `reset()` — reset to `start` and emit `counter-changed`
 
 ## Frontend package
 
@@ -56,17 +48,23 @@ npm install
 npm run build
 ```
 
-The generated package name is `pywing-plugin-counter`; rename it (for example to your own
-npm scope) before publishing if needed. In a pywing app:
+In a pywing app:
 
 ```powershell
 npm install pywing-plugin-counter
 ```
 
 ```ts
-import { ping } from "pywing-plugin-counter";
+import {
+  getCount,
+  increment,
+  onCounterChanged,
+  reset,
+  type CounterSnapshot,
+} from "pywing-plugin-counter";
 
-await ping("hi");
+const snapshot: CounterSnapshot = await increment();
+const unlisten = onCounterChanged((next) => console.log(next.count));
 ```
 
 The app also needs `@pywing/api` (new `pyw new` apps already depend on it).
@@ -80,19 +78,9 @@ uv build
 uv publish
 ```
 
-Or with twine:
-
-```powershell
-python -m build
-twine upload dist/*
-```
-
 Frontend package:
 
 ```powershell
 cd js
 npm publish --access public
 ```
-
-Keep the `pywing.plugins` entry point in `pyproject.toml`; it declares the
-plugin name and backend factory for pywing tooling.
