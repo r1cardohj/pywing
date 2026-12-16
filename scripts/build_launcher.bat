@@ -21,5 +21,5 @@ if not exist "%VCVARS%" (
 call "%VCVARS%" >nul || exit /b 1
 
 cd /d "%ROOT%\native\build"
-cl /nologo /std:c++17 /EHsc /O2 /MT /DUNICODE /D_UNICODE "%SRC%" /Fe:"%OUT%" /link /SUBSYSTEM:WINDOWS shell32.lib user32.lib || exit /b 1
+cl /nologo /std:c++17 /EHsc /O2 /MT /DUNICODE /D_UNICODE "%SRC%" /Fe:"%OUT%" /link /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup shell32.lib user32.lib || exit /b 1
 echo built %OUT%

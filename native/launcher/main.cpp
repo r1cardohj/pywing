@@ -202,7 +202,7 @@ std::wstring get_env(const wchar_t* name) {
   return value;
 }
 
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+int run_windows() {
   wchar_t module[32768];
   DWORD module_len = GetModuleFileNameW(nullptr, module, 32768);
   if (module_len == 0 || module_len >= 32768) return 2;
@@ -299,4 +299,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
 #ifndef _WIN32
 int main(int argc, char** argv) { return launch(argc, argv); }
+#else
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+  return run_windows();
+}
 #endif
