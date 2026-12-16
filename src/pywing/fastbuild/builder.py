@@ -27,6 +27,11 @@ from .runtime import (
     runtime_python_series,
     say,
 )
+from .signing import (
+    resolve_signing_config,
+    sign_macos_app,
+    signing_manifest_entry,
+)
 
 
 def _precompile(app_dir: Path, runtime_dir: Path, *, log: LogFn | None) -> None:
@@ -152,6 +157,7 @@ def build_fast(
     *,
     console: bool = False,
     app_bundle: bool = False,
+    no_sign: bool = False,
     log: LogFn | None = None,
 ) -> Path:
     """Build a directory bundle, or a macOS ``.app`` when requested."""
@@ -174,6 +180,9 @@ def build_fast(
         ) from exc
 
     options = project.fast_options
+    signing_config = resolve_signing_config(
+        options, app_bundle=app_bundle, no_sign=no_sign
+    )
     plan = resolve_dependencies(project, options, log=log)
 
     runtime_dir = ensure_runtime(log=log)
@@ -311,31 +320,60 @@ def build_fast(
             layout=layout,
             log=log,
         )
-        # Code signing will run between after_pack and after_sign once supported.
-        _run_build_hooks(
-            project,
-            options.after_sign,
-            "after_sign",
-            staging,
-            bundle_format=bundle_format,
-            layout=layout,
-            log=log,
+
+        signing_info = signing_manifest_entry(
+            signing_config, project_root=project.root
         )
 
-        manifest_path = write_manifest(
-            staging,
-            project,
-            plan,
-            entry_rel=entry_rel,
-            runtime_hooks=runtime_hooks,
-            runtime_dir=runtime_dir,
-            manifest_dir=manifest_dir,
-            runtime_relpath=runtime_relpath,
-            layout=layout,
-            resources_relpath=resources_relpath,
-            extra_resources=extra_manifest,
-        )
-        say(log, f"[fast] manifest: {manifest_path.relative_to(staging).as_posix()}")
+        def _write_manifest() -> Path:
+            return write_manifest(
+                staging,
+                project,
+                plan,
+                entry_rel=entry_rel,
+                runtime_hooks=runtime_hooks,
+                runtime_dir=runtime_dir,
+                manifest_dir=manifest_dir,
+                runtime_relpath=runtime_relpath,
+                layout=layout,
+                resources_relpath=resources_relpath,
+                extra_resources=extra_manifest,
+                signing=signing_info,
+            )
+
+        if app_bundle:
+            # The manifest lives inside the sealed bundle, so write it before
+            # signing; after_sign runs after signing for notarization/stapling.
+            manifest_path = _write_manifest()
+            say(
+                log,
+                f"[fast] manifest: {manifest_path.relative_to(staging).as_posix()}",
+            )
+            sign_macos_app(staging, signing_config, log=log)
+            _run_build_hooks(
+                project,
+                options.after_sign,
+                "after_sign",
+                staging,
+                bundle_format=bundle_format,
+                layout=layout,
+                log=log,
+            )
+        else:
+            _run_build_hooks(
+                project,
+                options.after_sign,
+                "after_sign",
+                staging,
+                bundle_format=bundle_format,
+                layout=layout,
+                log=log,
+            )
+            manifest_path = _write_manifest()
+            say(
+                log,
+                f"[fast] manifest: {manifest_path.relative_to(staging).as_posix()}",
+            )
 
         if final_dir.exists():
             shutil.rmtree(final_dir)

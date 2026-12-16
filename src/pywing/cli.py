@@ -328,6 +328,11 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
         "--bundle app)."
     ),
 )
+@click.option(
+    "--no-sign",
+    is_flag=True,
+    help="Skip macOS code signing for .app fast builds.",
+)
 def build_cmd(
     project_path: Path | None,
     mode: str | None,
@@ -336,6 +341,7 @@ def build_cmd(
     full_package: bool,
     skip_frontend: bool,
     fast: bool,
+    no_sign: bool,
 ) -> None:
     """Build frontend (Vite) then package the app with Nuitka or --fast."""
     if sys.platform not in {"win32", "darwin"} and not sys.platform.startswith(
@@ -347,6 +353,8 @@ def build_cmd(
     app_bundle = bundle_format == "app"
     if app_bundle and sys.platform != "darwin":
         raise click.ClickException("--bundle app is only supported on macOS")
+    if no_sign and not fast:
+        raise click.ClickException("--no-sign is only supported with --fast")
 
     project = _load_project_or_die(project_path)
     build_mode = (mode or project.build_mode).lower()
@@ -375,6 +383,7 @@ def build_cmd(
                 project,
                 console=console,
                 app_bundle=app_bundle,
+                no_sign=no_sign,
                 log=_echo_safe,
             )
         except Exception as exc:  # noqa: BLE001

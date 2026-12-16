@@ -82,6 +82,7 @@ def write_manifest(
     layout: str = "directory",
     resources_relpath: str | None = None,
     extra_resources: list[dict[str, str]] | None = None,
+    signing: dict[str, Any] | None = None,
 ) -> Path:
     manifest_dir = manifest_dir or bundle_dir
     manifest_path = manifest_dir / MANIFEST_FILENAME
@@ -123,6 +124,7 @@ def write_manifest(
             "path": resources_relpath,
             "extra": extra_resources or [],
         },
+        "signing": signing or {"enabled": False},
         "excluded": plan.excluded,
         "warnings": plan.warnings,
         "files": _file_entries(

@@ -23,6 +23,7 @@ from pywing.fastbuild import (
     hooks,
     macapp,
     runtime,
+    signing,
 )
 from pywing.project import ExtraResource, load_project, resources_path
 
@@ -722,7 +723,7 @@ def test_fast_build_creates_macos_app_bundle(tmp_path: Path, monkeypatch) -> Non
     monkeypatch.setattr(builder, "build_launcher", lambda **kwargs: launcher)
     monkeypatch.setattr(builder.sys, "platform", "darwin")
 
-    bundle = builder.build_fast(project, app_bundle=True)
+    bundle = builder.build_fast(project, app_bundle=True, no_sign=True)
 
     assert bundle == (project_dir / "dist" / "demo.app").resolve()
     contents = bundle / "Contents"
@@ -755,6 +756,7 @@ def test_fast_build_creates_macos_app_bundle(tmp_path: Path, monkeypatch) -> Non
         (resources / "build-manifest.json").read_text(encoding="utf-8")
     )
     assert manifest["layout"] == "macos_app"
+    assert manifest["signing"]["enabled"] is False
     assert manifest["runtime"]["path"] == "Contents/Resources/runtime"
     paths = {entry["path"] for entry in manifest["files"]}
     assert "Contents/MacOS/demo" in paths
@@ -821,8 +823,37 @@ def test_cli_fast_passes_app_bundle_flag(tmp_path: Path, monkeypatch) -> None:
     )
     assert result.exit_code == 0, result.output
     assert calls and calls[0]["app_bundle"] is True
+    assert calls[0]["no_sign"] is False
     assert "Built" in result.output
     assert str(bundle) in result.output
+
+
+def test_cli_fast_passes_no_sign(tmp_path: Path, monkeypatch) -> None:
+    project_dir = _demo_project(tmp_path)
+    bundle = tmp_path / "demo.app"
+    bundle.mkdir()
+    calls: list[dict] = []
+
+    def fake_build(project, **kwargs):
+        calls.append(kwargs)
+        return bundle
+
+    monkeypatch.setattr(fastbuild, "build_fast", fake_build)
+    monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
+    result = CliRunner().invoke(
+        main,
+        [
+            "build",
+            "--path",
+            str(project_dir),
+            "--fast",
+            "--bundle",
+            "app",
+            "--no-sign",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert calls and calls[0]["no_sign"] is True
 
 
 def _shell_command(*parts: str) -> str:
@@ -847,6 +878,10 @@ def test_project_parses_distribution_build_options(tmp_path: Path) -> None:
             'after_pack = "echo pack"\n'
             'after_sign = ["echo sign1", "echo sign2"]\n'
             'artifact_name = "{name}-{version}-{platform}-{arch}"\n'
+            "sign = false\n"
+            'signing_identity = "Developer ID Application: Demo"\n'
+            "hardened_runtime = true\n"
+            'entitlements = "build/entitlements.plist"\n'
         ),
     )
     project = load_project(project_dir)
@@ -866,6 +901,10 @@ def test_project_parses_distribution_build_options(tmp_path: Path) -> None:
     assert options.after_pack == ("echo pack",)
     assert options.after_sign == ("echo sign1", "echo sign2")
     assert options.artifact_name == "{name}-{version}-{platform}-{arch}"
+    assert options.sign is False
+    assert options.signing_identity == "Developer ID Application: Demo"
+    assert options.hardened_runtime is True
+    assert options.entitlements == (project_dir / "build" / "entitlements.plist").resolve()
 
 
 @pytest.mark.parametrize(
@@ -890,7 +929,23 @@ def test_project_parses_distribution_build_options(tmp_path: Path) -> None:
             'extra_resources = [{source = "x", bogus = 1}]\n',
             r"unknown key",
         ),
-        ('after_pack = 123\n', r"\[build\]\.after_pack"),
+        (
+            'after_pack = 123\n',
+            r"\[build\]\.after_pack",
+        ),
+        ('sign = "yes"\n', r"\[build\]\.sign must be a boolean"),
+        (
+            'hardened_runtime = "yes"\n',
+            r"\[build\]\.hardened_runtime must be a boolean",
+        ),
+        (
+            'signing_identity = ""\n',
+            r"\[build\]\.signing_identity must be a non-empty string",
+        ),
+        (
+            'entitlements = ""\n',
+            r"\[build\]\.entitlements must be a non-empty string",
+        ),
         (
             'artifact_name = "{name}-{bogus}"\n',
             r"unknown placeholder",
@@ -1131,7 +1186,7 @@ def test_macos_app_extra_resources_and_artifact_name(
     monkeypatch.setattr(builder, "build_launcher", lambda **kwargs: launcher)
     monkeypatch.setattr(builder.sys, "platform", "darwin")
 
-    bundle = builder.build_fast(project, app_bundle=True)
+    bundle = builder.build_fast(project, app_bundle=True, no_sign=True)
 
     assert bundle == (project_dir / "dist" / "demo-2.0.0-app.app").resolve()
     resources = bundle / "Contents" / "Resources"
@@ -1177,3 +1232,281 @@ def test_resources_path_env_override_and_dev_project(
     override = tmp_path / "custom-resources"
     monkeypatch.setenv("PYWING_RESOURCES_DIR", str(override))
     assert resources_path() == override.resolve()
+
+
+def test_signing_config_resolution(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("APPLE_SIGNING_IDENTITY", raising=False)
+    project_dir = _demo_project(tmp_path / "default")
+    project = load_project(project_dir)
+
+    config = signing.resolve_signing_config(project.fast_options, app_bundle=True)
+    assert config == signing.SigningConfig(
+        enabled=True,
+        identity="-",
+        hardened_runtime=False,
+        entitlements=None,
+    )
+    assert (
+        signing.resolve_signing_config(
+            project.fast_options, app_bundle=True, no_sign=True
+        ).enabled
+        is False
+    )
+    assert (
+        signing.resolve_signing_config(project.fast_options, app_bundle=False).enabled
+        is False
+    )
+
+    named_dir = _demo_project(
+        tmp_path / "named",
+        build_extra='signing_identity = "Developer ID Application: Demo"\n',
+    )
+    named = load_project(named_dir)
+    named_config = signing.resolve_signing_config(named.fast_options, app_bundle=True)
+    assert named_config.identity == "Developer ID Application: Demo"
+    assert named_config.hardened_runtime is True
+
+    hard_off_dir = _demo_project(
+        tmp_path / "hard-off",
+        build_extra='signing_identity = "Named"\nhardened_runtime = false\n',
+    )
+    hard_off = load_project(hard_off_dir)
+    config = signing.resolve_signing_config(hard_off.fast_options, app_bundle=True)
+    assert config.hardened_runtime is False
+
+    hard_on_dir = _demo_project(
+        tmp_path / "hard-on",
+        build_extra='hardened_runtime = true\nentitlements = "ent.plist"\n',
+    )
+    entitlements = hard_on_dir / "ent.plist"
+    entitlements.write_text("<plist/>", encoding="utf-8")
+    hard_on = load_project(hard_on_dir)
+    config = signing.resolve_signing_config(hard_on.fast_options, app_bundle=True)
+    assert config.identity == "-"
+    assert config.hardened_runtime is True
+    assert config.entitlements == entitlements.resolve()
+    assert signing.signing_manifest_entry(config, project_root=hard_on_dir) == {
+        "enabled": True,
+        "identity": "-",
+        "ad_hoc": True,
+        "hardened_runtime": True,
+        "entitlements": "ent.plist",
+    }
+
+    monkeypatch.setenv("APPLE_SIGNING_IDENTITY", "Env Identity")
+    config = signing.resolve_signing_config(hard_off.fast_options, app_bundle=True)
+    assert config.identity == "Env Identity"
+    assert config.hardened_runtime is False
+    config = signing.resolve_signing_config(named.fast_options, app_bundle=True)
+    assert config.identity == "Env Identity"
+    assert config.hardened_runtime is True
+
+    monkeypatch.setenv("APPLE_SIGNING_IDENTITY", "-")
+    config = signing.resolve_signing_config(named.fast_options, app_bundle=True)
+    assert config.identity == "-"
+    assert config.hardened_runtime is False
+
+
+def test_signing_requires_entitlements_file(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("APPLE_SIGNING_IDENTITY", raising=False)
+    project_dir = _demo_project(
+        tmp_path, build_extra='entitlements = "missing.plist"\n'
+    )
+    project = load_project(project_dir)
+    with pytest.raises(RuntimeError, match="entitlements file not found"):
+        signing.resolve_signing_config(project.fast_options, app_bundle=True)
+
+
+def _write_fake_app(tmp_path: Path):
+    app = tmp_path / "Demo.app"
+    contents = app / "Contents"
+    macos = contents / "MacOS"
+    resources = contents / "Resources"
+    (resources / "runtime" / "bin").mkdir(parents=True)
+    (resources / "app").mkdir(parents=True)
+    macos.mkdir(parents=True)
+    (contents / "Info.plist").write_bytes(
+        plistlib.dumps({"CFBundleExecutable": "demo"})
+    )
+    macho = b"\xcf\xfa\xed\xfe" + b"\x00" * 4
+    main = macos / "demo"
+    main.write_bytes(macho)
+    deep = resources / "runtime" / "bin" / "python3.12"
+    deep.write_bytes(macho)
+    shallow = resources / "app" / "ext.so"
+    shallow.write_bytes(macho)
+    (resources / "runtime" / "bin" / "python3").symlink_to("python3.12")
+    (resources / "data.txt").write_text("data", encoding="utf-8")
+    return app, main, deep, shallow
+
+
+def test_sign_macos_app_inside_out_and_verify(tmp_path: Path, monkeypatch) -> None:
+    app, main, deep, shallow = _write_fake_app(tmp_path)
+    assert signing.find_signable_binaries(app) == [deep, shallow]
+    entitlements = tmp_path / "entitlements.plist"
+    entitlements.write_text("<plist/>", encoding="utf-8")
+    calls: list[tuple[list[str], dict]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append((list(command), kwargs))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(signing.subprocess, "run", fake_run)
+    config = signing.SigningConfig(
+        enabled=True,
+        identity="Developer ID Application: Demo",
+        hardened_runtime=True,
+        entitlements=entitlements,
+    )
+    messages: list[str] = []
+    count = signing.sign_macos_app(app, config, log=messages.append)
+
+    assert count == 3
+    assert len(calls) == 5
+    assert calls[0][0] == ["xattr", "-cr", str(app)]
+    sign_commands = [command for command, _ in calls[1:4]]
+    assert [command[-1] for command in sign_commands] == [
+        str(deep),
+        str(shallow),
+        str(app),
+    ]
+    for command in sign_commands:
+        assert command[:7] == [
+            "codesign",
+            "--force",
+            "--sign",
+            "Developer ID Application: Demo",
+            "--options",
+            "runtime",
+            "--entitlements",
+        ]
+        assert command[7] == str(entitlements)
+    assert calls[4][0] == [
+        "codesign",
+        "--verify",
+        "--deep",
+        "--strict",
+        "--verbose=2",
+        str(app),
+    ]
+    assert not any(command[-1] == str(main) for command in sign_commands)
+    assert any("signing 3 target(s)" in message for message in messages)
+    assert all(kwargs["capture_output"] is True for _, kwargs in calls)
+
+    calls.clear()
+    simple = signing.SigningConfig(enabled=True, identity="-")
+    assert signing.sign_macos_app(app, simple) == 3
+    for command, _ in calls[1:4]:
+        assert "--options" not in command
+        assert "--entitlements" not in command
+
+    calls.clear()
+    assert signing.sign_macos_app(app, signing.SigningConfig()) == 0
+    assert calls == []
+
+
+def test_sign_macos_app_reports_codesign_failure(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app, *_ = _write_fake_app(tmp_path)
+
+    def fake_run(command, **kwargs):
+        if command[0] == "codesign" and "--force" in command:
+            return subprocess.CompletedProcess(
+                command, 1, "", "code object is not signed at all"
+            )
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(signing.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError, match="code object is not signed at all"):
+        signing.sign_macos_app(
+            app, signing.SigningConfig(enabled=True, identity="-")
+        )
+
+
+def test_macos_app_build_manifest_sign_and_hook_order(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.delenv("APPLE_SIGNING_IDENTITY", raising=False)
+    site = tmp_path / "site"
+    _write_dist(site, "pywing", files={"pywing/__init__.py": ""})
+    project_dir = _demo_project(
+        tmp_path,
+        pyproject='[project]\nname = "demo"\nversion = "3.0.0"\n',
+    )
+    hook_script = project_dir / "hooks" / "phase.py"
+    hook_script.parent.mkdir()
+    hook_script.write_text(
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "phase = sys.argv[1]\n"
+        "with Path('phases.log').open('a', encoding='utf-8') as handle:\n"
+        "    handle.write(phase + '\\n')\n"
+        "if phase == 'after_pack':\n"
+        "    bundle = Path(os.environ['PYWING_BUNDLE_DIR'])\n"
+        "    (bundle / 'pack-marker.txt').write_text('packed')\n",
+        encoding="utf-8",
+    )
+    toml_path = project_dir / "pywing.toml"
+    project_dir.joinpath("phases.log").write_text("", encoding="utf-8")
+    pack_cmd = _shell_command(sys.executable, str(hook_script), "after_pack")
+    sign_cmd = _shell_command(sys.executable, str(hook_script), "after_sign")
+    toml_path.write_text(
+        toml_path.read_text(encoding="utf-8")
+        + f"after_pack = {json.dumps(pack_cmd)}\n"
+        + f"after_sign = {json.dumps(sign_cmd)}\n",
+        encoding="utf-8",
+    )
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    runtime_dir = _fake_runtime(tmp_path)
+    launcher = _fake_launcher(tmp_path)
+    monkeypatch.setattr(
+        builder, "resolve_dependencies", lambda *args, **kwargs: plan
+    )
+    monkeypatch.setattr(builder, "ensure_runtime", lambda **kwargs: runtime_dir)
+    monkeypatch.setattr(builder, "build_launcher", lambda **kwargs: launcher)
+    monkeypatch.setattr(builder.sys, "platform", "darwin")
+    seen: dict[str, object] = {}
+
+    def fake_sign(app_dir: Path, config, *, log=None):
+        manifest_path = (
+            app_dir / "Contents" / "Resources" / "build-manifest.json"
+        )
+        seen["manifest_before_sign"] = manifest_path.is_file()
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        seen["signing"] = manifest["signing"]
+        seen["pack_marker_in_manifest"] = any(
+            entry["path"] == "pack-marker.txt" for entry in manifest["files"]
+        )
+        with (project_dir / "phases.log").open("a", encoding="utf-8") as handle:
+            handle.write("sign\n")
+        return 1
+
+    monkeypatch.setattr(builder, "sign_macos_app", fake_sign)
+
+    bundle = builder.build_fast(project, app_bundle=True)
+
+    assert (project_dir / "phases.log").read_text().splitlines() == [
+        "after_pack",
+        "sign",
+        "after_sign",
+    ]
+    assert seen["manifest_before_sign"] is True
+    assert seen["pack_marker_in_manifest"] is True
+    assert seen["signing"] == {
+        "enabled": True,
+        "identity": "-",
+        "ad_hoc": True,
+        "hardened_runtime": False,
+        "entitlements": None,
+    }
+    assert (bundle / "pack-marker.txt").read_text() == "packed"
+    manifest = json.loads(
+        (bundle / "Contents" / "Resources" / "build-manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert manifest["signing"] == seen["signing"]

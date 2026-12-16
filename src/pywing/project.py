@@ -38,6 +38,10 @@ class FastBuildOptions:
     after_pack: tuple[str, ...] = ()
     after_sign: tuple[str, ...] = ()
     artifact_name: str | None = None
+    sign: bool = True
+    signing_identity: str | None = None
+    hardened_runtime: bool | None = None
+    entitlements: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -304,6 +308,36 @@ def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildO
     else:
         icon = (project_root / raw_icon.strip()).resolve()
 
+    sign = build.get("sign", True)
+    if not isinstance(sign, bool):
+        raise ValueError("pywing.toml [build].sign must be a boolean")
+
+    raw_identity = build.get("signing_identity")
+    if raw_identity is None:
+        signing_identity = None
+    elif not isinstance(raw_identity, str) or not raw_identity.strip():
+        raise ValueError(
+            "pywing.toml [build].signing_identity must be a non-empty string"
+        )
+    else:
+        signing_identity = raw_identity.strip()
+
+    hardened_runtime = build.get("hardened_runtime")
+    if hardened_runtime is not None and not isinstance(hardened_runtime, bool):
+        raise ValueError(
+            "pywing.toml [build].hardened_runtime must be a boolean"
+        )
+
+    raw_entitlements = build.get("entitlements")
+    if raw_entitlements is None:
+        entitlements = None
+    elif not isinstance(raw_entitlements, str) or not raw_entitlements.strip():
+        raise ValueError(
+            "pywing.toml [build].entitlements must be a non-empty string"
+        )
+    else:
+        entitlements = (project_root / raw_entitlements.strip()).resolve()
+
     return FastBuildOptions(
         include_packages=_build_string_list(build, "include_packages"),
         exclude_packages=_build_string_list(build, "exclude_packages"),
@@ -317,6 +351,10 @@ def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildO
         after_pack=_command_list(build, "after_pack"),
         after_sign=_command_list(build, "after_sign"),
         artifact_name=_parse_artifact_name(build),
+        sign=sign,
+        signing_identity=signing_identity,
+        hardened_runtime=hardened_runtime,
+        entitlements=entitlements,
     )
 
 
