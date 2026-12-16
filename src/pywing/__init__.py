@@ -3,7 +3,7 @@
 from pywing.app import App
 from pywing.commands import command
 from pywing.events import emit
-from pywing.frontend import frontend_url
+from pywing.frontend_url import frontend_url
 from pywing.menu import Menu, MenuItem
 from pywing.protocol import PYWING_INDEX_URL
 from pywing.project import resources_path

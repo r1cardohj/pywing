@@ -32,6 +32,9 @@ class FastBuildOptions:
     hookspath: tuple[Path, ...] = ()
     runtime_hooks: tuple[Path, ...] = ()
     precompile: bool = True
+    prune_stdlib: bool = True
+    include_stdlib: tuple[str, ...] = ()
+    exclude_stdlib: tuple[str, ...] = ()
     icon: Path | None = None
     files: tuple[str, ...] = ()
     extra_resources: tuple[ExtraResource, ...] = ()
@@ -108,6 +111,14 @@ sign = true
 # entitlements = "build/entitlements.plist"
 notarize = false
 # notarize_keychain_profile = "pywing-notary"
+
+# Standard-library pruning for --fast (default on). Unused standard-library
+# modules are removed based on a static import graph. If the app loads stdlib
+# modules dynamically, list them under include_stdlib; exclude_stdlib forces
+# modules out. Set prune_stdlib = false to keep the full standard library.
+prune_stdlib = true
+# include_stdlib = ["sqlite3", "email.parser"]
+# exclude_stdlib = ["unittest", "turtle"]
 """
 
 
@@ -304,10 +315,28 @@ def _parse_artifact_name(build: dict[str, Any]) -> str | None:
     return template
 
 
+def _parse_stdlib_modules(build: dict[str, Any], key: str) -> tuple[str, ...]:
+    modules: list[str] = []
+    for raw in _build_string_list(build, key):
+        name = raw.strip()
+        parts = name.split(".")
+        if not name or any(not part.isidentifier() for part in parts):
+            raise ValueError(
+                f"pywing.toml [build].{key} entries must be dotted Python "
+                f"module names, got {raw!r}"
+            )
+        modules.append(name)
+    return tuple(modules)
+
+
 def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildOptions:
     precompile = build.get("precompile", True)
     if not isinstance(precompile, bool):
         raise ValueError("pywing.toml [build].precompile must be a boolean")
+
+    prune_stdlib = build.get("prune_stdlib", True)
+    if not isinstance(prune_stdlib, bool):
+        raise ValueError("pywing.toml [build].prune_stdlib must be a boolean")
 
     def _paths(key: str) -> tuple[Path, ...]:
         return tuple(
@@ -383,6 +412,9 @@ def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildO
         hookspath=_paths("hookspath"),
         runtime_hooks=_paths("runtime_hooks"),
         precompile=precompile,
+        prune_stdlib=prune_stdlib,
+        include_stdlib=_parse_stdlib_modules(build, "include_stdlib"),
+        exclude_stdlib=_parse_stdlib_modules(build, "exclude_stdlib"),
         icon=icon,
         files=_parse_file_patterns(build),
         extra_resources=_parse_extra_resources(project_root, build),

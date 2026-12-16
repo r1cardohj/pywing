@@ -44,6 +44,9 @@ def test_pywing_new_and_load(tmp_path: Path) -> None:
     assert "notarize = false" in toml_text
     assert 'signing_identity = "Developer ID Application:' in toml_text
     assert 'notarize_keychain_profile = "pywing-notary"' in toml_text
+    assert "prune_stdlib = true" in toml_text
+    assert "include_stdlib" in toml_text
+    assert "exclude_stdlib" in toml_text
 
     vite_cfg = (app_dir / "vite.config.js").read_text(encoding="utf-8")
     assert 'base: "./"' in vite_cfg
@@ -78,6 +81,9 @@ def test_pywing_new_and_load(tmp_path: Path) -> None:
     assert project.fast_options.bundle == "dir"
     assert project.fast_options.sign is True
     assert project.fast_options.notarize is False
+    assert project.fast_options.prune_stdlib is True
+    assert project.fast_options.include_stdlib == ()
+    assert project.fast_options.exclude_stdlib == ()
 
 
 def test_cli_help() -> None:

@@ -13,6 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from pywing.plugins.config import plugin_import_targets
 from pywing.project import FastBuildOptions, PywingProject
 
 from .bootstrap import install_runtime_hooks, render_bootstrap
@@ -40,6 +41,7 @@ from .runtime import (
     runtime_python_series,
     say,
 )
+from .stdlib import prune_runtime_stdlib
 from .signing import (
     resolve_signing_config,
     sign_disk_image,
@@ -340,6 +342,24 @@ def build_fast(
             ),
             encoding="utf-8",
         )
+
+        if options.prune_stdlib:
+            try:
+                seed_modules = plugin_import_targets(project.plugins)
+            except ValueError as exc:
+                raise RuntimeError(f"invalid [plugins] config: {exc}") from exc
+            prune_runtime_stdlib(
+                bundle_root / "runtime",
+                app_dir=app_dir,
+                entry_path=app_dir / entry_rel,
+                bootstrap_path=bundle_root / "bootstrap.py",
+                runtime_hook_paths=[site_packages / rel for rel in runtime_hooks],
+                seed_modules=seed_modules,
+                include=options.include_stdlib,
+                exclude=options.exclude_stdlib,
+                enabled=options.prune_stdlib,
+                log=log,
+            )
 
         launcher_name = launcher_filename(project.name)
         launcher_dest = (

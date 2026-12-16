@@ -27,6 +27,7 @@ from pywing.fastbuild import (
     packager,
     runtime,
     signing,
+    stdlib,
 )
 from pywing.project import ExtraResource, load_project, resources_path
 
@@ -166,6 +167,9 @@ def test_project_parses_fast_build_options(tmp_path: Path) -> None:
             'runtime_hooks = ["hooks/rth.py"]\n'
             'icon = "assets/AppIcon.icns"\n'
             "precompile = false\n"
+            "prune_stdlib = false\n"
+            'include_stdlib = ["sqlite3", "email.parser"]\n'
+            'exclude_stdlib = ["unittest"]\n'
         ),
     )
     toml_path = project_dir / "pywing.toml"
@@ -185,11 +189,29 @@ def test_project_parses_fast_build_options(tmp_path: Path) -> None:
     assert options.runtime_hooks == ((project_dir / "hooks" / "rth.py").resolve(),)
     assert options.icon == (project_dir / "assets" / "AppIcon.icns").resolve()
     assert options.precompile is False
+    assert options.prune_stdlib is False
+    assert options.include_stdlib == ("sqlite3", "email.parser")
+    assert options.exclude_stdlib == ("unittest",)
     assert project.bundle_id == "com.example.demo"
 
     bad_dir = _demo_project(tmp_path / "bad", build_extra='include_packages = "x"\n')
     with pytest.raises(ValueError, match=r"\[build\].include_packages"):
         load_project(bad_dir)
+    bad_prune = _demo_project(
+        tmp_path / "bad-prune", build_extra='prune_stdlib = "yes"\n'
+    )
+    with pytest.raises(ValueError, match=r"\[build\].prune_stdlib"):
+        load_project(bad_prune)
+    bad_modules = _demo_project(
+        tmp_path / "bad-modules", build_extra='include_stdlib = ["bad-name"]\n'
+    )
+    with pytest.raises(ValueError, match=r"\[build\].include_stdlib"):
+        load_project(bad_modules)
+    bad_exclude = _demo_project(
+        tmp_path / "bad-exclude", build_extra='exclude_stdlib = [1]\n'
+    )
+    with pytest.raises(ValueError, match=r"\[build\].exclude_stdlib"):
+        load_project(bad_exclude)
 
 
 def test_hook_helpers_and_entry_point_provider(tmp_path: Path, monkeypatch) -> None:
@@ -715,6 +737,382 @@ def test_bootstrap_processes_pth_hooks_argv_and_exit_code(tmp_path: Path) -> Non
     )
     assert result.returncode == 7
 
+
+
+def _write_test_file(path: Path, content: str | bytes = "") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(content, bytes):
+        path.write_bytes(content)
+    else:
+        path.write_text(content, encoding="utf-8")
+
+
+def _stdlib_runtime_tree(tmp_path: Path) -> tuple[Path, Path]:
+    runtime_dir = tmp_path / "runtime"
+    root = runtime_dir / "lib" / "python3.12"
+    dyn = root / "lib-dynload"
+    dyn.mkdir(parents=True)
+    modules = {
+        "sys_dummy.py": "",
+        "site.py": "import _sitebuiltins\n",
+        "_sitebuiltins.py": "import sys\n",
+        "os.py": "import sys\n",
+        "codecs.py": "import sys\n",
+        "encodings/__init__.py": "import codecs\n",
+        "encodings/utf_8.py": "import codecs\n",
+        "encodings/cp932.py": "import _codecs_jp\n",
+        "encodings/idna.py": "import stringprep\nimport unicodedata\n",
+        "stringprep.py": "import unicodedata\n",
+        "json/__init__.py": "from .decoder import loads\n",
+        "json/decoder.py": "import re\nimport _json\n",
+        "json/tool.py": "import argparse\n",
+        "json/__main__.py": "import json.tool\n",
+        "re.py": "import enum\n",
+        "enum.py": "import sys\n",
+        "email/__init__.py": "",
+        "email/parser.py": "import re\n",
+        "email/unused.py": "import sqlite3\n",
+        "sqlite3/__init__.py": "from . import dbapi2\n",
+        "sqlite3/dbapi2.py": "import _sqlite3\n",
+        "sqlite3/unused.py": "import json\n",
+        "argparse.py": "import sys\n",
+        "unused_module.py": "import tarfile\n",
+        "tarfile.py": "import sys\n",
+        "zlib.py": "import sys\n",
+        "unittest/__init__.py": "import unittest.case\n",
+        "unittest/case.py": "import sys\n",
+        "pickle.py": "import _pickle\n\ndef test():\n    import doctest\n",
+        "doctest.py": "import unittest\n",
+        "multiprocessing/__init__.py": "import multiprocessing.connection\n",
+        "multiprocessing/connection.py": (
+            "def _xml():\n    import xmlrpc.client\n"
+        ),
+        "xmlrpc/__init__.py": "",
+        "xmlrpc/client.py": "import http.client\n",
+        "http/__init__.py": "",
+        "http/client.py": "import sys\n",
+        "ast.py": "def main():\n    import argparse\n",
+        "_strptime.py": "import re\n",
+        "importlib/__init__.py": "import sys\n",
+        "runpy.py": "import importlib\n",
+        "pathlib.py": "import ntpath\n",
+        "typing.py": "import sys\n",
+        "collections/__init__.py": "import sys\n",
+        "weakref.py": "import sys\n",
+        "abc.py": "import sys\n",
+        "functools.py": "import sys\n",
+        "warnings.py": "import sys\n",
+        "linecache.py": "import sys\n",
+        "traceback.py": "import sys\n",
+        "types.py": "import sys\n",
+        "io.py": "import sys\n",
+        "stat.py": "import sys\n",
+        "locale.py": "import sys\n",
+        "keyword.py": "pass\n",
+        "copyreg.py": "pass\n",
+        "operator.py": "pass\n",
+        "heapq.py": "pass\n",
+        "reprlib.py": "pass\n",
+        "genericpath.py": "pass\n",
+        "posixpath.py": "pass\n",
+        "ntpath.py": "pass\n",
+        "_collections_abc.py": "pass\n",
+        "_weakrefset.py": "pass\n",
+    }
+    for relative, content in modules.items():
+        _write_test_file(root / relative, content)
+    extensions = {
+        "unicodedata.cpython-312-darwin.so": b"u" * 400,
+        "_codecs_jp.cpython-312-darwin.so": b"j" * 300,
+        "_json.cpython-312-darwin.so": b"json",
+        "_sqlite3.cpython-312-darwin.so": b"sqlite",
+        "zlib.cpython-312-darwin.so": b"zlib",
+        "unused_ext.cpython-312-darwin.so": b"unused",
+    }
+    for filename, content in extensions.items():
+        _write_test_file(dyn / filename, content)
+    return runtime_dir, root
+
+
+def _stdlib_app(tmp_path: Path, main_source: str = "import json\n") -> Path:
+    app_dir = tmp_path / "app"
+    _write_test_file(app_dir / "src-pywing" / "main.py", main_source)
+    return app_dir
+
+
+def test_stdlib_pruning_keeps_import_closure_and_encodings_fallback(
+    tmp_path: Path,
+) -> None:
+    runtime_dir, root = _stdlib_runtime_tree(tmp_path)
+    app_dir = _stdlib_app(tmp_path, "import json\nimport time\nimport mypkg\n")
+    site = app_dir / "site-packages"
+    _write_test_file(
+        site / "mypkg" / "__init__.py", "from . import localmod, worker\n"
+    )
+    _write_test_file(site / "mypkg" / "localmod.py", "import email.parser\n")
+    _write_test_file(site / "mypkg" / "worker.py", "import zlib\n")
+
+    result = stdlib.prune_runtime_stdlib(
+        runtime_dir,
+        app_dir=app_dir,
+        entry_path=app_dir / "src-pywing" / "main.py",
+        include=(),
+        exclude=(),
+    )
+
+    assert result.pruned is True
+    assert result.removed_files > 0
+    assert (root / "json" / "__init__.py").is_file()
+    assert (root / "json" / "decoder.py").is_file()
+    assert (root / "lib-dynload" / "_json.cpython-312-darwin.so").is_file()
+    assert (root / "email" / "parser.py").is_file()
+    assert (root / "zlib.py").is_file()
+    assert (root / "_strptime.py").is_file()
+    # encodings is a dynamic-import fallback: all codecs are kept.
+    assert (root / "encodings" / "cp932.py").is_file()
+    assert (root / "lib-dynload" / "_codecs_jp.cpython-312-darwin.so").is_file()
+    assert (root / "encodings" / "idna.py").is_file()
+    assert (root / "stringprep.py").is_file()
+    assert (root / "lib-dynload" / "unicodedata.cpython-312-darwin.so").is_file()
+    # Unused modules, packages, and extensions are removed.
+    assert not (root / "json" / "tool.py").exists()
+    assert not (root / "json" / "__main__.py").exists()
+    assert not (root / "unused_module.py").exists()
+    assert not (root / "tarfile.py").exists()
+    assert not (root / "sqlite3").exists()
+    assert not (root / "unittest").exists()
+    assert not (root / "lib-dynload" / "_sqlite3.cpython-312-darwin.so").exists()
+    assert not (root / "lib-dynload" / "unused_ext.cpython-312-darwin.so").exists()
+
+
+def test_stdlib_pruning_main_and_type_checking_guards_and_project_scripts(
+    tmp_path: Path,
+) -> None:
+    runtime_dir, root = _stdlib_runtime_tree(tmp_path)
+    app_dir = _stdlib_app(tmp_path, "import mypkg\n")
+    site = app_dir / "site-packages"
+    _write_test_file(
+        site / "mypkg" / "__init__.py",
+        "from typing import TYPE_CHECKING\n"
+        "from . import localmod\n"
+        "if __name__ == '__main__':\n"
+        "    import argparse\n"
+        "if TYPE_CHECKING:\n"
+        "    import tarfile\n",
+    )
+    _write_test_file(site / "mypkg" / "localmod.py", "import sys\n")
+    _write_test_file(
+        app_dir / "src-pywing" / "helper_script.py",
+        "import email.parser\n"
+        "if __name__ == '__main__':\n"
+        "    import sqlite3.dbapi2\n",
+    )
+
+    result = stdlib.prune_runtime_stdlib(
+        runtime_dir,
+        app_dir=app_dir,
+        entry_path=app_dir / "src-pywing" / "main.py",
+    )
+
+    assert result.pruned is True
+    assert not (root / "argparse.py").exists()
+    assert not (root / "tarfile.py").exists()
+    # Project scripts not imported by the entry point are still scanned,
+    # including their __main__ blocks (they may be launched by subprocess).
+    assert (root / "email" / "parser.py").is_file()
+    assert (root / "sqlite3" / "dbapi2.py").is_file()
+    assert (root / "lib-dynload" / "_sqlite3.cpython-312-darwin.so").is_file()
+
+
+def test_stdlib_pruning_dynamic_imports_warnings_and_seed_roots(
+    tmp_path: Path,
+) -> None:
+    runtime_dir, root = _stdlib_runtime_tree(tmp_path)
+    app_dir = _stdlib_app(
+        tmp_path,
+        (
+            "import importlib\n"
+            "importlib.import_module('email.parser')\n"
+            "def load(name):\n"
+            "    return importlib.import_module(name)\n"
+        ),
+    )
+    site = app_dir / "site-packages"
+    _write_test_file(site / "pluginpkg" / "__init__.py", "from .core import run\n")
+    _write_test_file(site / "pluginpkg" / "core.py", "import zlib\n")
+    hook = tmp_path / "runtime_hook.py"
+    _write_test_file(hook, "import sqlite3.dbapi2\n")
+
+    result = stdlib.prune_runtime_stdlib(
+        runtime_dir,
+        app_dir=app_dir,
+        entry_path=app_dir / "src-pywing" / "main.py",
+        runtime_hook_paths=(hook,),
+        seed_modules=("pluginpkg",),
+    )
+
+    assert result.pruned is True
+    assert (root / "email" / "parser.py").is_file()
+    assert (root / "sqlite3" / "dbapi2.py").is_file()
+    assert (root / "lib-dynload" / "_sqlite3.cpython-312-darwin.so").is_file()
+    assert (root / "zlib.py").is_file()
+    assert any(
+        "dynamic import" in warning and "main.py" in warning
+        for warning in result.warnings
+    )
+
+
+def test_stdlib_pruning_include_exclude_and_disabled(tmp_path: Path) -> None:
+    runtime_dir, root = _stdlib_runtime_tree(tmp_path)
+    app_dir = _stdlib_app(tmp_path, "import email.parser\n")
+    entry = app_dir / "src-pywing" / "main.py"
+
+    # Explicit exclusion wins over imports, and protected startup entries
+    # cannot be excluded. Unknown exclude entries warn.
+    result = stdlib.prune_runtime_stdlib(
+        runtime_dir,
+        app_dir=app_dir,
+        entry_path=entry,
+        exclude=("email", "encodings", "not_a_module"),
+    )
+    assert result.pruned is True
+    assert not (root / "email").exists()
+    assert (root / "encodings" / "utf_8.py").is_file()
+    assert any(
+        "required for Python startup" in warning for warning in result.warnings
+    )
+    assert any("does not match" in warning for warning in result.warnings)
+
+    # Explicit include seeds a module/package even if not statically imported.
+    runtime_dir2, root2 = _stdlib_runtime_tree(tmp_path / "include")
+    app_dir2 = _stdlib_app(tmp_path / "include", "print('ok')\n")
+    result2 = stdlib.prune_runtime_stdlib(
+        runtime_dir2,
+        app_dir=app_dir2,
+        entry_path=app_dir2 / "src-pywing" / "main.py",
+        include=("sqlite3", "tarfile"),
+    )
+    assert result2.pruned is True
+    assert (root2 / "sqlite3" / "dbapi2.py").is_file()
+    assert (root2 / "sqlite3" / "unused.py").is_file()
+    assert (root2 / "lib-dynload" / "_sqlite3.cpython-312-darwin.so").is_file()
+    assert (root2 / "tarfile.py").is_file()
+
+    runtime_dir3, root3 = _stdlib_runtime_tree(tmp_path / "disabled")
+    app_dir3 = _stdlib_app(tmp_path / "disabled")
+    result3 = stdlib.prune_runtime_stdlib(
+        runtime_dir3,
+        app_dir=app_dir3,
+        entry_path=app_dir3 / "src-pywing" / "main.py",
+        enabled=False,
+    )
+    assert result3.pruned is False
+    assert result3.removed_files == 0
+    assert (root3 / "unused_module.py").is_file()
+    assert (root3 / "sqlite3" / "unused.py").is_file()
+
+    with pytest.raises(stdlib.StdlibPruneError, match=r"include_stdlib"):
+        stdlib.prune_runtime_stdlib(
+            runtime_dir,
+            app_dir=app_dir,
+            entry_path=entry,
+            include=("no_such_stdlib_module",),
+        )
+
+
+def test_stdlib_pruning_pyinstaller_style_hooks_and_parse_fallback(
+    tmp_path: Path,
+) -> None:
+    runtime_dir, root = _stdlib_runtime_tree(tmp_path)
+    app_dir = _stdlib_app(
+        tmp_path, "import pickle\nimport multiprocessing.connection\nimport ast\n"
+    )
+    result = stdlib.prune_runtime_stdlib(
+        runtime_dir,
+        app_dir=app_dir,
+        entry_path=app_dir / "src-pywing" / "main.py",
+    )
+    assert result.pruned is True
+    assert (root / "pickle.py").is_file()
+    assert not (root / "doctest.py").exists()
+    assert not (root / "unittest").exists()
+    assert (root / "multiprocessing" / "connection.py").is_file()
+    assert not (root / "xmlrpc").exists()
+    assert not (root / "http").exists()
+    assert (root / "ast.py").is_file()
+    assert not (root / "argparse.py").exists()
+
+    # A parse failure anywhere in user code aborts pruning without deleting
+    # any stdlib files.
+    runtime_dir2, root2 = _stdlib_runtime_tree(tmp_path / "broken")
+    app_dir2 = _stdlib_app(tmp_path / "broken")
+    _write_test_file(app_dir2 / "src-pywing" / "broken.py", "def broken(:\n")
+    result2 = stdlib.prune_runtime_stdlib(
+        runtime_dir2,
+        app_dir=app_dir2,
+        entry_path=app_dir2 / "src-pywing" / "main.py",
+    )
+    assert result2.pruned is False
+    assert result2.removed_files == 0
+    assert (root2 / "unused_module.py").is_file()
+    assert (root2 / "lib-dynload" / "unused_ext.cpython-312-darwin.so").is_file()
+    assert any("pruning skipped" in warning for warning in result2.warnings)
+
+
+def test_stdlib_pruning_windows_lib_and_dlls_layout(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "win-runtime"
+    lib = runtime_dir / "Lib"
+    dlls = runtime_dir / "DLLs"
+    _write_test_file(lib / "json" / "__init__.py", "from .decoder import loads\n")
+    _write_test_file(lib / "json" / "decoder.py", "import _json\n")
+    _write_test_file(lib / "unused_module.py", "import sys\n")
+    _write_test_file(dlls / "_json.cpython-312-win_amd64.pyd", b"json")
+    _write_test_file(dlls / "unused_ext.cpython-312-win_amd64.pyd", b"x")
+    app_dir = _stdlib_app(tmp_path, "import json\n")
+
+    layout = stdlib.find_stdlib_layout(runtime_dir)
+    assert layout is not None
+    assert layout.root == lib.resolve()
+    assert tuple(dlls.resolve() for _ in [0]) == layout.extension_dirs
+
+    result = stdlib.prune_runtime_stdlib(
+        runtime_dir,
+        app_dir=app_dir,
+        entry_path=app_dir / "src-pywing" / "main.py",
+    )
+    assert result.pruned is True
+    assert (lib / "json" / "decoder.py").is_file()
+    assert (dlls / "_json.cpython-312-win_amd64.pyd").is_file()
+    assert not (lib / "unused_module.py").exists()
+    assert not (dlls / "unused_ext.cpython-312-win_amd64.pyd").exists()
+
+
+def test_fast_build_prunes_staged_runtime_only(tmp_path: Path, monkeypatch) -> None:
+    site = tmp_path / "site"
+    _write_dist(site, "pywing", files={"pywing/__init__.py": ""})
+    project_dir = _demo_project(tmp_path)
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    runtime_dir = _fake_runtime(tmp_path)
+    py_dir = runtime_dir / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}"
+    _write_test_file(py_dir / "unused_module.py", "import sys\n")
+    _write_test_file(py_dir / "json" / "__init__.py", "VALUE = 1\n")
+    launcher = _fake_launcher(tmp_path)
+
+    monkeypatch.setattr(
+        builder, "resolve_dependencies", lambda *args, **kwargs: plan
+    )
+    monkeypatch.setattr(builder, "ensure_runtime", lambda **kwargs: runtime_dir)
+    monkeypatch.setattr(builder, "build_launcher", lambda **kwargs: launcher)
+
+    bundle = builder.build_fast(project)
+    bundled_py = bundle / "runtime" / "lib" / py_dir.name
+    assert not (bundled_py / "unused_module.py").exists()
+    # The cached runtime is only copied, never pruned in place.
+    assert (py_dir / "unused_module.py").is_file()
+    assert (py_dir / "json" / "__init__.py").is_file()
 
 def test_fast_build_creates_self_contained_bundle(tmp_path: Path, monkeypatch) -> None:
     site = tmp_path / "site"

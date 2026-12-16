@@ -72,7 +72,7 @@ class App:
         elif url is not None:
             resolved_url = url
         else:
-            from pywing.frontend import frontend_url
+            from pywing.frontend_url import frontend_url
 
             resolved_url = frontend_url(base_dir=self.base_dir)
 
