@@ -6,9 +6,10 @@ import time
 from pathlib import Path
 
 from pywing import App, Menu, MenuItem, SplashOptions, command, get_window
+from pywing.project import resolve_app_root
 
 HERE = Path(__file__).resolve()
-ROOT = HERE.parent.parent
+ROOT = resolve_app_root(HERE)
 
 _counter = {"extra": 0}
 
