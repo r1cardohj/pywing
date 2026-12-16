@@ -25,3 +25,5 @@ uv run pyw dev
 `pyw init` 会把 Vite + `src-pywing` 脚手架写入**当前目录**（若目标文件已存在则拒绝覆盖）。若要新建子目录，可用：`uv run pyw new my-app`。
 
 插件开发指南：[编写 pywing 插件](docs/plugins.zh-CN.md)
+
+不启动桌面壳的前端测试：[前端 Mock](docs/frontend-mocks.zh-CN.md)（`@pywing/api/mocks` 的 `mockInvoke`）

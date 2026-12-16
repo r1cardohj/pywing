@@ -25,3 +25,5 @@ uv run pyw dev
 `pyw init` scaffolds Vite + `src-pywing` into the **current directory** (refuses if those files already exist). To create a subdirectory instead: `uv run pyw new my-app`.
 
 Plugin guide: [Writing plugins](docs/plugins.md)
+
+Frontend tests without the desktop shell: [Frontend mocks](docs/frontend-mocks.md) (`mockInvoke` from `@pywing/api/mocks`)
