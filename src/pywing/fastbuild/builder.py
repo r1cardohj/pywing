@@ -21,6 +21,13 @@ from .files import copy_extra_resources, copy_project_tree, project_ignore
 from .launcher import build_launcher, launcher_filename
 from .macapp import ICON_FILENAME, install_icon, write_app_metadata
 from .manifest import app_version, write_manifest
+from .notarize import (
+    notarization_manifest_entry,
+    notarize_file,
+    notarize_macos_app,
+    resolve_notarization_config,
+    staple_artifact,
+)
 from .packager import create_dmg, create_zip
 from .runtime import (
     LogFn,
@@ -229,6 +236,15 @@ def build_fast(
     signing_config = resolve_signing_config(
         options, app_bundle=app_bundle, no_sign=no_sign
     )
+    notarization_config = resolve_notarization_config(
+        options,
+        signing_config,
+        app_bundle=app_bundle,
+        no_sign=no_sign,
+    )
+    notarization_target: str | None = None
+    if notarization_config.enabled:
+        notarization_target = "dmg" if requested_format == "dmg" else "app"
     plan = resolve_dependencies(project, options, log=log)
 
     runtime_dir = ensure_runtime(log=log)
@@ -396,18 +412,30 @@ def build_fast(
                 resources_relpath=resources_relpath,
                 extra_resources=extra_manifest,
                 signing=signing_info,
+                notarization=notarization_manifest_entry(
+                    notarization_config, target=notarization_target
+                ),
                 artifacts=artifacts,
             )
 
         if app_bundle:
             # The manifest lives inside the sealed bundle, so write it before
-            # signing; after_sign runs after signing for notarization/stapling.
+            # signing and notarization; after_sign runs after those steps for
+            # app/zip and after app signing for DMG packaging.
             manifest_path = _write_manifest()
             say(
                 log,
                 f"[fast] manifest: {manifest_path.relative_to(staging).as_posix()}",
             )
             sign_macos_app(staging, signing_config, log=log)
+            if notarization_target == "app":
+                notarize_macos_app(
+                    staging,
+                    notarization_config,
+                    work_dir=staging_root,
+                    log=log,
+                )
+                staple_artifact(staging, log=log)
             _run_build_hooks(
                 project,
                 options.after_sign,
@@ -446,6 +474,9 @@ def build_fast(
                     log=log,
                 )
                 sign_disk_image(staged_artifact, signing_config, log=log)
+                if notarization_config.enabled:
+                    notarize_file(staged_artifact, notarization_config, log=log)
+                    staple_artifact(staged_artifact, log=log)
             else:
                 create_zip(staging, staged_artifact, log=log)
 

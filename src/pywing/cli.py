@@ -334,7 +334,7 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
 @click.option(
     "--no-sign",
     is_flag=True,
-    help="Skip macOS code signing for fast .app/.dmg/.zip builds.",
+    help="Skip macOS code signing and notarization for fast .app/.dmg/.zip builds.",
 )
 def build_cmd(
     project_path: Path | None,

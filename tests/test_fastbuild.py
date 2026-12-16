@@ -23,6 +23,7 @@ from pywing.fastbuild import (
     files,
     hooks,
     macapp,
+    notarize,
     packager,
     runtime,
     signing,
@@ -930,6 +931,8 @@ def test_project_parses_distribution_build_options(tmp_path: Path) -> None:
             'signing_identity = "Developer ID Application: Demo"\n'
             "hardened_runtime = true\n"
             'entitlements = "build/entitlements.plist"\n'
+            "notarize = true\n"
+            'notarize_keychain_profile = "demo-notary"\n'
         ),
     )
     project = load_project(project_dir)
@@ -953,6 +956,8 @@ def test_project_parses_distribution_build_options(tmp_path: Path) -> None:
     assert options.signing_identity == "Developer ID Application: Demo"
     assert options.hardened_runtime is True
     assert options.entitlements == (project_dir / "build" / "entitlements.plist").resolve()
+    assert options.notarize is True
+    assert options.notarize_keychain_profile == "demo-notary"
 
 
 @pytest.mark.parametrize(
@@ -993,6 +998,14 @@ def test_project_parses_distribution_build_options(tmp_path: Path) -> None:
         (
             'entitlements = ""\n',
             r"\[build\]\.entitlements must be a non-empty string",
+        ),
+        (
+            'notarize = "yes"\n',
+            r"\[build\]\.notarize must be a boolean",
+        ),
+        (
+            'notarize_keychain_profile = ""\n',
+            r"\[build\]\.notarize_keychain_profile must be a non-empty string",
         ),
         (
             'artifact_name = "{name}-{bogus}"\n',
@@ -1526,6 +1539,350 @@ def test_signing_requires_entitlements_file(tmp_path: Path, monkeypatch) -> None
         signing.resolve_signing_config(project.fast_options, app_bundle=True)
 
 
+def _clear_notarization_env(monkeypatch) -> None:
+    for name in (
+        notarize.NOTARY_KEYCHAIN_PROFILE_ENV,
+        notarize.NOTARY_APPLE_ID_ENV,
+        notarize.NOTARY_TEAM_ID_ENV,
+        notarize.NOTARY_PASSWORD_ENV,
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_notarization_config_resolution(tmp_path: Path, monkeypatch) -> None:
+    _clear_notarization_env(monkeypatch)
+    monkeypatch.delenv("APPLE_SIGNING_IDENTITY", raising=False)
+
+    default_project = load_project(_demo_project(tmp_path / "default"))
+    default_signing = signing.resolve_signing_config(
+        default_project.fast_options, app_bundle=True
+    )
+    assert notarize.resolve_notarization_config(
+        default_project.fast_options, default_signing, app_bundle=True
+    ) == notarize.NotarizationConfig()
+
+    named_dir = _demo_project(
+        tmp_path / "named",
+        build_extra=(
+            "notarize = true\n"
+            'signing_identity = "Developer ID Application: Demo"\n'
+            'notarize_keychain_profile = "config-profile"\n'
+        ),
+    )
+    named_project = load_project(named_dir)
+    named_signing = signing.resolve_signing_config(
+        named_project.fast_options, app_bundle=True
+    )
+    assert notarize.resolve_notarization_config(
+        named_project.fast_options, named_signing, app_bundle=False
+    ) == notarize.NotarizationConfig()
+    assert notarize.resolve_notarization_config(
+        named_project.fast_options,
+        named_signing,
+        app_bundle=True,
+        no_sign=True,
+    ) == notarize.NotarizationConfig()
+
+    adhoc_project = load_project(
+        _demo_project(tmp_path / "adhoc", build_extra="notarize = true\n")
+    )
+    adhoc_signing = signing.resolve_signing_config(
+        adhoc_project.fast_options, app_bundle=True
+    )
+    with pytest.raises(RuntimeError, match="named Developer ID"):
+        notarize.resolve_notarization_config(
+            adhoc_project.fast_options, adhoc_signing, app_bundle=True
+        )
+
+    unsigned_project = load_project(
+        _demo_project(
+            tmp_path / "unsigned",
+            build_extra="notarize = true\nsign = false\n",
+        )
+    )
+    unsigned_signing = signing.resolve_signing_config(
+        unsigned_project.fast_options, app_bundle=True
+    )
+    with pytest.raises(RuntimeError, match="requires code signing"):
+        notarize.resolve_notarization_config(
+            unsigned_project.fast_options, unsigned_signing, app_bundle=True
+        )
+
+    config = notarize.resolve_notarization_config(
+        named_project.fast_options, named_signing, app_bundle=True
+    )
+    assert config == notarize.NotarizationConfig(
+        enabled=True, keychain_profile="config-profile"
+    )
+    monkeypatch.setenv(notarize.NOTARY_KEYCHAIN_PROFILE_ENV, "env-profile")
+    config = notarize.resolve_notarization_config(
+        named_project.fast_options, named_signing, app_bundle=True
+    )
+    assert config == notarize.NotarizationConfig(
+        enabled=True, keychain_profile="env-profile"
+    )
+    assert notarize.notarization_manifest_entry(config, target="app") == {
+        "enabled": True,
+        "credentials": "keychain_profile",
+        "target": "app",
+    }
+
+    monkeypatch.delenv(notarize.NOTARY_KEYCHAIN_PROFILE_ENV)
+    apple_project = load_project(
+        _demo_project(
+            tmp_path / "apple",
+            build_extra=(
+                "notarize = true\n"
+                'signing_identity = "Developer ID Application: Demo"\n'
+            ),
+        )
+    )
+    apple_signing = signing.resolve_signing_config(
+        apple_project.fast_options, app_bundle=True
+    )
+    with pytest.raises(RuntimeError, match="notarization credentials not configured"):
+        notarize.resolve_notarization_config(
+            apple_project.fast_options, apple_signing, app_bundle=True
+        )
+    monkeypatch.setenv(notarize.NOTARY_APPLE_ID_ENV, "dev@example.com")
+    monkeypatch.setenv(notarize.NOTARY_TEAM_ID_ENV, "TEAM123")
+    with pytest.raises(RuntimeError, match="notarization credentials not configured"):
+        notarize.resolve_notarization_config(
+            apple_project.fast_options, apple_signing, app_bundle=True
+        )
+    monkeypatch.setenv(notarize.NOTARY_PASSWORD_ENV, "app-specific-password")
+    config = notarize.resolve_notarization_config(
+        apple_project.fast_options, apple_signing, app_bundle=True
+    )
+    assert config == notarize.NotarizationConfig(
+        enabled=True,
+        apple_id="dev@example.com",
+        team_id="TEAM123",
+        password="app-specific-password",
+    )
+    assert "app-specific-password" not in repr(config)
+    assert notarize.notarization_manifest_entry(config, target="dmg") == {
+        "enabled": True,
+        "credentials": "apple_id",
+        "target": "dmg",
+    }
+    assert notarize.notarization_manifest_entry(
+        notarize.NotarizationConfig()
+    ) == {
+        "enabled": False,
+        "credentials": None,
+        "target": None,
+    }
+
+
+def test_notarize_file_with_keychain_profile(tmp_path: Path, monkeypatch) -> None:
+    archive = tmp_path / "Demo.app.zip"
+    archive.write_bytes(b"zip")
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append((list(command), kwargs))
+        return subprocess.CompletedProcess(
+            command,
+            0,
+            json.dumps(
+                {
+                    "status": "Accepted",
+                    "id": "sub-123",
+                    "message": "Processing complete",
+                }
+            ),
+            "",
+        )
+
+    monkeypatch.setattr(notarize.subprocess, "run", fake_run)
+    config = notarize.NotarizationConfig(
+        enabled=True, keychain_profile="demo-profile"
+    )
+    messages: list[str] = []
+    assert (
+        notarize.notarize_file(archive, config, log=messages.append) == "sub-123"
+    )
+    assert calls == [
+        (
+            [
+                "xcrun",
+                "notarytool",
+                "submit",
+                str(archive),
+                "--wait",
+                "--output-format",
+                "json",
+                "--keychain-profile",
+                "demo-profile",
+            ],
+            {"capture_output": True, "text": True, "check": False},
+        )
+    ]
+    assert any("notarization accepted: sub-123" in message for message in messages)
+    assert notarize.notarize_file(archive, notarize.NotarizationConfig()) == ""
+    assert len(calls) == 1
+
+
+def test_notarize_file_apple_credentials_failure_redacts_password(
+    tmp_path: Path, monkeypatch
+) -> None:
+    archive = tmp_path / "Demo.dmg"
+    archive.write_bytes(b"dmg")
+    secret = "super-secret-password"
+    calls: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(list(command))
+        return subprocess.CompletedProcess(
+            command, 1, "", f"authentication failed for {secret}"
+        )
+
+    monkeypatch.setattr(notarize.subprocess, "run", fake_run)
+    config = notarize.NotarizationConfig(
+        enabled=True,
+        apple_id="dev@example.com",
+        team_id="TEAM123",
+        password=secret,
+    )
+    with pytest.raises(RuntimeError) as excinfo:
+        notarize.notarize_file(archive, config)
+    assert calls == [
+        [
+            "xcrun",
+            "notarytool",
+            "submit",
+            str(archive),
+            "--wait",
+            "--output-format",
+            "json",
+            "--apple-id",
+            "dev@example.com",
+            "--team-id",
+            "TEAM123",
+            "--password",
+            secret,
+        ]
+    ]
+    message = str(excinfo.value)
+    assert secret not in message
+    assert "authentication failed for ***" in message
+
+
+def test_notarize_file_rejects_invalid_or_unexpected_output(
+    tmp_path: Path, monkeypatch
+) -> None:
+    archive = tmp_path / "Demo.dmg"
+    archive.write_bytes(b"dmg")
+    config = notarize.NotarizationConfig(enabled=True, keychain_profile="p")
+
+    def invalid_run(command, **kwargs):
+        return subprocess.CompletedProcess(
+            command,
+            0,
+            json.dumps(
+                {
+                    "status": "Invalid",
+                    "id": "sub-bad",
+                    "message": "Processing complete",
+                }
+            ),
+            "",
+        )
+
+    monkeypatch.setattr(notarize.subprocess, "run", invalid_run)
+    with pytest.raises(RuntimeError, match=r"not accepted.*Invalid.*sub-bad"):
+        notarize.notarize_file(archive, config)
+
+    monkeypatch.setattr(
+        notarize.subprocess,
+        "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(
+            command, 0, "not-json", ""
+        ),
+    )
+    with pytest.raises(RuntimeError, match="unexpected notarytool output"):
+        notarize.notarize_file(archive, config)
+
+
+def test_staple_artifact_runs_staple_and_validate(
+    tmp_path: Path, monkeypatch
+) -> None:
+    target = tmp_path / "Demo.dmg"
+    target.write_bytes(b"dmg")
+    calls: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(list(command))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(notarize.subprocess, "run", fake_run)
+    messages: list[str] = []
+    notarize.staple_artifact(target, log=messages.append)
+    assert calls == [
+        ["xcrun", "stapler", "staple", str(target)],
+        ["xcrun", "stapler", "validate", str(target)],
+    ]
+    assert any("stapled and validated" in message for message in messages)
+
+    def failing_validate(command, **kwargs):
+        if "validate" in command:
+            return subprocess.CompletedProcess(command, 1, "", "ticket missing")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(notarize.subprocess, "run", failing_validate)
+    with pytest.raises(RuntimeError, match="ticket missing"):
+        notarize.staple_artifact(target)
+
+
+def test_notarize_macos_app_archives_submits_and_cleans(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app = tmp_path / "Demo.app"
+    app.mkdir()
+    work = tmp_path / "work"
+    work.mkdir()
+    events = []
+
+    def fake_create_zip(app_dir, output_path, *, log=None):
+        events.append(("zip", app_dir, output_path))
+        output_path.write_bytes(b"zip")
+        return output_path
+
+    def fake_submit(path, config, *, log=None):
+        events.append(("submit", path, path.is_file()))
+        return "sub-1"
+
+    monkeypatch.setattr(notarize, "create_zip", fake_create_zip)
+    monkeypatch.setattr(notarize, "notarize_file", fake_submit)
+    config = notarize.NotarizationConfig(enabled=True, keychain_profile="p")
+    assert notarize.notarize_macos_app(app, config, work_dir=work) == "sub-1"
+    assert [event[0] for event in events] == ["zip", "submit"]
+    archive = events[0][2]
+    assert archive == work / "Demo.app.zip"
+    assert events[1][1] == archive
+    assert events[1][2] is True
+    assert not archive.exists()
+
+    events.clear()
+    assert (
+        notarize.notarize_macos_app(
+            app, notarize.NotarizationConfig(), work_dir=work
+        )
+        == ""
+    )
+    assert events == []
+
+    def failing_submit(path, config, *, log=None):
+        assert path.is_file()
+        raise RuntimeError("rejected")
+
+    monkeypatch.setattr(notarize, "notarize_file", failing_submit)
+    with pytest.raises(RuntimeError, match="rejected"):
+        notarize.notarize_macos_app(app, config, work_dir=work)
+    assert not (work / "Demo.app.zip").exists()
+
+
 def _write_fake_app(tmp_path: Path):
     app = tmp_path / "Demo.app"
     contents = app / "Contents"
@@ -1806,6 +2163,128 @@ def test_fast_build_outer_artifact_failure_preserves_existing_outputs(
     assert (old_app / "Contents" / "old.txt").read_text() == "old"
     assert old_dmg.read_bytes() == b"old-dmg"
     assert list(dist.glob(".pywing-build-*")) == []
+
+
+@pytest.mark.parametrize("fmt", ["app", "zip", "dmg"])
+def test_fast_build_notarization_pipeline_order(
+    tmp_path: Path, monkeypatch, fmt: str
+) -> None:
+    _clear_notarization_env(monkeypatch)
+    monkeypatch.delenv("APPLE_SIGNING_IDENTITY", raising=False)
+    monkeypatch.setenv(notarize.NOTARY_KEYCHAIN_PROFILE_ENV, "test-profile")
+    site = tmp_path / "site"
+    _write_dist(site, "pywing", files={"pywing/__init__.py": ""})
+    project_dir = _demo_project(
+        tmp_path,
+        pyproject='[project]\nname = "demo"\nversion = "4.0.0"\n',
+        build_extra=(
+            "notarize = true\n"
+            'signing_identity = "Developer ID Application: Demo"\n'
+        ),
+    )
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    runtime_dir = _fake_runtime(tmp_path)
+    launcher = _fake_launcher(tmp_path)
+    monkeypatch.setattr(
+        builder, "resolve_dependencies", lambda *args, **kwargs: plan
+    )
+    monkeypatch.setattr(builder, "ensure_runtime", lambda **kwargs: runtime_dir)
+    monkeypatch.setattr(builder, "build_launcher", lambda **kwargs: launcher)
+    monkeypatch.setattr(builder.sys, "platform", "darwin")
+    events = []
+
+    def fake_sign(app_dir, config, *, log=None):
+        events.append(("sign", app_dir.name))
+        return 1
+
+    def fake_notarize_app(app_dir, config, *, work_dir, log=None):
+        events.append(("notarize_app", app_dir.name))
+        assert config.keychain_profile == "test-profile"
+        assert work_dir.name.startswith(".pywing-build-")
+        assert (
+            app_dir / "Contents" / "Resources" / "build-manifest.json"
+        ).is_file()
+        return "sub-app"
+
+    def fake_notarize_file(path, config, *, log=None):
+        events.append(("notarize_file", path.name))
+        assert path.is_file()
+        return "sub-dmg"
+
+    def fake_staple(path, *, log=None):
+        events.append(("staple", path.name))
+
+    def fake_create_dmg(
+        app_dir, output_path, *, volume_name, staging_dir, log=None
+    ):
+        events.append(("create_dmg", app_dir.name))
+        output_path.write_bytes(b"dmg")
+        return output_path
+
+    def fake_sign_disk_image(path, config, *, log=None):
+        events.append(("sign_dmg", path.name))
+        return True
+
+    def fake_create_zip(app_dir, output_path, *, log=None):
+        events.append(("create_zip", app_dir.name))
+        output_path.write_bytes(b"zip")
+        return output_path
+
+    monkeypatch.setattr(builder, "sign_macos_app", fake_sign)
+    monkeypatch.setattr(builder, "notarize_macos_app", fake_notarize_app)
+    monkeypatch.setattr(builder, "notarize_file", fake_notarize_file)
+    monkeypatch.setattr(builder, "staple_artifact", fake_staple)
+    monkeypatch.setattr(builder, "create_dmg", fake_create_dmg)
+    monkeypatch.setattr(builder, "sign_disk_image", fake_sign_disk_image)
+    monkeypatch.setattr(builder, "create_zip", fake_create_zip)
+
+    result = builder.build_fast(project, bundle_format=fmt)
+
+    app = (project_dir / "dist" / "demo.app").resolve()
+    if fmt == "app":
+        assert result == app
+        assert events == [
+            ("sign", "demo.app"),
+            ("notarize_app", "demo.app"),
+            ("staple", "demo.app"),
+        ]
+    elif fmt == "zip":
+        artifact = (project_dir / "dist" / "demo.zip").resolve()
+        assert result == artifact
+        assert artifact.read_bytes() == b"zip"
+        assert events == [
+            ("sign", "demo.app"),
+            ("notarize_app", "demo.app"),
+            ("staple", "demo.app"),
+            ("create_zip", "demo.app"),
+        ]
+    else:
+        artifact = (project_dir / "dist" / "demo.dmg").resolve()
+        assert result == artifact
+        assert artifact.read_bytes() == b"dmg"
+        assert events == [
+            ("sign", "demo.app"),
+            ("create_dmg", "demo.app"),
+            ("sign_dmg", "demo.dmg"),
+            ("notarize_file", "demo.dmg"),
+            ("staple", "demo.dmg"),
+        ]
+    manifest = json.loads(
+        (app / "Contents" / "Resources" / "build-manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert manifest["notarization"] == {
+        "enabled": True,
+        "credentials": "keychain_profile",
+        "target": "dmg" if fmt == "dmg" else "app",
+    }
+    assert manifest["signing"]["identity"] == "Developer ID Application: Demo"
+    assert manifest["signing"]["ad_hoc"] is False
+    assert list((project_dir / "dist").glob(".pywing-build-*")) == []
 
 
 def test_macos_app_build_manifest_sign_and_hook_order(

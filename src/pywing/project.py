@@ -42,6 +42,8 @@ class FastBuildOptions:
     signing_identity: str | None = None
     hardened_runtime: bool | None = None
     entitlements: Path | None = None
+    notarize: bool = False
+    notarize_keychain_profile: str | None = None
 
 
 @dataclass(frozen=True)
@@ -338,6 +340,20 @@ def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildO
     else:
         entitlements = (project_root / raw_entitlements.strip()).resolve()
 
+    notarize = build.get("notarize", False)
+    if not isinstance(notarize, bool):
+        raise ValueError("pywing.toml [build].notarize must be a boolean")
+
+    raw_notary_profile = build.get("notarize_keychain_profile")
+    if raw_notary_profile is None:
+        notarize_keychain_profile = None
+    elif not isinstance(raw_notary_profile, str) or not raw_notary_profile.strip():
+        raise ValueError(
+            "pywing.toml [build].notarize_keychain_profile must be a non-empty string"
+        )
+    else:
+        notarize_keychain_profile = raw_notary_profile.strip()
+
     return FastBuildOptions(
         include_packages=_build_string_list(build, "include_packages"),
         exclude_packages=_build_string_list(build, "exclude_packages"),
@@ -355,6 +371,8 @@ def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildO
         signing_identity=signing_identity,
         hardened_runtime=hardened_runtime,
         entitlements=entitlements,
+        notarize=notarize,
+        notarize_keychain_profile=notarize_keychain_profile,
     )
 
 
