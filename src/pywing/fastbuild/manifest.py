@@ -83,6 +83,7 @@ def write_manifest(
     resources_relpath: str | None = None,
     extra_resources: list[dict[str, str]] | None = None,
     signing: dict[str, Any] | None = None,
+    artifacts: list[dict[str, str]] | None = None,
 ) -> Path:
     manifest_dir = manifest_dir or bundle_dir
     manifest_path = manifest_dir / MANIFEST_FILENAME
@@ -125,6 +126,7 @@ def write_manifest(
             "extra": extra_resources or [],
         },
         "signing": signing or {"enabled": False},
+        "artifacts": artifacts or [],
         "excluded": plan.excluded,
         "warnings": plan.warnings,
         "files": _file_entries(

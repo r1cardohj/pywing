@@ -218,6 +218,22 @@ def verify_macos_app(app_dir: Path) -> None:
     )
 
 
+def sign_disk_image(
+    dmg_path: Path, config: SigningConfig, *, log: LogFn | None = None
+) -> bool:
+    """Sign a DMG with a named identity; skip ad-hoc DMG signing like Tauri."""
+    if not config.enabled or config.identity in (None, ADHOC_IDENTITY):
+        return False
+    assert config.identity is not None
+    command = ["codesign", "--force", "--sign", config.identity]
+    if config.entitlements is not None:
+        command.extend(["--entitlements", str(config.entitlements)])
+    command.append(str(dmg_path))
+    say(log, f"[fast] signing disk image {dmg_path.name} with {config.identity}")
+    _run(command, action=f"failed to sign disk image {dmg_path.name}")
+    return True
+
+
 def sign_macos_app(
     app_dir: Path, config: SigningConfig, *, log: LogFn | None = None
 ) -> int:

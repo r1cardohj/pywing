@@ -305,9 +305,12 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
 @click.option(
     "--bundle",
     "bundle_format",
-    type=click.Choice(["app"]),
+    type=click.Choice(["app", "dmg", "zip"]),
     default=None,
-    help="Produce a platform bundle. Currently only 'app' on macOS (.app).",
+    help=(
+        "Produce a platform bundle (.app, .dmg, or .zip). These formats are "
+        "macOS only; .dmg and .zip require --fast."
+    ),
 )
 @click.option(
     "--full-package",
@@ -324,14 +327,14 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     is_flag=True,
     help=(
         "Experimental: bundle the cached standalone Python runtime instead of "
-        "compiling with Nuitka (fast builds; directory output, or .app with "
-        "--bundle app)."
+        "compiling with Nuitka (fast builds; directory output, or .app/.dmg/.zip "
+        "with --bundle)."
     ),
 )
 @click.option(
     "--no-sign",
     is_flag=True,
-    help="Skip macOS code signing for .app fast builds.",
+    help="Skip macOS code signing for fast .app/.dmg/.zip builds.",
 )
 def build_cmd(
     project_path: Path | None,
@@ -351,8 +354,14 @@ def build_cmd(
             "pywing currently supports Windows, macOS, and Linux"
         )
     app_bundle = bundle_format == "app"
-    if app_bundle and sys.platform != "darwin":
-        raise click.ClickException("--bundle app is only supported on macOS")
+    if bundle_format in {"app", "dmg", "zip"} and sys.platform != "darwin":
+        raise click.ClickException(
+            f"--bundle {bundle_format} is only supported on macOS"
+        )
+    if bundle_format in {"dmg", "zip"} and not fast:
+        raise click.ClickException(
+            f"--bundle {bundle_format} is only supported with --fast"
+        )
     if no_sign and not fast:
         raise click.ClickException("--no-sign is only supported with --fast")
 
@@ -382,15 +391,18 @@ def build_cmd(
             bundle = build_fast(
                 project,
                 console=console,
-                app_bundle=app_bundle,
+                bundle_format=bundle_format or "dir",
                 no_sign=no_sign,
                 log=_echo_safe,
             )
         except Exception as exc:  # noqa: BLE001
             raise click.ClickException(str(exc)) from exc
-        size = sum(
-            path.stat().st_size for path in bundle.rglob("*") if path.is_file()
-        )
+        if bundle.is_file():
+            size = bundle.stat().st_size
+        else:
+            size = sum(
+                path.stat().st_size for path in bundle.rglob("*") if path.is_file()
+            )
         click.echo(f"Built {bundle} ({size / (1024 * 1024):.2f} MB)")
         return
 

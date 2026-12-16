@@ -8,6 +8,7 @@ import shlex
 import stat
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ from pywing.fastbuild import (
     files,
     hooks,
     macapp,
+    packager,
     runtime,
     signing,
 )
@@ -822,10 +824,56 @@ def test_cli_fast_passes_app_bundle_flag(tmp_path: Path, monkeypatch) -> None:
         ["build", "--path", str(project_dir), "--fast", "--bundle", "app"],
     )
     assert result.exit_code == 0, result.output
-    assert calls and calls[0]["app_bundle"] is True
+    assert calls and calls[0]["bundle_format"] == "app"
     assert calls[0]["no_sign"] is False
     assert "Built" in result.output
     assert str(bundle) in result.output
+
+
+@pytest.mark.parametrize("fmt", ["dmg", "zip"])
+def test_cli_fast_passes_outer_bundle_format(
+    tmp_path: Path, monkeypatch, fmt: str
+) -> None:
+    project_dir = _demo_project(tmp_path)
+    artifact = tmp_path / f"demo.{fmt}"
+    artifact.write_bytes(b"x" * 2048)
+    calls: list[dict] = []
+
+    def fake_build(project, **kwargs):
+        calls.append(kwargs)
+        return artifact
+
+    monkeypatch.setattr(fastbuild, "build_fast", fake_build)
+    monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
+    result = CliRunner().invoke(
+        main,
+        ["build", "--path", str(project_dir), "--fast", "--bundle", fmt],
+    )
+    assert result.exit_code == 0, result.output
+    assert calls and calls[0]["bundle_format"] == fmt
+    assert "Built" in result.output
+    assert str(artifact) in result.output
+
+
+@pytest.mark.parametrize("fmt", ["dmg", "zip"])
+def test_cli_outer_bundle_formats_require_fast(
+    tmp_path: Path, monkeypatch, fmt: str
+) -> None:
+    project_dir = _demo_project(tmp_path)
+    monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
+    result = CliRunner().invoke(
+        main,
+        [
+            "build",
+            "--path",
+            str(project_dir),
+            "--skip-frontend",
+            "--bundle",
+            fmt,
+        ],
+    )
+    assert result.exit_code != 0
+    assert f"--bundle {fmt} is only supported with --fast" in result.output
 
 
 def test_cli_fast_passes_no_sign(tmp_path: Path, monkeypatch) -> None:
@@ -1221,6 +1269,167 @@ def test_artifact_name_handles_app_suffix(tmp_path: Path) -> None:
     )
 
 
+def test_artifact_names_for_dmg_zip_and_defaults(tmp_path: Path) -> None:
+    project_dir = _demo_project(
+        tmp_path / "versioned",
+        pyproject='[project]\nname = "demo"\nversion = "1.3.0"\n',
+        build_extra='artifact_name = "{name}-{version}-{format}"\n',
+    )
+    project = load_project(project_dir)
+    options = project.fast_options
+    assert builder.render_artifact_name(project, options, app_bundle=True) == (
+        "demo-1.3.0-app.app"
+    )
+    assert builder.render_artifact_name(project, options, output_format="dmg") == (
+        "demo-1.3.0-dmg.dmg"
+    )
+    assert builder.render_artifact_name(project, options, output_format="zip") == (
+        "demo-1.3.0-zip.zip"
+    )
+
+    default_dir = _demo_project(tmp_path / "default")
+    default_project = load_project(default_dir)
+    default_options = default_project.fast_options
+    assert builder.render_artifact_name(default_project, default_options) == (
+        "demo-fast"
+    )
+    assert builder.render_artifact_name(default_project, default_options, app_bundle=True) == (
+        "demo.app"
+    )
+    assert builder.render_artifact_name(default_project, default_options, output_format="dmg") == (
+        "demo.dmg"
+    )
+    assert builder.render_artifact_name(default_project, default_options, output_format="zip") == (
+        "demo.zip"
+    )
+
+
+def test_packager_create_zip_uses_ditto(tmp_path: Path, monkeypatch) -> None:
+    app = tmp_path / "Demo.app"
+    app.mkdir()
+    output = tmp_path / "out" / "Demo.zip"
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append((list(command), kwargs))
+        output.write_bytes(b"zip")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(packager.subprocess, "run", fake_run)
+    result = packager.create_zip(app, output)
+    assert result == output
+    assert calls[0][0] == [
+        "ditto",
+        "-c",
+        "-k",
+        "--keepParent",
+        "--sequesterRsrc",
+        str(app),
+        str(output),
+    ]
+    assert calls[0][1]["capture_output"] is True
+
+
+def test_packager_create_dmg_layout_and_command(tmp_path: Path, monkeypatch) -> None:
+    app = tmp_path / "Demo.app"
+    contents = app / "Contents"
+    contents.mkdir(parents=True)
+    (contents / "Info.plist").write_text("<plist/>", encoding="utf-8")
+    (contents / "link").symlink_to("Info.plist")
+    output = tmp_path / "out" / "Demo.dmg"
+    staging = tmp_path / ".dmg-src"
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append((list(command), kwargs))
+        source = Path(command[command.index("-srcfolder") + 1])
+        assert source == staging
+        assert (source / "Demo.app" / "Contents" / "Info.plist").read_text() == "<plist/>"
+        assert (source / "Demo.app" / "Contents" / "link").is_symlink()
+        assert (source / "Applications").is_symlink()
+        assert os.readlink(source / "Applications") == "/Applications"
+        output.write_bytes(b"dmg")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(packager.subprocess, "run", fake_run)
+    result = packager.create_dmg(
+        app,
+        output,
+        volume_name="Demo App",
+        staging_dir=staging,
+    )
+    assert result == output
+    assert not staging.exists()
+    assert calls[0][0] == [
+        "hdiutil",
+        "create",
+        "-volname",
+        "Demo App",
+        "-srcfolder",
+        str(staging),
+        "-ov",
+        "-fs",
+        "HFS+",
+        "-format",
+        "UDZO",
+        str(output),
+    ]
+    assert calls[0][1]["capture_output"] is True
+
+
+def test_packager_create_dmg_reports_failure_and_cleans_source(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app = tmp_path / "Demo.app"
+    app.mkdir()
+    output = tmp_path / "Demo.dmg"
+    staging = tmp_path / ".dmg-src"
+
+    def fake_run(command, **kwargs):
+        return subprocess.CompletedProcess(command, 1, "", "hdiutil: create failed")
+
+    monkeypatch.setattr(packager.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError, match="hdiutil: create failed"):
+        packager.create_dmg(
+            app, output, volume_name="Demo", staging_dir=staging
+        )
+    assert not staging.exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS tools")
+def test_packager_real_zip_and_dmg(tmp_path: Path) -> None:
+    app = tmp_path / "Tiny.app"
+    contents = app / "Contents"
+    contents.mkdir(parents=True)
+    (contents / "Info.plist").write_text("<plist/>", encoding="utf-8")
+    helper = contents / "helper"
+    helper.write_text("#!/bin/sh\n", encoding="utf-8")
+    helper.chmod(0o755)
+    (contents / "link").symlink_to("Info.plist")
+
+    zip_path = packager.create_zip(app, tmp_path / "out" / "Tiny.zip")
+    with zipfile.ZipFile(zip_path) as archive:
+        names = set(archive.namelist())
+    assert "Tiny.app/Contents/Info.plist" in names
+    assert "Tiny.app/Contents/helper" in names
+
+    dmg_path = packager.create_dmg(
+        app,
+        tmp_path / "out" / "Tiny.dmg",
+        volume_name="Tiny App",
+        staging_dir=tmp_path / ".dmg-src",
+    )
+    assert dmg_path.is_file() and dmg_path.stat().st_size > 0
+    verify = subprocess.run(
+        ["hdiutil", "verify", str(dmg_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert verify.returncode == 0, verify.stderr
+    assert not (tmp_path / ".dmg-src").exists()
+
+
 def test_resources_path_env_override_and_dev_project(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -1422,6 +1631,181 @@ def test_sign_macos_app_reports_codesign_failure(
         signing.sign_macos_app(
             app, signing.SigningConfig(enabled=True, identity="-")
         )
+
+
+def test_sign_disk_image_skips_adhoc_and_signs_named(
+    tmp_path: Path, monkeypatch
+) -> None:
+    dmg = tmp_path / "Demo.dmg"
+    dmg.write_bytes(b"dmg")
+    entitlements = tmp_path / "entitlements.plist"
+    entitlements.write_text("<plist/>", encoding="utf-8")
+    calls: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(list(command))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(signing.subprocess, "run", fake_run)
+    assert signing.sign_disk_image(
+        dmg, signing.SigningConfig(enabled=True, identity="-")
+    ) is False
+    assert signing.sign_disk_image(
+        dmg,
+        signing.SigningConfig(enabled=False, identity="Developer ID Application: Demo"),
+    ) is False
+    assert calls == []
+
+    assert signing.sign_disk_image(
+        dmg,
+        signing.SigningConfig(
+            enabled=True,
+            identity="Developer ID Application: Demo",
+            entitlements=entitlements,
+        ),
+    ) is True
+    assert calls == [
+        [
+            "codesign",
+            "--force",
+            "--sign",
+            "Developer ID Application: Demo",
+            "--entitlements",
+            str(entitlements),
+            str(dmg),
+        ]
+    ]
+
+
+@pytest.mark.parametrize("fmt", ["dmg", "zip"])
+def test_fast_build_creates_outer_artifacts(
+    tmp_path: Path, monkeypatch, fmt: str
+) -> None:
+    site = tmp_path / "site"
+    _write_dist(site, "pywing", files={"pywing/__init__.py": ""})
+    project_dir = _demo_project(
+        tmp_path,
+        pyproject='[project]\nname = "demo"\nversion = "2.0.0"\n',
+        build_extra='artifact_name = "{name}-{version}-{format}"\n',
+    )
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    runtime_dir = _fake_runtime(tmp_path)
+    launcher = _fake_launcher(tmp_path)
+    monkeypatch.setattr(
+        builder, "resolve_dependencies", lambda *args, **kwargs: plan
+    )
+    monkeypatch.setattr(builder, "ensure_runtime", lambda **kwargs: runtime_dir)
+    monkeypatch.setattr(builder, "build_launcher", lambda **kwargs: launcher)
+    monkeypatch.setattr(builder.sys, "platform", "darwin")
+    calls = []
+
+    def fake_create_dmg(app_dir, output_path, *, volume_name, staging_dir, log=None):
+        calls.append(("dmg", app_dir, output_path, volume_name, staging_dir))
+        assert app_dir.name == "demo-2.0.0-app.app"
+        manifest = json.loads(
+            (
+                app_dir
+                / "Contents"
+                / "Resources"
+                / "build-manifest.json"
+            ).read_text(encoding="utf-8")
+        )
+        assert manifest["artifacts"][1] == {
+            "format": "dmg",
+            "path": "demo-2.0.0-dmg.dmg",
+        }
+        output_path.write_bytes(b"dmg-bytes")
+        return output_path
+
+    def fake_create_zip(app_dir, output_path, *, log=None):
+        calls.append(("zip", app_dir, output_path))
+        assert app_dir.name == "demo-2.0.0-app.app"
+        assert (
+            app_dir / "Contents" / "Resources" / "build-manifest.json"
+        ).is_file()
+        output_path.write_bytes(b"zip-bytes")
+        return output_path
+
+    sign_calls = []
+
+    def fake_sign_disk_image(path, config, *, log=None):
+        sign_calls.append((path, config))
+        return False
+
+    monkeypatch.setattr(builder, "create_dmg", fake_create_dmg)
+    monkeypatch.setattr(builder, "create_zip", fake_create_zip)
+    monkeypatch.setattr(builder, "sign_disk_image", fake_sign_disk_image)
+
+    result = builder.build_fast(project, bundle_format=fmt, no_sign=True)
+
+    app = (project_dir / "dist" / "demo-2.0.0-app.app").resolve()
+    artifact = (project_dir / "dist" / f"demo-2.0.0-{fmt}.{fmt}").resolve()
+    assert result == artifact
+    assert artifact.read_bytes() == (
+        b"dmg-bytes" if fmt == "dmg" else b"zip-bytes"
+    )
+    assert app.is_dir()
+    assert list((project_dir / "dist").glob(".pywing-build-*")) == []
+    assert len(calls) == 1 and calls[0][0] == fmt
+    assert calls[0][1].parent.name.startswith(".pywing-build-")
+    if fmt == "dmg":
+        assert calls[0][3] == "Demo"
+        assert calls[0][4] == calls[0][1].parent / ".dmg-src"
+        assert len(sign_calls) == 1
+        assert sign_calls[0][0] == calls[0][2]
+    else:
+        assert sign_calls == []
+    manifest = json.loads(
+        (app / "Contents" / "Resources" / "build-manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert manifest["artifacts"] == [
+        {"format": "app", "path": "demo-2.0.0-app.app"},
+        {"format": fmt, "path": f"demo-2.0.0-{fmt}.{fmt}"},
+    ]
+
+
+def test_fast_build_outer_artifact_failure_preserves_existing_outputs(
+    tmp_path: Path, monkeypatch
+) -> None:
+    site = tmp_path / "site"
+    _write_dist(site, "pywing", files={"pywing/__init__.py": ""})
+    project_dir = _demo_project(tmp_path)
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    runtime_dir = _fake_runtime(tmp_path)
+    launcher = _fake_launcher(tmp_path)
+    monkeypatch.setattr(
+        builder, "resolve_dependencies", lambda *args, **kwargs: plan
+    )
+    monkeypatch.setattr(builder, "ensure_runtime", lambda **kwargs: runtime_dir)
+    monkeypatch.setattr(builder, "build_launcher", lambda **kwargs: launcher)
+    monkeypatch.setattr(builder.sys, "platform", "darwin")
+
+    dist = project_dir / "dist"
+    old_app = dist / "demo.app"
+    (old_app / "Contents").mkdir(parents=True)
+    (old_app / "Contents" / "old.txt").write_text("old", encoding="utf-8")
+    old_dmg = dist / "demo.dmg"
+    old_dmg.write_bytes(b"old-dmg")
+
+    def failing_create_dmg(app_dir, output_path, **kwargs):
+        output_path.write_bytes(b"partial")
+        raise RuntimeError("hdiutil failed")
+
+    monkeypatch.setattr(builder, "create_dmg", failing_create_dmg)
+    with pytest.raises(RuntimeError, match="hdiutil failed"):
+        builder.build_fast(project, bundle_format="dmg", no_sign=True)
+
+    assert (old_app / "Contents" / "old.txt").read_text() == "old"
+    assert old_dmg.read_bytes() == b"old-dmg"
+    assert list(dist.glob(".pywing-build-*")) == []
 
 
 def test_macos_app_build_manifest_sign_and_hook_order(

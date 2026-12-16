@@ -281,15 +281,25 @@ def test_macos_build_app_bundle(
     )
 
 
-def test_bundle_app_rejected_off_macos(monkeypatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize("bundle_format", ["app", "dmg", "zip"])
+def test_bundle_rejected_off_macos(
+    monkeypatch, tmp_path: Path, bundle_format: str
+) -> None:
     app_dir = _demo_project(tmp_path, "onefile")
     monkeypatch.setattr("pywing.cli.sys.platform", "win32")
     result = CliRunner().invoke(
         main,
-        ["build", "--path", str(app_dir), "--skip-frontend", "--bundle", "app"],
+        [
+            "build",
+            "--path",
+            str(app_dir),
+            "--skip-frontend",
+            "--bundle",
+            bundle_format,
+        ],
     )
     assert result.exit_code != 0
-    assert "--bundle app" in result.output
+    assert f"--bundle {bundle_format}" in result.output
 
 
 def test_app_flag_removed(tmp_path: Path) -> None:

@@ -21,6 +21,7 @@ from .files import copy_extra_resources, copy_project_tree, project_ignore
 from .launcher import build_launcher, launcher_filename
 from .macapp import ICON_FILENAME, install_icon, write_app_metadata
 from .manifest import app_version, write_manifest
+from .packager import create_dmg, create_zip
 from .runtime import (
     LogFn,
     ensure_runtime,
@@ -29,9 +30,13 @@ from .runtime import (
 )
 from .signing import (
     resolve_signing_config,
+    sign_disk_image,
     sign_macos_app,
     signing_manifest_entry,
 )
+
+BUNDLE_FORMATS = frozenset({"dir", "app", "dmg", "zip"})
+_BUNDLE_EXTENSIONS = {"app": ".app", "dmg": ".dmg", "zip": ".zip"}
 
 
 def _precompile(app_dir: Path, runtime_dir: Path, *, log: LogFn | None) -> None:
@@ -76,17 +81,29 @@ def _arch_token() -> str:
 
 
 def render_artifact_name(
-    project: PywingProject, options: FastBuildOptions, *, app_bundle: bool
+    project: PywingProject,
+    options: FastBuildOptions,
+    *,
+    app_bundle: bool = False,
+    output_format: str | None = None,
 ) -> str:
     """Render the output bundle name from ``[build].artifact_name``."""
+    if output_format is None:
+        output_format = "app" if app_bundle else "dir"
+    if output_format not in BUNDLE_FORMATS:
+        raise RuntimeError(f"unsupported bundle format: {output_format!r}")
     if options.artifact_name is None:
-        return f"{project.name}.app" if app_bundle else f"{project.name}-fast"
+        if output_format == "dir":
+            return f"{project.name}-fast"
+        if output_format == "app":
+            return f"{project.name}.app"
+        return f"{project.name}.{output_format}"
     tokens = {
         "name": project.name,
         "version": app_version(project) or "0.0.0",
         "platform": _platform_token(),
         "arch": _arch_token(),
-        "format": "app" if app_bundle else "dir",
+        "format": output_format,
     }
     try:
         rendered = options.artifact_name.format(**tokens)
@@ -94,8 +111,9 @@ def render_artifact_name(
         raise RuntimeError(
             f"invalid [build].artifact_name template: {options.artifact_name!r}: {exc}"
         ) from exc
-    if app_bundle and not rendered.endswith(".app"):
-        rendered += ".app"
+    extension = _BUNDLE_EXTENSIONS.get(output_format)
+    if extension and not rendered.endswith(extension):
+        rendered += extension
     if (
         not rendered
         or rendered in {".", ".."}
@@ -107,6 +125,27 @@ def render_artifact_name(
             f"[build].artifact_name rendered an unsafe output name: {rendered!r}"
         )
     return rendered
+
+
+def _safe_output_path(
+    out_dir: Path, name: str, project_root: Path, label: str
+) -> Path:
+    path = (out_dir / name).resolve()
+    if (
+        path.parent != out_dir.resolve()
+        or path == project_root.resolve()
+        or path == out_dir.resolve()
+    ):
+        raise RuntimeError(f"refusing unsafe {label} output path: {path}")
+    return path
+
+
+def _path_size(path: Path) -> int:
+    if path.is_file():
+        return path.stat().st_size
+    return sum(
+        child.stat().st_size for child in path.rglob("*") if child.is_file()
+    )
 
 
 def _run_build_hooks(
@@ -157,13 +196,20 @@ def build_fast(
     *,
     console: bool = False,
     app_bundle: bool = False,
+    bundle_format: str | None = None,
     no_sign: bool = False,
     log: LogFn | None = None,
 ) -> Path:
-    """Build a directory bundle, or a macOS ``.app`` when requested."""
+    """Build a directory bundle, macOS ``.app``, ``.dmg``, or ``.zip``."""
     started = time.perf_counter()
+    requested_format = (
+        bundle_format if bundle_format is not None else ("app" if app_bundle else "dir")
+    )
+    if requested_format not in BUNDLE_FORMATS:
+        raise RuntimeError(f"unsupported bundle format: {requested_format!r}")
+    app_bundle = requested_format in {"app", "dmg", "zip"}
     if app_bundle and sys.platform != "darwin":
-        raise RuntimeError("macOS .app bundles are only supported on macOS")
+        raise RuntimeError("macOS bundles are only supported on macOS")
     assets = project.frontend_dist
     if not (assets / "index.html").is_file():
         raise RuntimeError(
@@ -191,15 +237,26 @@ def build_fast(
     out_dir = project.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     layout = "macos_app" if app_bundle else "directory"
-    bundle_format = "app" if app_bundle else "dir"
+    hook_bundle_format = "app" if app_bundle else "dir"
     bundle_name = render_artifact_name(project, options, app_bundle=app_bundle)
-    final_dir = (out_dir / bundle_name).resolve()
-    if (
-        final_dir.parent != out_dir.resolve()
-        or final_dir == project.root.resolve()
-        or final_dir == out_dir.resolve()
-    ):
-        raise RuntimeError(f"refusing unsafe bundle output path: {final_dir}")
+    final_dir = _safe_output_path(out_dir, bundle_name, project.root, "bundle")
+    artifact_name: str | None = None
+    final_artifact: Path | None = None
+    if requested_format in {"dmg", "zip"}:
+        artifact_name = render_artifact_name(
+            project, options, app_bundle=True, output_format=requested_format
+        )
+        final_artifact = _safe_output_path(
+            out_dir, artifact_name, project.root, "artifact"
+        )
+    artifacts = [
+        {
+            "format": "app" if app_bundle else "dir",
+            "path": bundle_name,
+        }
+    ]
+    if artifact_name is not None:
+        artifacts.append({"format": requested_format, "path": artifact_name})
 
     staging_root = Path(tempfile.mkdtemp(prefix=".pywing-build-", dir=out_dir))
     staging = staging_root / bundle_name
@@ -316,7 +373,7 @@ def build_fast(
             options.after_pack,
             "after_pack",
             staging,
-            bundle_format=bundle_format,
+            bundle_format=hook_bundle_format,
             layout=layout,
             log=log,
         )
@@ -339,6 +396,7 @@ def build_fast(
                 resources_relpath=resources_relpath,
                 extra_resources=extra_manifest,
                 signing=signing_info,
+                artifacts=artifacts,
             )
 
         if app_bundle:
@@ -355,7 +413,7 @@ def build_fast(
                 options.after_sign,
                 "after_sign",
                 staging,
-                bundle_format=bundle_format,
+                bundle_format=hook_bundle_format,
                 layout=layout,
                 log=log,
             )
@@ -365,7 +423,7 @@ def build_fast(
                 options.after_sign,
                 "after_sign",
                 staging,
-                bundle_format=bundle_format,
+                bundle_format=hook_bundle_format,
                 layout=layout,
                 log=log,
             )
@@ -375,19 +433,44 @@ def build_fast(
                 f"[fast] manifest: {manifest_path.relative_to(staging).as_posix()}",
             )
 
+        staged_artifact: Path | None = None
+        if final_artifact is not None:
+            assert artifact_name is not None
+            staged_artifact = staging_root / artifact_name
+            if requested_format == "dmg":
+                create_dmg(
+                    staging,
+                    staged_artifact,
+                    volume_name=project.title.strip() or project.name,
+                    staging_dir=staging_root / ".dmg-src",
+                    log=log,
+                )
+                sign_disk_image(staged_artifact, signing_config, log=log)
+            else:
+                create_zip(staging, staged_artifact, log=log)
+
         if final_dir.exists():
             shutil.rmtree(final_dir)
         os.replace(staging, final_dir)
+        result = final_dir
+        if final_artifact is not None:
+            assert staged_artifact is not None
+            if final_artifact.exists():
+                if final_artifact.is_dir():
+                    shutil.rmtree(final_artifact)
+                else:
+                    final_artifact.unlink()
+            os.replace(staged_artifact, final_artifact)
+            result = final_artifact
     finally:
         if staging_root.exists():
             shutil.rmtree(staging_root, ignore_errors=True)
 
-    size = sum(
-        path.stat().st_size for path in final_dir.rglob("*") if path.is_file()
-    )
+    size = _path_size(result)
+    label = "bundle" if result == final_dir else "artifact"
     say(
         log,
-        f"[fast] bundle ready: {final_dir} ({size / (1024 * 1024):.1f} MB, "
+        f"[fast] {label} ready: {result} ({size / (1024 * 1024):.1f} MB, "
         f"{time.perf_counter() - started:.1f}s)",
     )
-    return final_dir
+    return result
