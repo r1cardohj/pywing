@@ -168,19 +168,41 @@ def _remove_path(path: Path) -> int:
     return size
 
 
+_RUNTIME_PRUNE_VERSION = "2"
+
+
+def _write_runtime_marker(marker: Path, source: str) -> None:
+    source_line = source.splitlines()[0] if source.strip() else ""
+    marker.write_text(
+        f"{source_line}\npruned={_RUNTIME_PRUNE_VERSION}\n", encoding="utf-8"
+    )
+
+
 def _prune_runtime(runtime_dir: Path, *, log: LogFn | None = None) -> None:
     """Drop runtime pieces a pywing app never needs (pip, Tk, docs, headers)."""
-    lib = runtime_dir / "lib"
-    py_dirs = sorted(p for p in lib.glob("python*") if p.is_dir())
-    py_dir = next(
-        (p for p in py_dirs if p.name.startswith("python") and p.name[6:7].isdigit()),
-        None,
-    )
+    is_windows = sys.platform == "win32"
+    posix_lib = runtime_dir / "lib"
+    py_dir: Path | None = None
+    if is_windows:
+        windows_lib = runtime_dir / "Lib"
+        if windows_lib.is_dir():
+            py_dir = windows_lib
+    elif posix_lib.is_dir():
+        py_dirs = sorted(p for p in posix_lib.glob("python*") if p.is_dir())
+        py_dir = next(
+            (
+                p
+                for p in py_dirs
+                if p.name.startswith("python") and p.name[6:7].isdigit()
+            ),
+            None,
+        )
     targets: list[Path] = [
         runtime_dir / "include",
         runtime_dir / "share",
-        lib / "pkgconfig",
     ]
+    if not is_windows:
+        targets.append(posix_lib / "pkgconfig")
     if py_dir is not None:
         for name in (
             "ensurepip",
@@ -194,16 +216,27 @@ def _prune_runtime(runtime_dir: Path, *, log: LogFn | None = None) -> None:
         ):
             targets.append(py_dir / name)
         targets.extend(py_dir.glob("config-*"))
-    for pattern in (
-        "tcl*",
-        "tk*",
-        "itcl*",
-        "thread*",
-        "libtcl*",
-        "libtk*",
-        "libpython*",
-    ):
-        targets.extend(lib.glob(pattern))
+    if is_windows:
+        # Never glob ``runtime/lib`` on Windows: it resolves to ``Lib`` on a
+        # case-insensitive filesystem, and patterns such as ``thread*`` would
+        # delete stdlib modules like ``threading.py``.
+        for pattern in ("tcl*", "tk*"):
+            targets.extend(runtime_dir.glob(pattern))
+        dlls = runtime_dir / "DLLs"
+        if dlls.is_dir():
+            for pattern in ("tcl*.dll", "tk*.dll", "_tkinter.pyd"):
+                targets.extend(dlls.glob(pattern))
+    else:
+        for pattern in (
+            "tcl*",
+            "tk*",
+            "itcl*",
+            "thread*",
+            "libtcl*",
+            "libtk*",
+            "libpython*",
+        ):
+            targets.extend(posix_lib.glob(pattern))
     bin_dir = runtime_dir / "bin"
     if bin_dir.is_dir():
         for item in bin_dir.iterdir():
@@ -227,15 +260,19 @@ def ensure_runtime(*, log: LogFn | None = None) -> Path:
     runtime_dir = runtimes / name
     marker = runtime_dir / ".pywing-runtime"
     if marker.is_file() and runtime_python(runtime_dir).is_file():
-        if "pruned=1" not in marker.read_text(encoding="utf-8", errors="ignore"):
+        marker_text = marker.read_text(encoding="utf-8", errors="ignore")
+        if f"pruned={_RUNTIME_PRUNE_VERSION}" in marker_text:
+            say(log, f"[fast] using cached runtime: {runtime_dir}")
+            return runtime_dir
+        if "pruned=" in marker_text and sys.platform == "win32":
+            # Old Windows pruning could delete stdlib modules such as
+            # threading.py; discard the cache entry and download a fresh copy.
+            shutil.rmtree(runtime_dir)
+        else:
             _prune_runtime(runtime_dir, log=log)
-            marker.write_text(
-                marker.read_text(encoding="utf-8", errors="ignore").rstrip()
-                + "\npruned=1\n",
-                encoding="utf-8",
-            )
-        say(log, f"[fast] using cached runtime: {runtime_dir}")
-        return runtime_dir
+            _write_runtime_marker(marker, marker_text)
+            say(log, f"[fast] using cached runtime: {runtime_dir}")
+            return runtime_dir
 
     url = resolve_runtime_asset(minor, triple, log=log)
     runtimes.mkdir(parents=True, exist_ok=True)
@@ -267,7 +304,7 @@ def ensure_runtime(*, log: LogFn | None = None) -> Path:
             shutil.rmtree(runtime_dir)
         os.replace(payload, runtime_dir)
         _prune_runtime(runtime_dir, log=log)
-        marker.write_text(url + "\npruned=1\n", encoding="utf-8")
+        _write_runtime_marker(marker, url)
         say(
             log,
             f"[fast] runtime ready in {time.perf_counter() - started:.1f}s",

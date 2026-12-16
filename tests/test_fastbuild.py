@@ -310,6 +310,39 @@ def test_prune_runtime_drops_unused_parts(tmp_path: Path) -> None:
     assert not (runtime_dir / "include").exists()
 
 
+def test_prune_runtime_windows_layout_keeps_stdlib(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(runtime.sys, "platform", "win32")
+    runtime_dir = tmp_path / "runtime"
+    lib = runtime_dir / "Lib"
+    dlls = runtime_dir / "DLLs"
+    (lib / "logging").mkdir(parents=True)
+    (lib / "logging" / "__init__.py").write_text("import threading\n", encoding="utf-8")
+    (lib / "threading.py").write_text("", encoding="utf-8")
+    for name in ("ensurepip", "idlelib", "tkinter", "turtledemo", "lib2to3", "pydoc_data", "site-packages", "test"):
+        (lib / name).mkdir(parents=True)
+        (lib / name / "junk.py").write_text("x", encoding="utf-8")
+    (runtime_dir / "tcl" / "tcl8.6").mkdir(parents=True)
+    dlls.mkdir(parents=True)
+    (dlls / "tcl86t.dll").write_bytes(b"x")
+    (dlls / "_tkinter.pyd").write_bytes(b"x")
+    (dlls / "_sqlite3.pyd").write_bytes(b"x")
+    (runtime_dir / "python.exe").write_bytes(b"x")
+    (runtime_dir / "include").mkdir()
+
+    runtime._prune_runtime(runtime_dir)
+
+    assert (lib / "threading.py").is_file()
+    assert (lib / "logging" / "__init__.py").is_file()
+    assert (dlls / "_sqlite3.pyd").is_file()
+    assert (runtime_dir / "python.exe").is_file()
+    for name in ("ensurepip", "idlelib", "tkinter", "turtledemo", "lib2to3", "pydoc_data", "site-packages", "test"):
+        assert not (lib / name).exists()
+    assert not (runtime_dir / "tcl").exists()
+    assert not (dlls / "tcl86t.dll").exists()
+    assert not (dlls / "_tkinter.pyd").exists()
+    assert not (runtime_dir / "include").exists()
+
+
 def test_pywing_runtime_dependencies_exclude_build_tooling(tmp_path: Path) -> None:
     site = tmp_path / "site"
     _write_dist(
