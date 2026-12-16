@@ -305,11 +305,11 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
 @click.option(
     "--bundle",
     "bundle_format",
-    type=click.Choice(["app", "dmg", "zip"]),
+    type=click.Choice(["dir", "app", "dmg", "zip"]),
     default=None,
     help=(
-        "Produce a platform bundle (.app, .dmg, or .zip). These formats are "
-        "macOS only; .dmg and .zip require --fast."
+        "Bundle format override. Defaults to [build].bundle (default: 'dir'). "
+        "'app', 'dmg', and 'zip' are macOS only; 'dmg' and 'zip' require --fast."
     ),
 )
 @click.option(
@@ -328,7 +328,7 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     help=(
         "Experimental: bundle the cached standalone Python runtime instead of "
         "compiling with Nuitka (fast builds; directory output, or .app/.dmg/.zip "
-        "with --bundle)."
+        "with --bundle / [build].bundle)."
     ),
 )
 @click.option(
@@ -353,19 +353,25 @@ def build_cmd(
         raise click.ClickException(
             "pywing currently supports Windows, macOS, and Linux"
         )
-    app_bundle = bundle_format == "app"
-    if bundle_format in {"app", "dmg", "zip"} and sys.platform != "darwin":
-        raise click.ClickException(
-            f"--bundle {bundle_format} is only supported on macOS"
-        )
-    if bundle_format in {"dmg", "zip"} and not fast:
-        raise click.ClickException(
-            f"--bundle {bundle_format} is only supported with --fast"
-        )
     if no_sign and not fast:
         raise click.ClickException("--no-sign is only supported with --fast")
 
     project = _load_project_or_die(project_path)
+    if bundle_format is not None:
+        selected_bundle = bundle_format
+        bundle_source = f"--bundle {selected_bundle}"
+    else:
+        selected_bundle = project.fast_options.bundle
+        bundle_source = f'[build].bundle = "{selected_bundle}"'
+    if selected_bundle in {"app", "dmg", "zip"} and sys.platform != "darwin":
+        raise click.ClickException(
+            f"{bundle_source} is only supported on macOS"
+        )
+    if selected_bundle in {"dmg", "zip"} and not fast:
+        raise click.ClickException(
+            f"{bundle_source} is only supported with --fast"
+        )
+    app_bundle = selected_bundle == "app"
     build_mode = (mode or project.build_mode).lower()
     out_dir = project.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -391,7 +397,7 @@ def build_cmd(
             bundle = build_fast(
                 project,
                 console=console,
-                bundle_format=bundle_format or "dir",
+                bundle_format=selected_bundle,
                 no_sign=no_sign,
                 log=_echo_safe,
             )

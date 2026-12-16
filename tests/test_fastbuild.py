@@ -696,7 +696,7 @@ def test_fast_build_creates_macos_app_bundle(tmp_path: Path, monkeypatch) -> Non
     )
     project_dir = _demo_project(
         tmp_path,
-        build_extra='icon = "assets/AppIcon.icns"\n',
+        build_extra='icon = "assets/AppIcon.icns"\nbundle = "app"\n',
         pyproject=(
             '[project]\nname = "demo"\nversion = "0.5.0"\n'
             'dependencies = ["demodep"]\n'
@@ -726,7 +726,7 @@ def test_fast_build_creates_macos_app_bundle(tmp_path: Path, monkeypatch) -> Non
     monkeypatch.setattr(builder, "build_launcher", lambda **kwargs: launcher)
     monkeypatch.setattr(builder.sys, "platform", "darwin")
 
-    bundle = builder.build_fast(project, app_bundle=True, no_sign=True)
+    bundle = builder.build_fast(project, no_sign=True)
 
     assert bundle == (project_dir / "dist" / "demo.app").resolve()
     contents = bundle / "Contents"
@@ -877,6 +877,68 @@ def test_cli_outer_bundle_formats_require_fast(
     assert f"--bundle {fmt} is only supported with --fast" in result.output
 
 
+@pytest.mark.parametrize("fmt", ["app", "dmg", "zip"])
+def test_cli_fast_uses_configured_bundle_format(
+    tmp_path: Path, monkeypatch, fmt: str
+) -> None:
+    project_dir = _demo_project(tmp_path, build_extra=f'bundle = "{fmt}"\n')
+    artifact = tmp_path / f"demo.{fmt}"
+    artifact.write_bytes(b"x")
+    calls: list[dict] = []
+
+    def fake_build(project, **kwargs):
+        calls.append(kwargs)
+        return artifact
+
+    monkeypatch.setattr(fastbuild, "build_fast", fake_build)
+    monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
+    result = CliRunner().invoke(
+        main, ["build", "--path", str(project_dir), "--fast"]
+    )
+    assert result.exit_code == 0, result.output
+    assert calls and calls[0]["bundle_format"] == fmt
+    assert "Built" in result.output
+
+
+def test_cli_fast_bundle_flag_overrides_configured_bundle(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project_dir = _demo_project(tmp_path, build_extra='bundle = "dmg"\n')
+    artifact = tmp_path / "demo.app"
+    artifact.mkdir()
+    calls: list[dict] = []
+
+    def fake_build(project, **kwargs):
+        calls.append(kwargs)
+        return artifact
+
+    monkeypatch.setattr(fastbuild, "build_fast", fake_build)
+    monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
+    result = CliRunner().invoke(
+        main,
+        ["build", "--path", str(project_dir), "--fast", "--bundle", "app"],
+    )
+    assert result.exit_code == 0, result.output
+    assert calls and calls[0]["bundle_format"] == "app"
+
+
+@pytest.mark.parametrize("fmt", ["dmg", "zip"])
+def test_cli_configured_outer_bundle_requires_fast(
+    tmp_path: Path, monkeypatch, fmt: str
+) -> None:
+    project_dir = _demo_project(tmp_path, build_extra=f'bundle = "{fmt}"\n')
+    monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
+    result = CliRunner().invoke(
+        main,
+        ["build", "--path", str(project_dir), "--skip-frontend"],
+    )
+    assert result.exit_code != 0
+    assert (
+        f'[build].bundle = "{fmt}" is only supported with --fast'
+        in result.output
+    )
+
+
 def test_cli_fast_passes_no_sign(tmp_path: Path, monkeypatch) -> None:
     project_dir = _demo_project(tmp_path)
     bundle = tmp_path / "demo.app"
@@ -927,6 +989,7 @@ def test_project_parses_distribution_build_options(tmp_path: Path) -> None:
             'after_pack = "echo pack"\n'
             'after_sign = ["echo sign1", "echo sign2"]\n'
             'artifact_name = "{name}-{version}-{platform}-{arch}"\n'
+            'bundle = "dmg"\n'
             "sign = false\n"
             'signing_identity = "Developer ID Application: Demo"\n'
             "hardened_runtime = true\n"
@@ -952,6 +1015,7 @@ def test_project_parses_distribution_build_options(tmp_path: Path) -> None:
     assert options.after_pack == ("echo pack",)
     assert options.after_sign == ("echo sign1", "echo sign2")
     assert options.artifact_name == "{name}-{version}-{platform}-{arch}"
+    assert options.bundle == "dmg"
     assert options.sign is False
     assert options.signing_identity == "Developer ID Application: Demo"
     assert options.hardened_runtime is True
@@ -987,6 +1051,18 @@ def test_project_parses_distribution_build_options(tmp_path: Path) -> None:
             r"\[build\]\.after_pack",
         ),
         ('sign = "yes"\n', r"\[build\]\.sign must be a boolean"),
+        (
+            'bundle = "exe"\n',
+            r"\[build\]\.bundle must be one of",
+        ),
+        (
+            'bundle = ""\n',
+            r"\[build\]\.bundle must be a non-empty string",
+        ),
+        (
+            "bundle = 123\n",
+            r"\[build\]\.bundle must be a non-empty string",
+        ),
         (
             'hardened_runtime = "yes"\n',
             r"\[build\]\.hardened_runtime must be a boolean",

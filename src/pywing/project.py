@@ -38,6 +38,7 @@ class FastBuildOptions:
     after_pack: tuple[str, ...] = ()
     after_sign: tuple[str, ...] = ()
     artifact_name: str | None = None
+    bundle: str = "dir"
     sign: bool = True
     signing_identity: str | None = None
     hardened_runtime: bool | None = None
@@ -95,6 +96,18 @@ frontend_dist = "dist-frontend"
 dev_url = "http://127.0.0.1:5173"
 before_dev_command = "npm run dev"
 before_build_command = "npm run build"
+
+# Bundle format: "dir", "app", "dmg", or "zip".
+# "app", "dmg", and "zip" are macOS only; "dmg" and "zip" require --fast.
+bundle = "dir"
+
+# macOS code signing and notarization for app/dmg/zip bundles.
+sign = true
+# signing_identity = "Developer ID Application: Your Name (TEAMID)"
+# hardened_runtime defaults to true for named identities, false for ad-hoc.
+# entitlements = "build/entitlements.plist"
+notarize = false
+# notarize_keychain_profile = "pywing-notary"
 """
 
 
@@ -310,6 +323,15 @@ def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildO
     else:
         icon = (project_root / raw_icon.strip()).resolve()
 
+    raw_bundle = build.get("bundle", "dir")
+    if not isinstance(raw_bundle, str) or not raw_bundle.strip():
+        raise ValueError("pywing.toml [build].bundle must be a non-empty string")
+    bundle = raw_bundle.strip().lower()
+    if bundle not in {"dir", "app", "dmg", "zip"}:
+        raise ValueError(
+            "pywing.toml [build].bundle must be one of: dir, app, dmg, zip"
+        )
+
     sign = build.get("sign", True)
     if not isinstance(sign, bool):
         raise ValueError("pywing.toml [build].sign must be a boolean")
@@ -367,6 +389,7 @@ def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildO
         after_pack=_command_list(build, "after_pack"),
         after_sign=_command_list(build, "after_sign"),
         artifact_name=_parse_artifact_name(build),
+        bundle=bundle,
         sign=sign,
         signing_identity=signing_identity,
         hardened_runtime=hardened_runtime,

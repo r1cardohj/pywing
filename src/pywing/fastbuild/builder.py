@@ -209,9 +209,12 @@ def build_fast(
 ) -> Path:
     """Build a directory bundle, macOS ``.app``, ``.dmg``, or ``.zip``."""
     started = time.perf_counter()
-    requested_format = (
-        bundle_format if bundle_format is not None else ("app" if app_bundle else "dir")
-    )
+    if bundle_format is not None:
+        requested_format = bundle_format
+    elif app_bundle:
+        requested_format = "app"
+    else:
+        requested_format = project.fast_options.bundle
     if requested_format not in BUNDLE_FORMATS:
         raise RuntimeError(f"unsupported bundle format: {requested_format!r}")
     app_bundle = requested_format in {"app", "dmg", "zip"}
