@@ -240,7 +240,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
   const fs::path site = app_root / L"site-packages";
   std::wstring pythonpath = site.wstring();
-  std::error_code ec;
   for (const wchar_t* extra : {L"win32", L"win32\\lib", L"Pythonwin"}) {
     const fs::path candidate = site / extra;
     if (fs::is_directory(candidate, ec)) {
