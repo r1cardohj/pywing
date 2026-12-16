@@ -134,12 +134,14 @@ def _site_distributions(site: Path):
     return list(importlib.metadata.distributions(path=[str(site)]))
 
 
-def _fake_runtime(tmp_path: Path, *, python_series: str | None = "3.12") -> Path:
+def _fake_runtime(tmp_path: Path, *, python_series: str | None = None) -> Path:
     runtime_dir = tmp_path / "runtime"
     (runtime_dir / "bin").mkdir(parents=True)
     python = runtime_dir / "bin" / "python3"
     python.write_text("#!/bin/sh\n", encoding="utf-8")
     python.chmod(0o755)
+    if python_series is None:
+        python_series = f"{sys.version_info.major}.{sys.version_info.minor}"
     if python_series:
         (runtime_dir / "lib" / f"python{python_series}").mkdir(parents=True)
     (runtime_dir / "marker.txt").write_text("runtime", encoding="utf-8")
@@ -336,8 +338,11 @@ def test_resolves_transitive_deps_extras_markers_and_copies_metadata(tmp_path: P
         project, distributions=_site_distributions(site)
     )
     names = {package.name for package in plan.packages}
-    assert names == {"rootpkg", "deepdep", "transdep", "optionaldep", "extraopt"}
-    assert "winonly" not in names and "skipme" not in names
+    expected = {"rootpkg", "deepdep", "transdep", "optionaldep", "extraopt"}
+    if sys.platform == "win32":
+        expected.add("winonly")
+    assert names == expected
+    assert "skipme" not in names
     reasons = {package.name: package.reasons for package in plan.packages}
     assert any("pyproject.toml" in reason for reason in reasons["rootpkg"])
     assert any("optional-dependencies" in reason for reason in reasons["extraopt"])
@@ -354,7 +359,10 @@ def test_resolves_transitive_deps_extras_markers_and_copies_metadata(tmp_path: P
     assert (target / "rootpkg-1.0.dist-info" / "top_level.txt").is_file()
     # dist-info files missing from RECORD are still copied.
     assert (target / "deepdep-1.0.dist-info" / "NOTICE.txt").is_file()
-    assert not (target / "winonly.py").exists()
+    if sys.platform == "win32":
+        assert (target / "winonly.py").is_file()
+    else:
+        assert not (target / "winonly.py").exists()
     assert not (target / "skipme.py").exists()
     assert not (target / "myapp").exists()
 
@@ -622,9 +630,10 @@ def test_fast_build_creates_self_contained_bundle(tmp_path: Path, monkeypatch) -
     assert (bundle / "launcher.conf").read_text(encoding="utf-8") == (
         "entry=src-pywing/main.py\napp=app\n"
     )
-    launcher_file = bundle / "demo"
+    launcher_file = bundle / builder.launcher_filename(project.name)
     assert launcher_file.read_bytes() == b"launcher"
-    assert launcher_file.stat().st_mode & stat.S_IXUSR
+    if os.name != "nt":
+        assert launcher_file.stat().st_mode & stat.S_IXUSR
     assert (bundle / "runtime" / "bin" / "python3").is_file()
     assert (bundle / "bootstrap.py").is_file()
     assert "000_before.py" in (bundle / "bootstrap.py").read_text(encoding="utf-8")
@@ -743,7 +752,8 @@ def test_fast_build_creates_macos_app_bundle(tmp_path: Path, monkeypatch) -> Non
 
     launcher_file = contents / "MacOS" / "demo"
     assert launcher_file.read_bytes() == b"launcher"
-    assert launcher_file.stat().st_mode & stat.S_IXUSR
+    if os.name != "nt":
+        assert launcher_file.stat().st_mode & stat.S_IXUSR
     resources = contents / "Resources"
     assert (resources / "launcher.conf").read_text(encoding="utf-8") == (
         "entry=src-pywing/main.py\napp=app\n"
@@ -773,7 +783,8 @@ def test_fast_build_creates_macos_app_bundle(tmp_path: Path, monkeypatch) -> Non
 def test_precompile_rejects_runtime_python_mismatch(tmp_path: Path) -> None:
     app_dir = tmp_path / "app"
     app_dir.mkdir()
-    runtime_dir = _fake_runtime(tmp_path, python_series="3.11")
+    mismatch = "3.11" if sys.version_info[:2] != (3, 11) else "3.10"
+    runtime_dir = _fake_runtime(tmp_path, python_series=mismatch)
     with pytest.raises(RuntimeError, match="does not match"):
         builder._precompile(app_dir, runtime_dir, log=None)
 
