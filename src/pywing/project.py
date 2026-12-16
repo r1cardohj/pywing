@@ -21,6 +21,7 @@ class FastBuildOptions:
     hookspath: tuple[Path, ...] = ()
     runtime_hooks: tuple[Path, ...] = ()
     precompile: bool = True
+    icon: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class PywingProject:
     before_build_command: str
     plugins: dict[str, Any] = field(default_factory=dict)
     fast_options: FastBuildOptions = field(default_factory=FastBuildOptions)
+    bundle_id: str | None = None
 
     @property
     def uses_dev_server(self) -> bool:
@@ -106,6 +108,14 @@ def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildO
             for raw in _build_string_list(build, key)
         )
 
+    raw_icon = build.get("icon")
+    if raw_icon is None:
+        icon = None
+    elif not isinstance(raw_icon, str) or not raw_icon.strip():
+        raise ValueError("pywing.toml [build].icon must be a non-empty string")
+    else:
+        icon = (project_root / raw_icon.strip()).resolve()
+
     return FastBuildOptions(
         include_packages=_build_string_list(build, "include_packages"),
         exclude_packages=_build_string_list(build, "exclude_packages"),
@@ -113,6 +123,7 @@ def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildO
         hookspath=_paths("hookspath"),
         runtime_hooks=_paths("runtime_hooks"),
         precompile=precompile,
+        icon=icon,
     )
 
 
@@ -182,6 +193,13 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
         raise ValueError(
             "pywing.toml [build] before_dev_command requires dev_url"
         )
+    raw_bundle_id = app.get("bundle_id")
+    if raw_bundle_id is None:
+        bundle_id = None
+    elif not isinstance(raw_bundle_id, str) or not raw_bundle_id.strip():
+        raise ValueError("pywing.toml [app].bundle_id must be a non-empty string")
+    else:
+        bundle_id = raw_bundle_id.strip()
 
     return PywingProject(
         root=project_root,
@@ -202,6 +220,7 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
         before_build_command=before_build_command,
         plugins=dict(plugins),
         fast_options=_parse_fast_options(project_root, build),
+        bundle_id=bundle_id,
     )
 
 

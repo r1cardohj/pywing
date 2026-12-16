@@ -323,7 +323,7 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     is_flag=True,
     help=(
         "Experimental: bundle the cached standalone Python runtime instead of "
-        "compiling with Nuitka (much faster builds, directory output)."
+        "compiling with Nuitka (fast builds; directory output, or .app with --app)."
     ),
 )
 def build_cmd(
@@ -365,12 +365,15 @@ def build_cmd(
         )
 
     if fast:
-        if app_bundle:
-            raise click.ClickException("--app is not supported with --fast yet")
         from pywing.fastbuild import build_fast
 
         try:
-            bundle = build_fast(project, console=console, log=_echo_safe)
+            bundle = build_fast(
+                project,
+                console=console,
+                app_bundle=app_bundle,
+                log=_echo_safe,
+            )
         except Exception as exc:  # noqa: BLE001
             raise click.ClickException(str(exc)) from exc
         size = sum(

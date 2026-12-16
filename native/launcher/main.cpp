@@ -83,8 +83,19 @@ fs::path executable_path(const char* argv0) {
             : fs::weakly_canonical(absolute);
 }
 
+fs::path bundle_root_from_executable(const fs::path& executable) {
+  const fs::path parent = executable.parent_path();
+  if (parent.filename() == "MacOS") {
+    const fs::path resources = parent.parent_path() / "Resources";
+    std::error_code ec;
+    if (fs::is_regular_file(resources / "launcher.conf", ec)) return resources;
+  }
+  return parent;
+}
+
 int launch(int argc, char** argv) {
-  const fs::path root = executable_path(argc > 0 ? argv[0] : nullptr).parent_path();
+  const fs::path root =
+      bundle_root_from_executable(executable_path(argc > 0 ? argv[0] : nullptr));
   const fs::path app_root = (root / read_conf(root, "app", "app")).lexically_normal();
   const std::string entry_rel = read_conf(root, "entry", "src-pywing/main.py");
   if (entry_rel.empty() || fs::path(entry_rel).is_absolute()) {

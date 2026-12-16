@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.metadata
 import json
 import os
+import plistlib
 import stat
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from click.testing import CliRunner
 
 from pywing import fastbuild
 from pywing.cli import main
-from pywing.fastbuild import bootstrap, builder, deps, hooks, runtime
+from pywing.fastbuild import bootstrap, builder, deps, hooks, macapp, runtime
 from pywing.project import load_project
 
 
@@ -148,8 +149,17 @@ def test_project_parses_fast_build_options(tmp_path: Path) -> None:
             'extras = ["speed"]\n'
             'hookspath = ["hooks"]\n'
             'runtime_hooks = ["hooks/rth.py"]\n'
+            'icon = "assets/AppIcon.icns"\n'
             "precompile = false\n"
         ),
+    )
+    toml_path = project_dir / "pywing.toml"
+    toml_path.write_text(
+        toml_path.read_text(encoding="utf-8").replace(
+            'title = "Demo"',
+            'title = "Demo"\nbundle_id = "com.example.demo"',
+        ),
+        encoding="utf-8",
     )
     project = load_project(project_dir)
     options = project.fast_options
@@ -158,7 +168,9 @@ def test_project_parses_fast_build_options(tmp_path: Path) -> None:
     assert options.extras == ("speed",)
     assert options.hookspath == ((project_dir / "hooks").resolve(),)
     assert options.runtime_hooks == ((project_dir / "hooks" / "rth.py").resolve(),)
+    assert options.icon == (project_dir / "assets" / "AppIcon.icns").resolve()
     assert options.precompile is False
+    assert project.bundle_id == "com.example.demo"
 
     bad_dir = _demo_project(tmp_path / "bad", build_extra='include_packages = "x"\n')
     with pytest.raises(ValueError, match=r"\[build\].include_packages"):
@@ -644,6 +656,101 @@ def test_fast_build_creates_self_contained_bundle(tmp_path: Path, monkeypatch) -
     assert not stale.exists()
 
 
+def test_macos_app_rejects_non_icns_icon(tmp_path: Path) -> None:
+    project_dir = _demo_project(tmp_path, build_extra='icon = "icon.png"\n')
+    icon = project_dir / "icon.png"
+    icon.write_bytes(b"png")
+    project = load_project(project_dir)
+    resources = tmp_path / "Resources"
+    resources.mkdir()
+    with pytest.raises(RuntimeError, match=r"\.icns"):
+        macapp.install_icon(project, project.fast_options, resources)
+
+
+def test_fast_build_creates_macos_app_bundle(tmp_path: Path, monkeypatch) -> None:
+    site = tmp_path / "site"
+    _write_dist(site, "pywing", files={"pywing/__init__.py": ""})
+    _write_dist(
+        site,
+        "demodep",
+        files={"demodep.py": "VALUE = 1\n"},
+        top_level=["demodep"],
+    )
+    project_dir = _demo_project(
+        tmp_path,
+        build_extra='icon = "assets/AppIcon.icns"\n',
+        pyproject=(
+            '[project]\nname = "demo"\nversion = "0.5.0"\n'
+            'dependencies = ["demodep"]\n'
+        ),
+    )
+    toml_path = project_dir / "pywing.toml"
+    toml_path.write_text(
+        toml_path.read_text(encoding="utf-8").replace(
+            'title = "Demo"',
+            'title = "Demo"\nbundle_id = "com.example.demo"',
+        ),
+        encoding="utf-8",
+    )
+    icon_path = project_dir / "assets" / "AppIcon.icns"
+    icon_path.parent.mkdir()
+    icon_path.write_bytes(b"icns-fake")
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    runtime_dir = _fake_runtime(tmp_path)
+    launcher = _fake_launcher(tmp_path)
+    monkeypatch.setattr(
+        builder, "resolve_dependencies", lambda *args, **kwargs: plan
+    )
+    monkeypatch.setattr(builder, "ensure_runtime", lambda **kwargs: runtime_dir)
+    monkeypatch.setattr(builder, "build_launcher", lambda **kwargs: launcher)
+    monkeypatch.setattr(builder.sys, "platform", "darwin")
+
+    bundle = builder.build_fast(project, app_bundle=True)
+
+    assert bundle == (project_dir / "dist" / "demo.app").resolve()
+    contents = bundle / "Contents"
+    info = plistlib.loads((contents / "Info.plist").read_bytes())
+    assert info["CFBundleExecutable"] == "demo"
+    assert info["CFBundleDisplayName"] == "Demo"
+    assert info["CFBundleIdentifier"] == "com.example.demo"
+    assert info["CFBundlePackageType"] == "APPL"
+    assert info["CFBundleShortVersionString"] == "0.5.0"
+    assert info["CFBundleIconFile"] == "AppIcon.icns"
+    assert info["LSMinimumSystemVersion"] == "11.0"
+    assert info["NSHighResolutionCapable"] is True
+    assert (contents / "PkgInfo").read_text(encoding="ascii") == "APPL????"
+
+    launcher_file = contents / "MacOS" / "demo"
+    assert launcher_file.read_bytes() == b"launcher"
+    assert launcher_file.stat().st_mode & stat.S_IXUSR
+    resources = contents / "Resources"
+    assert (resources / "launcher.conf").read_text(encoding="utf-8") == (
+        "entry=src-pywing/main.py\napp=app\n"
+    )
+    assert (resources / "bootstrap.py").is_file()
+    assert (resources / "runtime" / "bin" / "python3").is_file()
+    assert (resources / "app" / "pywing.toml").is_file()
+    assert (resources / "app" / "site-packages" / "pywing" / "__init__.py").is_file()
+    assert (resources / "app" / "site-packages" / "demodep.py").is_file()
+    assert (resources / "AppIcon.icns").read_bytes() == b"icns-fake"
+
+    manifest = json.loads(
+        (resources / "build-manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["layout"] == "macos_app"
+    assert manifest["runtime"]["path"] == "Contents/Resources/runtime"
+    paths = {entry["path"] for entry in manifest["files"]}
+    assert "Contents/MacOS/demo" in paths
+    assert "Contents/Info.plist" in paths
+    assert "Contents/Resources/AppIcon.icns" in paths
+    assert "Contents/Resources/app/site-packages/demodep.py" in paths
+    assert not any(path.startswith("Contents/Resources/runtime/") for path in paths)
+    assert "Contents/Resources/build-manifest.json" not in paths
+
+
 def test_precompile_rejects_runtime_python_mismatch(tmp_path: Path) -> None:
     app_dir = tmp_path / "app"
     app_dir.mkdir()
@@ -681,12 +788,23 @@ def test_cli_fast_calls_fast_builder(tmp_path: Path, monkeypatch) -> None:
     assert str(bundle) in result.output
 
 
-def test_cli_fast_rejects_app_bundle(tmp_path: Path, monkeypatch) -> None:
+def test_cli_fast_passes_app_bundle_flag(tmp_path: Path, monkeypatch) -> None:
     project_dir = _demo_project(tmp_path)
-    monkeypatch.setattr(fastbuild, "build_fast", lambda *a, **k: tmp_path)
+    bundle = tmp_path / "demo.app"
+    bundle.mkdir()
+    (bundle / "file.bin").write_bytes(b"x" * 1024)
+    calls: list[dict] = []
+
+    def fake_build(project, **kwargs):
+        calls.append(kwargs)
+        return bundle
+
+    monkeypatch.setattr(fastbuild, "build_fast", fake_build)
+    monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
     result = CliRunner().invoke(
         main, ["build", "--path", str(project_dir), "--fast", "--app"]
     )
-    if sys.platform == "darwin":
-        assert result.exit_code != 0
-        assert "--app" in result.output
+    assert result.exit_code == 0, result.output
+    assert calls and calls[0]["app_bundle"] is True
+    assert "Built" in result.output
+    assert str(bundle) in result.output

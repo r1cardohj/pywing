@@ -17,6 +17,7 @@ from .bootstrap import install_runtime_hooks, render_bootstrap
 from .deps import copy_dependencies, resolve_dependencies
 from .files import project_ignore
 from .launcher import build_launcher, launcher_filename
+from .macapp import install_icon, write_app_metadata
 from .manifest import write_manifest
 from .runtime import (
     LogFn,
@@ -50,10 +51,13 @@ def build_fast(
     project: PywingProject,
     *,
     console: bool = False,
+    app_bundle: bool = False,
     log: LogFn | None = None,
 ) -> Path:
-    """Build a directory bundle using the bundled CPython runtime."""
+    """Build a directory bundle, or a macOS ``.app`` when requested."""
     started = time.perf_counter()
+    if app_bundle and sys.platform != "darwin":
+        raise RuntimeError("macOS .app bundles are only supported on macOS")
     assets = project.frontend_dist
     if not (assets / "index.html").is_file():
         raise RuntimeError(
@@ -77,7 +81,7 @@ def build_fast(
 
     out_dir = project.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
-    bundle_name = f"{project.name}-fast"
+    bundle_name = f"{project.name}.app" if app_bundle else f"{project.name}-fast"
     final_dir = (out_dir / bundle_name).resolve()
     if (
         final_dir.parent != out_dir.resolve()
@@ -88,9 +92,22 @@ def build_fast(
 
     staging: Path | None = Path(tempfile.mkdtemp(prefix=f".{bundle_name}-", dir=out_dir))
     try:
-        shutil.copytree(runtime_dir, staging / "runtime", symlinks=True)
+        contents_dir: Path | None = None
+        resources_dir: Path | None = None
+        macos_dir: Path | None = None
+        if app_bundle:
+            contents_dir = staging / "Contents"
+            resources_dir = contents_dir / "Resources"
+            macos_dir = contents_dir / "MacOS"
+            resources_dir.mkdir(parents=True)
+            macos_dir.mkdir(parents=True)
+            bundle_root = resources_dir
+        else:
+            bundle_root = staging
 
-        app_dir = staging / "app"
+        shutil.copytree(runtime_dir, bundle_root / "runtime", symlinks=True)
+
+        app_dir = bundle_root / "app"
         shutil.copytree(
             project.root,
             app_dir,
@@ -112,15 +129,18 @@ def build_fast(
         conf_lines = ["entry=" + entry_rel, "app=app"]
         if console:
             conf_lines.append("console=1")
-        (staging / "launcher.conf").write_text(
+        (bundle_root / "launcher.conf").write_text(
             "\n".join(conf_lines) + "\n", encoding="utf-8"
         )
-        (staging / "bootstrap.py").write_text(
+        (bundle_root / "bootstrap.py").write_text(
             render_bootstrap(entry_rel, runtime_hooks), encoding="utf-8"
         )
 
         launcher_name = launcher_filename(project.name)
-        launcher_dest = staging / launcher_name
+        launcher_dest = (
+            macos_dir / launcher_name if app_bundle else staging / launcher_name
+        )
+        assert launcher_dest is not None
         shutil.copy2(launcher, launcher_dest)
         launcher_dest.chmod(
             launcher_dest.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
@@ -129,14 +149,33 @@ def build_fast(
         if options.precompile:
             _precompile(app_dir, runtime_dir, log=log)
 
+        if app_bundle:
+            assert contents_dir is not None and resources_dir is not None
+            icon_file = install_icon(project, options, resources_dir)
+            write_app_metadata(
+                contents_dir,
+                project,
+                executable=launcher_name,
+                icon_file=icon_file,
+            )
+            manifest_dir = resources_dir
+            runtime_relpath = "Contents/Resources/runtime"
+            layout = "macos_app"
+        else:
+            manifest_dir = staging
+            runtime_relpath = "runtime"
+            layout = "directory"
+
         manifest_path = write_manifest(
             staging,
             project,
             plan,
             entry_rel=entry_rel,
             runtime_hooks=runtime_hooks,
-            launcher_name=launcher_name,
             runtime_dir=runtime_dir,
+            manifest_dir=manifest_dir,
+            runtime_relpath=runtime_relpath,
+            layout=layout,
         )
         say(log, f"[fast] manifest: {manifest_path.relative_to(staging).as_posix()}")
 

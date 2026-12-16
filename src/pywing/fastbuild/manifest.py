@@ -27,7 +27,7 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _app_version(project: PywingProject) -> str | None:
+def app_version(project: PywingProject) -> str | None:
     pyproject_path = project.root / "pyproject.toml"
     if not pyproject_path.is_file():
         return None
@@ -42,21 +42,22 @@ def _app_version(project: PywingProject) -> str | None:
     return str(version) if version else None
 
 
-def _file_entries(bundle_dir: Path, root_files: list[str]) -> list[dict[str, Any]]:
-    paths: list[Path] = []
-    for name in root_files:
-        candidate = bundle_dir / name
-        if candidate.is_file():
-            paths.append(candidate)
-    app_dir = bundle_dir / "app"
-    if app_dir.is_dir():
-        for candidate in sorted(app_dir.rglob("*")):
-            if candidate.is_file():
-                paths.append(candidate)
+def _file_entries(
+    bundle_dir: Path,
+    *,
+    manifest_path: Path,
+    runtime_relpath: str,
+) -> list[dict[str, Any]]:
+    manifest_rel = manifest_path.relative_to(bundle_dir).as_posix()
+    runtime_prefix = runtime_relpath.strip("/")
     entries: list[dict[str, Any]] = []
-    for path in sorted(set(paths), key=lambda item: item.relative_to(bundle_dir).as_posix()):
+    for path in sorted(bundle_dir.rglob("*")):
+        if not path.is_file():
+            continue
         relative = path.relative_to(bundle_dir).as_posix()
-        if relative == MANIFEST_FILENAME or relative.startswith("runtime/"):
+        if relative == manifest_rel:
+            continue
+        if relative == runtime_prefix or relative.startswith(runtime_prefix + "/"):
             continue
         entries.append(
             {
@@ -75,11 +76,15 @@ def write_manifest(
     *,
     entry_rel: str,
     runtime_hooks: list[str],
-    launcher_name: str,
     runtime_dir: Path | None = None,
+    manifest_dir: Path | None = None,
+    runtime_relpath: str = "runtime",
+    layout: str = "directory",
 ) -> Path:
+    manifest_dir = manifest_dir or bundle_dir
+    manifest_path = manifest_dir / MANIFEST_FILENAME
     runtime_info = {
-        "path": "runtime",
+        "path": runtime_relpath,
         "triple": runtime_triple(),
         "python": (
             runtime_python_version(runtime_dir)
@@ -104,9 +109,10 @@ def write_manifest(
         .replace("+00:00", "Z"),
         "app": {
             "name": project.name,
-            "version": _app_version(project),
+            "version": app_version(project),
             "entry": entry_rel,
         },
+        "layout": layout,
         "runtime": runtime_info,
         "packages": packages,
         "hooks": plan.hooks_applied,
@@ -114,12 +120,13 @@ def write_manifest(
         "excluded": plan.excluded,
         "warnings": plan.warnings,
         "files": _file_entries(
-            bundle_dir, [launcher_name, "launcher.conf", "bootstrap.py"]
+            bundle_dir,
+            manifest_path=manifest_path,
+            runtime_relpath=runtime_relpath,
         ),
     }
-    path = bundle_dir / MANIFEST_FILENAME
-    path.write_text(
+    manifest_path.write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
-    return path
+    return manifest_path
