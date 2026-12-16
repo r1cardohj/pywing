@@ -116,10 +116,22 @@ class App:
         """Add a plugin before ``run()`` (commands are namespaced per plugin)."""
         self.plugins.add(plugin)
 
-    def run(self) -> None:
+    def prepare(self) -> None:
+        """Register built-in and plugin commands (shared by real and mock hosts)."""
         install_window_commands(self.registry)
         self.plugins.install_commands(self.registry)
 
-        from pywing.platforms import create_host
+    def run(self, *, host_factory=None) -> None:
+        """Create the platform host and block until the app exits.
 
-        create_host(self).run()
+        ``host_factory`` is an optional ``(App) -> Host`` override used by
+        headless tests (see :class:`pywing.testing.MockRuntime`); the default
+        selects the OS backend via :func:`pywing.platforms.create_host`.
+        """
+        self.prepare()
+
+        if host_factory is None:
+            from pywing.platforms import create_host
+
+            host_factory = create_host
+        host_factory(self).run()
