@@ -1,0 +1,692 @@
+from __future__ import annotations
+
+import importlib.metadata
+import json
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from pywing import fastbuild
+from pywing.cli import main
+from pywing.fastbuild import bootstrap, builder, deps, hooks, runtime
+from pywing.project import load_project
+
+
+def _demo_project(
+    tmp_path: Path,
+    *,
+    frontend_dist: str = "src",
+    build_extra: str = "",
+    pyproject: str | None = None,
+    source_files: dict[str, str] | None = None,
+) -> Path:
+    project_dir = tmp_path / "demo"
+    (project_dir / "src-pywing").mkdir(parents=True)
+    (project_dir / "src").mkdir()
+    files = {"src-pywing/main.py": "print('hi')\n"}
+    if source_files:
+        files.update(source_files)
+    for relative, content in files.items():
+        path = project_dir / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    (project_dir / "src" / "index.html").write_text(
+        "<!doctype html>", encoding="utf-8"
+    )
+    (project_dir / "pywing.toml").write_text(
+        '[app]\nname = "demo"\nentry = "src-pywing/main.py"\ntitle = "Demo"\n\n'
+        f'[build]\nfrontend_dist = "{frontend_dist}"\n{build_extra}\n',
+        encoding="utf-8",
+    )
+    if pyproject is not None:
+        (project_dir / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+    return project_dir
+
+
+def _write_dist(
+    site: Path,
+    name: str,
+    version: str = "1.0",
+    *,
+    files: dict[str, str | bytes] | None = None,
+    requires: list[str] | None = None,
+    entry_points: str | None = None,
+    top_level: list[str] | None = None,
+    editable: bool = False,
+    dist_info_files: dict[str, str] | None = None,
+    omit_from_record: set[str] | None = None,
+    record_extra: list[str] | None = None,
+) -> Path:
+    site.mkdir(parents=True, exist_ok=True)
+    written: list[str] = []
+    for relative, content in (files or {}).items():
+        path = site / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            path.write_bytes(content)
+        else:
+            path.write_text(content, encoding="utf-8")
+        written.append(Path(relative).as_posix())
+
+    dist_info_name = f"{name.replace('-', '_')}-{version}.dist-info"
+    dist_info = site / dist_info_name
+    dist_info.mkdir(parents=True, exist_ok=True)
+    metadata_lines = [
+        "Metadata-Version: 2.1",
+        f"Name: {name}",
+        f"Version: {version}",
+    ]
+    for requirement in requires or []:
+        metadata_lines.append(f"Requires-Dist: {requirement}")
+    metadata = "\n".join(metadata_lines) + "\n"
+    (dist_info / "METADATA").write_text(metadata, encoding="utf-8")
+    written.append(f"{dist_info_name}/METADATA")
+    if top_level:
+        (dist_info / "top_level.txt").write_text(
+            "\n".join(top_level) + "\n", encoding="utf-8"
+        )
+        written.append(f"{dist_info_name}/top_level.txt")
+    if entry_points is not None:
+        (dist_info / "entry_points.txt").write_text(entry_points, encoding="utf-8")
+        written.append(f"{dist_info_name}/entry_points.txt")
+    if editable:
+        (dist_info / "direct_url.json").write_text(
+            json.dumps({"dir_info": {"editable": True}, "url": "file:///tmp/x"}),
+            encoding="utf-8",
+        )
+        written.append(f"{dist_info_name}/direct_url.json")
+    for filename, content in (dist_info_files or {}).items():
+        (dist_info / filename).write_text(content, encoding="utf-8")
+        represented = f"{dist_info_name}/{filename}"
+        if filename not in (omit_from_record or set()):
+            written.append(represented)
+
+    omitted = omit_from_record or set()
+    record_lines = [f"{path},," for path in written if path not in omitted]
+    record_lines.extend(f"{line},," for line in (record_extra or []))
+    record_lines.append(f"{dist_info_name}/RECORD,,")
+    (dist_info / "RECORD").write_text(
+        "\n".join(record_lines) + "\n", encoding="utf-8"
+    )
+    return dist_info
+
+
+def _site_distributions(site: Path):
+    return list(importlib.metadata.distributions(path=[str(site)]))
+
+
+def _fake_runtime(tmp_path: Path, *, python_series: str | None = "3.12") -> Path:
+    runtime_dir = tmp_path / "runtime"
+    (runtime_dir / "bin").mkdir(parents=True)
+    python = runtime_dir / "bin" / "python3"
+    python.write_text("#!/bin/sh\n", encoding="utf-8")
+    python.chmod(0o755)
+    if python_series:
+        (runtime_dir / "lib" / f"python{python_series}").mkdir(parents=True)
+    (runtime_dir / "marker.txt").write_text("runtime", encoding="utf-8")
+    return runtime_dir
+
+
+def _fake_launcher(tmp_path: Path) -> Path:
+    launcher = tmp_path / "launcher"
+    launcher.write_bytes(b"launcher")
+    launcher.chmod(0o755)
+    return launcher
+
+
+def test_project_parses_fast_build_options(tmp_path: Path) -> None:
+    project_dir = _demo_project(
+        tmp_path,
+        build_extra=(
+            'include_packages = ["extra-pkg"]\n'
+            'exclude_packages = ["skip-pkg"]\n'
+            'extras = ["speed"]\n'
+            'hookspath = ["hooks"]\n'
+            'runtime_hooks = ["hooks/rth.py"]\n'
+            "precompile = false\n"
+        ),
+    )
+    project = load_project(project_dir)
+    options = project.fast_options
+    assert options.include_packages == ("extra-pkg",)
+    assert options.exclude_packages == ("skip-pkg",)
+    assert options.extras == ("speed",)
+    assert options.hookspath == ((project_dir / "hooks").resolve(),)
+    assert options.runtime_hooks == ((project_dir / "hooks" / "rth.py").resolve(),)
+    assert options.precompile is False
+
+    bad_dir = _demo_project(tmp_path / "bad", build_extra='include_packages = "x"\n')
+    with pytest.raises(ValueError, match=r"\[build\].include_packages"):
+        load_project(bad_dir)
+
+
+def test_hook_helpers_and_entry_point_provider(tmp_path: Path, monkeypatch) -> None:
+    site = tmp_path / "site"
+    _write_dist(
+        site,
+        "helperpkg",
+        files={
+            "helperpkg/__init__.py": "",
+            "helperpkg/sub/__init__.py": "",
+            "helperpkg/sub/mod.py": "",
+        },
+        top_level=["helperpkg"],
+    )
+    dist = next(
+        item
+        for item in _site_distributions(site)
+        if deps.distribution_name(item) == "helperpkg"
+    )
+
+    def fake_distribution(name: str):
+        if deps.canonicalize_name(name) == "helperpkg":
+            return dist
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(hooks.importlib.metadata, "distribution", fake_distribution)
+    assert hooks.collect_submodules("helperpkg") == [
+        "helperpkg",
+        "helperpkg.sub",
+        "helperpkg.sub.mod",
+    ]
+    assert hooks.collect_data_files("helperpkg") == ["helperpkg"]
+    assert hooks.collect_dynamic_libs("helperpkg") == ["helperpkg"]
+    assert hooks.copy_metadata("helperpkg") == ["helperpkg"]
+
+    provider_dir = tmp_path / "provider-hooks"
+    provider_dir.mkdir()
+    hook_file = provider_dir / "hook-helperpkg.py"
+    hook_file.write_text("hidden_imports = []\n", encoding="utf-8")
+
+    class FakeEntryPoint:
+        name = "provider"
+
+        def load(self):
+            return lambda: [str(provider_dir)]
+
+    monkeypatch.setattr(
+        hooks.importlib.metadata,
+        "entry_points",
+        lambda group=None: [FakeEntryPoint()],
+    )
+    registry = hooks.HookRegistry([], project_root=tmp_path, warnings=[])
+    spec = registry.find("helperpkg")
+    assert spec is not None
+    assert spec.source == hook_file.resolve()
+
+
+def test_runtime_triple_maps_platforms(monkeypatch) -> None:
+    monkeypatch.setattr(runtime.sys, "platform", "darwin")
+    monkeypatch.setattr(runtime.platform, "machine", lambda: "arm64")
+    assert runtime.runtime_triple() == "aarch64-apple-darwin"
+
+    monkeypatch.setattr(runtime.sys, "platform", "win32")
+    monkeypatch.setattr(runtime.platform, "machine", lambda: "AMD64")
+    assert runtime.runtime_triple() == "x86_64-pc-windows-msvc"
+
+    monkeypatch.setattr(runtime.sys, "platform", "linux")
+    monkeypatch.setattr(runtime.platform, "machine", lambda: "x86_64")
+    assert runtime.runtime_triple() == "x86_64-unknown-linux-gnu"
+
+
+def test_prune_runtime_drops_unused_parts(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime"
+    py_dir = runtime_dir / "lib" / "python3.12"
+    (py_dir / "site-packages").mkdir(parents=True)
+    (py_dir / "os.py").write_text("", encoding="utf-8")
+    for name in ("ensurepip", "idlelib", "tkinter", "turtledemo", "lib2to3", "pydoc_data"):
+        (py_dir / name).mkdir()
+        (py_dir / name / "junk.py").write_text("x", encoding="utf-8")
+    (py_dir / "config-3.12-darwin").mkdir()
+    (runtime_dir / "lib" / "tklib").mkdir()
+    (runtime_dir / "lib" / "libpython3.12.dylib").write_bytes(b"x")
+    (runtime_dir / "include").mkdir()
+    (runtime_dir / "bin").mkdir()
+    (runtime_dir / "bin" / "python3").write_text("", encoding="utf-8")
+    (runtime_dir / "bin" / "pip3").write_text("", encoding="utf-8")
+
+    runtime._prune_runtime(runtime_dir)
+
+    assert (py_dir / "os.py").is_file()
+    assert (runtime_dir / "bin" / "python3").is_file()
+    assert not (py_dir / "site-packages").exists()
+    assert not (py_dir / "tkinter").exists()
+    assert not (runtime_dir / "lib" / "libpython3.12.dylib").exists()
+    assert not (runtime_dir / "bin" / "pip3").exists()
+    assert not (runtime_dir / "include").exists()
+
+
+def test_resolves_transitive_deps_extras_markers_and_copies_metadata(tmp_path: Path) -> None:
+    site = tmp_path / "site"
+    _write_dist(site, "pywing", files={"pywing/__init__.py": ""}, top_level=["pywing"])
+    _write_dist(
+        site,
+        "rootpkg",
+        requires=[
+            "deepdep>=1; python_version >= '3.0'",
+            "optionaldep; extra == 'speed'",
+            "skipme; extra == 'test'",
+            "winonly; sys_platform == 'win32'",
+        ],
+        files={"rootpkg/__init__.py": "", "rootpkg/data.txt": "data"},
+        top_level=["rootpkg"],
+    )
+    _write_dist(
+        site,
+        "deepdep",
+        requires=["transdep"],
+        files={
+            "deepdep/__init__.py": "",
+            "deepdep/sub.py": "",
+            "deepdep/data.json": "{}",
+        },
+        top_level=["deepdep"],
+        dist_info_files={"NOTICE.txt": "extra metadata"},
+        omit_from_record={"NOTICE.txt"},
+    )
+    _write_dist(site, "transdep", files={"transdep.py": ""}, top_level=["transdep"])
+    _write_dist(site, "optionaldep", files={"optionaldep.py": ""})
+    _write_dist(site, "extraopt", files={"extraopt.py": ""})
+    _write_dist(site, "skipme", files={"skipme.py": ""})
+    _write_dist(site, "winonly", files={"winonly.py": ""})
+    _write_dist(site, "myapp", files={"myapp/__init__.py": ""})
+
+    project_dir = _demo_project(
+        tmp_path,
+        build_extra='extras = ["speed"]\n',
+        pyproject=(
+            '[project]\nname = "myapp"\nversion = "0.5.0"\n'
+            'dependencies = ["rootpkg[speed]>=1"]\n'
+            '[project.optional-dependencies]\n'
+            'speed = ["extraopt"]\n'
+        ),
+    )
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    names = {package.name for package in plan.packages}
+    assert names == {"rootpkg", "deepdep", "transdep", "optionaldep", "extraopt"}
+    assert "winonly" not in names and "skipme" not in names
+    reasons = {package.name: package.reasons for package in plan.packages}
+    assert any("pyproject.toml" in reason for reason in reasons["rootpkg"])
+    assert any("optional-dependencies" in reason for reason in reasons["extraopt"])
+    assert "required by deepdep" in reasons["transdep"]
+
+    target = tmp_path / "out-site"
+    deps.copy_dependencies(plan, target)
+    assert (target / "rootpkg" / "__init__.py").is_file()
+    assert (target / "rootpkg" / "data.txt").read_text() == "data"
+    assert (target / "deepdep" / "sub.py").is_file()
+    assert (target / "deepdep" / "data.json").is_file()
+    assert (target / "transdep.py").is_file()
+    assert (target / "rootpkg-1.0.dist-info" / "METADATA").is_file()
+    assert (target / "rootpkg-1.0.dist-info" / "top_level.txt").is_file()
+    # dist-info files missing from RECORD are still copied.
+    assert (target / "deepdep-1.0.dist-info" / "NOTICE.txt").is_file()
+    assert not (target / "winonly.py").exists()
+    assert not (target / "skipme.py").exists()
+    assert not (target / "myapp").exists()
+
+
+def test_ast_scan_plugins_local_modules_and_editable_skip(
+    tmp_path: Path, monkeypatch
+) -> None:
+    site = tmp_path / "site"
+    _write_dist(site, "pywing", files={"pywing/__init__.py": ""})
+    _write_dist(site, "importedpkg", files={"importedpkg/__init__.py": ""})
+    _write_dist(site, "dynpkg", files={"dynpkg/__init__.py": ""})
+    _write_dist(
+        site,
+        "acme-plugin",
+        files={
+            "acme_plugin/__init__.py": "",
+            "acme_plugin/extra.py": "",
+        },
+        requires=["plugindep"],
+        top_level=["acme_plugin"],
+        entry_points="[pywing.plugins]\nacme = acme_plugin:create\n",
+    )
+    _write_dist(site, "plugindep", files={"plugindep.py": ""})
+    _write_dist(
+        site,
+        "editablepkg",
+        files={"editablepkg/__init__.py": "", "__editable__.pth": ""},
+        editable=True,
+    )
+
+    project_dir = _demo_project(
+        tmp_path,
+        build_extra="",
+        source_files={
+            "src-pywing/main.py": (
+                "import importlib\n"
+                "import importedpkg\n"
+                "import mylocal\n"
+                "from localpkg import thing\n"
+                "importlib.import_module('dynpkg')\n"
+                "try:\n"
+                "    import missingpkg\n"
+                "except ImportError:\n"
+                "    pass\n"
+                "import editablepkg\n"
+            ),
+            "src-pywing/mylocal.py": "thing = 1\n",
+            "src-pywing/localpkg/__init__.py": "thing = 1\n",
+        },
+    )
+    toml_path = project_dir / "pywing.toml"
+    toml_path.write_text(
+        toml_path.read_text(encoding="utf-8")
+        + "\n[plugins.acme]\ntoken = \"x\"\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        deps, "plugin_import_targets", lambda config: ["acme_plugin"]
+    )
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    names = {package.name for package in plan.packages}
+    assert {"importedpkg", "dynpkg", "acme-plugin", "plugindep"} <= names
+    assert "editablepkg" not in names
+    assert "mylocal" not in names and "localpkg" not in names
+    reasons = {package.name: package.reasons for package in plan.packages}
+    assert any("imported by src-pywing/main.py" in reason for reason in reasons["importedpkg"])
+    assert any("imported by src-pywing/main.py" in reason for reason in reasons["dynpkg"])
+    assert any("plugin module 'acme_plugin'" in reason for reason in reasons["acme-plugin"])
+    assert "required by acme-plugin" in reasons["plugindep"]
+    assert any("missingpkg" in warning for warning in plan.warnings)
+    assert any("editable distribution 'editablepkg'" in warning for warning in plan.warnings)
+
+    target = tmp_path / "out-site"
+    deps.copy_dependencies(plan, target)
+    assert "acme = acme_plugin:create" in (
+        target / "acme_plugin-1.0.dist-info" / "entry_points.txt"
+    ).read_text(encoding="utf-8")
+
+
+def test_explicit_exclude_path_traversal_and_hooks(tmp_path: Path) -> None:
+    site = tmp_path / "site"
+    _write_dist(site, "pywing", files={"pywing/__init__.py": ""})
+    _write_dist(
+        site,
+        "hookedpkg",
+        requires=["excluded-dep"],
+        files={
+            "hookedpkg/__init__.py": "",
+            "hookedpkg/tests/test_x.py": "",
+        },
+    )
+    _write_dist(site, "hookdep", files={"hookdep.py": ""})
+    _write_dist(site, "hook-dep", files={"hook_dep.py": ""})
+    _write_dist(site, "excluded-dep", files={"excluded_dep.py": ""})
+    _write_dist(
+        site,
+        "traversalpkg",
+        files={"traversalpkg.py": ""},
+        record_extra=["../evil.py", "/abs.py"],
+    )
+
+    project_dir = _demo_project(
+        tmp_path,
+        build_extra='hookspath = ["hooks"]\ninclude_packages = ["traversalpkg"]\n',
+        pyproject=(
+            '[project]\nname = "myapp"\nversion = "0.1.0"\n'
+            'dependencies = ["hookedpkg"]\n'
+        ),
+    )
+    hooks_dir = project_dir / "hooks"
+    hooks_dir.mkdir()
+    (hooks_dir / "hook-hookedpkg.py").write_text(
+        "hidden_imports = ['hookdep']\n"
+        "include_distributions = ['hook-dep']\n"
+        "runtime_hooks = ['rth_hook.py']\n"
+        "excludes = ['hookedpkg.tests', 'excluded-dep']\n",
+        encoding="utf-8",
+    )
+    (hooks_dir / "rth_hook.py").write_text(
+        "print('runtime hook')\n", encoding="utf-8"
+    )
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    names = {package.name for package in plan.packages}
+    assert names == {"hookedpkg", "hookdep", "hook-dep", "traversalpkg"}
+    assert "excluded-dep" not in names
+    assert plan.hooks_applied[0]["hook"] == "hook-hookedpkg.py"
+    assert plan.runtime_hooks == [(hooks_dir / "rth_hook.py").resolve()]
+
+    target = tmp_path / "out-site"
+    deps.copy_dependencies(plan, target)
+    assert (target / "hookedpkg" / "__init__.py").is_file()
+    assert not (target / "hookedpkg" / "tests").exists()
+    assert (target / "hookdep.py").is_file()
+    assert (target / "hook_dep.py").is_file()
+    assert (target / "traversalpkg.py").is_file()
+    assert not (target / "evil.py").exists()
+
+
+def test_bootstrap_processes_pth_hooks_argv_and_exit_code(tmp_path: Path) -> None:
+    bundle = tmp_path / "bundle"
+    site = bundle / "app" / "site-packages"
+    (site / "extra").mkdir(parents=True)
+    (site / "extra" / "pthmod.py").write_text("VALUE = 42\n", encoding="utf-8")
+    (site / "example.pth").write_text("extra\n", encoding="utf-8")
+    hook = site / "_pywing" / "runtime_hooks" / "000_hook.py"
+    hook.parent.mkdir(parents=True)
+    hook.write_text(
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "Path(os.environ['HOOK_MARKER']).write_text(json.dumps({"
+        "'frozen': getattr(sys, 'pywing_frozen', False), "
+        "'argv': sys.argv}))\n",
+        encoding="utf-8",
+    )
+    entry = bundle / "app" / "src-pywing" / "main.py"
+    entry.parent.mkdir(parents=True)
+    entry.write_text(
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "import pthmod\n"
+        "Path(os.environ['ENTRY_MARKER']).write_text(json.dumps({"
+        "'name': __name__, 'file': __file__, 'argv': sys.argv, "
+        "'path0': sys.path[0], 'pthmod': pthmod.VALUE, "
+        "'frozen': getattr(sys, 'pywing_frozen', False)}))\n"
+        "raise SystemExit(int(os.environ.get('EXIT_CODE', '0')))\n",
+        encoding="utf-8",
+    )
+    (bundle / "bootstrap.py").write_text(
+        bootstrap.render_bootstrap(
+            "src-pywing/main.py", ["_pywing/runtime_hooks/000_hook.py"]
+        ),
+        encoding="utf-8",
+    )
+    hook_marker = tmp_path / "hook.json"
+    entry_marker = tmp_path / "entry.json"
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"}
+    }
+    env.update(
+        {
+            "HOOK_MARKER": str(hook_marker),
+            "ENTRY_MARKER": str(entry_marker),
+            "EXIT_CODE": "0",
+        }
+    )
+    result = subprocess.run(
+        [sys.executable, "-B", "-s", str(bundle / "bootstrap.py"), "alpha", "--beta"],
+        cwd=str(bundle),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    hook_data = json.loads(hook_marker.read_text())
+    assert hook_data["frozen"] is True
+    assert hook_data["argv"] == [str(entry.resolve()), "alpha", "--beta"]
+    data = json.loads(entry_marker.read_text())
+    assert data["name"] == "__main__"
+    assert Path(data["file"]).resolve() == entry.resolve()
+    assert data["argv"] == [str(entry.resolve()), "alpha", "--beta"]
+    assert Path(data["path0"]).resolve() == entry.parent.resolve()
+    assert data["pthmod"] == 42
+    assert data["frozen"] is True
+
+    env["EXIT_CODE"] = "7"
+    result = subprocess.run(
+        [sys.executable, "-B", "-s", str(bundle / "bootstrap.py")],
+        cwd=str(bundle),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 7
+
+
+def test_fast_build_creates_self_contained_bundle(tmp_path: Path, monkeypatch) -> None:
+    site = tmp_path / "site"
+    _write_dist(site, "pywing", files={"pywing/__init__.py": ""})
+    _write_dist(
+        site,
+        "demodep",
+        files={"demodep.py": "VALUE = 1\n"},
+        top_level=["demodep"],
+    )
+    project_dir = _demo_project(
+        tmp_path,
+        build_extra='runtime_hooks = ["hooks/before.py"]\n',
+        pyproject=(
+            '[project]\nname = "demo"\nversion = "0.5.0"\n'
+            'dependencies = ["demodep"]\n'
+        ),
+    )
+    hook_path = project_dir / "hooks" / "before.py"
+    hook_path.parent.mkdir()
+    hook_path.write_text("print('before')\n", encoding="utf-8")
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    runtime_dir = _fake_runtime(tmp_path)
+    launcher = _fake_launcher(tmp_path)
+
+    monkeypatch.setattr(
+        builder, "resolve_dependencies", lambda *args, **kwargs: plan
+    )
+    monkeypatch.setattr(builder, "ensure_runtime", lambda **kwargs: runtime_dir)
+    monkeypatch.setattr(builder, "build_launcher", lambda **kwargs: launcher)
+
+    bundle = builder.build_fast(project)
+
+    assert bundle == (project_dir / "dist" / "demo-fast").resolve()
+    assert (bundle / "launcher.conf").read_text(encoding="utf-8") == (
+        "entry=src-pywing/main.py\napp=app\n"
+    )
+    launcher_file = bundle / "demo"
+    assert launcher_file.read_bytes() == b"launcher"
+    assert launcher_file.stat().st_mode & stat.S_IXUSR
+    assert (bundle / "runtime" / "bin" / "python3").is_file()
+    assert (bundle / "bootstrap.py").is_file()
+    assert "000_before.py" in (bundle / "bootstrap.py").read_text(encoding="utf-8")
+    assert (bundle / "app" / "pywing.toml").is_file()
+    assert (bundle / "app" / "src-pywing" / "main.py").is_file()
+    assert (bundle / "app" / "src" / "index.html").is_file()
+    assert (bundle / "app" / "site-packages" / "pywing" / "__init__.py").is_file()
+    assert (bundle / "app" / "site-packages" / "demodep.py").is_file()
+    assert (
+        bundle / "app" / "site-packages" / "demodep-1.0.dist-info" / "METADATA"
+    ).is_file()
+    copied_hook = (
+        bundle
+        / "app"
+        / "site-packages"
+        / "_pywing"
+        / "runtime_hooks"
+        / "000_before.py"
+    )
+    assert copied_hook.is_file()
+    assert any((bundle / "app" / "src-pywing").rglob("*.pyc"))
+    assert not (bundle / "app" / "dist").exists()
+
+    manifest = json.loads((bundle / "build-manifest.json").read_text(encoding="utf-8"))
+    assert manifest["schema"] == 1
+    assert manifest["app"]["name"] == "demo"
+    assert manifest["app"]["version"] == "0.5.0"
+    assert manifest["runtime_hooks"] == [
+        "_pywing/runtime_hooks/000_before.py"
+    ]
+    packages = {entry["name"]: entry for entry in manifest["packages"]}
+    assert "demodep" in packages
+    assert any("pyproject.toml" in reason for reason in packages["demodep"]["reasons"])
+    assert manifest["files"]
+    file_entries = {entry["path"]: entry for entry in manifest["files"]}
+    assert "launcher.conf" in file_entries
+    assert "app/site-packages/demodep.py" in file_entries
+    assert not any(path.startswith("runtime/") for path in file_entries)
+    assert file_entries["launcher.conf"]["sha256"]
+
+    stale = bundle / "stale.txt"
+    stale.write_text("old", encoding="utf-8")
+    monkeypatch.setattr(
+        builder, "resolve_dependencies", lambda *args, **kwargs: plan
+    )
+    builder.build_fast(project)
+    assert not stale.exists()
+
+
+def test_precompile_rejects_runtime_python_mismatch(tmp_path: Path) -> None:
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    runtime_dir = _fake_runtime(tmp_path, python_series="3.11")
+    with pytest.raises(RuntimeError, match="does not match"):
+        builder._precompile(app_dir, runtime_dir, log=None)
+
+
+def test_fast_build_requires_frontend_assets(tmp_path: Path, monkeypatch) -> None:
+    project_dir = _demo_project(tmp_path, frontend_dist="missing")
+    project = load_project(project_dir)
+    monkeypatch.setattr(
+        builder, "resolve_dependencies", lambda *args, **kwargs: pytest.fail("should not run")
+    )
+    with pytest.raises(RuntimeError, match="frontend assets not found"):
+        builder.build_fast(project)
+
+
+def test_cli_fast_calls_fast_builder(tmp_path: Path, monkeypatch) -> None:
+    project_dir = _demo_project(tmp_path)
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "file.bin").write_bytes(b"x" * 1024)
+    calls: list[str] = []
+
+    def fake_build(project, **kwargs):
+        calls.append(project.name)
+        return bundle
+
+    monkeypatch.setattr(fastbuild, "build_fast", fake_build)
+    result = CliRunner().invoke(main, ["build", "--path", str(project_dir), "--fast"])
+    assert result.exit_code == 0, result.output
+    assert calls == ["demo"]
+    assert "Built" in result.output
+    assert str(bundle) in result.output
+
+
+def test_cli_fast_rejects_app_bundle(tmp_path: Path, monkeypatch) -> None:
+    project_dir = _demo_project(tmp_path)
+    monkeypatch.setattr(fastbuild, "build_fast", lambda *a, **k: tmp_path)
+    result = CliRunner().invoke(
+        main, ["build", "--path", str(project_dir), "--fast", "--app"]
+    )
+    if sys.platform == "darwin":
+        assert result.exit_code != 0
+        assert "--app" in result.output

@@ -318,6 +318,14 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     is_flag=True,
     help="Skip npm/vite build (use existing dist-frontend).",
 )
+@click.option(
+    "--fast",
+    is_flag=True,
+    help=(
+        "Experimental: bundle the cached standalone Python runtime instead of "
+        "compiling with Nuitka (much faster builds, directory output)."
+    ),
+)
 def build_cmd(
     project_path: Path | None,
     mode: str | None,
@@ -325,8 +333,9 @@ def build_cmd(
     app_bundle: bool,
     full_package: bool,
     skip_frontend: bool,
+    fast: bool,
 ) -> None:
-    """Build frontend (Vite) then package the app with Nuitka."""
+    """Build frontend (Vite) then package the app with Nuitka or --fast."""
     if sys.platform not in {"win32", "darwin"} and not sys.platform.startswith(
         "linux"
     ):
@@ -354,6 +363,21 @@ def build_cmd(
         click.echo(
             "[pywing] no before_build_command configured; skipping frontend build"
         )
+
+    if fast:
+        if app_bundle:
+            raise click.ClickException("--app is not supported with --fast yet")
+        from pywing.fastbuild import build_fast
+
+        try:
+            bundle = build_fast(project, console=console, log=_echo_safe)
+        except Exception as exc:  # noqa: BLE001
+            raise click.ClickException(str(exc)) from exc
+        size = sum(
+            path.stat().st_size for path in bundle.rglob("*") if path.is_file()
+        )
+        click.echo(f"Built {bundle} ({size / (1024 * 1024):.2f} MB)")
+        return
 
     exe_name = f"{project.name}-onefile" if build_mode == "onefile" else project.name
 

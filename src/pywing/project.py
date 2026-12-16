@@ -12,6 +12,18 @@ DEFAULT_FRONTEND_DIST = "dist-frontend"
 
 
 @dataclass(frozen=True)
+class FastBuildOptions:
+    """Options for ``pyw build --fast`` configured under ``[build]``."""
+
+    include_packages: tuple[str, ...] = ()
+    exclude_packages: tuple[str, ...] = ()
+    extras: tuple[str, ...] = ()
+    hookspath: tuple[Path, ...] = ()
+    runtime_hooks: tuple[Path, ...] = ()
+    precompile: bool = True
+
+
+@dataclass(frozen=True)
 class PywingProject:
     root: Path
     name: str
@@ -30,6 +42,7 @@ class PywingProject:
     before_dev_command: str
     before_build_command: str
     plugins: dict[str, Any] = field(default_factory=dict)
+    fast_options: FastBuildOptions = field(default_factory=FastBuildOptions)
 
     @property
     def uses_dev_server(self) -> bool:
@@ -67,6 +80,40 @@ def find_project_root(start: Path | None = None) -> Path | None:
         if (path / "pywing.toml").is_file():
             return path
     return None
+
+
+def _build_string_list(build: dict[str, Any], key: str) -> tuple[str, ...]:
+    value = build.get(key)
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(
+        isinstance(item, str) and item.strip() for item in value
+    ):
+        raise ValueError(
+            f"pywing.toml [build].{key} must be a list of non-empty strings"
+        )
+    return tuple(item.strip() for item in value)
+
+
+def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildOptions:
+    precompile = build.get("precompile", True)
+    if not isinstance(precompile, bool):
+        raise ValueError("pywing.toml [build].precompile must be a boolean")
+
+    def _paths(key: str) -> tuple[Path, ...]:
+        return tuple(
+            (project_root / raw).resolve()
+            for raw in _build_string_list(build, key)
+        )
+
+    return FastBuildOptions(
+        include_packages=_build_string_list(build, "include_packages"),
+        exclude_packages=_build_string_list(build, "exclude_packages"),
+        extras=_build_string_list(build, "extras"),
+        hookspath=_paths("hookspath"),
+        runtime_hooks=_paths("runtime_hooks"),
+        precompile=precompile,
+    )
 
 
 def _parse_dev_url(raw: str) -> tuple[str, int]:
@@ -154,6 +201,7 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
         before_dev_command=before_dev_command,
         before_build_command=before_build_command,
         plugins=dict(plugins),
+        fast_options=_parse_fast_options(project_root, build),
     )
 
 
