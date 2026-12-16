@@ -396,6 +396,37 @@ def build_cmd(
         )
 
 
+@main.command("doctor")
+@click.option(
+    "--path",
+    "project_path",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="App directory containing pywing.toml (default: walk up from cwd).",
+)
+@click.option("--json", "as_json", is_flag=True, help="Print machine-readable JSON.")
+def doctor_cmd(project_path: Path | None, as_json: bool) -> None:
+    """Diagnose toolchain, platform WebView, and project/build readiness.
+
+    Does not install system packages; prints pass/fail with suggested fixes.
+    """
+    from pywing.doctor import doctor_exit_code, format_report, run_doctor, summarize
+
+    results = run_doctor(project_path)
+    if as_json:
+        payload = {
+            "platform": sys.platform,
+            "checks": [item.to_dict() for item in results],
+            "summary": summarize(results),
+            "ok": doctor_exit_code(results) == 0,
+        }
+        click.echo(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        _echo_safe(format_report(results))
+    if doctor_exit_code(results) != 0:
+        raise SystemExit(1)
+
+
 @main.command("init")
 @click.option(
     "--name",
