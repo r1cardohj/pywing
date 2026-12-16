@@ -264,7 +264,7 @@ def test_macos_build_app_bundle(
     monkeypatch, tmp_path: Path, build_mode: str, nuitka_mode: str, artifact_name: str
 ) -> None:
     app_dir = _demo_project(tmp_path, build_mode)
-    result, commands = _run_build(monkeypatch, app_dir, "--app")
+    result, commands = _run_build(monkeypatch, app_dir, "--bundle", "app")
 
     assert result.exit_code == 0, result.output
     assert len(commands) == 1
@@ -281,14 +281,24 @@ def test_macos_build_app_bundle(
     )
 
 
-def test_app_flag_rejected_off_macos(monkeypatch, tmp_path: Path) -> None:
+def test_bundle_app_rejected_off_macos(monkeypatch, tmp_path: Path) -> None:
     app_dir = _demo_project(tmp_path, "onefile")
     monkeypatch.setattr("pywing.cli.sys.platform", "win32")
+    result = CliRunner().invoke(
+        main,
+        ["build", "--path", str(app_dir), "--skip-frontend", "--bundle", "app"],
+    )
+    assert result.exit_code != 0
+    assert "--bundle app" in result.output
+
+
+def test_app_flag_removed(tmp_path: Path) -> None:
+    app_dir = _demo_project(tmp_path, "onefile")
     result = CliRunner().invoke(
         main, ["build", "--path", str(app_dir), "--skip-frontend", "--app"]
     )
     assert result.exit_code != 0
-    assert "--app" in result.output
+    assert "No such option '--app'" in result.output
 
 
 def _run_build_on(monkeypatch, platform: str, app_dir: Path, *extra: str):
@@ -738,8 +748,8 @@ def test_package_plugin_config_resolves_for_list_and_build(
     assert "--include-module=pywing_plugin_external" in commands[0]
 
 
-def test_linux_app_flag_rejected(monkeypatch, tmp_path: Path) -> None:
+def test_linux_bundle_app_rejected(monkeypatch, tmp_path: Path) -> None:
     app_dir = _demo_project(tmp_path, "onefile")
-    result, _ = _run_build_on(monkeypatch, "linux", app_dir, "--app")
+    result, _ = _run_build_on(monkeypatch, "linux", app_dir, "--bundle", "app")
     assert result.exit_code != 0
-    assert "--app" in result.output
+    assert "--bundle app" in result.output

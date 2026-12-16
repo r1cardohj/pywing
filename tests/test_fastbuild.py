@@ -802,7 +802,8 @@ def test_cli_fast_passes_app_bundle_flag(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(fastbuild, "build_fast", fake_build)
     monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
     result = CliRunner().invoke(
-        main, ["build", "--path", str(project_dir), "--fast", "--app"]
+        main,
+        ["build", "--path", str(project_dir), "--fast", "--bundle", "app"],
     )
     assert result.exit_code == 0, result.output
     assert calls and calls[0]["app_bundle"] is True

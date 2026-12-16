@@ -303,10 +303,11 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     help="Attach a console window (Windows; macOS .app bundles only).",
 )
 @click.option(
-    "--app",
-    "app_bundle",
-    is_flag=True,
-    help="macOS only: wrap the build in a .app bundle (for release).",
+    "--bundle",
+    "bundle_format",
+    type=click.Choice(["app"]),
+    default=None,
+    help="Produce a platform bundle. Currently only 'app' on macOS (.app).",
 )
 @click.option(
     "--full-package",
@@ -323,14 +324,15 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     is_flag=True,
     help=(
         "Experimental: bundle the cached standalone Python runtime instead of "
-        "compiling with Nuitka (fast builds; directory output, or .app with --app)."
+        "compiling with Nuitka (fast builds; directory output, or .app with "
+        "--bundle app)."
     ),
 )
 def build_cmd(
     project_path: Path | None,
     mode: str | None,
     console: bool,
-    app_bundle: bool,
+    bundle_format: str | None,
     full_package: bool,
     skip_frontend: bool,
     fast: bool,
@@ -342,8 +344,9 @@ def build_cmd(
         raise click.ClickException(
             "pywing currently supports Windows, macOS, and Linux"
         )
+    app_bundle = bundle_format == "app"
     if app_bundle and sys.platform != "darwin":
-        raise click.ClickException("--app is only supported on macOS")
+        raise click.ClickException("--bundle app is only supported on macOS")
 
     project = _load_project_or_die(project_path)
     build_mode = (mode or project.build_mode).lower()
@@ -438,7 +441,7 @@ def build_cmd(
         )
     elif sys.platform == "darwin":
         # macOS default is a single self-extracting binary, like Windows
-        # onefile. --app wraps the build in a .app bundle for release; a bundle
+        # onefile. --bundle app wraps the build in a .app bundle for release; a bundle
         # needs it for Dock activation, high-DPI rendering and Finder launches,
         # and Nuitka lays it out like a standalone distribution.
         cmd.extend(
