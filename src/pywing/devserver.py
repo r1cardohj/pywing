@@ -54,6 +54,9 @@ _IGNORE_DIR_NAMES = {
 }
 
 
+_CONTENT_EVENT_TYPES = {"created", "modified", "moved", "deleted"}
+
+
 def _should_ignore(path: Path, root: Path) -> bool:
     try:
         rel = path.resolve().relative_to(root.resolve())
@@ -65,6 +68,70 @@ def _should_ignore(path: Path, root: Path) -> bool:
     if suffix and suffix not in _WATCH_SUFFIXES:
         return True
     return False
+
+
+def _path_key(path: Path) -> Path:
+    return Path(os.path.normcase(os.path.abspath(path)))
+
+
+def _file_stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    if not path.is_file():
+        return None
+    return (stat.st_mtime_ns, stat.st_size)
+
+
+class _ChangeTracker:
+    """Filter filesystem events down to real content changes.
+
+    Windows can report attribute/access-time updates as ``modified`` events,
+    which used to restart the Python process right after launch. Compare
+    mtime/size against a baseline taken before the app starts instead.
+    """
+
+    def __init__(self, root: Path) -> None:
+        self._root = root.resolve()
+        self._stamps: dict[Path, tuple[int, int]] = {}
+        self._prime()
+
+    def _prime(self) -> None:
+        for current, dirs, files in os.walk(self._root):
+            dirs[:] = [d for d in dirs if d not in _IGNORE_DIR_NAMES]
+            base = Path(current)
+            for filename in files:
+                path = base / filename
+                if _should_ignore(path, self._root):
+                    continue
+                if classify_change(path, self._root) is None:
+                    continue
+                stamp = _file_stamp(path)
+                if stamp is not None:
+                    self._stamps[_path_key(path)] = stamp
+
+    def accept(self, event_type: str, path: Path) -> bool:
+        if event_type not in _CONTENT_EVENT_TYPES:
+            return False
+        key = _path_key(path)
+        stamp = _file_stamp(path)
+        if event_type == "created":
+            if stamp is None:
+                return False
+            self._stamps[key] = stamp
+            return True
+        if event_type == "modified":
+            if stamp is None:
+                self._stamps.pop(key, None)
+                return False
+            if self._stamps.get(key) == stamp:
+                return False
+            self._stamps[key] = stamp
+            return True
+        # deleted / moved away: the source path no longer has a stamp.
+        self._stamps.pop(key, None)
+        return stamp is None
 
 
 def _stop_process(proc: subprocess.Popen[bytes] | None) -> None:
@@ -199,8 +266,13 @@ def run_with_reload(
             state["timer"] = new_timer
             new_timer.start()
 
+    tracker = _ChangeTracker(root)
+
     class Handler(FileSystemEventHandler):
         def on_any_event(self, event: FileSystemEvent) -> None:
+            event_type = str(getattr(event, "event_type", ""))
+            if event_type not in _CONTENT_EVENT_TYPES:
+                return
             if getattr(event, "is_directory", False):
                 return
             src = Path(str(event.src_path))
@@ -215,18 +287,20 @@ def run_with_reload(
             # While Vite runs, ignore noisy frontend watchers for process control.
             if use_vite and kind == "ui":
                 return
+            if not tracker.accept(event_type, src):
+                return
             try:
                 rel = src.relative_to(root)
             except ValueError:
                 rel = src
-            schedule(kind, f"{event.event_type}: {rel}")
+            schedule(kind, f"{event_type}: {rel}")
 
     say(f"[pywing dev] watching {root}")
-    restart("initial start")
-
+    handler = Handler()
     observer = Observer()
-    observer.schedule(Handler(), str(root), recursive=True)
+    observer.schedule(handler, str(root), recursive=True)
     observer.start()
+    restart("initial start")
 
     try:
         while True:
