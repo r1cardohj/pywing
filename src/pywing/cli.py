@@ -408,7 +408,8 @@ def build_cmd(
 def doctor_cmd(project_path: Path | None, as_json: bool) -> None:
     """Diagnose toolchain, platform WebView, and project/build readiness.
 
-    Does not install system packages; prints pass/fail with suggested fixes.
+    Checks plain Python/pip first; uv is optional. Does not install system
+    packages; prints pass/fail with suggested fixes.
     """
     from pywing.doctor import doctor_exit_code, format_report, run_doctor, summarize
 

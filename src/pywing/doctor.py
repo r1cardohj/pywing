@@ -45,6 +45,8 @@ def _run_version(argv: list[str]) -> str | None:
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
+    if completed.returncode != 0:
+        return None
     text = (completed.stdout or completed.stderr or "").strip()
     if not text:
         return None
@@ -81,22 +83,53 @@ def _python_check() -> CheckResult:
     )
 
 
+def _pip_check() -> CheckResult:
+    """Ensure ``python -m pip`` (or ``pip`` on PATH) works for installs."""
+    via_module = _run_version([sys.executable, "-m", "pip", "--version"])
+    if via_module:
+        return CheckResult(
+            id="pip",
+            name="pip",
+            status="ok",
+            detail=via_module,
+        )
+    path = shutil.which("pip") or shutil.which("pip3")
+    if path is not None:
+        version = _run_version([path, "--version"]) or "installed"
+        return CheckResult(
+            id="pip",
+            name="pip",
+            status="ok",
+            detail=f"{version} ({path})",
+        )
+    return CheckResult(
+        id="pip",
+        name="pip",
+        status="fail",
+        detail="python -m pip is not available",
+        fix=(
+            "Install pip for this Python, e.g. "
+            f'"{sys.executable}" -m ensurepip --upgrade'
+        ),
+    )
+
+
 def _uv_check() -> CheckResult:
+    """Optional helper — missing uv is fine; plain python/pip are enough."""
     path = shutil.which("uv")
     if path is None:
         return CheckResult(
             id="uv",
             name="uv",
-            status="warn",
-            detail="not found on PATH (recommended for install/sync)",
-            fix="Install uv: https://docs.astral.sh/uv/getting-started/installation/",
+            status="skip",
+            detail="optional; not on PATH (python/pip are enough)",
         )
     version = _run_version([path, "--version"]) or "installed"
     return CheckResult(
         id="uv",
         name="uv",
         status="ok",
-        detail=f"{version} ({path})",
+        detail=f"{version} ({path}) (optional)",
     )
 
 
@@ -145,7 +178,7 @@ def _nuitka_check() -> CheckResult:
             name="Nuitka",
             status="warn",
             detail="not installed in this Python (needed for `pyw build`)",
-            fix="uv sync --group dev   # or: python -m pip install nuitka",
+            fix="python -m pip install nuitka",
         )
     version = _run_version([sys.executable, "-m", "nuitka", "--version"])
     detail = version or "installed"
@@ -178,7 +211,8 @@ def _linux_install_hint(*, gi_missing: bool = False) -> str:
     venv_note = (
         "If packages are already installed but `import gi` still fails in a "
         "venv, recreate with system site packages, e.g. "
-        "`uv venv --system-site-packages` (then `uv sync`)."
+        "`python -m venv --system-site-packages .venv` "
+        "(then reinstall deps with `python -m pip install -e .`)."
     )
     return f"{packages}\n{venv_note}"
 
@@ -278,7 +312,7 @@ def _macos_webview_check() -> CheckResult:
             name="macOS WebKit (PyObjC)",
             status="fail",
             detail="pyobjc WebKit framework is not importable",
-            fix="uv sync   # or: python -m pip install 'pyobjc-framework-WebKit>=10'",
+            fix="python -m pip install 'pyobjc-framework-WebKit>=10'",
         )
     return CheckResult(
         id="macos-webview",
@@ -485,7 +519,7 @@ def _build_checks(project: PywingProject | None) -> list[CheckResult]:
                 name="Build: Nuitka",
                 status="fail",
                 detail="Nuitka is required for `pyw build`",
-                fix=nuitka.fix or "uv sync --group dev",
+                fix=nuitka.fix or "python -m pip install nuitka",
             )
         )
 
@@ -592,6 +626,7 @@ def run_doctor(project_path: Path | None = None) -> list[CheckResult]:
     """Run all diagnostics and return ordered check results."""
     results: list[CheckResult] = [
         _python_check(),
+        _pip_check(),
         _uv_check(),
         _node_check(),
         _npm_check(),

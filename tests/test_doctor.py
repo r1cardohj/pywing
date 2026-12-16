@@ -47,12 +47,22 @@ def test_doctor_help_and_json_without_project(tmp_path: Path, monkeypatch) -> No
     assert "summary" in data
     ids = {item["id"] for item in data["checks"]}
     assert "python" in ids
+    assert "pip" in ids
+    assert "uv" in ids
     assert "node" in ids
     assert "npm" in ids
     assert "nuitka" in ids
     assert "project-toml" in ids
     project = next(item for item in data["checks"] if item["id"] == "project-toml")
     assert project["status"] == "skip"
+    by_id = {item["id"]: item for item in data["checks"]}
+    assert by_id["python"]["status"] == "ok"
+    assert by_id["pip"]["status"] == "ok"
+    # uv is optional: missing → skip (not warn/fail); present → ok.
+    assert by_id["uv"]["status"] in {"ok", "skip"}
+    if by_id["uv"]["status"] == "skip":
+        assert "optional" in by_id["uv"]["detail"].lower()
+        assert by_id["uv"]["fix"] is None
 
 
 def test_doctor_reports_project_and_npm_install(tmp_path: Path) -> None:
@@ -128,7 +138,7 @@ def test_doctor_linux_webview_fix_mentions_apt_or_dnf(monkeypatch) -> None:
             name="Linux WebView (GTK/WebKitGTK)",
             status="fail",
             detail="PyGObject (gi) is not importable in this Python",
-            fix=doctor._linux_install_hint(),
+            fix=doctor._linux_install_hint(gi_missing=True),
         )
 
     monkeypatch.setattr(doctor, "_linux_webview_check", fake_check)
@@ -139,6 +149,9 @@ def test_doctor_linux_webview_fix_mentions_apt_or_dnf(monkeypatch) -> None:
     report = format_report(results)
     assert "Fix:" in report
     assert "apt install" in report or "dnf install" in report
+    assert "python -m venv --system-site-packages" in report
+    assert "uv venv" not in report
+    assert "uv sync" not in report
 
 
 def test_linux_install_hint_prefers_apt(monkeypatch, tmp_path: Path) -> None:
@@ -197,17 +210,41 @@ def test_format_report_and_exit_code() -> None:
     results = [
         CheckResult("python", "Python", "ok", "3.12"),
         CheckResult("npm", "npm", "fail", "missing", fix="Install Node.js"),
-        CheckResult("uv", "uv", "warn", "missing", fix="Install uv"),
+        CheckResult("uv", "uv", "skip", "optional; not on PATH"),
         CheckResult("skip", "Skip", "skip", "n/a"),
     ]
     report = format_report(results)
     assert "[ok  ] Python: 3.12" in report
     assert "[fail] npm: missing" in report
     assert "Fix: Install Node.js" in report
+    assert "Install uv" not in report
     assert "Result: FAIL" in report
-    assert summarize(results) == {"ok": 1, "warn": 1, "fail": 1, "skip": 1}
+    assert summarize(results) == {"ok": 1, "warn": 0, "fail": 1, "skip": 2}
     assert doctor_exit_code(results) == 1
     assert doctor_exit_code(results[:1]) == 0
+
+
+def test_uv_missing_is_skip_not_warn(monkeypatch) -> None:
+    import pywing.doctor as doctor
+
+    monkeypatch.setattr(doctor.shutil, "which", lambda name: None)
+    result = doctor._uv_check()
+    assert result.status == "skip"
+    assert "optional" in result.detail.lower()
+    assert result.fix is None
+
+
+def test_pip_check_ok_via_module(monkeypatch) -> None:
+    import pywing.doctor as doctor
+
+    monkeypatch.setattr(
+        doctor,
+        "_run_version",
+        lambda argv: "pip 24.0 from /tmp" if "-m" in argv else None,
+    )
+    result = doctor._pip_check()
+    assert result.status == "ok"
+    assert "pip 24.0" in result.detail
 
 
 def test_doctor_build_section_requires_nuitka(tmp_path: Path, monkeypatch) -> None:
@@ -223,14 +260,15 @@ def test_doctor_build_section_requires_nuitka(tmp_path: Path, monkeypatch) -> No
             name="Nuitka",
             status="warn",
             detail="not installed",
-            fix="uv sync --group dev",
+            fix="python -m pip install nuitka",
         ),
     )
     results = run_doctor(app_dir)
     by_id = {item.id: item for item in results}
     assert by_id["nuitka"].status == "warn"
     assert by_id["build-nuitka"].status == "fail"
-    assert "uv sync --group dev" in (by_id["build-nuitka"].fix or "")
+    assert "python -m pip install nuitka" in (by_id["build-nuitka"].fix or "")
+    assert "uv sync" not in (by_id["build-nuitka"].fix or "")
 
 
 def test_doctor_text_output_mentions_summary(tmp_path: Path, monkeypatch) -> None:
