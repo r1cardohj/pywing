@@ -180,16 +180,11 @@ def _write_runtime_marker(marker: Path, source: str) -> None:
 
 def _prune_runtime(runtime_dir: Path, *, log: LogFn | None = None) -> None:
     """Drop runtime pieces a pywing app never needs (pip, Tk, docs, headers)."""
-    is_windows = sys.platform == "win32"
     posix_lib = runtime_dir / "lib"
-    py_dir: Path | None = None
-    if is_windows:
-        windows_lib = runtime_dir / "Lib"
-        if windows_lib.is_dir():
-            py_dir = windows_lib
-    elif posix_lib.is_dir():
+    posix_py_dir: Path | None = None
+    if posix_lib.is_dir():
         py_dirs = sorted(p for p in posix_lib.glob("python*") if p.is_dir())
-        py_dir = next(
+        posix_py_dir = next(
             (
                 p
                 for p in py_dirs
@@ -197,11 +192,14 @@ def _prune_runtime(runtime_dir: Path, *, log: LogFn | None = None) -> None:
             ),
             None,
         )
+    windows_lib = runtime_dir / "Lib"
+    windows_layout = posix_py_dir is None and windows_lib.is_dir()
+    py_dir = windows_lib if windows_layout else posix_py_dir
     targets: list[Path] = [
         runtime_dir / "include",
         runtime_dir / "share",
     ]
-    if not is_windows:
+    if not windows_layout:
         targets.append(posix_lib / "pkgconfig")
     if py_dir is not None:
         for name in (
@@ -216,7 +214,7 @@ def _prune_runtime(runtime_dir: Path, *, log: LogFn | None = None) -> None:
         ):
             targets.append(py_dir / name)
         targets.extend(py_dir.glob("config-*"))
-    if is_windows:
+    if windows_layout:
         # Never glob ``runtime/lib`` on Windows: it resolves to ``Lib`` on a
         # case-insensitive filesystem, and patterns such as ``thread*`` would
         # delete stdlib modules like ``threading.py``.

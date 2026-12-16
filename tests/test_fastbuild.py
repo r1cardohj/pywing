@@ -310,8 +310,7 @@ def test_prune_runtime_drops_unused_parts(tmp_path: Path) -> None:
     assert not (runtime_dir / "include").exists()
 
 
-def test_prune_runtime_windows_layout_keeps_stdlib(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(runtime.sys, "platform", "win32")
+def test_prune_runtime_windows_layout_keeps_stdlib(tmp_path: Path) -> None:
     runtime_dir = tmp_path / "runtime"
     lib = runtime_dir / "Lib"
     dlls = runtime_dir / "DLLs"
