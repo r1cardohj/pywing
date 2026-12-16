@@ -8,19 +8,26 @@ on:
 jobs:
   js-package:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: packages/api
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
-          cache-dependency-path: packages/api/package-lock.json
-      - run: npm ci
-      - run: npm test
-      - run: npm run typecheck
+          cache-dependency-path: |
+            packages/api/package-lock.json
+            examples/hello/package-lock.json
+      - name: Test @pywing/api
+        working-directory: packages/api
+        run: |
+          npm ci
+          npm test
+          npm run typecheck
+      - name: Example hello mockInvoke test
+        working-directory: examples/hello
+        run: |
+          npm ci
+          npm test
 
   test:
     strategy:

@@ -1,5 +1,13 @@
 import "./style.css";
-import { invoke, listen, whenBridgeReady } from "@pywing/api";
+import { listen, whenBridgeReady } from "@pywing/api";
+import {
+  greet,
+  hideWindow,
+  openAboutWindow,
+  quitApp,
+  slowGreet,
+  streamGreet,
+} from "./commands.js";
 
 const app = document.querySelector("#app");
 app.innerHTML = `
@@ -45,31 +53,34 @@ async function run(_label, fn) {
 
 document.querySelector("#greet").addEventListener("click", () => {
   const name = document.querySelector("#name").value || "world";
-  run("greet", () => invoke("greet", { name }));
+  run("greet", () => greet(name));
 });
 
 document.querySelector("#slow").addEventListener("click", () => {
   const name = document.querySelector("#name").value || "world";
-  run("async", () => invoke("slow_greet", { name, delay_ms: 500 }));
+  run("async", () => slowGreet(name, 500));
 });
 
 document.querySelector("#stream").addEventListener("click", () => {
   const name = document.querySelector("#name").value || "world";
-  run("stream", () => invoke("stream_greet", { name, steps: 5 }));
-});
-
-document.querySelector("#hide").addEventListener("click", () => {
-  run("hide", () => invoke("hide_window"));
-});
-
-document.querySelector("#open").addEventListener("click", () => {
-  run("open", () =>
-    invoke("open_window", { title: "pywing about", width: 420, height: 320 })
+  run("stream", () =>
+    streamGreet(name, 5, (payload) => {
+      out.className = "";
+      out.textContent = `Streaming ${payload.step}/${payload.total}…`;
+    })
   );
 });
 
+document.querySelector("#hide").addEventListener("click", () => {
+  run("hide", () => hideWindow());
+});
+
+document.querySelector("#open").addEventListener("click", () => {
+  run("open", () => openAboutWindow());
+});
+
 document.querySelector("#quit").addEventListener("click", () => {
-  run("quit", () => invoke("quit_app"));
+  run("quit", () => quitApp());
 });
 
 whenBridgeReady()
