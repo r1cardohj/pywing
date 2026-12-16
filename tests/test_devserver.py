@@ -47,7 +47,9 @@ def test_change_tracker_ignores_unchanged_modified_events(tmp_path: Path) -> Non
     assert tracker.accept("attrib", py) is False
     assert tracker.accept("modified", py) is False
 
-    py.write_text("print(2)\n", encoding="utf-8")
+    # Change length so (mtime_ns, size) cannot collide on coarse FS clocks
+    # (Windows CI often keeps the same mtime for same-size rewrites).
+    py.write_text("print(22)\n", encoding="utf-8")
     assert tracker.accept("modified", py) is True
     assert tracker.accept("modified", py) is False
 
