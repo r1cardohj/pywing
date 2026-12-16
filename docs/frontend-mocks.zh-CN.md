@@ -68,6 +68,18 @@ test("streamed events", async () => {
 仅当你只要 mock `invoke`、不要 `listen` / `emit` 时，再传
 `{ shouldMockEvents: false }`。
 
+## 示例
+
+hello 示例自带一个应用侧测试，mock 的是与 `src-pywing/main.py` 相同的命令：
+
+```bash
+cd examples/hello
+npm install
+npm test
+```
+
+见 `examples/hello/test/mock-invoke.test.mjs`。
+
 ## 说明
 
 - 测试跑完后若复用同一个 `globalThis.window`，务必在 `afterEach` 里 uninstall。

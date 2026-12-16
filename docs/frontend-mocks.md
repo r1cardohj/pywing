@@ -69,6 +69,19 @@ through the same mock: they call the real bridge’s `window_*` /
 Pass `{ shouldMockEvents: false }` only if you want invoke-only mocks and no
 `listen` / `emit`.
 
+## Example
+
+The hello demo ships an app-style test that mocks the same commands as
+`src-pywing/main.py`:
+
+```bash
+cd examples/hello
+npm install
+npm test
+```
+
+See `examples/hello/test/mock-invoke.test.mjs`.
+
 ## Notes
 
 - Always uninstall between tests when the runner reuses the same `globalThis.window`.
