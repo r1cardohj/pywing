@@ -71,8 +71,109 @@ def test_cli_help() -> None:
     result = runner.invoke(main, ["--help"])
     assert result.exit_code == 0
     assert "new" in result.output
+    assert "init" in result.output
     assert "dev" in result.output
     assert "build" in result.output
+
+    init_help = runner.invoke(main, ["init", "--help"])
+    assert init_help.exit_code == 0
+    assert "current directory" in init_help.output.lower()
+    assert "toml-only" not in init_help.output
+    assert "--force" not in init_help.output
+
+
+def _assert_scaffolded_app(app_dir: Path, *, name: str, title: str | None = None) -> None:
+    expected_title = title if title is not None else name
+    assert (app_dir / "pywing.toml").is_file()
+    assert (app_dir / "package.json").is_file()
+    assert (app_dir / "vite.config.js").is_file()
+    assert (app_dir / "index.html").is_file()
+    assert (app_dir / "src" / "main.js").is_file()
+    assert (app_dir / "src" / "style.css").is_file()
+    assert (app_dir / "src" / "pywing.d.ts").is_file()
+    assert (app_dir / "src-pywing" / "main.py").is_file()
+    assert not (app_dir / "src_pywing").exists()
+
+    pkg = (app_dir / "package.json").read_text(encoding="utf-8")
+    assert name in pkg
+    assert "__PYWING_NAME__" not in pkg
+
+    index = (app_dir / "index.html").read_text(encoding="utf-8")
+    assert expected_title in index
+    assert "__PYWING_TITLE__" not in index
+
+    project = load_project(app_dir)
+    assert project.name == name
+    assert project.title == expected_title
+    assert project.entry.parent.name == "src-pywing"
+    assert project.before_dev_command == "npm run dev"
+    assert project.uses_dev_server
+
+
+def test_pywing_init_scaffolds_cwd(tmp_path: Path, monkeypatch) -> None:
+    app_dir = tmp_path / "cwd-app"
+    app_dir.mkdir()
+    # Simulate a prior `uv init`: project metadata may already exist.
+    (app_dir / "pyproject.toml").write_text(
+        '[project]\nname = "cwd-app"\nversion = "0.1.0"\n',
+        encoding="utf-8",
+    )
+    (app_dir / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    (app_dir / "README.md").write_text("# cwd-app\n", encoding="utf-8")
+
+    monkeypatch.chdir(app_dir)
+    runner = CliRunner()
+    result = runner.invoke(main, ["init"])
+    assert result.exit_code == 0, result.output
+    assert "Created" in result.output
+    assert "src-pywing" in result.output
+
+    _assert_scaffolded_app(app_dir, name="cwd-app")
+    gitignore = (app_dir / ".gitignore").read_text(encoding="utf-8")
+    assert ".venv/" in gitignore
+    assert "node_modules/" in gitignore
+    assert "dist-frontend/" in gitignore
+    assert (app_dir / "pyproject.toml").is_file()
+    assert (app_dir / "README.md").read_text(encoding="utf-8") == "# cwd-app\n"
+
+
+def test_pywing_init_with_name_option(tmp_path: Path, monkeypatch) -> None:
+    app_dir = tmp_path / "folder"
+    app_dir.mkdir()
+    monkeypatch.chdir(app_dir)
+    result = CliRunner().invoke(main, ["init", "--name", "fancy-app"])
+    assert result.exit_code == 0, result.output
+    _assert_scaffolded_app(app_dir, name="fancy-app", title="fancy-app")
+
+
+def test_pywing_init_refuses_conflicts(tmp_path: Path, monkeypatch) -> None:
+    app_dir = tmp_path / "taken"
+    app_dir.mkdir()
+    (app_dir / "package.json").write_text("{}", encoding="utf-8")
+    (app_dir / "pywing.toml").write_text("[app]\nname = \"x\"\n", encoding="utf-8")
+    monkeypatch.chdir(app_dir)
+
+    result = CliRunner().invoke(main, ["init"])
+    assert result.exit_code != 0
+    assert "refusing" in result.output
+    assert "package.json" in result.output
+    assert "pywing.toml" in result.output
+    # Did not clobber the pre-existing package.json.
+    assert (app_dir / "package.json").read_text(encoding="utf-8") == "{}"
+    assert not (app_dir / "src-pywing").exists()
+    assert not (app_dir / "vite.config.js").exists()
+
+
+def test_pywing_init_refuses_existing_src_files(tmp_path: Path, monkeypatch) -> None:
+    app_dir = tmp_path / "has-src"
+    (app_dir / "src").mkdir(parents=True)
+    (app_dir / "src" / "main.js").write_text("// mine\n", encoding="utf-8")
+    monkeypatch.chdir(app_dir)
+
+    result = CliRunner().invoke(main, ["init"])
+    assert result.exit_code != 0
+    assert "src/main.js" in result.output
+    assert (app_dir / "src" / "main.js").read_text(encoding="utf-8") == "// mine\n"
 
 
 def test_pywing_new_sets_dev_only_debug(tmp_path: Path) -> None:
