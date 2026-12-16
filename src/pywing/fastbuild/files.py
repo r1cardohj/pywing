@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import fnmatch
 import os
+import shutil
+from functools import lru_cache
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
-from pywing.project import PywingProject
+from pywing.project import ExtraResource, PywingProject
 
 EXCLUDED_DIRS = {
     ".git",
@@ -99,3 +102,179 @@ def local_top_level_names(project: PywingProject) -> set[str]:
     _scan(project.root)
     _scan(project.entry.parent)
     return names
+
+
+def _match_components(
+    path_parts: tuple[str, ...], pattern_parts: tuple[str, ...]
+) -> bool:
+    @lru_cache(maxsize=None)
+    def _match(path_index: int, pattern_index: int) -> bool:
+        if pattern_index == len(pattern_parts):
+            return path_index == len(path_parts)
+        pattern = pattern_parts[pattern_index]
+        if pattern == "**":
+            if _match(path_index, pattern_index + 1):
+                return True
+            return path_index < len(path_parts) and _match(
+                path_index + 1, pattern_index
+            )
+        if path_index >= len(path_parts):
+            return False
+        return fnmatch.fnmatchcase(
+            path_parts[path_index], pattern
+        ) and _match(path_index + 1, pattern_index + 1)
+
+    return _match(0, 0)
+
+
+def match_file_pattern(relative_path: str, pattern: str) -> bool:
+    """Match a project-relative POSIX path against a glob pattern.
+
+    ``**`` crosses directory boundaries; a pattern matching a directory also
+    matches everything below that directory (so ``"assets"`` includes the
+    whole ``assets/`` tree).
+    """
+    path_parts = tuple(
+        part for part in relative_path.strip("/").split("/") if part
+    )
+    pattern_parts = tuple(part for part in pattern.strip("/").split("/") if part)
+    if not path_parts or not pattern_parts:
+        return False
+    for end in range(1, len(path_parts) + 1):
+        if _match_components(path_parts[:end], pattern_parts):
+            return True
+    return False
+
+
+def file_selected(relative_path: str, patterns: Iterable[str]) -> bool:
+    """Apply ordered include/exclude patterns (``!pattern`` excludes)."""
+    parsed: list[tuple[bool, str]] = []
+    has_include = False
+    for raw in patterns:
+        negated = raw.startswith("!")
+        pattern = raw[1:] if negated else raw
+        parsed.append((negated, pattern))
+        if not negated:
+            has_include = True
+    included = not has_include
+    for negated, pattern in parsed:
+        if match_file_pattern(relative_path, pattern):
+            included = not negated
+    return included
+
+
+def copy_project_tree(
+    project: PywingProject, destination: Path, patterns: Iterable[str]
+) -> list[str]:
+    """Copy project files selected by ``[build].files`` patterns."""
+    patterns = tuple(patterns)
+    destination.mkdir(parents=True, exist_ok=True)
+    ignore = project_ignore(project.root, project.output_dir, project.frontend_dist)
+    selected: set[str] = set()
+    for dirpath, dirnames, filenames in os.walk(project.root):
+        directory = Path(dirpath)
+        ignored = ignore(dirpath, list(dirnames) + list(filenames))
+        dirnames[:] = sorted(name for name in dirnames if name not in ignored)
+        for filename in sorted(filenames):
+            if filename in ignored:
+                continue
+            source = directory / filename
+            if source.is_symlink() and not source.exists():
+                continue
+            try:
+                relative = source.relative_to(project.root).as_posix()
+            except ValueError:
+                continue
+            if not file_selected(relative, patterns):
+                continue
+            target = destination / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+            selected.add(relative)
+
+    required: list[str] = []
+    try:
+        required.append(project.entry.relative_to(project.root).as_posix())
+    except ValueError:
+        pass
+    if (project.root / "pywing.toml").is_file():
+        required.append("pywing.toml")
+    try:
+        required.append(
+            (project.frontend_dist / "index.html")
+            .relative_to(project.root)
+            .as_posix()
+        )
+    except ValueError:
+        pass
+    missing = [relative for relative in required if relative not in selected]
+    if missing:
+        raise RuntimeError(
+            "[build].files excludes required file(s): " + ", ".join(missing)
+        )
+    return sorted(selected)
+
+
+def _copy_extra_path(source: Path, target: Path, resources_root: Path) -> None:
+    if source.is_dir():
+        if target.exists() and not target.is_dir():
+            relative = target.relative_to(resources_root).as_posix()
+            raise RuntimeError(
+                f"[build].extra_resources destination conflict: {relative}"
+            )
+        target.mkdir(parents=True, exist_ok=True)
+        for child in sorted(source.iterdir(), key=lambda item: item.name):
+            if child.name in EXCLUDED_DIRS or child.name.endswith((".pyc", ".pyo")):
+                continue
+            _copy_extra_path(child, target / child.name, resources_root)
+        return
+    if source.is_file():
+        if target.exists():
+            relative = target.relative_to(resources_root).as_posix()
+            raise RuntimeError(
+                f"[build].extra_resources destination conflict: {relative}"
+            )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        return
+    raise RuntimeError(
+        f"[build].extra_resources source is not a file or directory: {source}"
+    )
+
+
+def copy_extra_resources(
+    entries: Iterable[ExtraResource],
+    resources_root: Path,
+    *,
+    project_root: Path | None = None,
+    reserved_names: Iterable[str] = (),
+) -> list[dict[str, str]]:
+    """Copy configured extra resources into the bundle resource directory."""
+    resources_root.mkdir(parents=True, exist_ok=True)
+    reserved = set(reserved_names)
+    records: list[dict[str, str]] = []
+    root = project_root.resolve() if project_root is not None else None
+    for entry in entries:
+        source = entry.source
+        if not source.exists():
+            raise RuntimeError(
+                f"[build].extra_resources source not found: {source}"
+            )
+        destination = entry.destination
+        top_level = destination.split("/", 1)[0]
+        if top_level in reserved:
+            raise RuntimeError(
+                "[build].extra_resources destination collides with a bundle "
+                f"internal path: {destination}"
+            )
+        target = resources_root / destination
+        _copy_extra_path(source, target, resources_root)
+        if root is not None:
+            try:
+                label = source.relative_to(root).as_posix()
+            except ValueError:
+                label = str(source)
+        else:
+            label = str(source)
+        records.append({"source": label, "destination": destination})
+    return records

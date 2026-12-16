@@ -4,6 +4,7 @@ import importlib.metadata
 import json
 import os
 import plistlib
+import shlex
 import stat
 import subprocess
 import sys
@@ -14,8 +15,16 @@ from click.testing import CliRunner
 
 from pywing import fastbuild
 from pywing.cli import main
-from pywing.fastbuild import bootstrap, builder, deps, hooks, macapp, runtime
-from pywing.project import load_project
+from pywing.fastbuild import (
+    bootstrap,
+    builder,
+    deps,
+    files,
+    hooks,
+    macapp,
+    runtime,
+)
+from pywing.project import ExtraResource, load_project, resources_path
 
 
 def _demo_project(
@@ -499,7 +508,8 @@ def test_bootstrap_processes_pth_hooks_argv_and_exit_code(tmp_path: Path) -> Non
         "from pathlib import Path\n"
         "Path(os.environ['HOOK_MARKER']).write_text(json.dumps({"
         "'frozen': getattr(sys, 'pywing_frozen', False), "
-        "'argv': sys.argv}))\n",
+        "'argv': sys.argv, "
+        "'resources': os.environ.get('PYWING_RESOURCES_DIR')}))\n",
         encoding="utf-8",
     )
     entry = bundle / "app" / "src-pywing" / "main.py"
@@ -546,6 +556,10 @@ def test_bootstrap_processes_pth_hooks_argv_and_exit_code(tmp_path: Path) -> Non
     hook_data = json.loads(hook_marker.read_text())
     assert hook_data["frozen"] is True
     assert hook_data["argv"] == [str(entry.resolve()), "alpha", "--beta"]
+    assert (
+        Path(hook_data["resources"]).resolve()
+        == (bundle / "resources").resolve()
+    )
     data = json.loads(entry_marker.read_text())
     assert data["name"] == "__main__"
     assert Path(data["file"]).resolve() == entry.resolve()
@@ -809,3 +823,357 @@ def test_cli_fast_passes_app_bundle_flag(tmp_path: Path, monkeypatch) -> None:
     assert calls and calls[0]["app_bundle"] is True
     assert "Built" in result.output
     assert str(bundle) in result.output
+
+
+def _shell_command(*parts: str) -> str:
+    if os.name == "nt":
+        return subprocess.list2cmdline(list(parts))
+    return shlex.join(parts)
+
+
+def test_project_parses_distribution_build_options(tmp_path: Path) -> None:
+    external = tmp_path / "shared"
+    external.mkdir()
+    project_dir = _demo_project(
+        tmp_path,
+        build_extra=(
+            'files = ["./src-pywing/**", "pywing.toml", "src/index.html", '
+            '"!src/secret/**"]\n'
+            "extra_resources = [\n"
+            '  "assets",\n'
+            f'  {{ source = {json.dumps(str(external))}, '
+            'destination = "vendor/shared" },\n'
+            "]\n"
+            'after_pack = "echo pack"\n'
+            'after_sign = ["echo sign1", "echo sign2"]\n'
+            'artifact_name = "{name}-{version}-{platform}-{arch}"\n'
+        ),
+    )
+    project = load_project(project_dir)
+    options = project.fast_options
+    assert options.files == (
+        "src-pywing/**",
+        "pywing.toml",
+        "src/index.html",
+        "!src/secret/**",
+    )
+    assert options.extra_resources == (
+        ExtraResource(
+            source=(project_dir / "assets").resolve(), destination="assets"
+        ),
+        ExtraResource(source=external.resolve(), destination="vendor/shared"),
+    )
+    assert options.after_pack == ("echo pack",)
+    assert options.after_sign == ("echo sign1", "echo sign2")
+    assert options.artifact_name == "{name}-{version}-{platform}-{arch}"
+
+
+@pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        ('files = ["../evil"]\n', r"\[build\]\.files pattern is unsafe"),
+        ('files = ["/abs"]\n', r"\[build\]\.files pattern must be relative"),
+        ('files = ["!"]\n', r"\[build\]\.files patterns must not be empty"),
+        (
+            'extra_resources = "."\n',
+            r"\[build\]\.extra_resources must be a list",
+        ),
+        (
+            'extra_resources = [{source = "x", destination = "../evil"}]\n',
+            r"destination is unsafe",
+        ),
+        (
+            'extra_resources = [{source = ".", destination = "x"}]\n',
+            r"source must not be the project root",
+        ),
+        (
+            'extra_resources = [{source = "x", bogus = 1}]\n',
+            r"unknown key",
+        ),
+        ('after_pack = 123\n', r"\[build\]\.after_pack"),
+        (
+            'artifact_name = "{name}-{bogus}"\n',
+            r"unknown placeholder",
+        ),
+        ('artifact_name = "a/b"\n', r"must not contain path separators"),
+        (
+            'artifact_name = "{name!r}"\n',
+            r"does not support format specs or conversions",
+        ),
+    ],
+)
+def test_project_rejects_invalid_distribution_options(
+    tmp_path: Path, extra: str, match: str
+) -> None:
+    project_dir = _demo_project(tmp_path, build_extra=extra)
+    with pytest.raises(ValueError, match=match):
+        load_project(project_dir)
+
+
+def test_file_patterns_and_globs(tmp_path: Path) -> None:
+    assert files.match_file_pattern("src/main.js", "src/**")
+    assert files.match_file_pattern("assets/logo.png", "assets")
+    assert files.match_file_pattern("a/b/c.py", "**/*.py")
+    assert not files.match_file_pattern("src/main.js", "src/*.css")
+    assert files.file_selected("dist/app.js", ["**", "!dist/**"]) is False
+    assert files.file_selected("src/a.py", ["!dist/**"]) is True
+
+    project_dir = _demo_project(
+        tmp_path,
+        source_files={
+            "src-pywing/keep.py": "KEEP = 1\n",
+            "src-pywing/secret.py": "SECRET = 1\n",
+            "notes.txt": "excluded\n",
+        },
+        build_extra=(
+            'files = ["src-pywing/**", "pywing.toml", "src/index.html", '
+            '"!src-pywing/secret.py"]\n'
+        ),
+    )
+    project = load_project(project_dir)
+    destination = tmp_path / "selected"
+    selected = files.copy_project_tree(
+        project, destination, project.fast_options.files
+    )
+    assert selected == [
+        "pywing.toml",
+        "src-pywing/keep.py",
+        "src-pywing/main.py",
+        "src/index.html",
+    ]
+    assert (destination / "src-pywing" / "keep.py").is_file()
+    assert not (destination / "src-pywing" / "secret.py").exists()
+    assert not (destination / "notes.txt").exists()
+
+    bad_dir = _demo_project(
+        tmp_path / "bad",
+        build_extra='files = ["src-pywing/main.py"]\n',
+    )
+    bad_project = load_project(bad_dir)
+    with pytest.raises(RuntimeError, match=r"excludes required file"):
+        files.copy_project_tree(
+            bad_project, tmp_path / "bad-selected", bad_project.fast_options.files
+        )
+
+
+def test_extra_resources_reject_reserved_and_conflicts(tmp_path: Path) -> None:
+    source = tmp_path / "source.txt"
+    source.write_text("value", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="collides with a bundle internal path"):
+        files.copy_extra_resources(
+            [ExtraResource(source, "app/injected.txt")],
+            tmp_path / "resources",
+            reserved_names={"app"},
+        )
+    with pytest.raises(RuntimeError, match="destination conflict"):
+        files.copy_extra_resources(
+            [
+                ExtraResource(source, "docs/value.txt"),
+                ExtraResource(source, "docs/value.txt"),
+            ],
+            tmp_path / "conflict",
+        )
+    with pytest.raises(RuntimeError, match="source not found"):
+        files.copy_extra_resources(
+            [ExtraResource(tmp_path / "missing", "missing")],
+            tmp_path / "missing-resources",
+        )
+
+
+def test_fast_build_extra_resources_hooks_and_versioned_name(
+    tmp_path: Path, monkeypatch
+) -> None:
+    site = tmp_path / "site"
+    _write_dist(site, "pywing", files={"pywing/__init__.py": ""})
+    project_dir = _demo_project(
+        tmp_path,
+        pyproject='[project]\nname = "demo"\nversion = "1.2.0"\n',
+        source_files={
+            "assets/logo.txt": "logo",
+            "data/keep.txt": "keep",
+            "notes.txt": "excluded",
+        },
+    )
+    hook_script = project_dir / "hooks" / "record.py"
+    hook_script.parent.mkdir()
+    hook_script.write_text(
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "phase = sys.argv[1]\n"
+        "bundle = Path(os.environ['PYWING_BUNDLE_DIR'])\n"
+        "record = {\n"
+        "    'phase': phase,\n"
+        "    'bundle_name': bundle.name,\n"
+        "    'format': os.environ['PYWING_BUNDLE_FORMAT'],\n"
+        "    'layout': os.environ['PYWING_BUNDLE_LAYOUT'],\n"
+        "    'app': os.environ['PYWING_APP_NAME'],\n"
+        "    'version': os.environ['PYWING_APP_VERSION'],\n"
+        "    'cwd': os.getcwd(),\n"
+        "}\n"
+        "log = Path('hook-log.json')\n"
+        "records = json.loads(log.read_text()) if log.exists() else []\n"
+        "records.append(record)\n"
+        "log.write_text(json.dumps(records))\n"
+        "(bundle / f'hook-{phase}.txt').write_text(phase)\n",
+        encoding="utf-8",
+    )
+    pack_cmd = _shell_command(sys.executable, str(hook_script), "after_pack")
+    sign_cmd = _shell_command(sys.executable, str(hook_script), "after_sign")
+    toml_path = project_dir / "pywing.toml"
+    toml_path.write_text(
+        toml_path.read_text(encoding="utf-8")
+        + 'files = ["src-pywing/**", "pywing.toml", "src/index.html"]\n'
+        + 'extra_resources = ["assets", { source = "data/keep.txt", '
+        + 'destination = "docs/keep.txt" }]\n'
+        + f"after_pack = {json.dumps(pack_cmd)}\n"
+        + f"after_sign = {json.dumps(sign_cmd)}\n"
+        + 'artifact_name = "{name}-{version}-{platform}-{arch}"\n',
+        encoding="utf-8",
+    )
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    runtime_dir = _fake_runtime(tmp_path)
+    launcher = _fake_launcher(tmp_path)
+    monkeypatch.setattr(
+        builder, "resolve_dependencies", lambda *args, **kwargs: plan
+    )
+    monkeypatch.setattr(builder, "ensure_runtime", lambda **kwargs: runtime_dir)
+    monkeypatch.setattr(builder, "build_launcher", lambda **kwargs: launcher)
+    monkeypatch.setattr(builder, "_platform_token", lambda: "macos")
+    monkeypatch.setattr(builder, "_arch_token", lambda: "arm64")
+
+    bundle = builder.build_fast(project)
+
+    assert bundle == (project_dir / "dist" / "demo-1.2.0-macos-arm64").resolve()
+    assert (bundle / "resources" / "assets" / "logo.txt").read_text() == "logo"
+    assert (
+        bundle / "resources" / "docs" / "keep.txt"
+    ).read_text() == "keep"
+    assert not (bundle / "app" / "notes.txt").exists()
+    assert not (bundle / "app" / "assets").exists()
+    assert (bundle / "hook-after_pack.txt").read_text() == "after_pack"
+    assert (bundle / "hook-after_sign.txt").read_text() == "after_sign"
+    assert 'RESOURCES = "resources"' in (bundle / "bootstrap.py").read_text(
+        encoding="utf-8"
+    )
+
+    records = json.loads((project_dir / "hook-log.json").read_text())
+    assert [record["phase"] for record in records] == [
+        "after_pack",
+        "after_sign",
+    ]
+    for record in records:
+        assert record["bundle_name"] == "demo-1.2.0-macos-arm64"
+        assert record["format"] == "dir"
+        assert record["layout"] == "directory"
+        assert record["app"] == "demo"
+        assert record["version"] == "1.2.0"
+        assert Path(record["cwd"]).resolve() == project_dir.resolve()
+
+    manifest = json.loads(
+        (bundle / "build-manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["resources"] == {
+        "path": "resources",
+        "extra": [
+            {"source": "assets", "destination": "assets"},
+            {"source": "data/keep.txt", "destination": "docs/keep.txt"},
+        ],
+    }
+    paths = {entry["path"] for entry in manifest["files"]}
+    assert "resources/assets/logo.txt" in paths
+    assert "resources/docs/keep.txt" in paths
+    assert "hook-after_pack.txt" in paths
+    assert "app/notes.txt" not in paths
+    assert not list((project_dir / "dist").glob(".pywing-build-*"))
+
+    toml_path.write_text(
+        toml_path.read_text(encoding="utf-8").replace(
+            json.dumps(pack_cmd), json.dumps(
+                _shell_command(sys.executable, "-c", "raise SystemExit(9)")
+            )
+        ),
+        encoding="utf-8",
+    )
+    failing_project = load_project(project_dir)
+    with pytest.raises(RuntimeError, match="after_pack hook failed with exit code 9"):
+        builder.build_fast(failing_project)
+    assert bundle.is_dir()
+    assert not list((project_dir / "dist").glob(".pywing-build-*"))
+
+
+def test_macos_app_extra_resources_and_artifact_name(
+    tmp_path: Path, monkeypatch
+) -> None:
+    site = tmp_path / "site"
+    _write_dist(site, "pywing", files={"pywing/__init__.py": ""})
+    project_dir = _demo_project(
+        tmp_path,
+        pyproject='[project]\nname = "demo"\nversion = "2.0.0"\n',
+        source_files={"assets/logo.txt": "logo"},
+        build_extra=(
+            'extra_resources = ["assets"]\n'
+            'artifact_name = "{name}-{version}-{format}"\n'
+        ),
+    )
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    runtime_dir = _fake_runtime(tmp_path)
+    launcher = _fake_launcher(tmp_path)
+    monkeypatch.setattr(
+        builder, "resolve_dependencies", lambda *args, **kwargs: plan
+    )
+    monkeypatch.setattr(builder, "ensure_runtime", lambda **kwargs: runtime_dir)
+    monkeypatch.setattr(builder, "build_launcher", lambda **kwargs: launcher)
+    monkeypatch.setattr(builder.sys, "platform", "darwin")
+
+    bundle = builder.build_fast(project, app_bundle=True)
+
+    assert bundle == (project_dir / "dist" / "demo-2.0.0-app.app").resolve()
+    resources = bundle / "Contents" / "Resources"
+    assert (resources / "assets" / "logo.txt").read_text() == "logo"
+    assert (resources / "runtime" / "bin" / "python3").is_file()
+    assert (resources / "app" / "site-packages" / "pywing" / "__init__.py").is_file()
+    assert 'RESOURCES = "."' in (resources / "bootstrap.py").read_text(
+        encoding="utf-8"
+    )
+    manifest = json.loads(
+        (resources / "build-manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["resources"] == {
+        "path": "Contents/Resources",
+        "extra": [{"source": "assets", "destination": "assets"}],
+    }
+    paths = {entry["path"] for entry in manifest["files"]}
+    assert "Contents/Resources/assets/logo.txt" in paths
+    assert not any(path.startswith("Contents/Resources/runtime/") for path in paths)
+
+
+def test_artifact_name_handles_app_suffix(tmp_path: Path) -> None:
+    project_dir = _demo_project(
+        tmp_path,
+        pyproject='[project]\nname = "demo"\nversion = "0.9.0"\n',
+        build_extra='artifact_name = "{name}-{version}.app"\n',
+    )
+    project = load_project(project_dir)
+    assert (
+        builder.render_artifact_name(project, project.fast_options, app_bundle=True)
+        == "demo-0.9.0.app"
+    )
+
+
+def test_resources_path_env_override_and_dev_project(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project_dir = _demo_project(tmp_path)
+    monkeypatch.chdir(project_dir)
+    monkeypatch.delenv("PYWING_RESOURCES_DIR", raising=False)
+    assert resources_path() == project_dir.resolve()
+
+    override = tmp_path / "custom-resources"
+    monkeypatch.setenv("PYWING_RESOURCES_DIR", str(override))
+    assert resources_path() == override.resolve()

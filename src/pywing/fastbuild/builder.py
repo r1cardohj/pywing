@@ -4,21 +4,23 @@ from __future__ import annotations
 
 import compileall
 import os
+import platform
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-from pywing.project import PywingProject
+from pywing.project import FastBuildOptions, PywingProject
 
 from .bootstrap import install_runtime_hooks, render_bootstrap
 from .deps import copy_dependencies, resolve_dependencies
-from .files import project_ignore
+from .files import copy_extra_resources, copy_project_tree, project_ignore
 from .launcher import build_launcher, launcher_filename
-from .macapp import install_icon, write_app_metadata
-from .manifest import write_manifest
+from .macapp import ICON_FILENAME, install_icon, write_app_metadata
+from .manifest import app_version, write_manifest
 from .runtime import (
     LogFn,
     ensure_runtime,
@@ -45,6 +47,104 @@ def _precompile(app_dir: Path, runtime_dir: Path, *, log: LogFn | None) -> None:
             "they will still be included as source",
         )
     say(log, f"[fast] precompiled bytecode in {time.perf_counter() - started:.2f}s")
+
+
+def _platform_token() -> str:
+    if sys.platform == "darwin":
+        return "macos"
+    if sys.platform == "win32":
+        return "windows"
+    if sys.platform.startswith("linux"):
+        return "linux"
+    return sys.platform or "unknown"
+
+
+def _arch_token() -> str:
+    machine = platform.machine().lower()
+    if machine in {"arm64", "aarch64"}:
+        return "arm64"
+    if machine in {"x86_64", "amd64", "x64"}:
+        return "x64"
+    if machine in {"x86", "i386", "i686"}:
+        return "x86"
+    return machine or "unknown"
+
+
+def render_artifact_name(
+    project: PywingProject, options: FastBuildOptions, *, app_bundle: bool
+) -> str:
+    """Render the output bundle name from ``[build].artifact_name``."""
+    if options.artifact_name is None:
+        return f"{project.name}.app" if app_bundle else f"{project.name}-fast"
+    tokens = {
+        "name": project.name,
+        "version": app_version(project) or "0.0.0",
+        "platform": _platform_token(),
+        "arch": _arch_token(),
+        "format": "app" if app_bundle else "dir",
+    }
+    try:
+        rendered = options.artifact_name.format(**tokens)
+    except (KeyError, IndexError, ValueError) as exc:
+        raise RuntimeError(
+            f"invalid [build].artifact_name template: {options.artifact_name!r}: {exc}"
+        ) from exc
+    if app_bundle and not rendered.endswith(".app"):
+        rendered += ".app"
+    if (
+        not rendered
+        or rendered in {".", ".."}
+        or rendered.startswith(".")
+        or any(char in rendered for char in "/\\:\x00")
+        or Path(rendered).name != rendered
+    ):
+        raise RuntimeError(
+            f"[build].artifact_name rendered an unsafe output name: {rendered!r}"
+        )
+    return rendered
+
+
+def _run_build_hooks(
+    project: PywingProject,
+    commands: tuple[str, ...],
+    phase: str,
+    bundle_dir: Path,
+    *,
+    bundle_format: str,
+    layout: str,
+    log: LogFn | None,
+) -> None:
+    if not commands:
+        return
+    env = os.environ.copy()
+    env.update(
+        {
+            "PYWING_APP_NAME": project.name,
+            "PYWING_APP_VERSION": app_version(project) or "0.0.0",
+            "PYWING_BUNDLE_DIR": str(bundle_dir),
+            "PYWING_BUNDLE_FORMAT": bundle_format,
+            "PYWING_BUNDLE_LAYOUT": layout,
+        }
+    )
+    for command in commands:
+        say(log, f"[fast] running {phase}: {command}")
+        try:
+            completed = subprocess.run(
+                command,
+                shell=True,
+                cwd=project.root,
+                env=env,
+                check=False,
+            )
+        except OSError as exc:
+            raise RuntimeError(
+                f"{phase} hook could not start: {command}: {exc}"
+            ) from exc
+        if completed.returncode != 0:
+            raise RuntimeError(
+                f"{phase} hook failed with exit code {completed.returncode}: "
+                f"{command}"
+            )
 
 
 def build_fast(
@@ -81,7 +181,9 @@ def build_fast(
 
     out_dir = project.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
-    bundle_name = f"{project.name}.app" if app_bundle else f"{project.name}-fast"
+    layout = "macos_app" if app_bundle else "directory"
+    bundle_format = "app" if app_bundle else "dir"
+    bundle_name = render_artifact_name(project, options, app_bundle=app_bundle)
     final_dir = (out_dir / bundle_name).resolve()
     if (
         final_dir.parent != out_dir.resolve()
@@ -90,8 +192,10 @@ def build_fast(
     ):
         raise RuntimeError(f"refusing unsafe bundle output path: {final_dir}")
 
-    staging: Path | None = Path(tempfile.mkdtemp(prefix=f".{bundle_name}-", dir=out_dir))
+    staging_root = Path(tempfile.mkdtemp(prefix=".pywing-build-", dir=out_dir))
+    staging = staging_root / bundle_name
     try:
+        staging.mkdir()
         contents_dir: Path | None = None
         resources_dir: Path | None = None
         macos_dir: Path | None = None
@@ -102,18 +206,30 @@ def build_fast(
             resources_dir.mkdir(parents=True)
             macos_dir.mkdir(parents=True)
             bundle_root = resources_dir
+            resources_root = resources_dir
+            resources_relpath = "Contents/Resources"
+            bootstrap_resources_rel = "."
         else:
             bundle_root = staging
+            resources_root = staging / "resources"
+            resources_root.mkdir(parents=True, exist_ok=True)
+            resources_relpath = "resources"
+            bootstrap_resources_rel = "resources"
 
         shutil.copytree(runtime_dir, bundle_root / "runtime", symlinks=True)
 
         app_dir = bundle_root / "app"
-        shutil.copytree(
-            project.root,
-            app_dir,
-            ignore=project_ignore(project.root, project.output_dir, project.frontend_dist),
-            symlinks=False,
-        )
+        if options.files:
+            copy_project_tree(project, app_dir, options.files)
+        else:
+            shutil.copytree(
+                project.root,
+                app_dir,
+                ignore=project_ignore(
+                    project.root, project.output_dir, project.frontend_dist
+                ),
+                symlinks=False,
+            )
         site_packages = app_dir / "site-packages"
         site_packages.mkdir(parents=True, exist_ok=True)
 
@@ -133,7 +249,10 @@ def build_fast(
             "\n".join(conf_lines) + "\n", encoding="utf-8"
         )
         (bundle_root / "bootstrap.py").write_text(
-            render_bootstrap(entry_rel, runtime_hooks), encoding="utf-8"
+            render_bootstrap(
+                entry_rel, runtime_hooks, resources_rel=bootstrap_resources_rel
+            ),
+            encoding="utf-8",
         )
 
         launcher_name = launcher_filename(project.name)
@@ -160,11 +279,48 @@ def build_fast(
             )
             manifest_dir = resources_dir
             runtime_relpath = "Contents/Resources/runtime"
-            layout = "macos_app"
         else:
             manifest_dir = staging
             runtime_relpath = "runtime"
-            layout = "directory"
+
+        reserved_names = (
+            {
+                "runtime",
+                "app",
+                "launcher.conf",
+                "bootstrap.py",
+                "build-manifest.json",
+                ICON_FILENAME,
+            }
+            if app_bundle
+            else ()
+        )
+        extra_manifest = copy_extra_resources(
+            options.extra_resources,
+            resources_root,
+            project_root=project.root,
+            reserved_names=reserved_names,
+        )
+
+        _run_build_hooks(
+            project,
+            options.after_pack,
+            "after_pack",
+            staging,
+            bundle_format=bundle_format,
+            layout=layout,
+            log=log,
+        )
+        # Code signing will run between after_pack and after_sign once supported.
+        _run_build_hooks(
+            project,
+            options.after_sign,
+            "after_sign",
+            staging,
+            bundle_format=bundle_format,
+            layout=layout,
+            log=log,
+        )
 
         manifest_path = write_manifest(
             staging,
@@ -176,16 +332,17 @@ def build_fast(
             manifest_dir=manifest_dir,
             runtime_relpath=runtime_relpath,
             layout=layout,
+            resources_relpath=resources_relpath,
+            extra_resources=extra_manifest,
         )
         say(log, f"[fast] manifest: {manifest_path.relative_to(staging).as_posix()}")
 
         if final_dir.exists():
             shutil.rmtree(final_dir)
         os.replace(staging, final_dir)
-        staging = None
     finally:
-        if staging is not None and staging.exists():
-            shutil.rmtree(staging, ignore_errors=True)
+        if staging_root.exists():
+            shutil.rmtree(staging_root, ignore_errors=True)
 
     size = sum(
         path.stat().st_size for path in final_dir.rglob("*") if path.is_file()

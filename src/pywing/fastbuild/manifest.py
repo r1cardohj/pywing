@@ -80,6 +80,8 @@ def write_manifest(
     manifest_dir: Path | None = None,
     runtime_relpath: str = "runtime",
     layout: str = "directory",
+    resources_relpath: str | None = None,
+    extra_resources: list[dict[str, str]] | None = None,
 ) -> Path:
     manifest_dir = manifest_dir or bundle_dir
     manifest_path = manifest_dir / MANIFEST_FILENAME
@@ -117,6 +119,10 @@ def write_manifest(
         "packages": packages,
         "hooks": plan.hooks_applied,
         "runtime_hooks": runtime_hooks,
+        "resources": {
+            "path": resources_relpath,
+            "extra": extra_resources or [],
+        },
         "excluded": plan.excluded,
         "warnings": plan.warnings,
         "files": _file_entries(

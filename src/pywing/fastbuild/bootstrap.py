@@ -18,6 +18,7 @@ from pathlib import Path
 
 ENTRY = __ENTRY__
 RUNTIME_HOOKS = __RUNTIME_HOOKS__
+RESOURCES = __RESOURCES__
 
 
 def _run_runtime_hook(path: Path, run_name: str) -> None:
@@ -57,6 +58,13 @@ def _main() -> None:
         sys.path.insert(0, entry_dir)
     sys.argv = [str(entry), *sys.argv[1:]]
     sys.pywing_frozen = True
+    if RESOURCES == ".":
+        resources_root = bundle_root
+    else:
+        resources_root = (bundle_root / RESOURCES).resolve()
+        if resources_root != bundle_root and bundle_root not in resources_root.parents:
+            raise RuntimeError(f"resource root escapes bundle root: {RESOURCES}")
+    os.environ["PYWING_RESOURCES_DIR"] = str(resources_root)
     for index, relative in enumerate(RUNTIME_HOOKS):
         hook = (site_packages / relative).resolve()
         if hook != site_packages and site_packages not in hook.parents:
@@ -76,13 +84,16 @@ def _script_literal(value: str) -> str:
     return json.dumps(value, ensure_ascii=True)
 
 
-def render_bootstrap(entry_rel: str, runtime_hooks: list[str]) -> str:
+def render_bootstrap(
+    entry_rel: str, runtime_hooks: list[str], *, resources_rel: str = "resources"
+) -> str:
     hooks_literal = "[\n" + "".join(
         f"    {_script_literal(hook)},\n" for hook in runtime_hooks
     ) + "]"
     return (
         _BOOTSTRAP_TEMPLATE.replace("__ENTRY__", _script_literal(entry_rel))
         .replace("__RUNTIME_HOOKS__", hooks_literal)
+        .replace("__RESOURCES__", _script_literal(resources_rel))
     )
 
 
