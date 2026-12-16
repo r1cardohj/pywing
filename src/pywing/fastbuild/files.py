@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import shutil
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable
@@ -24,6 +25,64 @@ EXCLUDED_DIRS = {
     ".ruff_cache",
     ".DS_Store",
 }
+
+_PYWING_BUILD_ONLY_TOP_LEVEL = frozenset(
+    {"cli.py", "devserver.py", "fastbuild", "templates"}
+)
+_PYWING_BUILD_ONLY_PLUGINS = frozenset({"package_template.py"})
+_PLATFORM_PACKAGE_DIRS = frozenset({"linux", "mac", "win"})
+
+
+def platform_package_dir(platform_name: str | None = None) -> str | None:
+    """Return the bundled ``pywing.platforms`` subdirectory for a host."""
+    value = sys.platform if platform_name is None else platform_name
+    if value == "darwin":
+        return "mac"
+    if value == "win32":
+        return "win"
+    if value.startswith("linux"):
+        return "linux"
+    return None
+
+
+def copy_pywing_runtime(
+    source: Path,
+    destination: Path,
+    *,
+    platform_name: str | None = None,
+) -> None:
+    """Copy only runtime pywing modules for the target platform.
+
+    Build/dev-only modules (CLI, fastbuild, dev server, templates) and other
+    platform backends are not needed inside a packaged app.
+    """
+    selected_platform = platform_package_dir(platform_name)
+    source_resolved = source.resolve()
+
+    def _ignore(directory: str, names: list[str]) -> set[str]:
+        relative = Path(directory).resolve().relative_to(source_resolved)
+        ignored = {
+            name
+            for name in names
+            if name == "__pycache__" or name.endswith((".pyc", ".pyo"))
+        }
+        if relative == Path("."):
+            ignored.update(
+                name for name in names if name in _PYWING_BUILD_ONLY_TOP_LEVEL
+            )
+        elif relative == Path("plugins"):
+            ignored.update(
+                name for name in names if name in _PYWING_BUILD_ONLY_PLUGINS
+            )
+        elif relative == Path("platforms") and selected_platform is not None:
+            ignored.update(
+                name
+                for name in names
+                if name in _PLATFORM_PACKAGE_DIRS and name != selected_platform
+            )
+        return ignored
+
+    shutil.copytree(source, destination, ignore=_ignore)
 
 
 def project_ignore(

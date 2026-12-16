@@ -24,15 +24,15 @@ from .files import iter_project_python_files, local_top_level_names
 from .hooks import HookRegistry
 from .runtime import LogFn, say
 
+# Runtime-only dependencies. Build/dev tooling such as click, packaging, and
+# watchdog stays out of the bundle unless the app itself declares it.
 RUNTIME_DEPENDENCIES = {
     "darwin": [
-        "click",
-        "watchdog",
         "pyobjc-framework-Cocoa",
         "pyobjc-framework-WebKit",
     ],
-    "win32": ["click", "watchdog", "pywin32"],
-    "linux": ["click", "watchdog"],
+    "win32": ["pywin32"],
+    "linux": [],
 }
 
 _INTERNAL_DISTRIBUTIONS = {"pywing"}
@@ -574,18 +574,22 @@ class DependencyResolver:
             self._expand_requires(package)
 
     def _add_pywing_requirements(self) -> None:
+        runtime_dependencies = RUNTIME_DEPENDENCIES.get(
+            sys.platform, RUNTIME_DEPENDENCIES["linux"]
+        )
+        allowed = {canonicalize_name(name) for name in runtime_dependencies}
         dist = self.index.by_name.get("pywing")
         if dist is not None:
             raw_requirements = list(getattr(dist, "requires", None) or ())
         else:
-            raw_requirements = RUNTIME_DEPENDENCIES.get(
-                sys.platform, RUNTIME_DEPENDENCIES["linux"]
-            )
+            raw_requirements = list(runtime_dependencies)
         for raw in raw_requirements:
             try:
                 requirement = Requirement(raw)
             except InvalidRequirement:
                 self._warn(f"pywing has an invalid requirement: {raw!r}")
+                continue
+            if canonicalize_name(requirement.name) not in allowed:
                 continue
             self.add_requirement(requirement, "pywing runtime dependency")
 

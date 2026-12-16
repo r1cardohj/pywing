@@ -17,7 +17,12 @@ from pywing.project import FastBuildOptions, PywingProject
 
 from .bootstrap import install_runtime_hooks, render_bootstrap
 from .deps import copy_dependencies, resolve_dependencies
-from .files import copy_extra_resources, copy_project_tree, project_ignore
+from .files import (
+    copy_extra_resources,
+    copy_project_tree,
+    copy_pywing_runtime,
+    project_ignore,
+)
 from .launcher import build_launcher, launcher_filename
 from .macapp import ICON_FILENAME, install_icon, write_app_metadata
 from .manifest import app_version, write_manifest
@@ -319,11 +324,7 @@ def build_fast(
         site_packages.mkdir(parents=True, exist_ok=True)
 
         pywing_source = Path(__file__).resolve().parent.parent
-        shutil.copytree(
-            pywing_source,
-            site_packages / "pywing",
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", "templates"),
-        )
+        copy_pywing_runtime(pywing_source, site_packages / "pywing")
         copy_dependencies(plan, site_packages, log=log)
         runtime_hooks = install_runtime_hooks(plan.runtime_hooks, site_packages)
 

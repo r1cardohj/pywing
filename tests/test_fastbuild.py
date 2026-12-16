@@ -288,6 +288,131 @@ def test_prune_runtime_drops_unused_parts(tmp_path: Path) -> None:
     assert not (runtime_dir / "include").exists()
 
 
+def test_pywing_runtime_dependencies_exclude_build_tooling(tmp_path: Path) -> None:
+    site = tmp_path / "site"
+    _write_dist(
+        site,
+        "pywing",
+        files={"pywing/__init__.py": ""},
+        requires=[
+            "click>=8.1",
+            "packaging>=24",
+            "watchdog>=4.0",
+            "pywin32>=308; sys_platform == 'win32'",
+            "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
+            "pyobjc-framework-WebKit>=10.0; sys_platform == 'darwin'",
+        ],
+        top_level=["pywing"],
+    )
+    for name in (
+        "click",
+        "packaging",
+        "watchdog",
+        "pywin32",
+        "pyobjc-framework-Cocoa",
+        "pyobjc-framework-WebKit",
+    ):
+        module = name.replace("-", "_").replace(".", "_")
+        _write_dist(site, name, files={f"{module}.py": ""}, top_level=[module])
+
+    project_dir = _demo_project(tmp_path)
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    names = {package.name for package in plan.packages}
+    expected = {
+        "darwin": {"pyobjc-framework-cocoa", "pyobjc-framework-webkit"},
+        "win32": {"pywin32"},
+    }.get(sys.platform, set())
+    assert names == expected
+    assert not ({"click", "packaging", "watchdog"} & names)
+
+
+def test_app_declared_build_package_is_still_bundled(tmp_path: Path) -> None:
+    site = tmp_path / "site"
+    _write_dist(
+        site,
+        "pywing",
+        files={"pywing/__init__.py": ""},
+        requires=["click>=8.1"],
+        top_level=["pywing"],
+    )
+    _write_dist(site, "click", files={"click/__init__.py": ""}, top_level=["click"])
+
+    project_dir = _demo_project(
+        tmp_path,
+        pyproject=(
+            '[project]\nname = "demo"\nversion = "1.0.0"\n'
+            'dependencies = ["click"]\n'
+        ),
+    )
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    assert "click" in {package.name for package in plan.packages}
+
+
+def test_copy_pywing_runtime_prunes_build_and_other_platforms(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "pywing"
+    source_files = [
+        "__init__.py",
+        "app.py",
+        "cli.py",
+        "devserver.py",
+        "fastbuild/__init__.py",
+        "fastbuild/deps.py",
+        "templates/app/index.html",
+        "plugins/__init__.py",
+        "plugins/config.py",
+        "plugins/package_template.py",
+        "platforms/__init__.py",
+        "platforms/base.py",
+        "platforms/mac/host.py",
+        "platforms/win/host.py",
+        "platforms/linux/host.py",
+        "assets/bridge.js",
+    ]
+    for relative in source_files:
+        path = source / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("content", encoding="utf-8")
+    (source / "__pycache__").mkdir()
+    (source / "__pycache__" / "app.cpython-312.pyc").write_bytes(b"bytecode")
+    (source / "stale.pyc").write_bytes(b"bytecode")
+
+    for platform_name, expected_platform in (
+        ("darwin", "mac"),
+        ("win32", "win"),
+        ("linux", "linux"),
+    ):
+        destination = tmp_path / f"out-{platform_name}" / "pywing"
+        files.copy_pywing_runtime(
+            source, destination, platform_name=platform_name
+        )
+        assert (destination / "__init__.py").is_file()
+        assert (destination / "app.py").is_file()
+        assert (destination / "plugins" / "config.py").is_file()
+        assert (destination / "assets" / "bridge.js").is_file()
+        assert not (destination / "cli.py").exists()
+        assert not (destination / "devserver.py").exists()
+        assert not (destination / "fastbuild").exists()
+        assert not (destination / "templates").exists()
+        assert not (destination / "plugins" / "package_template.py").exists()
+        assert not list(destination.rglob("*.pyc"))
+        assert not list(destination.rglob("__pycache__"))
+        for platform_dir in ("mac", "win", "linux"):
+            assert (destination / "platforms" / platform_dir).is_dir() == (
+                platform_dir == expected_platform
+            )
+        assert (
+            destination / "platforms" / expected_platform / "host.py"
+        ).is_file()
+
+
 def test_resolves_transitive_deps_extras_markers_and_copies_metadata(tmp_path: Path) -> None:
     site = tmp_path / "site"
     _write_dist(site, "pywing", files={"pywing/__init__.py": ""}, top_level=["pywing"])
@@ -641,6 +766,15 @@ def test_fast_build_creates_self_contained_bundle(tmp_path: Path, monkeypatch) -
     assert (bundle / "app" / "src-pywing" / "main.py").is_file()
     assert (bundle / "app" / "src" / "index.html").is_file()
     assert (bundle / "app" / "site-packages" / "pywing" / "__init__.py").is_file()
+    bundled_pywing = bundle / "app" / "site-packages" / "pywing"
+    assert not (bundled_pywing / "cli.py").exists()
+    assert not (bundled_pywing / "devserver.py").exists()
+    assert not (bundled_pywing / "fastbuild").exists()
+    assert not (bundled_pywing / "templates").exists()
+    assert not (bundled_pywing / "plugins" / "package_template.py").exists()
+    for platform_dir in ("mac", "win", "linux"):
+        expected = files.platform_package_dir() == platform_dir
+        assert (bundled_pywing / "platforms" / platform_dir).is_dir() == expected
     assert (bundle / "app" / "site-packages" / "demodep.py").is_file()
     assert (
         bundle / "app" / "site-packages" / "demodep-1.0.dist-info" / "METADATA"
