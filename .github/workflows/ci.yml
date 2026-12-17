@@ -4,8 +4,14 @@ on:
   push:
     branches: [master, main]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  # Lightweight PR path: JS package checks + pytest on a two-OS matrix.
   js-package:
     runs-on: ubuntu-latest
     steps:
@@ -33,6 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Two OSes on PRs — not ubuntu+macos+windows.
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
@@ -45,7 +52,9 @@ jobs:
       # bridge.js behavior tests need Node; the rest are pure Python.
       - run: uv run pytest -q
 
+  # Heavy jobs: master push and manual dispatch only (skip on PRs).
   native-shim:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +69,7 @@ jobs:
         run: if not exist src\pywing\platforms\win\bin\pywing_native.dll exit /b 1
 
   fastbuild-smoke:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -83,6 +93,7 @@ jobs:
   # These need a real window station. Keep them visible but non-blocking until
   # they prove stable on the hosted runners.
   gui-smoke:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
