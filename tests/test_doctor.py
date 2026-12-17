@@ -26,7 +26,7 @@ def _demo_app(tmp_path: Path, *, with_package_json: bool = True) -> Path:
         '[app]\nname = "demo"\nentry = "src-pywing/main.py"\n'
         'title = "Demo"\n\n'
         "[build]\n"
-        'mode = "onefile"\n'
+        'bundle = "dir"\n'
         'dev_url = "http://127.0.0.1:5173"\n'
         'before_dev_command = "npm run dev"\n'
         'before_build_command = "npm run build"\n',
@@ -51,7 +51,8 @@ def test_doctor_help_and_json_without_project(tmp_path: Path, monkeypatch) -> No
     assert "uv" in ids
     assert "node" in ids
     assert "npm" in ids
-    assert "nuitka" in ids
+    assert "fastbuild" in ids
+    assert "nuitka" not in ids
     assert "project-toml" in ids
     project = next(item for item in data["checks"] if item["id"] == "project-toml")
     assert project["status"] == "skip"
@@ -77,7 +78,9 @@ def test_doctor_reports_project_and_npm_install(tmp_path: Path) -> None:
     assert by_id["npm-install"]["status"] == "fail"
     assert "npm install" in (by_id["npm-install"]["fix"] or "")
     assert by_id["dev-port"]["status"] == "ok"
-    assert "build-nuitka" in by_id
+    assert "build-fastbuild" in by_id
+    assert "build-nuitka" not in by_id
+    assert "nuitka" not in by_id
 
 
 def test_doctor_npm_install_ok_when_node_modules_present(tmp_path: Path) -> None:
@@ -247,28 +250,30 @@ def test_pip_check_ok_via_module(monkeypatch) -> None:
     assert "pip 24.0" in result.detail
 
 
-def test_doctor_build_section_requires_nuitka(tmp_path: Path, monkeypatch) -> None:
+def test_doctor_build_section_requires_fastbuild(tmp_path: Path, monkeypatch) -> None:
     import pywing.doctor as doctor
 
     app_dir = _demo_app(tmp_path)
     (app_dir / "node_modules").mkdir()
     monkeypatch.setattr(
         doctor,
-        "_nuitka_check",
+        "_fastbuild_check",
         lambda: CheckResult(
-            id="nuitka",
-            name="Nuitka",
-            status="warn",
-            detail="not installed",
-            fix="python -m pip install nuitka",
+            id="fastbuild",
+            name="fastbuild",
+            status="fail",
+            detail="no C++ compiler found",
+            fix="sudo apt install build-essential",
         ),
     )
     results = run_doctor(app_dir)
     by_id = {item.id: item for item in results}
-    assert by_id["nuitka"].status == "warn"
-    assert by_id["build-nuitka"].status == "fail"
-    assert "python -m pip install nuitka" in (by_id["build-nuitka"].fix or "")
-    assert "uv sync" not in (by_id["build-nuitka"].fix or "")
+    assert by_id["fastbuild"].status == "fail"
+    assert by_id["build-fastbuild"].status == "fail"
+    assert "build-essential" in (by_id["build-fastbuild"].fix or "")
+    assert "nuitka" not in by_id
+    assert all("nuitka" not in (item.fix or "").lower() for item in results)
+    assert all("nuitka" not in item.detail.lower() for item in results)
 
 
 def test_doctor_text_output_mentions_summary(tmp_path: Path, monkeypatch) -> None:

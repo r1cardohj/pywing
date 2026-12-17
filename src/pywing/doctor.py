@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import platform
 import shutil
 import socket
@@ -171,22 +172,122 @@ def _npm_check() -> CheckResult:
     )
 
 
-def _nuitka_check() -> CheckResult:
-    if importlib.util.find_spec("nuitka") is None:
+def _cxx_compiler_path() -> str | None:
+    return shutil.which("clang++") or shutil.which("g++") or shutil.which("c++")
+
+
+def _launcher_source() -> Path:
+    # doctor.py → pywing/ → src/ → repo root (source checkouts only).
+    return Path(__file__).resolve().parents[2] / "native" / "launcher" / "main.cpp"
+
+
+def _windows_prebuilt_launcher() -> Path:
+    return (
+        Path(__file__).resolve().parent
+        / "platforms"
+        / "win"
+        / "bin"
+        / "pywing-launcher.exe"
+    )
+
+
+def _fastbuild_check() -> CheckResult:
+    """Confirm the built-in fastbuild packager is ready for ``pyw build``."""
+    if importlib.util.find_spec("pywing.fastbuild") is None:
         return CheckResult(
-            id="nuitka",
-            name="Nuitka",
-            status="warn",
-            detail="not installed in this Python (needed for `pyw build`)",
-            fix="python -m pip install nuitka",
+            id="fastbuild",
+            name="fastbuild",
+            status="fail",
+            detail="pywing.fastbuild is not importable",
+            fix="Reinstall pywing: python -m pip install -U pywing",
         )
-    version = _run_version([sys.executable, "-m", "nuitka", "--version"])
-    detail = version or "installed"
+    if importlib.util.find_spec("packaging") is None:
+        return CheckResult(
+            id="fastbuild",
+            name="fastbuild",
+            status="fail",
+            detail="packaging is required by fastbuild but not installed",
+            fix="python -m pip install 'packaging>=24'",
+        )
+
+    override = os.environ.get("PYWING_LAUNCHER_BIN")
+    if override:
+        path = Path(override).expanduser()
+        if path.is_file():
+            return CheckResult(
+                id="fastbuild",
+                name="fastbuild",
+                status="ok",
+                detail=f"ready (PYWING_LAUNCHER_BIN={path})",
+            )
+        return CheckResult(
+            id="fastbuild",
+            name="fastbuild",
+            status="fail",
+            detail=f"PYWING_LAUNCHER_BIN does not exist: {path}",
+            fix="Point PYWING_LAUNCHER_BIN at a built launcher binary, or unset it",
+        )
+
+    if sys.platform == "win32":
+        prebuilt = _windows_prebuilt_launcher()
+        if prebuilt.is_file():
+            return CheckResult(
+                id="fastbuild",
+                name="fastbuild",
+                status="ok",
+                detail=f"ready (prebuilt launcher {prebuilt.name})",
+            )
+        return CheckResult(
+            id="fastbuild",
+            name="fastbuild",
+            status="fail",
+            detail="Windows launcher binary missing",
+            fix=(
+                "Build native/launcher/main.cpp with scripts/build_launcher.bat "
+                "(MSVC), or set PYWING_LAUNCHER_BIN"
+            ),
+        )
+
+    compiler = _cxx_compiler_path()
+    source = _launcher_source()
+    if compiler and source.is_file():
+        return CheckResult(
+            id="fastbuild",
+            name="fastbuild",
+            status="ok",
+            detail=f"ready ({Path(compiler).name}; launcher source present)",
+        )
+    if compiler and not source.is_file():
+        # Wheel installs may omit native/; a pre-set launcher binary is then required.
+        return CheckResult(
+            id="fastbuild",
+            name="fastbuild",
+            status="warn",
+            detail=(
+                f"C++ compiler found ({Path(compiler).name}) but launcher "
+                "source is missing (typical of a wheel install)"
+            ),
+            fix=(
+                "Install from a source checkout, or set PYWING_LAUNCHER_BIN "
+                "to a prebuilt launcher"
+            ),
+        )
+    fix = (
+        "Install a C++ compiler (clang++ or g++), e.g. "
+        "sudo apt install build-essential  or  sudo dnf install gcc-c++"
+    )
+    if shutil.which("apt-get") or Path("/etc/debian_version").is_file():
+        fix = "sudo apt install build-essential"
+    elif shutil.which("dnf") or Path("/etc/redhat-release").is_file():
+        fix = "sudo dnf install gcc-c++"
+    elif sys.platform == "darwin":
+        fix = "xcode-select --install   # provides clang++"
     return CheckResult(
-        id="nuitka",
-        name="Nuitka",
-        status="ok",
-        detail=detail,
+        id="fastbuild",
+        name="fastbuild",
+        status="fail",
+        detail="no C++ compiler found (need clang++ or g++ for the launcher)",
+        fix=fix,
     )
 
 
@@ -498,28 +599,38 @@ def _project_checks(project: PywingProject) -> list[CheckResult]:
 def _build_checks(project: PywingProject | None) -> list[CheckResult]:
     checks: list[CheckResult] = []
 
-    nuitka = _nuitka_check()
+    fastbuild = _fastbuild_check()
     if project is None:
-        # Outside a project: still surface Nuitka once under toolchain; skip build section.
+        # Outside a project: still surface fastbuild once under toolchain.
         return checks
 
-    if nuitka.status == "ok":
+    if fastbuild.status == "ok":
         checks.append(
             CheckResult(
-                id="build-nuitka",
-                name="Build: Nuitka",
+                id="build-fastbuild",
+                name="Build: fastbuild",
                 status="ok",
-                detail=nuitka.detail,
+                detail=fastbuild.detail,
+            )
+        )
+    elif fastbuild.status == "warn":
+        checks.append(
+            CheckResult(
+                id="build-fastbuild",
+                name="Build: fastbuild",
+                status="fail",
+                detail=fastbuild.detail,
+                fix=fastbuild.fix,
             )
         )
     else:
         checks.append(
             CheckResult(
-                id="build-nuitka",
-                name="Build: Nuitka",
+                id="build-fastbuild",
+                name="Build: fastbuild",
                 status="fail",
-                detail="Nuitka is required for `pyw build`",
-                fix=nuitka.fix or "python -m pip install nuitka",
+                detail="fastbuild is required for `pyw build`",
+                fix=fastbuild.fix or "Reinstall pywing: python -m pip install -U pywing",
             )
         )
 
@@ -630,7 +741,7 @@ def run_doctor(project_path: Path | None = None) -> list[CheckResult]:
         _uv_check(),
         _node_check(),
         _npm_check(),
-        _nuitka_check(),
+        _fastbuild_check(),
         _platform_webview_check(),
     ]
 
