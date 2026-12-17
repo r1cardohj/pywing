@@ -26,18 +26,28 @@ stage_required() {
   local relative="$1"
   local name
   name="$(basename "$relative")"
-  local found
-  if ! found="$(find_artifact "$name")"; then
-    echo "missing required launcher artifact: $name" >&2
-    return 1
-  fi
   local dest="$ROOT/src/pywing/platforms/$relative"
-  mkdir -p "$(dirname "$dest")"
-  cp -f "$found" "$dest"
-  if [[ "$name" != *.exe ]]; then
-    chmod +x "$dest"
+  local found
+  if found="$(find_artifact "$name")"; then
+    mkdir -p "$(dirname "$dest")"
+    cp -f "$found" "$dest"
+    if [[ "$name" != *.exe ]]; then
+      chmod +x "$dest"
+    fi
+    echo "staged $found -> $dest"
+    return 0
   fi
-  echo "staged $found -> $dest"
+  # CI rebuild may miss a platform (e.g. macos-latest capacity). Prefer the
+  # VCS-tracked launcher already in the checkout over failing the release.
+  if [[ -f "$dest" ]]; then
+    if [[ "$name" != *.exe ]]; then
+      chmod +x "$dest"
+    fi
+    echo "keeping VCS launcher (no CI artifact): $dest"
+    return 0
+  fi
+  echo "missing required launcher artifact: $name" >&2
+  return 1
 }
 
 stage_optional() {
