@@ -34,6 +34,10 @@ from pywing.fastbuild import (
 )
 from pywing.project import ExtraResource, load_project, resources_path
 
+windows_only = pytest.mark.skipif(
+    sys.platform != "win32", reason="Windows-only packaging test"
+)
+
 
 def _demo_project(
     tmp_path: Path,
@@ -3175,6 +3179,7 @@ def test_macos_app_build_manifest_sign_and_hook_order(
     assert manifest["signing"] == seen["signing"]
 
 
+@windows_only
 def test_windows_version_info_and_resource_script(tmp_path: Path) -> None:
     project_dir = _demo_project(
         tmp_path,
@@ -3216,6 +3221,7 @@ def test_windows_version_info_and_resource_script(tmp_path: Path) -> None:
     assert 'VALUE "OriginalFilename", "demo.exe"' in script
 
 
+@windows_only
 def test_windows_icon_rejects_non_ico(tmp_path: Path) -> None:
     project_dir = _demo_project(tmp_path, build_extra='icon = "icon.png"\n')
     icon = project_dir / "icon.png"
@@ -3225,6 +3231,7 @@ def test_windows_icon_rejects_non_ico(tmp_path: Path) -> None:
         winapp.validate_windows_icon(project.fast_options)
 
 
+@windows_only
 def test_resolve_publisher_prefers_config_then_authors_then_title(
     tmp_path: Path,
 ) -> None:
@@ -3251,6 +3258,7 @@ def test_resolve_publisher_prefers_config_then_authors_then_title(
     assert winapp.resolve_publisher(fallback, fallback.fast_options) == "Demo"
 
 
+@windows_only
 def test_build_windows_launcher_compiles_and_reuses_cache(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -3297,6 +3305,7 @@ def test_build_windows_launcher_compiles_and_reuses_cache(
     assert len(calls) == 1
 
 
+@windows_only
 def test_build_windows_launcher_reports_compiler_failure(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -3318,6 +3327,7 @@ def test_build_windows_launcher_reports_compiler_failure(
     assert not Path(calls[0][3]).exists()
 
 
+@windows_only
 def test_build_windows_launcher_honors_override_binary(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -3336,6 +3346,7 @@ def test_build_windows_launcher_honors_override_binary(
     assert target.read_bytes() == b"custom"
 
 
+@windows_only
 def test_resolve_iscc_from_env_path_and_common_location(
     tmp_path: Path,
 ) -> None:
@@ -3369,6 +3380,7 @@ def test_resolve_iscc_from_env_path_and_common_location(
         wininstaller.resolve_iscc({"PATH": ""})
 
 
+@windows_only
 def test_render_inno_script_contains_expected_entries(tmp_path: Path) -> None:
     project_dir = _demo_project(
         tmp_path,
@@ -3418,6 +3430,7 @@ def test_render_inno_script_contains_expected_entries(tmp_path: Path) -> None:
     assert "Flags: nowait postinstall skipifsilent" in script
 
 
+@windows_only
 def test_create_inno_installer_invokes_iscc_and_cleans_script(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -3464,6 +3477,7 @@ def test_create_inno_installer_invokes_iscc_and_cleans_script(
     assert not list(output_path.parent.glob(".pywing-installer-*.iss"))
 
 
+@windows_only
 def test_create_inno_installer_reports_failure_and_removes_partial_output(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -3495,6 +3509,7 @@ def test_create_inno_installer_reports_failure_and_removes_partial_output(
     assert not output_path.exists()
 
 
+@windows_only
 def test_create_inno_installer_requires_produced_file(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -3604,6 +3619,7 @@ def _prepare_windows_build(
     return project_dir, project
 
 
+@windows_only
 def test_fast_build_windows_zip_bundle(tmp_path: Path, monkeypatch) -> None:
     project_dir, project = _prepare_windows_build(tmp_path, monkeypatch)
     calls: list[tuple[str, str]] = []
@@ -3641,6 +3657,7 @@ def test_fast_build_windows_zip_bundle(tmp_path: Path, monkeypatch) -> None:
     assert "demo.exe" in {entry["path"] for entry in manifest["files"]}
 
 
+@windows_only
 def test_fast_build_windows_installer_bundle(tmp_path: Path, monkeypatch) -> None:
     project_dir, project = _prepare_windows_build(
         tmp_path,
@@ -3690,6 +3707,7 @@ def test_fast_build_windows_installer_bundle(tmp_path: Path, monkeypatch) -> Non
     ]
 
 
+@windows_only
 def test_fast_build_windows_installer_failure_preserves_existing_outputs(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -3714,6 +3732,7 @@ def test_fast_build_windows_installer_failure_preserves_existing_outputs(
     assert not list(dist.glob(".pywing-build-*"))
 
 
+@windows_only
 def test_windows_build_rejects_non_ico_icon(tmp_path: Path, monkeypatch) -> None:
     project_dir = _demo_project(tmp_path, build_extra='icon = "icon.png"\n')
     (project_dir / "icon.png").write_bytes(b"png")
@@ -3724,6 +3743,7 @@ def test_windows_build_rejects_non_ico_icon(tmp_path: Path, monkeypatch) -> None
 
 
 @pytest.mark.parametrize("fmt", ["zip", "installer"])
+@windows_only
 def test_cli_fast_passes_windows_bundle_formats(
     tmp_path: Path, monkeypatch, fmt: str
 ) -> None:
@@ -3747,6 +3767,7 @@ def test_cli_fast_passes_windows_bundle_formats(
     assert "Built" in result.output
 
 
+@windows_only
 def test_cli_fast_windows_uses_configured_installer_bundle(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -3813,6 +3834,7 @@ def test_cli_fast_zip_rejected_on_linux(tmp_path: Path, monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("fmt", ["zip", "installer"])
+@windows_only
 def test_cli_windows_outer_formats_require_fast(
     tmp_path: Path, monkeypatch, fmt: str
 ) -> None:
