@@ -27,7 +27,6 @@ _SCAFFOLD_ROOT_DIRS = (
 _SCAFFOLD_SRC_FILES = (
     "main.js",
     "style.css",
-    "pywing.d.ts",
 )
 
 
@@ -159,11 +158,7 @@ def _scaffold_into(target: Path, *, name: str, title: str) -> None:
         "__PYWING_TITLE__": title,
         "__PYWING_NAME__": name,
     }
-    dts_source = Path(__file__).resolve().parent / "assets" / "pywing.d.ts"
     (target / "src").mkdir(parents=True, exist_ok=True)
-    (target / "src" / "pywing.d.ts").write_text(
-        dts_source.read_text(encoding="utf-8"), encoding="utf-8"
-    )
     for rel in (
         "src-pywing/main.py",
         "index.html",
@@ -499,18 +494,18 @@ export async function ping(value = "") {
 }
 '''
 
-_PLUGIN_TS_TEMPLATE = '''/// <reference path="../pywing.d.ts" />
-// Frontend wrapper for the "__NAME__" pywing plugin.
+_PLUGIN_TS_TEMPLATE = '''// Frontend wrapper for the "__NAME__" pywing plugin.
 // Guide: __GUIDE__
 // Import from your frontend, for example:
 //   import { ping } from "./plugins/__NAME__";
+import { invoke } from "@pywing/api";
 
 /**
  * Example command exposed by the __NAME__ plugin.
  * Equivalent to window.pywing.plugin("__NAME__").ping({ value }).
  */
-export async function ping(value: string = ""): Promise<string> {
-  return window.pywing.invoke<string>("plugin:__NAME__|ping", { value });
+export function ping(value: string = ""): Promise<string> {
+  return invoke<string>("plugin:__NAME__|ping", { value });
 }
 '''
 
@@ -664,12 +659,6 @@ def plugin_new_cmd(
             ),
             encoding="utf-8",
         )
-        dts_source = Path(__file__).resolve().parent / "assets" / "pywing.d.ts"
-        dts_path = project.frontend_dir / "pywing.d.ts"
-        if not dts_path.exists():
-            dts_path.write_text(
-                dts_source.read_text(encoding="utf-8"), encoding="utf-8"
-            )
     else:
         wrapper_path.write_text(
             _PLUGIN_JS_TEMPLATE.replace("__NAME__", canonical).replace(

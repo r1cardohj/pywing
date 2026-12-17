@@ -23,7 +23,7 @@ def test_pywing_new_and_load(tmp_path: Path) -> None:
     assert (app_dir / "index.html").is_file()
     assert (app_dir / "src" / "main.js").is_file()
     assert (app_dir / "src" / "style.css").is_file()
-    assert (app_dir / "src" / "pywing.d.ts").is_file()
+    assert not (app_dir / "src" / "pywing.d.ts").exists()
     assert (app_dir / "src-pywing" / "main.py").is_file()
 
     main_text = (app_dir / "src-pywing" / "main.py").read_text(encoding="utf-8")
@@ -110,7 +110,7 @@ def _assert_scaffolded_app(app_dir: Path, *, name: str, title: str | None = None
     assert (app_dir / "index.html").is_file()
     assert (app_dir / "src" / "main.js").is_file()
     assert (app_dir / "src" / "style.css").is_file()
-    assert (app_dir / "src" / "pywing.d.ts").is_file()
+    assert not (app_dir / "src" / "pywing.d.ts").exists()
     assert (app_dir / "src-pywing" / "main.py").is_file()
     assert not (app_dir / "src_pywing").exists()
 
@@ -478,14 +478,12 @@ def test_plugin_new_typescript_wrapper(tmp_path: Path) -> None:
     assert ts_path.is_file()
     assert not (app_dir / "src" / "plugins" / "my_tool.js").exists()
     text = ts_path.read_text(encoding="utf-8")
-    assert 'reference path="../pywing.d.ts"' in text
+    assert "pywing.d.ts" not in text
+    assert 'from "@pywing/api"' in text
     assert "Promise<string>" in text
-    assert 'window.pywing.invoke<string>("plugin:my_tool|ping"' in text
+    assert 'invoke<string>("plugin:my_tool|ping"' in text
     assert "docs/plugins.md" in text
-
-    dts_path = app_dir / "src" / "pywing.d.ts"
-    assert dts_path.is_file()
-    assert "interface PywingBridge" in dts_path.read_text(encoding="utf-8")
+    assert not (app_dir / "src" / "pywing.d.ts").exists()
 
     # --js overrides the tsconfig auto-detection.
     js_result = runner.invoke(
@@ -501,8 +499,9 @@ def test_plugin_new_typescript_wrapper(tmp_path: Path) -> None:
         main, ["plugin", "new", "typed", "--path", str(other), "--ts"]
     )
     assert forced.exit_code == 0, forced.output
-    assert (other / "src" / "plugins" / "typed.ts").is_file()
-    assert (other / "src" / "pywing.d.ts").is_file()
+    typed = (other / "src" / "plugins" / "typed.ts").read_text(encoding="utf-8")
+    assert 'from "@pywing/api"' in typed
+    assert not (other / "src" / "pywing.d.ts").exists()
 
 
 def test_plugin_new_keeps_existing_plugins_readme(tmp_path: Path) -> None:
