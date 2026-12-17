@@ -18,16 +18,18 @@ API、`@pywing/api` 的 JavaScript/TypeScript API、CLI 参数、配置项以及
 
 | 包 | 版本 | 仓库 |
 | --- | --- | --- |
-| `pywing`（Python） | `0.0.4` | [PyPI](https://pypi.org/project/pywing/) |
+| `pywing`（Python） | `0.0.5` | [PyPI](https://pypi.org/project/pywing/) |
 | `@pywing/api`（JS/TS） | `0.0.4` | [npm](https://www.npmjs.com/package/@pywing/api) |
 
-Python 包与前端 API 包共用同一个版本号并一起发布，请保持版本一致。
+两者有新版本时请尽量保持一致。本次 Python 发布（`0.0.5`）未 bump npm 包；
+在下一次前端 API 发布前请继续锁定 `@pywing/api` 为 `0.0.4`。
 
 ### 锁定版本
 
 ```bash
 # Python
-uv add "pywing==0.0.4"
+uv add "pywing==0.0.5"
+# 或：pip install "pywing==0.0.5"
 ```
 
 ```json

@@ -542,7 +542,7 @@ def test_plugin_new_package_scaffolds_distributable(tmp_path: Path) -> None:
 
     metadata = tomllib.loads((package / "pyproject.toml").read_text(encoding="utf-8"))
     assert metadata["project"]["name"] == "pywing-plugin-my-tool"
-    assert metadata["project"]["dependencies"] == ["pywing>=0.0.4"]
+    assert metadata["project"]["dependencies"] == ["pywing>=0.0.5"]
     assert metadata["project"]["entry-points"]["pywing.plugins"] == {
         "my_tool": "pywing_plugin_my_tool:create"
     }

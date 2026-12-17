@@ -164,7 +164,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
-  "pywing>=0.0.4",
+  "pywing>=0.0.5",
 ]
 
 [project.entry-points."pywing.plugins"]
