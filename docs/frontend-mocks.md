@@ -1,6 +1,6 @@
 # Frontend mocks (`@pywing/api/mocks`)
 
-English | [中文](frontend-mocks.zh-CN.md)
+English | [中文](/zh/frontend-mocks)
 
 Use `@pywing/api/mocks` when you want to exercise frontend code that calls
 `invoke` / `listen` **without** starting the desktop shell or Python backend

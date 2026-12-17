@@ -92,7 +92,7 @@ await ping("hi");
 ```
 
 完整的可运行示例（插件仓库包含 Python 后端 + `js/` npm 前端，应用演示选项和事件）见
-[`examples/package-plugin-demo`](../examples/package-plugin-demo)。
+[`examples/package-plugin-demo`](https://github.com/r1cardohj/pywing/tree/master/examples/package-plugin-demo)。
 
 ## 插件契约
 

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/r1cardohj/pywing/master/docs/public/logo.svg" width="96" height="96" alt="pywing logo">
+</p>
+
 # pywing
 
 [![CI](https://github.com/r1cardohj/pywing/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/r1cardohj/pywing/actions/workflows/ci.yml)
@@ -27,3 +31,5 @@ uv run pyw dev
 Plugin guide: [Writing plugins](docs/plugins.md)
 
 Frontend tests without the desktop shell: [Frontend mocks](docs/frontend-mocks.md) (`mockInvoke` from `@pywing/api/mocks`)
+
+Docs site (VitePress, beta): source lives in [`docs/`](docs/). Preview locally with `cd docs && npm install && npm run dev`.
