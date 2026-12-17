@@ -23,6 +23,7 @@ from .files import (
     copy_project_tree,
     copy_pywing_runtime,
     project_ignore,
+    replace_path,
 )
 from .launcher import build_launcher, launcher_filename
 from .macapp import ICON_FILENAME, install_icon, write_app_metadata
@@ -506,7 +507,7 @@ def build_fast(
 
         if final_dir.exists():
             shutil.rmtree(final_dir)
-        os.replace(staging, final_dir)
+        replace_path(staging, final_dir)
         result = final_dir
         if final_artifact is not None:
             assert staged_artifact is not None
@@ -515,7 +516,7 @@ def build_fast(
                     shutil.rmtree(final_artifact)
                 else:
                     final_artifact.unlink()
-            os.replace(staged_artifact, final_artifact)
+            replace_path(staged_artifact, final_artifact)
             result = final_artifact
     finally:
         if staging_root.exists():

@@ -283,6 +283,129 @@ def test_runtime_triple_maps_platforms(monkeypatch) -> None:
     assert runtime.runtime_triple() == "x86_64-unknown-linux-gnu"
 
 
+def test_replace_path_retries_transient_windows_permission_error(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "marker.txt").write_text("ok", encoding="utf-8")
+    target = tmp_path / "target"
+
+    real_replace = os.replace
+    calls: list[tuple[Path, Path]] = []
+
+    def flaky_replace(src, dst):
+        calls.append((Path(src), Path(dst)))
+        if len(calls) < 3:
+            raise PermissionError(5, "access denied")
+        real_replace(src, dst)
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(files.sys, "platform", "win32")
+    monkeypatch.setattr(files.os, "replace", flaky_replace)
+    monkeypatch.setattr(files.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    files.replace_path(source, target)
+
+    assert len(calls) == 3
+    assert sleeps == [0.1, 0.1]
+    assert (target / "marker.txt").read_text(encoding="utf-8") == "ok"
+    assert not source.exists()
+
+
+def test_replace_path_does_not_retry_outside_windows(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    target = tmp_path / "target"
+
+    calls: list[tuple[Path, Path]] = []
+    sleeps: list[float] = []
+
+    def failing_replace(src, dst):
+        calls.append((Path(src), Path(dst)))
+        raise PermissionError(5, "access denied")
+
+    monkeypatch.setattr(files.sys, "platform", "linux")
+    monkeypatch.setattr(files.os, "replace", failing_replace)
+    monkeypatch.setattr(files.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    with pytest.raises(PermissionError):
+        files.replace_path(source, target)
+
+    assert len(calls) == 1
+    assert sleeps == []
+
+
+def _fake_http_response(chunks: list[bytes], content_length: int):
+    class Response:
+        headers = {"Content-Length": str(content_length)}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc_info):
+            return False
+
+        def read(self, size: int = -1) -> bytes:
+            return chunks.pop(0) if chunks else b""
+
+    return Response()
+
+
+def test_download_file_retries_incomplete_response(
+    tmp_path: Path, monkeypatch
+) -> None:
+    dest = tmp_path / "runtime.tar.gz.part"
+    responses = [
+        _fake_http_response([b"short"], content_length=10),
+        _fake_http_response([b"hello", b"world"], content_length=10),
+    ]
+    requests: list[str] = []
+    sleeps: list[float] = []
+
+    def fake_http_request(url: str, **kwargs):
+        requests.append(url)
+        return responses.pop(0)
+
+    messages: list[str] = []
+    monkeypatch.setattr(runtime, "_http_request", fake_http_request)
+    monkeypatch.setattr(runtime.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    runtime._download_file(
+        "https://example.invalid/python.tar.gz",
+        dest,
+        log=messages.append,
+    )
+
+    assert len(requests) == 2
+    assert sleeps == [2.0]
+    assert dest.read_bytes() == b"helloworld"
+    assert any("incomplete download" in message for message in messages)
+
+
+def test_download_file_raises_after_retries_exhausted(
+    tmp_path: Path, monkeypatch
+) -> None:
+    dest = tmp_path / "runtime.tar.gz.part"
+    responses = [
+        _fake_http_response([b"short"], content_length=10) for _ in range(3)
+    ]
+    sleeps: list[float] = []
+
+    monkeypatch.setattr(
+        runtime, "_http_request", lambda url, **kwargs: responses.pop(0)
+    )
+    monkeypatch.setattr(runtime.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    with pytest.raises(RuntimeError, match="failed to download runtime"):
+        runtime._download_file("https://example.invalid/python.tar.gz", dest)
+
+    assert sleeps == [2.0, 4.0]
+    assert not dest.exists()
+
+
 def test_prune_runtime_drops_unused_parts(tmp_path: Path) -> None:
     runtime_dir = tmp_path / "runtime"
     py_dir = runtime_dir / "lib" / "python3.12"

@@ -6,6 +6,7 @@ import fnmatch
 import os
 import shutil
 import sys
+import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable
@@ -337,3 +338,26 @@ def copy_extra_resources(
             label = str(source)
         records.append({"source": label, "destination": destination})
     return records
+
+
+def replace_path(
+    source: Path,
+    target: Path,
+    *,
+    attempts: int = 50,
+    delay: float = 0.1,
+) -> None:
+    """Replace *target* with *source*, retrying transient Windows locks.
+
+    Antivirus and indexer filter drivers can briefly hold handles on freshly
+    written files or directories, making ``os.replace`` fail with
+    ``PermissionError`` (WinError 5/32). Retry briefly on Windows.
+    """
+    for attempt in range(attempts):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if sys.platform != "win32" or attempt >= attempts - 1:
+                raise
+            time.sleep(delay)

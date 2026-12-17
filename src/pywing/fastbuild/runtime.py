@@ -9,15 +9,19 @@ import shutil
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Callable
 
+from .files import replace_path
+
 LogFn = Callable[[str], None]
 
 PBS_RELEASES = "https://github.com/astral-sh/python-build-standalone/releases"
 USER_AGENT = "pywing-fastbuild"
+_DOWNLOAD_ATTEMPTS = 3
 
 
 def say(log: LogFn | None, message: str) -> None:
@@ -96,6 +100,60 @@ def _http_request(url: str, *, method: str = "GET", timeout: float = 60.0):
         url, method=method, headers={"User-Agent": USER_AGENT}
     )
     return urllib.request.urlopen(request, timeout=timeout)
+
+
+def _download_file(
+    url: str,
+    dest: Path,
+    *,
+    attempts: int = _DOWNLOAD_ATTEMPTS,
+    log: LogFn | None = None,
+) -> None:
+    """Download *url* to *dest*, verifying length and retrying truncation."""
+    last_error: Exception | None = None
+    for attempt in range(1, attempts + 1):
+        try:
+            with _http_request(url, timeout=300.0) as response, dest.open("wb") as out:
+                headers = getattr(response, "headers", None)
+                raw_length = (
+                    headers.get("Content-Length") if headers is not None else None
+                )
+                try:
+                    expected = int(raw_length) if raw_length is not None else None
+                except (TypeError, ValueError):
+                    expected = None
+                written = 0
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    written += len(chunk)
+            if written == 0:
+                raise OSError("download returned no data")
+            if expected is not None and written != expected:
+                raise OSError(
+                    f"incomplete download: expected {expected} bytes, got {written}"
+                )
+            return
+        except Exception as exc:
+            if (
+                isinstance(exc, urllib.error.HTTPError)
+                and 400 <= exc.code < 500
+                and exc.code not in (408, 429)
+            ):
+                raise
+            last_error = exc
+            dest.unlink(missing_ok=True)
+            if attempt >= attempts:
+                break
+            say(
+                log,
+                f"[fast] download failed ({exc}); retrying "
+                f"({attempt + 1}/{attempts})",
+            )
+            time.sleep(min(2.0 * attempt, 5.0))
+    raise RuntimeError(f"failed to download runtime: {last_error}") from last_error
 
 
 def resolve_runtime_asset(minor: str, triple: str, *, log: LogFn | None = None) -> str:
@@ -280,12 +338,7 @@ def ensure_runtime(*, log: LogFn | None = None) -> Path:
     say(log, f"[fast] downloading Python {minor} runtime ({triple})")
     say(log, f"[fast] {url}")
     try:
-        with _http_request(url, timeout=300.0) as response, archive.open("wb") as out:
-            while True:
-                chunk = response.read(1024 * 1024)
-                if not chunk:
-                    break
-                out.write(chunk)
+        _download_file(url, archive, log=log)
         say(
             log,
             f"[fast] downloaded {archive.stat().st_size / (1024 * 1024):.1f} MB "
@@ -300,7 +353,7 @@ def ensure_runtime(*, log: LogFn | None = None) -> Path:
             payload = children[0]
         if runtime_dir.exists():
             shutil.rmtree(runtime_dir)
-        os.replace(payload, runtime_dir)
+        replace_path(payload, runtime_dir)
         _prune_runtime(runtime_dir, log=log)
         _write_runtime_marker(marker, url)
         say(
