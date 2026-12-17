@@ -39,6 +39,14 @@ def test_pywing_new_and_load(tmp_path: Path) -> None:
     assert "height = 640" in toml_text
     assert 'before_dev_command = "npm run dev"' in toml_text
     assert 'before_build_command = "npm run build"' in toml_text
+    assert 'bundle = "dir"' in toml_text
+    assert "sign = true" in toml_text
+    assert "notarize = false" in toml_text
+    assert 'signing_identity = "Developer ID Application:' in toml_text
+    assert 'notarize_keychain_profile = "pywing-notary"' in toml_text
+    assert "prune_stdlib = true" in toml_text
+    assert "include_stdlib" in toml_text
+    assert "exclude_stdlib" in toml_text
 
     vite_cfg = (app_dir / "vite.config.js").read_text(encoding="utf-8")
     assert 'base: "./"' in vite_cfg
@@ -70,6 +78,12 @@ def test_pywing_new_and_load(tmp_path: Path) -> None:
     assert project.dev_port == 5173
     assert project.dev_url == "http://127.0.0.1:5173"
     assert project.uses_dev_server
+    assert project.fast_options.bundle == "dir"
+    assert project.fast_options.sign is True
+    assert project.fast_options.notarize is False
+    assert project.fast_options.prune_stdlib is True
+    assert project.fast_options.include_stdlib == ()
+    assert project.fast_options.exclude_stdlib == ()
 
 
 def test_cli_help() -> None:
@@ -256,6 +270,69 @@ def test_macos_build_defaults_to_single_binary(
     assert (f"--output-folder-name={folder_name}" in cmd) is (folder_name is not None)
 
 
+def _append_build_options(app_dir: Path, extra: str) -> None:
+    toml_path = app_dir / "pywing.toml"
+    toml_path.write_text(
+        toml_path.read_text(encoding="utf-8") + extra, encoding="utf-8"
+    )
+
+
+def test_macos_build_uses_configured_bundle_app(
+    monkeypatch, tmp_path: Path
+) -> None:
+    app_dir = _demo_project(tmp_path, "onefile")
+    _append_build_options(app_dir, 'bundle = "app"\n')
+    result, commands = _run_build(monkeypatch, app_dir)
+
+    assert result.exit_code == 0, result.output
+    cmd = commands[0]
+    assert "--mode=app" in cmd
+    assert "--macos-app-name=Demo" in cmd
+    assert "--disable-plugin=options-nanny" not in cmd
+
+
+def test_cli_bundle_overrides_configured_bundle(
+    monkeypatch, tmp_path: Path
+) -> None:
+    app_dir = _demo_project(tmp_path, "onefile")
+    _append_build_options(app_dir, 'bundle = "app"\n')
+    result, commands = _run_build(monkeypatch, app_dir, "--bundle", "dir")
+
+    assert result.exit_code == 0, result.output
+    cmd = commands[0]
+    assert "--onefile" in cmd
+    assert "--disable-plugin=options-nanny" in cmd
+    assert not any(arg.startswith(("--mode=app", "--macos-app")) for arg in cmd)
+
+
+@pytest.mark.parametrize("fmt", ["dmg", "zip"])
+def test_configured_outer_bundle_requires_fast(
+    monkeypatch, tmp_path: Path, fmt: str
+) -> None:
+    app_dir = _demo_project(tmp_path, "onefile")
+    _append_build_options(app_dir, f'bundle = "{fmt}"\n')
+    result, commands = _run_build(monkeypatch, app_dir)
+
+    assert result.exit_code != 0
+    assert commands == []
+    assert (
+        f'[build].bundle = "{fmt}" is only supported with --fast'
+        in result.output
+    )
+
+
+def test_configured_macos_bundle_rejected_off_macos(
+    monkeypatch, tmp_path: Path
+) -> None:
+    app_dir = _demo_project(tmp_path, "onefile")
+    _append_build_options(app_dir, 'bundle = "app"\n')
+    result, commands = _run_build_on(monkeypatch, "linux", app_dir)
+
+    assert result.exit_code != 0
+    assert commands == []
+    assert '[build].bundle = "app" is only supported on macOS' in result.output
+
+
 @pytest.mark.parametrize(
     ("build_mode", "nuitka_mode", "artifact_name"),
     [("onefile", "app", "demo-onefile"), ("standalone", "app-dist", "demo")],
@@ -264,7 +341,7 @@ def test_macos_build_app_bundle(
     monkeypatch, tmp_path: Path, build_mode: str, nuitka_mode: str, artifact_name: str
 ) -> None:
     app_dir = _demo_project(tmp_path, build_mode)
-    result, commands = _run_build(monkeypatch, app_dir, "--app")
+    result, commands = _run_build(monkeypatch, app_dir, "--bundle", "app")
 
     assert result.exit_code == 0, result.output
     assert len(commands) == 1
@@ -281,14 +358,34 @@ def test_macos_build_app_bundle(
     )
 
 
-def test_app_flag_rejected_off_macos(monkeypatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize("bundle_format", ["app", "dmg", "zip"])
+def test_bundle_rejected_off_macos(
+    monkeypatch, tmp_path: Path, bundle_format: str
+) -> None:
     app_dir = _demo_project(tmp_path, "onefile")
-    monkeypatch.setattr("pywing.cli.sys.platform", "win32")
+    monkeypatch.setattr("pywing.cli.sys.platform", "linux")
+    result = CliRunner().invoke(
+        main,
+        [
+            "build",
+            "--path",
+            str(app_dir),
+            "--skip-frontend",
+            "--bundle",
+            bundle_format,
+        ],
+    )
+    assert result.exit_code != 0
+    assert f"--bundle {bundle_format}" in result.output
+
+
+def test_app_flag_removed(tmp_path: Path) -> None:
+    app_dir = _demo_project(tmp_path, "onefile")
     result = CliRunner().invoke(
         main, ["build", "--path", str(app_dir), "--skip-frontend", "--app"]
     )
     assert result.exit_code != 0
-    assert "--app" in result.output
+    assert "No such option '--app'" in result.output
 
 
 def _run_build_on(monkeypatch, platform: str, app_dir: Path, *extra: str):
@@ -738,8 +835,8 @@ def test_package_plugin_config_resolves_for_list_and_build(
     assert "--include-module=pywing_plugin_external" in commands[0]
 
 
-def test_linux_app_flag_rejected(monkeypatch, tmp_path: Path) -> None:
+def test_linux_bundle_app_rejected(monkeypatch, tmp_path: Path) -> None:
     app_dir = _demo_project(tmp_path, "onefile")
-    result, _ = _run_build_on(monkeypatch, "linux", app_dir, "--app")
+    result, _ = _run_build_on(monkeypatch, "linux", app_dir, "--bundle", "app")
     assert result.exit_code != 0
-    assert "--app" in result.output
+    assert "--bundle app" in result.output

@@ -303,10 +303,15 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     help="Attach a console window (Windows; macOS .app bundles only).",
 )
 @click.option(
-    "--app",
-    "app_bundle",
-    is_flag=True,
-    help="macOS only: wrap the build in a .app bundle (for release).",
+    "--bundle",
+    "bundle_format",
+    type=click.Choice(["dir", "app", "dmg", "zip", "installer"]),
+    default=None,
+    help=(
+        "Bundle format override. Defaults to [build].bundle (default: 'dir'). "
+        "'app'/'dmg' are macOS only, 'installer' is Windows only; 'dmg', "
+        "'zip', and 'installer' require --fast."
+    ),
 )
 @click.option(
     "--full-package",
@@ -318,25 +323,64 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     is_flag=True,
     help="Skip npm/vite build (use existing dist-frontend).",
 )
+@click.option(
+    "--fast",
+    is_flag=True,
+    help=(
+        "Experimental: bundle the cached standalone Python runtime instead of "
+        "compiling with Nuitka (fast builds; directory output, .app/.dmg/.zip "
+        "on macOS, or .zip/installer on Windows with --bundle / [build].bundle)."
+    ),
+)
+@click.option(
+    "--no-sign",
+    is_flag=True,
+    help="Skip macOS code signing and notarization for fast .app/.dmg/.zip builds.",
+)
 def build_cmd(
     project_path: Path | None,
     mode: str | None,
     console: bool,
-    app_bundle: bool,
+    bundle_format: str | None,
     full_package: bool,
     skip_frontend: bool,
+    fast: bool,
+    no_sign: bool,
 ) -> None:
-    """Build frontend (Vite) then package the app with Nuitka."""
+    """Build frontend (Vite) then package the app with Nuitka or --fast."""
     if sys.platform not in {"win32", "darwin"} and not sys.platform.startswith(
         "linux"
     ):
         raise click.ClickException(
             "pywing currently supports Windows, macOS, and Linux"
         )
-    if app_bundle and sys.platform != "darwin":
-        raise click.ClickException("--app is only supported on macOS")
+    if no_sign and not fast:
+        raise click.ClickException("--no-sign is only supported with --fast")
 
     project = _load_project_or_die(project_path)
+    if bundle_format is not None:
+        selected_bundle = bundle_format
+        bundle_source = f"--bundle {selected_bundle}"
+    else:
+        selected_bundle = project.fast_options.bundle
+        bundle_source = f'[build].bundle = "{selected_bundle}"'
+    if selected_bundle in {"app", "dmg"} and sys.platform != "darwin":
+        raise click.ClickException(
+            f"{bundle_source} is only supported on macOS"
+        )
+    if selected_bundle == "zip" and sys.platform not in {"darwin", "win32"}:
+        raise click.ClickException(
+            f"{bundle_source} is only supported on macOS and Windows"
+        )
+    if selected_bundle == "installer" and sys.platform != "win32":
+        raise click.ClickException(
+            f"{bundle_source} is only supported on Windows"
+        )
+    if selected_bundle in {"dmg", "zip", "installer"} and not fast:
+        raise click.ClickException(
+            f"{bundle_source} is only supported with --fast"
+        )
+    app_bundle = selected_bundle == "app"
     build_mode = (mode or project.build_mode).lower()
     out_dir = project.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -354,6 +398,28 @@ def build_cmd(
         click.echo(
             "[pywing] no before_build_command configured; skipping frontend build"
         )
+
+    if fast:
+        from pywing.fastbuild import build_fast
+
+        try:
+            bundle = build_fast(
+                project,
+                console=console,
+                bundle_format=selected_bundle,
+                no_sign=no_sign,
+                log=_echo_safe,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise click.ClickException(str(exc)) from exc
+        if bundle.is_file():
+            size = bundle.stat().st_size
+        else:
+            size = sum(
+                path.stat().st_size for path in bundle.rglob("*") if path.is_file()
+            )
+        click.echo(f"Built {bundle} ({size / (1024 * 1024):.2f} MB)")
+        return
 
     exe_name = f"{project.name}-onefile" if build_mode == "onefile" else project.name
 
@@ -411,7 +477,7 @@ def build_cmd(
         )
     elif sys.platform == "darwin":
         # macOS default is a single self-extracting binary, like Windows
-        # onefile. --app wraps the build in a .app bundle for release; a bundle
+        # onefile. --bundle app wraps the build in a .app bundle for release; a bundle
         # needs it for Dock activation, high-DPI rendering and Finder launches,
         # and Nuitka lays it out like a standalone distribution.
         cmd.extend(
