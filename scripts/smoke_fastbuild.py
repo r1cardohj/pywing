@@ -301,13 +301,17 @@ def main() -> int:
             )
         site_packages = bundle / "app" / "site-packages"
         for relative in (
-            "smoke_dep/helpers.py",
-            "smoke_plugin_dep/__init__.py",
-            "pywing_plugin_smoke/__init__.py",
+            "smoke_dep/helpers.pyc",
+            "smoke_plugin_dep/__init__.pyc",
+            "pywing_plugin_smoke/__init__.pyc",
             "pywing_plugin_smoke-1.0.dist-info/entry_points.txt",
         ):
             if not (site_packages / relative).is_file():
                 raise SystemExit(f"bundled file missing: {relative}")
+        if any((bundle / "app").rglob("*.py")):
+            raise SystemExit("bytecode-only bundle still contains .py sources")
+        if not (bundle / "bootstrap.pyc").is_file():
+            raise SystemExit("bundled bootstrap.pyc not found")
 
         launcher = bundle / (
             "fastbuild-smoke.exe" if sys.platform == "win32" else "fastbuild-smoke"
@@ -578,7 +582,7 @@ def _diagnose_launch_failure(
         return f"bundled Python not found: {python}"
     try:
         diagnostic = _run(
-            [str(python), "-B", "-s", str(bundle / "bootstrap.py"), str(report_path)],
+            [str(python), "-B", "-s", str(bundle / "bootstrap.pyc"), str(report_path)],
             cwd=bundle / "app",
             env=launch_env,
             timeout=120.0,

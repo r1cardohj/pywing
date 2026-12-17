@@ -32,7 +32,9 @@ class FastBuildOptions:
     hookspath: tuple[Path, ...] = ()
     runtime_hooks: tuple[Path, ...] = ()
     precompile: bool = True
+    bytecode_only: bool = True
     prune_stdlib: bool = True
+    prune_pywin32: bool = True
     include_stdlib: tuple[str, ...] = ()
     exclude_stdlib: tuple[str, ...] = ()
     icon: Path | None = None
@@ -116,6 +118,9 @@ sign = true
 notarize = false
 # notarize_keychain_profile = "pywing-notary"
 
+# Ship bytecode only (sibling .pyc files, no .py sources) when precompiling.
+bytecode_only = true
+
 # Standard-library pruning for --fast (default on). Unused standard-library
 # modules are removed based on a static import graph. If the app loads stdlib
 # modules dynamically, list them under include_stdlib; exclude_stdlib forces
@@ -123,6 +128,9 @@ notarize = false
 prune_stdlib = true
 # include_stdlib = ["sqlite3", "email.parser"]
 # exclude_stdlib = ["unittest", "turtle"]
+
+# Prune unused pywin32 modules on Windows based on static import analysis.
+prune_pywin32 = true
 """
 
 
@@ -342,6 +350,14 @@ def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildO
     if not isinstance(prune_stdlib, bool):
         raise ValueError("pywing.toml [build].prune_stdlib must be a boolean")
 
+    bytecode_only = build.get("bytecode_only", True)
+    if not isinstance(bytecode_only, bool):
+        raise ValueError("pywing.toml [build].bytecode_only must be a boolean")
+
+    prune_pywin32 = build.get("prune_pywin32", True)
+    if not isinstance(prune_pywin32, bool):
+        raise ValueError("pywing.toml [build].prune_pywin32 must be a boolean")
+
     def _paths(key: str) -> tuple[Path, ...]:
         return tuple(
             (project_root / raw).resolve()
@@ -427,7 +443,9 @@ def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildO
         hookspath=_paths("hookspath"),
         runtime_hooks=_paths("runtime_hooks"),
         precompile=precompile,
+        bytecode_only=bytecode_only,
         prune_stdlib=prune_stdlib,
+        prune_pywin32=prune_pywin32,
         include_stdlib=_parse_stdlib_modules(build, "include_stdlib"),
         exclude_stdlib=_parse_stdlib_modules(build, "exclude_stdlib"),
         icon=icon,
@@ -484,7 +502,11 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
     name = str(app.get("name") or project_root.name)
     entry_rel = str(app.get("entry") or "src-pywing/main.py")
     entry = (project_root / entry_rel).resolve()
-    if require_entry and not entry.is_file():
+    if (
+        require_entry
+        and not entry.is_file()
+        and not entry.with_suffix(".pyc").is_file()
+    ):
         raise FileNotFoundError(f"entry not found: {entry}")
 
     mode = str(build.get("mode") or "onefile").lower()

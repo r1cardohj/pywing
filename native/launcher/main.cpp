@@ -56,6 +56,21 @@ std::string read_conf(const fs::path& root, const std::string& key,
   return fallback;
 }
 
+fs::path resolve_bootstrap(const fs::path& root) {
+  std::error_code ec;
+  const fs::path compiled = root / "bootstrap.pyc";
+  if (fs::is_regular_file(compiled, ec)) return compiled;
+  return root / "bootstrap.py";
+}
+
+bool entry_exists(const fs::path& entry) {
+  std::error_code ec;
+  if (fs::is_regular_file(entry, ec)) return true;
+  fs::path compiled = entry;
+  compiled.replace_extension(".pyc");
+  return fs::is_regular_file(compiled, ec);
+}
+
 #ifndef _WIN32
 fs::path executable_path(const char* argv0) {
   char buffer[PATH_MAX];
@@ -105,14 +120,14 @@ int launch(int argc, char** argv) {
   }
   const fs::path entry = (app_root / entry_rel).lexically_normal();
   const fs::path python = root / "runtime" / "bin" / "python3";
-  const fs::path bootstrap = root / "bootstrap.py";
+  const fs::path bootstrap = resolve_bootstrap(root);
 
   std::error_code ec;
   if (!fs::is_regular_file(python, ec)) {
     std::cerr << "pywing launcher: bundled Python not found at " << python << "\n";
     return 2;
   }
-  if (!fs::is_regular_file(entry, ec)) {
+  if (!entry_exists(entry)) {
     std::cerr << "pywing launcher: app entry not found at " << entry << "\n";
     return 2;
   }
@@ -217,7 +232,7 @@ int run_windows() {
   }
   const fs::path entry = (app_root / to_wide(entry_rel)).lexically_normal();
   const fs::path python = root / L"runtime" / L"python.exe";
-  const fs::path bootstrap = root / L"bootstrap.py";
+  const fs::path bootstrap = resolve_bootstrap(root);
   std::error_code ec;
   if (!fs::is_regular_file(python, ec)) {
     MessageBoxW(nullptr, (L"pywing launcher: bundled Python not found at " +
@@ -225,7 +240,7 @@ int run_windows() {
                 L"pywing", MB_ICONERROR);
     return 2;
   }
-  if (!fs::is_regular_file(entry, ec)) {
+  if (!entry_exists(entry)) {
     MessageBoxW(nullptr, (L"pywing launcher: app entry not found at " +
                           entry.wstring()).c_str(),
                 L"pywing", MB_ICONERROR);

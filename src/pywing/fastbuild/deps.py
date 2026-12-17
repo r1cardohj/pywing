@@ -63,6 +63,7 @@ class DependencyPlan:
     runtime_hooks: list[Path]
     hooks_applied: list[dict[str, str]] = field(default_factory=list)
     excluded_modules: set[str] = field(default_factory=set)
+    hidden_imports: set[str] = field(default_factory=set)
 
 
 def _metadata_value(dist: Any, key: str) -> str:
@@ -395,6 +396,7 @@ class DependencyResolver:
         self.excluded_names: set[str] = set()
         self.excluded_labels: list[str] = []
         self.excluded_modules: set[str] = set()
+        self.hidden_imports: set[str] = set()
         self.runtime_hooks: list[Path] = []
         self.hooks_applied: list[dict[str, str]] = []
         self._pending: deque[str] = deque()
@@ -506,6 +508,7 @@ class DependencyResolver:
         for raw in hook.excludes:
             self._add_exclusion(raw)
         for module in hook.hidden_imports:
+            self.hidden_imports.add(module)
             top = module.split(".", 1)[0]
             if top in self.local_names:
                 continue
@@ -667,6 +670,7 @@ class DependencyResolver:
             runtime_hooks=list(self.runtime_hooks),
             hooks_applied=list(self.hooks_applied),
             excluded_modules=set(self.excluded_modules),
+            hidden_imports=set(self.hidden_imports),
         )
 
 

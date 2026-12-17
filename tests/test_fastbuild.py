@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import importlib
+import importlib.machinery
 import importlib.metadata
 import json
+import marshal
 import os
 import plistlib
 import shlex
 import stat
 import subprocess
 import sys
+import traceback
 import zipfile
 from pathlib import Path
 
@@ -19,6 +23,7 @@ from pywing.cli import main
 from pywing.fastbuild import (
     bootstrap,
     builder,
+    bytecode,
     deps,
     files,
     hooks,
@@ -26,6 +31,7 @@ from pywing.fastbuild import (
     macapp,
     notarize,
     packager,
+    prune,
     runtime,
     signing,
     stdlib,
@@ -167,6 +173,20 @@ def _fake_windows_launcher(target, project, options, *, log=None) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(b"launcher")
     return target
+
+
+def _pyc_strings(path: Path) -> set[str]:
+    code = marshal.loads(path.read_bytes()[16:])
+    seen: set[str] = set()
+    stack = [code]
+    while stack:
+        current = stack.pop()
+        for item in current.co_consts:
+            if isinstance(item, str):
+                seen.add(item)
+            elif hasattr(item, "co_consts"):
+                stack.append(item)
+    return seen
 
 
 def test_project_parses_fast_build_options(tmp_path: Path) -> None:
@@ -1329,22 +1349,25 @@ def test_fast_build_creates_self_contained_bundle(tmp_path: Path, monkeypatch) -
     if os.name != "nt":
         assert launcher_file.stat().st_mode & stat.S_IXUSR
     assert (bundle / "runtime" / "bin" / "python3").is_file()
-    assert (bundle / "bootstrap.py").is_file()
-    assert "000_before.py" in (bundle / "bootstrap.py").read_text(encoding="utf-8")
+    assert (bundle / "bootstrap.pyc").is_file()
+    assert not (bundle / "bootstrap.py").exists()
+    assert "resources" in _pyc_strings(bundle / "bootstrap.pyc")
     assert (bundle / "app" / "pywing.toml").is_file()
-    assert (bundle / "app" / "src-pywing" / "main.py").is_file()
+    assert (bundle / "app" / "src-pywing" / "main.pyc").is_file()
+    assert not (bundle / "app" / "src-pywing" / "main.py").exists()
     assert (bundle / "app" / "src" / "index.html").is_file()
-    assert (bundle / "app" / "site-packages" / "pywing" / "__init__.py").is_file()
+    assert (bundle / "app" / "site-packages" / "pywing" / "__init__.pyc").is_file()
+    assert not any((bundle / "app").rglob("*.py"))
     bundled_pywing = bundle / "app" / "site-packages" / "pywing"
-    assert not (bundled_pywing / "cli.py").exists()
-    assert not (bundled_pywing / "devserver.py").exists()
+    assert not (bundled_pywing / "cli.pyc").exists()
+    assert not (bundled_pywing / "devserver.pyc").exists()
     assert not (bundled_pywing / "fastbuild").exists()
     assert not (bundled_pywing / "templates").exists()
-    assert not (bundled_pywing / "plugins" / "package_template.py").exists()
+    assert not (bundled_pywing / "plugins" / "package_template.pyc").exists()
     for platform_dir in ("mac", "win", "linux"):
         expected = files.platform_package_dir() == platform_dir
         assert (bundled_pywing / "platforms" / platform_dir).is_dir() == expected
-    assert (bundle / "app" / "site-packages" / "demodep.py").is_file()
+    assert (bundle / "app" / "site-packages" / "demodep.pyc").is_file()
     assert (
         bundle / "app" / "site-packages" / "demodep-1.0.dist-info" / "METADATA"
     ).is_file()
@@ -1354,7 +1377,7 @@ def test_fast_build_creates_self_contained_bundle(tmp_path: Path, monkeypatch) -
         / "site-packages"
         / "_pywing"
         / "runtime_hooks"
-        / "000_before.py"
+        / "000_before.pyc"
     )
     assert copied_hook.is_file()
     assert any((bundle / "app" / "src-pywing").rglob("*.pyc"))
@@ -1365,7 +1388,7 @@ def test_fast_build_creates_self_contained_bundle(tmp_path: Path, monkeypatch) -
     assert manifest["app"]["name"] == "demo"
     assert manifest["app"]["version"] == "0.5.0"
     assert manifest["runtime_hooks"] == [
-        "_pywing/runtime_hooks/000_before.py"
+        "_pywing/runtime_hooks/000_before.pyc"
     ]
     packages = {entry["name"]: entry for entry in manifest["packages"]}
     assert "demodep" in packages
@@ -1373,7 +1396,8 @@ def test_fast_build_creates_self_contained_bundle(tmp_path: Path, monkeypatch) -
     assert manifest["files"]
     file_entries = {entry["path"]: entry for entry in manifest["files"]}
     assert "launcher.conf" in file_entries
-    assert "app/site-packages/demodep.py" in file_entries
+    assert "app/site-packages/demodep.pyc" in file_entries
+    assert not any(path.endswith(".py") for path in file_entries)
     assert not any(path.startswith("runtime/") for path in file_entries)
     assert file_entries["launcher.conf"]["sha256"]
 
@@ -1461,11 +1485,12 @@ def test_fast_build_creates_macos_app_bundle(tmp_path: Path, monkeypatch) -> Non
     assert (resources / "launcher.conf").read_text(encoding="utf-8") == (
         "entry=src-pywing/main.py\napp=app\n"
     )
-    assert (resources / "bootstrap.py").is_file()
+    assert (resources / "bootstrap.pyc").is_file()
+    assert not (resources / "bootstrap.py").exists()
     assert (resources / "runtime" / "bin" / "python3").is_file()
     assert (resources / "app" / "pywing.toml").is_file()
-    assert (resources / "app" / "site-packages" / "pywing" / "__init__.py").is_file()
-    assert (resources / "app" / "site-packages" / "demodep.py").is_file()
+    assert (resources / "app" / "site-packages" / "pywing" / "__init__.pyc").is_file()
+    assert (resources / "app" / "site-packages" / "demodep.pyc").is_file()
     assert (resources / "AppIcon.icns").read_bytes() == b"icns-fake"
 
     manifest = json.loads(
@@ -1478,7 +1503,7 @@ def test_fast_build_creates_macos_app_bundle(tmp_path: Path, monkeypatch) -> Non
     assert "Contents/MacOS/demo" in paths
     assert "Contents/Info.plist" in paths
     assert "Contents/Resources/AppIcon.icns" in paths
-    assert "Contents/Resources/app/site-packages/demodep.py" in paths
+    assert "Contents/Resources/app/site-packages/demodep.pyc" in paths
     assert not any(path.startswith("Contents/Resources/runtime/") for path in paths)
     assert "Contents/Resources/build-manifest.json" not in paths
 
@@ -1969,9 +1994,8 @@ def test_fast_build_extra_resources_hooks_and_versioned_name(
     assert not (bundle / "app" / "assets").exists()
     assert (bundle / "hook-after_pack.txt").read_text() == "after_pack"
     assert (bundle / "hook-after_sign.txt").read_text() == "after_sign"
-    assert 'RESOURCES = "resources"' in (bundle / "bootstrap.py").read_text(
-        encoding="utf-8"
-    )
+    assert (bundle / "bootstrap.pyc").is_file()
+    assert "resources" in _pyc_strings(bundle / "bootstrap.pyc")
 
     records = json.loads((project_dir / "hook-log.json").read_text())
     assert [record["phase"] for record in records] == [
@@ -2051,10 +2075,10 @@ def test_macos_app_extra_resources_and_artifact_name(
     resources = bundle / "Contents" / "Resources"
     assert (resources / "assets" / "logo.txt").read_text() == "logo"
     assert (resources / "runtime" / "bin" / "python3").is_file()
-    assert (resources / "app" / "site-packages" / "pywing" / "__init__.py").is_file()
-    assert 'RESOURCES = "."' in (resources / "bootstrap.py").read_text(
-        encoding="utf-8"
-    )
+    assert (resources / "app" / "site-packages" / "pywing" / "__init__.pyc").is_file()
+    assert (resources / "bootstrap.pyc").is_file()
+    assert not (resources / "bootstrap.py").exists()
+    assert "." in _pyc_strings(resources / "bootstrap.pyc")
     manifest = json.loads(
         (resources / "build-manifest.json").read_text(encoding="utf-8")
     )
@@ -3644,7 +3668,9 @@ def test_fast_build_windows_zip_bundle(tmp_path: Path, monkeypatch) -> None:
     assert "demo-fast/" in names
     assert "demo-fast/demo.exe" in names
     assert "demo-fast/build-manifest.json" in names
-    assert "demo-fast/app/site-packages/demodep.py" in names
+    assert "demo-fast/app/site-packages/demodep.pyc" in names
+    assert "demo-fast/bootstrap.pyc" in names
+    assert "demo-fast/bootstrap.py" not in names
     manifest = json.loads(
         (bundle / "build-manifest.json").read_text(encoding="utf-8")
     )
@@ -3853,3 +3879,365 @@ def test_cli_windows_outer_formats_require_fast(
     )
     assert result.exit_code != 0
     assert f"--bundle {fmt} is only supported with --fast" in result.output
+
+
+def test_compile_sourceless_tree_imports_and_preserves_traceback_lines(
+    tmp_path: Path, monkeypatch
+) -> None:
+    root = tmp_path / "src"
+    package = root / "sourceless_pkg"
+    (package / "__init__.py").parent.mkdir(parents=True)
+    (package / "__init__.py").write_text("VALUE = 7\n", encoding="utf-8")
+    (package / "mod.py").write_text(
+        "def boom():\n    raise ValueError('boom')\n", encoding="utf-8"
+    )
+
+    stats = bytecode.compile_sourceless_tree(root, dfile_root=root)
+
+    assert stats.compiled_files == 2
+    assert not (package / "__init__.py").exists()
+    assert not (package / "mod.py").exists()
+    assert (package / "__init__.pyc").is_file()
+    assert (package / "mod.pyc").is_file()
+    assert not list(root.rglob("__pycache__"))
+
+    monkeypatch.syspath_prepend(str(root))
+    importlib.invalidate_caches()
+    try:
+        module = importlib.import_module("sourceless_pkg.mod")
+        assert importlib.import_module("sourceless_pkg").VALUE == 7
+        with pytest.raises(ValueError) as excinfo:
+            module.boom()
+        frames = traceback.extract_tb(excinfo.value.__traceback__)
+        frame = frames[-1]
+        assert frame.filename == "sourceless_pkg/mod.py"
+        assert frame.lineno == 2
+        assert frame.name == "boom"
+    finally:
+        for name in ("sourceless_pkg", "sourceless_pkg.mod"):
+            sys.modules.pop(name, None)
+
+
+def test_compile_sourceless_tree_reports_syntax_error(tmp_path: Path) -> None:
+    root = tmp_path / "src"
+    root.mkdir()
+    broken = root / "broken.py"
+    broken.write_text("def broken(:\n", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="failed to compile Python source"):
+        bytecode.compile_sourceless_tree(root, dfile_root=root)
+
+    assert broken.is_file()
+    assert not (root / "broken.pyc").exists()
+
+
+def test_bootstrap_runs_sourceless_entry_and_runtime_hook(tmp_path: Path) -> None:
+    bundle = tmp_path / "bundle"
+    app = bundle / "app"
+    entry = app / "src-pywing" / "main.py"
+    entry.parent.mkdir(parents=True)
+    entry.write_text(
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "import pthmod\n"
+        "Path(os.environ['ENTRY_MARKER']).write_text(json.dumps({"
+        "'name': __name__, 'file': __file__, 'argv': sys.argv, "
+        "'pthmod': pthmod.VALUE}))\n",
+        encoding="utf-8",
+    )
+    pthmod = app / "site-packages" / "pthmod.py"
+    pthmod.parent.mkdir(parents=True)
+    pthmod.write_text("VALUE = 42\n", encoding="utf-8")
+    hook = app / "site-packages" / "_pywing" / "runtime_hooks" / "000_hook.py"
+    hook.parent.mkdir(parents=True)
+    hook.write_text(
+        "import json, os\n"
+        "from pathlib import Path\n"
+        "Path(os.environ['HOOK_MARKER']).write_text(json.dumps({"
+        "'frozen': getattr(__import__('sys'), 'pywing_frozen', False)}))\n",
+        encoding="utf-8",
+    )
+    bytecode.compile_sourceless_file(entry, dfile="src-pywing/main.py")
+    bytecode.compile_sourceless_file(pthmod, dfile="site-packages/pthmod.py")
+    hook_pyc = bytecode.compile_sourceless_file(
+        hook, dfile="site-packages/_pywing/runtime_hooks/000_hook.py"
+    )
+    bootstrap_source = bundle / "bootstrap.py"
+    bootstrap_source.write_text(
+        bootstrap.render_bootstrap(
+            "src-pywing/main.py", ["_pywing/runtime_hooks/000_hook.pyc"]
+        ),
+        encoding="utf-8",
+    )
+    bootstrap_pyc = bytecode.compile_sourceless_file(
+        bootstrap_source, dfile="bootstrap.py"
+    )
+    hook_marker = tmp_path / "hook.json"
+    entry_marker = tmp_path / "entry.json"
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"}
+    }
+    env.update(
+        {"HOOK_MARKER": str(hook_marker), "ENTRY_MARKER": str(entry_marker)}
+    )
+    result = subprocess.run(
+        [sys.executable, "-B", "-s", str(bootstrap_pyc), "alpha", "--beta"],
+        cwd=str(bundle),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(hook_marker.read_text())["frozen"] is True
+    data = json.loads(entry_marker.read_text())
+    assert data["name"] == "__main__"
+    assert Path(data["file"]).resolve() == entry.with_suffix(".pyc").resolve()
+    assert data["argv"] == [str(entry.with_suffix(".pyc").resolve()), "alpha", "--beta"]
+    assert data["pthmod"] == 42
+    assert hook_pyc.is_file()
+
+
+def test_fast_build_bytecode_only_false_keeps_sources(
+    tmp_path: Path, monkeypatch
+) -> None:
+    site = tmp_path / "site"
+    _write_dist(site, "pywing", files={"pywing/__init__.py": ""})
+    _write_dist(
+        site,
+        "demodep",
+        files={"demodep.py": "VALUE = 1\n"},
+        top_level=["demodep"],
+    )
+    project_dir = _demo_project(
+        tmp_path,
+        build_extra="bytecode_only = false\n",
+        pyproject=(
+            '[project]\nname = "demo"\nversion = "0.5.0"\n'
+            'dependencies = ["demodep"]\n'
+        ),
+    )
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    runtime_dir = _fake_runtime(tmp_path)
+    launcher = _fake_launcher(tmp_path)
+    monkeypatch.setattr(
+        builder, "resolve_dependencies", lambda *args, **kwargs: plan
+    )
+    monkeypatch.setattr(builder, "ensure_runtime", lambda **kwargs: runtime_dir)
+    monkeypatch.setattr(builder, "build_launcher", lambda **kwargs: launcher)
+    monkeypatch.setattr(
+        builder, "build_windows_launcher", _fake_windows_launcher
+    )
+
+    bundle = builder.build_fast(project, no_sign=True)
+
+    assert (bundle / "bootstrap.py").is_file()
+    assert not (bundle / "bootstrap.pyc").exists()
+    assert (bundle / "app" / "src-pywing" / "main.py").is_file()
+    assert (bundle / "app" / "site-packages" / "demodep.py").is_file()
+    assert any(
+        (bundle / "app" / "site-packages" / "__pycache__").glob("demodep*.pyc")
+    )
+    assert any((bundle / "app" / "src-pywing" / "__pycache__").iterdir())
+    manifest = json.loads(
+        (bundle / "build-manifest.json").read_text(encoding="utf-8")
+    )
+    paths = {entry["path"] for entry in manifest["files"]}
+    assert "app/site-packages/demodep.py" in paths
+    assert "bootstrap.py" in paths
+
+
+def test_fast_build_bytecode_and_pywin32_options(tmp_path: Path) -> None:
+    default_project = load_project(_demo_project(tmp_path / "default"))
+    assert default_project.fast_options.bytecode_only is True
+    assert default_project.fast_options.prune_pywin32 is True
+
+    disabled_dir = _demo_project(
+        tmp_path / "disabled",
+        build_extra="bytecode_only = false\nprune_pywin32 = false\n",
+    )
+    disabled = load_project(disabled_dir)
+    assert disabled.fast_options.bytecode_only is False
+    assert disabled.fast_options.prune_pywin32 is False
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        'bytecode_only = "yes"\n',
+        'prune_pywin32 = "yes"\n',
+    ],
+)
+def test_project_rejects_non_bool_bytecode_prune_options(
+    tmp_path: Path, extra: str
+) -> None:
+    project_dir = _demo_project(tmp_path, build_extra=extra)
+    with pytest.raises(ValueError, match="must be a boolean"):
+        load_project(project_dir)
+
+
+def test_load_project_accepts_sourceless_entry(tmp_path: Path) -> None:
+    project_dir = _demo_project(tmp_path)
+    entry = project_dir / "src-pywing" / "main.py"
+    bytecode.compile_sourceless_file(entry, dfile="src-pywing/main.py")
+    project = load_project(project_dir)
+    assert project.name == "demo"
+
+
+def _write_pywin32_fixture(
+    tmp_path: Path, *, app_main: str
+) -> tuple[Path, Path, Path, list[str]]:
+    site = tmp_path / "site"
+    pywin32_files = {
+        "pywin32.pth": "win32\nwin32\\lib\npythonwin\nimport pywin32_bootstrap\n",
+        "pythoncom.py": "VALUE = 1\n",
+        "win32/lib/pywintypes.py": "VALUE = 1\n",
+        "win32/lib/pywin32_bootstrap.py": (
+            "try:\n    import pywin32_system32\nexcept ImportError:\n    pass\n"
+        ),
+        "win32/lib/win32con.py": "WM_APP = 0x8000\n",
+        "win32/lib/unused.py": "VALUE = 1\n",
+        "win32/win32gui.pyd": b"pyd",
+        "win32/license.txt": "license",
+        "win32/test/test_api.py": "def test():\n    pass\n",
+        "win32/Demos/demo.py": "print('demo')\n",
+        "win32comext/shell/__init__.py": "",
+        "win32comext/shell/shell.pyd": b"shell-pyd",
+        "win32comext/shell/shellcon.py": "CSIDL_DESKTOP = 0\n",
+        "win32comext/mapi/mapi.pyd": b"mapi-pyd",
+        "win32comext/mapi/__init__.py": "",
+        "win32com/__init__.py": "",
+        "win32com/client/__init__.py": "from . import dynamic\n",
+        "win32com/client/dynamic.py": "VALUE = 1\n",
+        "win32com/test/test.py": "def test():\n    pass\n",
+        "win32com/HTML/doc.html": "<html></html>",
+        "pythonwin/__init__.py": "",
+        "pythonwin/win32ui.pyd": b"ui-pyd",
+        "adodbapi/adodbapi.py": "VALUE = 1\n",
+        "PyWin32.chm": b"chm",
+        "pywin32_system32/pywintypes312.dll": b"pywintypes-dll",
+        "pywin32_system32/pythoncom312.dll": b"pythoncom-dll",
+        "pywin32-312.dist-info/METADATA": "Name: pywin32\n",
+    }
+    for relative, content in pywin32_files.items():
+        path = site / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            path.write_bytes(content)
+        else:
+            path.write_text(content, encoding="utf-8")
+    host = site / "pywing" / "platforms" / "win" / "host.py"
+    host.parent.mkdir(parents=True)
+    host.write_text(
+        "import pythoncom\nimport win32con\nimport win32gui\n",
+        encoding="utf-8",
+    )
+    app_dir = tmp_path / "app"
+    entry = app_dir / "src-pywing" / "main.py"
+    entry.parent.mkdir(parents=True)
+    entry.write_text(app_main, encoding="utf-8")
+    return site, app_dir, entry, list(pywin32_files)
+
+
+def test_prune_pywin32_keeps_reachable_modules_and_drops_unused(
+    tmp_path: Path,
+) -> None:
+    site, app_dir, entry, owned = _write_pywin32_fixture(
+        tmp_path, app_main="import win32gui\n"
+    )
+
+    result = prune.prune_pywin32(
+        site,
+        pywin32_files=owned,
+        app_dir=app_dir,
+        entry_path=entry,
+    )
+
+    assert result.pruned is True
+    assert result.removed_files > 0
+    for relative in (
+        "pythoncom.py",
+        "win32/win32gui.pyd",
+        "win32/lib/win32con.py",
+        "win32/lib/pywintypes.py",
+        "win32/lib/pywin32_bootstrap.py",
+        "pywin32_system32/pywintypes312.dll",
+        "pywin32.pth",
+        "pywin32-312.dist-info/METADATA",
+        "win32/license.txt",
+    ):
+        assert (site / relative).is_file(), relative
+    for relative in (
+        "pythonwin",
+        "win32comext",
+        "win32com",
+        "adodbapi",
+        "PyWin32.chm",
+        "win32/lib/unused.py",
+        "win32/test",
+        "win32/Demos",
+    ):
+        assert not (site / relative).exists(), relative
+
+
+def test_prune_pywin32_keeps_reachable_win32com_and_win32comext(
+    tmp_path: Path,
+) -> None:
+    site, app_dir, entry, owned = _write_pywin32_fixture(
+        tmp_path,
+        app_main=(
+            "import win32gui\n"
+            "import win32com.client\n"
+            "from win32comext.shell import shell, shellcon\n"
+        ),
+    )
+
+    result = prune.prune_pywin32(
+        site,
+        pywin32_files=owned,
+        app_dir=app_dir,
+        entry_path=entry,
+    )
+
+    assert result.pruned is True
+    for relative in (
+        "win32com/__init__.py",
+        "win32com/client/__init__.py",
+        "win32com/client/dynamic.py",
+        "win32comext/shell/shell.pyd",
+        "win32comext/shell/shellcon.py",
+    ):
+        assert (site / relative).is_file(), relative
+    for relative in (
+        "win32comext/mapi",
+        "pythonwin",
+        "win32com/test",
+        "win32com/HTML",
+        "PyWin32.chm",
+    ):
+        assert not (site / relative).exists(), relative
+
+
+def test_prune_pywin32_skips_on_parse_error(tmp_path: Path) -> None:
+    site, app_dir, entry, owned = _write_pywin32_fixture(
+        tmp_path, app_main="import win32gui\n"
+    )
+    (app_dir / "src-pywing" / "broken.py").write_text(
+        "def broken(:\n", encoding="utf-8"
+    )
+
+    result = prune.prune_pywin32(
+        site,
+        pywin32_files=owned,
+        app_dir=app_dir,
+        entry_path=entry,
+    )
+
+    assert result.pruned is False
+    assert any("pywin32 pruning skipped" in warning for warning in result.warnings)
+    assert (site / "pythonwin" / "win32ui.pyd").is_file()
+    assert (site / "PyWin32.chm").is_file()

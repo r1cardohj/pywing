@@ -17,6 +17,7 @@ from pywing.plugins.config import plugin_import_targets
 from pywing.project import FastBuildOptions, PywingProject
 
 from .bootstrap import install_runtime_hooks, render_bootstrap
+from .bytecode import compile_sourceless_file, compile_sourceless_tree
 from .deps import copy_dependencies, resolve_dependencies
 from .files import (
     copy_extra_resources,
@@ -40,13 +41,14 @@ from .notarize import (
     staple_artifact,
 )
 from .packager import create_dmg, create_portable_zip, create_zip
+from .prune import prune_pywin32
 from .runtime import (
     LogFn,
     ensure_runtime,
     runtime_python_series,
     say,
 )
-from .stdlib import prune_runtime_stdlib
+from .stdlib import find_stdlib_layout, prune_runtime_stdlib
 from .signing import (
     resolve_signing_config,
     sign_disk_image,
@@ -65,7 +67,7 @@ _BUNDLE_EXTENSIONS = {
 }
 
 
-def _precompile(app_dir: Path, runtime_dir: Path, *, log: LogFn | None) -> None:
+def _check_runtime_python(runtime_dir: Path) -> None:
     detected = runtime_python_series(runtime_dir)
     local = (sys.version_info.major, sys.version_info.minor)
     if detected is not None and detected != local:
@@ -74,6 +76,10 @@ def _precompile(app_dir: Path, runtime_dir: Path, *, log: LogFn | None) -> None:
             f"the bundled runtime Python {detected[0]}.{detected[1]}; run the "
             "build in an environment with the runtime's Python version"
         )
+
+
+def _precompile(app_dir: Path, runtime_dir: Path, *, log: LogFn | None) -> None:
+    _check_runtime_python(runtime_dir)
     started = time.perf_counter()
     ok = compileall.compile_dir(str(app_dir), quiet=2, force=True)
     if not ok:
@@ -83,6 +89,37 @@ def _precompile(app_dir: Path, runtime_dir: Path, *, log: LogFn | None) -> None:
             "they will still be included as source",
         )
     say(log, f"[fast] precompiled bytecode in {time.perf_counter() - started:.2f}s")
+
+
+def _compile_sourceless(
+    app_dir: Path,
+    runtime_dir: Path,
+    bootstrap_path: Path,
+    *,
+    log: LogFn | None,
+) -> None:
+    _check_runtime_python(runtime_dir)
+    started = time.perf_counter()
+    compile_sourceless_tree(app_dir, dfile_root=app_dir, log=log)
+    layout = find_stdlib_layout(runtime_dir)
+    if layout is None:
+        say(
+            log,
+            "[fast] warning: could not locate the bundled runtime standard "
+            "library; leaving its Python sources in place",
+        )
+    else:
+        compile_sourceless_tree(
+            layout.root,
+            skip_dirs=(layout.root / "site-packages",),
+            dfile_root=runtime_dir,
+            log=log,
+        )
+    compile_sourceless_file(bootstrap_path, dfile="bootstrap.py")
+    say(
+        log,
+        f"[fast] bytecode-only bundle ready in {time.perf_counter() - started:.2f}s",
+    )
 
 
 def _platform_token() -> str:
@@ -356,7 +393,18 @@ def build_fast(
         pywing_source = Path(__file__).resolve().parent.parent
         copy_pywing_runtime(pywing_source, site_packages / "pywing")
         copy_dependencies(plan, site_packages, log=log)
-        runtime_hooks = install_runtime_hooks(plan.runtime_hooks, site_packages)
+        installed_hooks = install_runtime_hooks(plan.runtime_hooks, site_packages)
+        hook_source_paths = [site_packages / rel for rel in installed_hooks]
+        bytecode_enabled = options.precompile and options.bytecode_only
+        if bytecode_enabled:
+            runtime_hooks = [
+                Path(rel).with_suffix(".pyc").as_posix()
+                if rel.endswith(".py")
+                else rel
+                for rel in installed_hooks
+            ]
+        else:
+            runtime_hooks = installed_hooks
 
         conf_lines = ["entry=" + entry_rel, "app=app"]
         if console:
@@ -371,17 +419,41 @@ def build_fast(
             encoding="utf-8",
         )
 
+        try:
+            seed_modules = plugin_import_targets(project.plugins)
+        except ValueError as exc:
+            raise RuntimeError(f"invalid [plugins] config: {exc}") from exc
+
+        if sys.platform == "win32" and options.prune_pywin32:
+            pywin32_package = next(
+                (item for item in plan.packages if item.name == "pywin32"),
+                None,
+            )
+            if pywin32_package is not None:
+                prune_result = prune_pywin32(
+                    site_packages,
+                    pywin32_files=getattr(pywin32_package.dist, "files", None)
+                    or (),
+                    app_dir=app_dir,
+                    entry_path=app_dir / entry_rel,
+                    bootstrap_path=bundle_root / "bootstrap.py",
+                    runtime_hook_paths=hook_source_paths,
+                    seed_modules=seed_modules,
+                    hidden_imports=plan.hidden_imports,
+                    enabled=options.prune_pywin32,
+                    log=log,
+                )
+                for warning in prune_result.warnings:
+                    if warning not in plan.warnings:
+                        plan.warnings.append(warning)
+
         if options.prune_stdlib:
-            try:
-                seed_modules = plugin_import_targets(project.plugins)
-            except ValueError as exc:
-                raise RuntimeError(f"invalid [plugins] config: {exc}") from exc
             prune_runtime_stdlib(
                 bundle_root / "runtime",
                 app_dir=app_dir,
                 entry_path=app_dir / entry_rel,
                 bootstrap_path=bundle_root / "bootstrap.py",
-                runtime_hook_paths=[site_packages / rel for rel in runtime_hooks],
+                runtime_hook_paths=hook_source_paths,
                 seed_modules=seed_modules,
                 include=options.include_stdlib,
                 exclude=options.exclude_stdlib,
@@ -409,7 +481,15 @@ def build_fast(
             )
 
         if options.precompile:
-            _precompile(app_dir, runtime_dir, log=log)
+            if bytecode_enabled:
+                _compile_sourceless(
+                    app_dir,
+                    bundle_root / "runtime",
+                    bundle_root / "bootstrap.py",
+                    log=log,
+                )
+            else:
+                _precompile(app_dir, runtime_dir, log=log)
 
         if app_bundle:
             assert contents_dir is not None and resources_dir is not None
@@ -432,6 +512,7 @@ def build_fast(
                 "app",
                 "launcher.conf",
                 "bootstrap.py",
+                "bootstrap.pyc",
                 "build-manifest.json",
                 ICON_FILENAME,
             }
