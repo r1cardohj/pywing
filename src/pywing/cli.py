@@ -27,6 +27,8 @@ _SCAFFOLD_ROOT_DIRS = (
 _SCAFFOLD_SRC_FILES = (
     "main.js",
     "style.css",
+    "assets/mascot.png",
+    "assets/logo.svg",
 )
 
 
@@ -243,7 +245,11 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
         )
 
     project = _load_project_or_die(project_path)
-    click.echo(f"dev: {project.entry} ({project.title})")
+    click.echo("")
+    click.echo(f"  pywing dev  /  {project.title}")
+    click.echo(f"  frontend    {project.dev_url}  (Vite HMR)")
+    click.echo(f"  backend     {project.entry}  (auto-restart on save)")
+    click.echo("")
 
     if reload:
         from pywing.devserver import run_with_reload

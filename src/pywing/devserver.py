@@ -301,6 +301,10 @@ def run_with_reload(
     observer.schedule(handler, str(root), recursive=True)
     observer.start()
     restart("initial start")
+    say(
+        "[pywing dev] app launched - edit src/ for HMR or src-pywing/ to "
+        "restart Python; Ctrl+C to stop"
+    )
 
     try:
         while True:

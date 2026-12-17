@@ -4,13 +4,24 @@ from __future__ import annotations
 
 import asyncio
 import os
+import platform
 from pathlib import Path
 
-from pywing import App, command, emit
+from pywing import App, __version__ as pywing_version, command, emit
 from pywing.project import resolve_app_root
 
 HERE = Path(__file__).resolve()
 ROOT = resolve_app_root(HERE)
+
+
+@command
+def app_info() -> dict[str, str]:
+    """Runtime facts shown on the welcome screen."""
+    return {
+        "pywing": pywing_version,
+        "python": platform.python_version(),
+        "os": platform.system(),
+    }
 
 
 @command
