@@ -4,7 +4,6 @@ import json
 import os
 import runpy
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -143,7 +142,7 @@ def _scaffold_into(target: Path, *, name: str, title: str) -> None:
 
     _merge_gitignore(target)
 
-    # Template stores backend as src_pywing/*.tmpl (Nuitka-safe); expose src-pywing/.
+    # Template stores backend as src_pywing/*.tmpl; expose src-pywing/.
     stored_backend = target / "src_pywing"
     if stored_backend.is_dir():
         stored_backend.rename(target / "src-pywing")
@@ -186,7 +185,7 @@ def _echo_scaffold_next_steps(target: Path, *, cd_into: str | None = None) -> No
     if cd_into:
         click.echo(f"  cd {cd_into}")
     click.echo("  pyw dev          # first run will npm install")
-    click.echo("  pyw build        # vite build + Nuitka onefile")
+    click.echo("  pyw build        # vite build + fastbuild bundle")
     click.echo(
         "Needs: Node.js and a supported desktop OS (Windows, macOS, or Linux)."
     )
@@ -291,12 +290,6 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     help="App directory containing pywing.toml.",
 )
 @click.option(
-    "--mode",
-    type=click.Choice(["onefile", "standalone"], case_sensitive=False),
-    default=None,
-    help="Override build.mode from pywing.toml.",
-)
-@click.option(
     "--console/--no-console",
     default=False,
     show_default=True,
@@ -309,14 +302,9 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     default=None,
     help=(
         "Bundle format override. Defaults to [build].bundle (default: 'dir'). "
-        "'app'/'dmg' are macOS only, 'installer' is Windows only; 'dmg', "
-        "'zip', and 'installer' require --fast."
+        "'app'/'dmg' are macOS only; 'zip' is macOS/Windows; 'installer' is "
+        "Windows only."
     ),
-)
-@click.option(
-    "--full-package",
-    is_flag=True,
-    help="Bundle the whole pywing package instead of only imported modules.",
 )
 @click.option(
     "--skip-frontend",
@@ -324,38 +312,24 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     help="Skip npm/vite build (use existing dist-frontend).",
 )
 @click.option(
-    "--fast",
-    is_flag=True,
-    help=(
-        "Experimental: bundle the cached standalone Python runtime instead of "
-        "compiling with Nuitka (fast builds; directory output, .app/.dmg/.zip "
-        "on macOS, or .zip/installer on Windows with --bundle / [build].bundle)."
-    ),
-)
-@click.option(
     "--no-sign",
     is_flag=True,
-    help="Skip macOS code signing and notarization for fast .app/.dmg/.zip builds.",
+    help="Skip macOS code signing and notarization for .app/.dmg/.zip builds.",
 )
 def build_cmd(
     project_path: Path | None,
-    mode: str | None,
     console: bool,
     bundle_format: str | None,
-    full_package: bool,
     skip_frontend: bool,
-    fast: bool,
     no_sign: bool,
 ) -> None:
-    """Build frontend (Vite) then package the app with Nuitka or --fast."""
+    """Build frontend (Vite) then package the app with fastbuild."""
     if sys.platform not in {"win32", "darwin"} and not sys.platform.startswith(
         "linux"
     ):
         raise click.ClickException(
             "pywing currently supports Windows, macOS, and Linux"
         )
-    if no_sign and not fast:
-        raise click.ClickException("--no-sign is only supported with --fast")
 
     project = _load_project_or_die(project_path)
     if bundle_format is not None:
@@ -376,14 +350,7 @@ def build_cmd(
         raise click.ClickException(
             f"{bundle_source} is only supported on Windows"
         )
-    if selected_bundle in {"dmg", "zip", "installer"} and not fast:
-        raise click.ClickException(
-            f"{bundle_source} is only supported with --fast"
-        )
-    app_bundle = selected_bundle == "app"
-    build_mode = (mode or project.build_mode).lower()
-    out_dir = project.output_dir
-    out_dir.mkdir(parents=True, exist_ok=True)
+    project.output_dir.mkdir(parents=True, exist_ok=True)
 
     if not skip_frontend and project.before_build_command:
         from pywing.frontend import build_frontend
@@ -399,191 +366,34 @@ def build_cmd(
             "[pywing] no before_build_command configured; skipping frontend build"
         )
 
-    if fast:
-        from pywing.fastbuild import build_fast
-
-        try:
-            bundle = build_fast(
-                project,
-                console=console,
-                bundle_format=selected_bundle,
-                no_sign=no_sign,
-                log=_echo_safe,
-            )
-        except Exception as exc:  # noqa: BLE001
-            raise click.ClickException(str(exc)) from exc
-        if bundle.is_file():
-            size = bundle.stat().st_size
-        else:
-            size = sum(
-                path.stat().st_size for path in bundle.rglob("*") if path.is_file()
-            )
-        click.echo(f"Built {bundle} ({size / (1024 * 1024):.2f} MB)")
-        return
-
-    exe_name = f"{project.name}-onefile" if build_mode == "onefile" else project.name
-
-    from pywing.plugins.config import plugin_import_targets
+    from pywing.fastbuild import build_fast
 
     try:
-        plugin_modules = plugin_import_targets(project.plugins)
-    except ValueError as exc:
-        raise click.ClickException(f"invalid [plugins] config: {exc}") from exc
-
-    cmd = [
-        sys.executable,
-        "-m",
-        "nuitka",
-        "--assume-yes-for-downloads",
-        f"--output-dir={out_dir}",
-        f"--output-filename={exe_name}",
-        # Default: only modules the app actually imports (smaller executable).
-        # --full-package is the escape hatch for dynamic imports.
-        *(["--include-package=pywing"] if full_package else []),
-        "--include-package-data=pywing",
-        # Plugins loaded dynamically from pywing.toml are invisible to static
-        # analysis, so include exactly the modules the config references.
-        *[f"--include-module={module}" for module in plugin_modules],
-        # Templates are only for `pyw new` / `pyw init`; skip bundling them into apps.
-        "--nofollow-import-to=pywing.templates",
-        "--noinclude-data-files=pywing/templates/**",
-    ]
-
-    if sys.platform == "win32":
-        native_bin = Path(__file__).resolve().parent / "platforms" / "win" / "bin"
-        native_dll = native_bin / "pywing_native.dll"
-        if not native_dll.is_file():
-            raise click.ClickException(
-                f"Native shim missing: {native_dll}\n"
-                "Build it with scripts/build_native.bat."
-            )
-        console_mode = "attach" if console else "disable"
-        cmd.extend(
-            [
-                f"--{build_mode}",
-                f"--include-data-files={native_dll}=pywing/platforms/win/bin/pywing_native.dll",
-                f"--include-data-files={native_bin / 'WebView2Loader.dll'}=pywing/platforms/win/bin/WebView2Loader.dll",
-                "--include-module=pythoncom",
-                "--include-module=pywintypes",
-                "--include-module=win32api",
-                "--include-module=win32clipboard",
-                "--include-module=win32con",
-                "--include-module=win32gui",
-                "--include-module=win32timezone",
-                # Keep onefile lean; target machines already have VC++ runtime.
-                "--include-windows-runtime-dlls=no",
-                f"--windows-console-mode={console_mode}",
-            ]
+        bundle = build_fast(
+            project,
+            console=console,
+            bundle_format=selected_bundle,
+            no_sign=no_sign,
+            log=_echo_safe,
         )
-    elif sys.platform == "darwin":
-        # macOS default is a single self-extracting binary, like Windows
-        # onefile. --bundle app wraps the build in a .app bundle for release; a bundle
-        # needs it for Dock activation, high-DPI rendering and Finder launches,
-        # and Nuitka lays it out like a standalone distribution.
-        cmd.extend(
-            [
-                "--include-package=pywing.platforms.mac",
-                "--include-package=objc",
-                "--include-package=AppKit",
-                "--include-package=Foundation",
-                "--include-package=WebKit",
-            ]
+    except Exception as exc:  # noqa: BLE001
+        raise click.ClickException(str(exc)) from exc
+    if bundle.is_file():
+        size = bundle.stat().st_size
+    else:
+        size = sum(
+            path.stat().st_size for path in bundle.rglob("*") if path.is_file()
         )
-        if app_bundle:
-            cmd.extend(
-                [
-                    f"--mode={'app' if build_mode == 'onefile' else 'app-dist'}",
-                    f"--output-folder-name={exe_name}.app",
-                    f"--macos-app-name={project.title}",
-                    "--macos-app-mode=gui",
-                    f"--macos-app-console-mode={'force' if console else 'disable'}",
-                ]
-            )
-        else:
-            cmd.append(f"--{build_mode}")
-            # Nuitka's options-nanny refuses to compile PyObjC's Foundation
-            # outside app mode; pywing's backend is tested without a bundle.
-            cmd.append("--disable-plugin=options-nanny")
-            if build_mode == "standalone":
-                cmd.append(f"--output-folder-name={exe_name}.dist")
-    else:
-        # Linux: self-extracting onefile / standalone folder. GTK + WebKitGTK
-        # come from the system (PyGObject); do not pull macOS PyObjC packages.
-        cmd.extend(
-            [
-                f"--{build_mode}",
-                "--include-package=pywing.platforms.linux",
-            ]
+    click.echo(f"Built {bundle} ({size / (1024 * 1024):.2f} MB)")
+    if not console and sys.platform == "win32":
+        click.echo(
+            "Tip: use --console if the window fails to open and you need logs."
         )
-        if build_mode == "standalone":
-            cmd.append(f"--output-folder-name={exe_name}.dist")
-
-    # Bundle the configured frontend_dist directory next to the app.
-    assets = project.frontend_dist
-    if not (assets / "index.html").is_file():
-        raise click.ClickException(
-            f"frontend assets not found: {assets / 'index.html'}. "
-            "Configure [build] frontend_dist in pywing.toml and build the "
-            "frontend first."
+    elif sys.platform.startswith("linux"):
+        click.echo(
+            "Note: the binary still needs system GTK 3 + WebKitGTK "
+            "(gir1.2-gtk-3.0, gir1.2-webkit2-4.1 / distro equivalents)."
         )
-    dest = assets.name
-    cmd.append(f"--include-data-dir={assets}={dest}")
-    click.echo(f"[pywing] bundling UI: {assets} -> {dest}/")
-
-    # Packaged App() reads window defaults from pywing.toml when kwargs are omitted.
-    toml_path = project.root / "pywing.toml"
-    if toml_path.is_file():
-        cmd.append(f"--include-data-files={toml_path}=pywing.toml")
-
-    cmd.append(str(project.entry))
-
-    click.echo("Running Nuitka:")
-    click.echo("  " + " ".join(cmd))
-    try:
-        subprocess.run(cmd, check=True, cwd=project.root)
-    except FileNotFoundError as exc:
-        raise click.ClickException(
-            "nuitka not found. Install with: uv sync --group dev"
-        ) from exc
-    except subprocess.CalledProcessError as exc:
-        raise click.ClickException(f"nuitka failed with exit code {exc.returncode}") from exc
-
-    if sys.platform == "darwin":
-        if app_bundle:
-            artifact = out_dir / f"{exe_name}.app"
-        elif build_mode == "onefile":
-            artifact = out_dir / exe_name
-        else:
-            artifact = out_dir / f"{exe_name}.dist" / exe_name
-    elif sys.platform == "win32":
-        if build_mode == "onefile":
-            artifact = out_dir / f"{exe_name}.exe"
-        else:
-            artifact = out_dir / f"{project.entry.stem}.dist" / f"{exe_name}.exe"
-    elif build_mode == "onefile":
-        artifact = out_dir / exe_name
-    else:
-        artifact = out_dir / f"{exe_name}.dist" / exe_name
-
-    if artifact.is_file():
-        size = artifact.stat().st_size
-    elif artifact.is_dir():
-        size = sum(path.stat().st_size for path in artifact.rglob("*") if path.is_file())
-    else:
-        size = 0
-
-    if size:
-        mb = size / (1024 * 1024)
-        click.echo(f"Built {artifact} ({mb:.2f} MB)")
-        if not console and sys.platform == "win32":
-            click.echo("Tip: use --console if the window fails to open and you need logs.")
-        elif sys.platform.startswith("linux"):
-            click.echo(
-                "Note: the binary still needs system GTK 3 + WebKitGTK "
-                "(gir1.2-gtk-3.0, gir1.2-webkit2-4.1 / distro equivalents)."
-            )
-    else:
-        click.echo(f"Build finished. Output under {out_dir}")
 
 
 @main.command("init")

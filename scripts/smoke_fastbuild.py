@@ -1,4 +1,4 @@
-"""End-to-end smoke test for a real ``pyw build --fast`` bundle.
+"""End-to-end smoke test for a real ``pyw build`` fastbuild bundle.
 
 Creates a small application that uses:
 
@@ -259,7 +259,6 @@ def main() -> int:
             "build",
             "--path",
             str(project_dir),
-            "--fast",
             "--skip-frontend",
             "--no-sign",
             "--console",
@@ -472,7 +471,6 @@ def _verify_windows_packaging(
         "build",
         "--path",
         str(project_dir),
-        "--fast",
         "--skip-frontend",
         "--no-sign",
         "--console",

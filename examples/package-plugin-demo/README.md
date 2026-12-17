@@ -63,5 +63,5 @@ Inspect the resolved plugin configuration while the package is installed:
 pyw plugin list --path .
 ```
 
-`pyw build` automatically includes `pywing_plugin_counter` via
-`--include-module`, and the frontend npm package provides the TypeScript types.
+`pyw build` automatically collects `pywing_plugin_counter` into the fastbuild
+bundle, and the frontend npm package provides the TypeScript types.

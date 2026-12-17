@@ -27,8 +27,8 @@ step = 2
 
 pywing resolves the installed package through the `pywing.plugins` entry point
 declared in `pyproject.toml` (with `pywing_plugin_counter:create` as the convention
-fallback in frozen builds). `pyw build` automatically includes
-`pywing_plugin_counter` in the Nuitka build.
+fallback in frozen builds). `pyw build` automatically collects
+`pywing_plugin_counter` into the fastbuild bundle.
 
 Commands:
 

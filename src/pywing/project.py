@@ -24,7 +24,7 @@ class ExtraResource:
 
 @dataclass(frozen=True)
 class FastBuildOptions:
-    """Options for ``pyw build --fast`` configured under ``[build]``."""
+    """Options for ``pyw build`` packaging configured under ``[build]``."""
 
     include_packages: tuple[str, ...] = ()
     exclude_packages: tuple[str, ...] = ()
@@ -67,7 +67,6 @@ class PywingProject:
     dev_url: str | None
     dev_host: str
     dev_port: int
-    build_mode: str
     output_dir: Path
     before_dev_command: str
     before_build_command: str
@@ -95,7 +94,6 @@ height = 640
 url = "pywing://localhost/"
 
 [build]
-mode = "onefile"
 output = "dist"
 frontend_dir = "src"
 frontend_dist = "dist-frontend"
@@ -104,8 +102,8 @@ before_dev_command = "npm run dev"
 before_build_command = "npm run build"
 
 # Bundle format: "dir", "app", "dmg", "zip", or "installer".
-# "app" and "dmg" are macOS only, "installer" is Windows only; "dmg", "zip",
-# and "installer" require --fast.
+# "app" and "dmg" are macOS only; "zip" is macOS/Windows; "installer" is
+# Windows only.
 bundle = "dir"
 # Company/publisher shown in Windows exe metadata and the installer.
 # publisher = "Your Company"
@@ -121,10 +119,10 @@ notarize = false
 # Ship bytecode only (sibling .pyc files, no .py sources) when precompiling.
 bytecode_only = true
 
-# Standard-library pruning for --fast (default on). Unused standard-library
-# modules are removed based on a static import graph. If the app loads stdlib
-# modules dynamically, list them under include_stdlib; exclude_stdlib forces
-# modules out. Set prune_stdlib = false to keep the full standard library.
+# Standard-library pruning (default on). Unused standard-library modules are
+# removed based on a static import graph. If the app loads stdlib modules
+# dynamically, list them under include_stdlib; exclude_stdlib forces modules
+# out. Set prune_stdlib = false to keep the full standard library.
 prune_stdlib = true
 # include_stdlib = ["sqlite3", "email.parser"]
 # exclude_stdlib = ["unittest", "turtle"]
@@ -509,10 +507,6 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
     ):
         raise FileNotFoundError(f"entry not found: {entry}")
 
-    mode = str(build.get("mode") or "onefile").lower()
-    if mode not in {"onefile", "standalone"}:
-        raise ValueError("build.mode must be 'onefile' or 'standalone'")
-
     frontend_rel = str(
         build.get("frontend_dir") or app.get("frontend_dir") or DEFAULT_FRONTEND_DIR
     )
@@ -556,7 +550,6 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
         dev_url=dev_url,
         dev_host=host,
         dev_port=port,
-        build_mode=mode,
         output_dir=(project_root / str(build.get("output") or "dist")).resolve(),
         before_dev_command=before_dev_command,
         before_build_command=before_build_command,
@@ -615,8 +608,8 @@ def resources_path() -> Path:
 def resolve_app_root(entry_file: Path) -> Path:
     """Project root from a backend entry (``src-pywing/main.py`` → parent).
 
-    Also handles Nuitka onefile layouts where ``main.py`` is flattened next to
-    bundled ``dist-frontend/``.
+    Also handles flat packaged layouts where ``main.py`` sits next to bundled
+    ``dist-frontend/`` or ``pywing.toml``.
     """
     here = entry_file.resolve().parent
     if here.name in {"src-pywing", "src_pywing"}:

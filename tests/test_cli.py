@@ -215,7 +215,7 @@ def test_dev_missing_project_is_clean(tmp_path: Path) -> None:
     assert "Traceback" not in result.output
 
 
-def _demo_project(tmp_path: Path, build_mode: str) -> Path:
+def _demo_project(tmp_path: Path) -> Path:
     app_dir = tmp_path / "demo"
     (app_dir / "src-pywing").mkdir(parents=True)
     (app_dir / "dist-frontend").mkdir()
@@ -223,51 +223,10 @@ def _demo_project(tmp_path: Path, build_mode: str) -> Path:
     (app_dir / "dist-frontend" / "index.html").write_text("", encoding="utf-8")
     (app_dir / "pywing.toml").write_text(
         '[app]\nname = "demo"\nentry = "src-pywing/main.py"\n'
-        f'title = "Demo"\n\n[build]\nmode = "{build_mode}"\n',
+        'title = "Demo"\n\n[build]\noutput = "dist"\n',
         encoding="utf-8",
     )
     return app_dir
-
-
-def _run_build(monkeypatch, app_dir: Path, *extra: str):
-    monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
-    commands = []
-
-    def fake_run(cmd, **kwargs):
-        commands.append(cmd)
-
-    monkeypatch.setattr("pywing.cli.subprocess.run", fake_run)
-    result = CliRunner().invoke(
-        main, ["build", "--path", str(app_dir), "--skip-frontend", *extra]
-    )
-    return result, commands
-
-
-@pytest.mark.parametrize(
-    ("build_mode", "nuitka_mode", "folder_name"),
-    [("onefile", "--onefile", None), ("standalone", "--standalone", "demo.dist")],
-)
-def test_macos_build_defaults_to_single_binary(
-    monkeypatch, tmp_path: Path, build_mode: str, nuitka_mode: str, folder_name: str | None
-) -> None:
-    app_dir = _demo_project(tmp_path, build_mode)
-    result, commands = _run_build(monkeypatch, app_dir)
-
-    assert result.exit_code == 0, result.output
-    assert len(commands) == 1
-    cmd = commands[0]
-    assert nuitka_mode in cmd
-    assert "--include-package=pywing.platforms.mac" in cmd
-    assert any(
-        arg.startswith("--include-data-files=") and arg.endswith("=pywing.toml")
-        for arg in cmd
-    )
-    # Nuitka blocks PyObjC's Foundation outside app mode; pywing opts out.
-    assert "--disable-plugin=options-nanny" in cmd
-    # No app bundle unless it is asked for.
-    assert not any(arg.startswith(("--mode=app", "--macos-app")) for arg in cmd)
-    assert not any("windows-console-mode" in arg for arg in cmd)
-    assert (f"--output-folder-name={folder_name}" in cmd) is (folder_name is not None)
 
 
 def _append_build_options(app_dir: Path, extra: str) -> None:
@@ -277,93 +236,67 @@ def _append_build_options(app_dir: Path, extra: str) -> None:
     )
 
 
-def test_macos_build_uses_configured_bundle_app(
-    monkeypatch, tmp_path: Path
-) -> None:
-    app_dir = _demo_project(tmp_path, "onefile")
-    _append_build_options(app_dir, 'bundle = "app"\n')
-    result, commands = _run_build(monkeypatch, app_dir)
+def _stub_build_fast(monkeypatch, *, platform: str = "darwin"):
+    monkeypatch.setattr("pywing.cli.sys.platform", platform)
+    calls: list[dict] = []
 
+    def fake_build(project, **kwargs):
+        calls.append({"project": project, **kwargs})
+        bundle = project.output_dir / f"{project.name}-fast"
+        bundle.mkdir(parents=True, exist_ok=True)
+        (bundle / "marker.bin").write_bytes(b"x" * 1024)
+        return bundle
+
+    monkeypatch.setattr("pywing.fastbuild.build_fast", fake_build)
+    return calls
+
+
+def test_build_defaults_to_fastbuild(monkeypatch, tmp_path: Path) -> None:
+    app_dir = _demo_project(tmp_path)
+    calls = _stub_build_fast(monkeypatch, platform="linux")
+    result = CliRunner().invoke(
+        main, ["build", "--path", str(app_dir), "--skip-frontend"]
+    )
     assert result.exit_code == 0, result.output
-    cmd = commands[0]
-    assert "--mode=app" in cmd
-    assert "--macos-app-name=Demo" in cmd
-    assert "--disable-plugin=options-nanny" not in cmd
+    assert len(calls) == 1
+    assert calls[0]["bundle_format"] == "dir"
+    assert calls[0]["no_sign"] is False
+    assert "Built" in result.output
 
 
 def test_cli_bundle_overrides_configured_bundle(
     monkeypatch, tmp_path: Path
 ) -> None:
-    app_dir = _demo_project(tmp_path, "onefile")
+    app_dir = _demo_project(tmp_path)
     _append_build_options(app_dir, 'bundle = "app"\n')
-    result, commands = _run_build(monkeypatch, app_dir, "--bundle", "dir")
-
-    assert result.exit_code == 0, result.output
-    cmd = commands[0]
-    assert "--onefile" in cmd
-    assert "--disable-plugin=options-nanny" in cmd
-    assert not any(arg.startswith(("--mode=app", "--macos-app")) for arg in cmd)
-
-
-@pytest.mark.parametrize("fmt", ["dmg", "zip"])
-def test_configured_outer_bundle_requires_fast(
-    monkeypatch, tmp_path: Path, fmt: str
-) -> None:
-    app_dir = _demo_project(tmp_path, "onefile")
-    _append_build_options(app_dir, f'bundle = "{fmt}"\n')
-    result, commands = _run_build(monkeypatch, app_dir)
-
-    assert result.exit_code != 0
-    assert commands == []
-    assert (
-        f'[build].bundle = "{fmt}" is only supported with --fast'
-        in result.output
+    calls = _stub_build_fast(monkeypatch, platform="darwin")
+    result = CliRunner().invoke(
+        main,
+        ["build", "--path", str(app_dir), "--skip-frontend", "--bundle", "dir"],
     )
+    assert result.exit_code == 0, result.output
+    assert calls and calls[0]["bundle_format"] == "dir"
 
 
 def test_configured_macos_bundle_rejected_off_macos(
     monkeypatch, tmp_path: Path
 ) -> None:
-    app_dir = _demo_project(tmp_path, "onefile")
+    app_dir = _demo_project(tmp_path)
     _append_build_options(app_dir, 'bundle = "app"\n')
-    result, commands = _run_build_on(monkeypatch, "linux", app_dir)
-
-    assert result.exit_code != 0
-    assert commands == []
-    assert '[build].bundle = "app" is only supported on macOS' in result.output
-
-
-@pytest.mark.parametrize(
-    ("build_mode", "nuitka_mode", "artifact_name"),
-    [("onefile", "app", "demo-onefile"), ("standalone", "app-dist", "demo")],
-)
-def test_macos_build_app_bundle(
-    monkeypatch, tmp_path: Path, build_mode: str, nuitka_mode: str, artifact_name: str
-) -> None:
-    app_dir = _demo_project(tmp_path, build_mode)
-    result, commands = _run_build(monkeypatch, app_dir, "--bundle", "app")
-
-    assert result.exit_code == 0, result.output
-    assert len(commands) == 1
-    cmd = commands[0]
-    assert f"--mode={nuitka_mode}" in cmd
-    assert f"--output-folder-name={artifact_name}.app" in cmd
-    assert "--macos-app-name=Demo" in cmd
-    assert "--macos-app-mode=gui" in cmd
-    assert "--include-package=pywing.platforms.mac" in cmd
-    assert "--disable-plugin=options-nanny" not in cmd
-    assert any(
-        arg.startswith("--include-data-files=") and arg.endswith("=pywing.toml")
-        for arg in cmd
+    _stub_build_fast(monkeypatch, platform="linux")
+    result = CliRunner().invoke(
+        main, ["build", "--path", str(app_dir), "--skip-frontend"]
     )
+    assert result.exit_code != 0
+    assert '[build].bundle = "app" is only supported on macOS' in result.output
 
 
 @pytest.mark.parametrize("bundle_format", ["app", "dmg", "zip"])
 def test_bundle_rejected_off_macos(
     monkeypatch, tmp_path: Path, bundle_format: str
 ) -> None:
-    app_dir = _demo_project(tmp_path, "onefile")
-    monkeypatch.setattr("pywing.cli.sys.platform", "linux")
+    app_dir = _demo_project(tmp_path)
+    _stub_build_fast(monkeypatch, platform="linux")
     result = CliRunner().invoke(
         main,
         [
@@ -379,86 +312,19 @@ def test_bundle_rejected_off_macos(
     assert f"--bundle {bundle_format}" in result.output
 
 
-def test_app_flag_removed(tmp_path: Path) -> None:
-    app_dir = _demo_project(tmp_path, "onefile")
-    result = CliRunner().invoke(
-        main, ["build", "--path", str(app_dir), "--skip-frontend", "--app"]
-    )
-    assert result.exit_code != 0
-    assert "No such option '--app'" in result.output
+def test_removed_nuitka_flags(tmp_path: Path) -> None:
+    app_dir = _demo_project(tmp_path)
+    for flag in ("--fast", "--mode", "--full-package", "--app", "--nuitka"):
+        result = CliRunner().invoke(
+            main, ["build", "--path", str(app_dir), "--skip-frontend", flag]
+        )
+        assert result.exit_code != 0
+        assert "No such option" in result.output or "Got unexpected" in result.output
 
 
-def _run_build_on(monkeypatch, platform: str, app_dir: Path, *extra: str):
-    monkeypatch.setattr("pywing.cli.sys.platform", platform)
-    commands = []
-
-    def fake_run(cmd, **kwargs):
-        commands.append(cmd)
-
-    monkeypatch.setattr("pywing.cli.subprocess.run", fake_run)
-    result = CliRunner().invoke(
-        main, ["build", "--path", str(app_dir), "--skip-frontend", *extra]
-    )
-    return result, commands
-
-
-@pytest.mark.parametrize(
-    ("build_mode", "nuitka_mode", "folder_name"),
-    [("onefile", "--onefile", None), ("standalone", "--standalone", "demo.dist")],
-)
-def test_linux_build_flags(
-    monkeypatch, tmp_path: Path, build_mode: str, nuitka_mode: str, folder_name: str | None
+def test_build_fails_when_frontend_dist_missing(
+    monkeypatch, tmp_path: Path
 ) -> None:
-    app_dir = _demo_project(tmp_path, build_mode)
-    result, commands = _run_build_on(monkeypatch, "linux", app_dir)
-
-    assert result.exit_code == 0, result.output
-    assert len(commands) == 1
-    cmd = commands[0]
-    assert nuitka_mode in cmd
-    assert "--include-package=pywing.platforms.linux" in cmd
-    assert "--include-package=objc" not in cmd
-    assert "--include-package=AppKit" not in cmd
-    assert "--include-package=pywing.platforms.mac" not in cmd
-    assert any(
-        arg.startswith("--include-data-dir=") and "dist-frontend=dist-frontend" in arg
-        for arg in cmd
-    )
-    assert any(
-        arg.startswith("--include-data-files=") and arg.endswith("=pywing.toml")
-        for arg in cmd
-    )
-    # Artifact name must not be a Windows .exe (sys.executable may be python.exe).
-    output_name = next(
-        arg.split("=", 1)[1] for arg in cmd if arg.startswith("--output-filename=")
-    )
-    assert not output_name.endswith(".exe")
-    assert (f"--output-folder-name={folder_name}" in cmd) is (folder_name is not None)
-    assert "Built" in result.output or "Build finished" in result.output
-
-
-def test_static_build_bundles_configured_frontend_dist(monkeypatch, tmp_path: Path) -> None:
-    app_dir = tmp_path / "static-demo"
-    (app_dir / "src-pywing").mkdir(parents=True)
-    (app_dir / "src").mkdir()
-    (app_dir / "src-pywing" / "main.py").write_text("", encoding="utf-8")
-    (app_dir / "src" / "index.html").write_text("<html></html>", encoding="utf-8")
-    (app_dir / "pywing.toml").write_text(
-        '[app]\nname = "static-demo"\nentry = "src-pywing/main.py"\n\n'
-        '[build]\nfrontend_dir = "src"\nfrontend_dist = "src"\n',
-        encoding="utf-8",
-    )
-    result, commands = _run_build_on(
-        monkeypatch, "linux", app_dir, "--skip-frontend"
-    )
-    assert result.exit_code == 0, result.output
-    cmd = commands[0]
-    assert any(
-        arg.startswith("--include-data-dir=") and "src=src" in arg for arg in cmd
-    )
-
-
-def test_build_fails_when_frontend_dist_missing(monkeypatch, tmp_path: Path) -> None:
     app_dir = tmp_path / "missing-ui"
     (app_dir / "src-pywing").mkdir(parents=True)
     (app_dir / "src-pywing" / "main.py").write_text("", encoding="utf-8")
@@ -467,29 +333,24 @@ def test_build_fails_when_frontend_dist_missing(monkeypatch, tmp_path: Path) -> 
         '[build]\nfrontend_dist = "web"\n',
         encoding="utf-8",
     )
-    result, commands = _run_build_on(
-        monkeypatch, "linux", app_dir, "--skip-frontend"
+    monkeypatch.setattr("pywing.cli.sys.platform", "linux")
+    result = CliRunner().invoke(
+        main, ["build", "--path", str(app_dir), "--skip-frontend"]
     )
     assert result.exit_code != 0
     assert "frontend assets not found" in result.output
     assert "frontend_dist" in result.output
-    assert commands == []
 
 
 def test_build_skips_frontend_command_when_not_configured(
     monkeypatch, tmp_path: Path
 ) -> None:
-    app_dir = _demo_project(tmp_path, "onefile")
-    monkeypatch.setattr("pywing.cli.sys.platform", "linux")
-    commands = []
-    monkeypatch.setattr(
-        "pywing.cli.subprocess.run",
-        lambda cmd, **kwargs: commands.append(cmd),
-    )
+    app_dir = _demo_project(tmp_path)
+    calls = _stub_build_fast(monkeypatch, platform="linux")
     result = CliRunner().invoke(main, ["build", "--path", str(app_dir)])
     assert result.exit_code == 0, result.output
     assert "no before_build_command configured" in result.output
-    assert len(commands) == 1
+    assert len(calls) == 1
 
 
 def test_before_dev_command_requires_dev_url(tmp_path: Path) -> None:
@@ -503,25 +364,6 @@ def test_before_dev_command_requires_dev_url(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="requires dev_url"):
         load_project(tmp_path)
 
-
-def test_build_includes_configured_plugin_modules(monkeypatch, tmp_path: Path) -> None:
-    app_dir = _demo_project(tmp_path, "onefile")
-    toml_path = app_dir / "pywing.toml"
-    toml_path.write_text(
-        toml_path.read_text(encoding="utf-8")
-        + '\n[plugins]\nclipboard = true\ndialogs = false\n'
-        + 'global_shortcut = true\n'
-        + '[plugins.single_instance]\napp_id = "com.example.demo"\n',
-        encoding="utf-8",
-    )
-    result, commands = _run_build_on(monkeypatch, "linux", app_dir)
-    assert result.exit_code == 0, result.output
-    cmd = commands[0]
-    assert "--include-module=pywing.plugins.clipboard" in cmd
-    assert "--include-module=pywing.plugins.global_shortcut" in cmd
-    assert "--include-module=pywing.plugins.single_instance" in cmd
-    assert "--include-module=pywing.plugins.dialogs" not in cmd
-    assert "--include-module=pywing.plugins.notifications" not in cmd
 
 
 def test_plugin_list_without_project(tmp_path: Path, monkeypatch) -> None:
@@ -545,7 +387,7 @@ def test_plugin_list_without_project(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_plugin_list_project_status(tmp_path: Path) -> None:
-    app_dir = _demo_project(tmp_path, "onefile")
+    app_dir = _demo_project(tmp_path)
     toml_path = app_dir / "pywing.toml"
     toml_path.write_text(
         toml_path.read_text(encoding="utf-8")
@@ -577,7 +419,7 @@ def test_plugin_list_project_status(tmp_path: Path) -> None:
 
 
 def test_plugin_new_scaffolds_and_registers(tmp_path: Path) -> None:
-    app_dir = _demo_project(tmp_path, "onefile")
+    app_dir = _demo_project(tmp_path)
     runner = CliRunner()
     result = runner.invoke(
         main, ["plugin", "new", "my-tool", "--path", str(app_dir)]
@@ -625,7 +467,7 @@ def test_plugin_new_scaffolds_and_registers(tmp_path: Path) -> None:
 
 
 def test_plugin_new_typescript_wrapper(tmp_path: Path) -> None:
-    app_dir = _demo_project(tmp_path, "onefile")
+    app_dir = _demo_project(tmp_path)
     (app_dir / "tsconfig.json").write_text("{}", encoding="utf-8")
     runner = CliRunner()
     result = runner.invoke(
@@ -654,7 +496,7 @@ def test_plugin_new_typescript_wrapper(tmp_path: Path) -> None:
     assert not (app_dir / "src" / "plugins" / "js_tool.ts").exists()
 
     # --ts works even without tsconfig.json (e.g. a Vue/React TS project).
-    other = _demo_project(tmp_path / "other", "onefile")
+    other = _demo_project(tmp_path / "other")
     forced = runner.invoke(
         main, ["plugin", "new", "typed", "--path", str(other), "--ts"]
     )
@@ -664,7 +506,7 @@ def test_plugin_new_typescript_wrapper(tmp_path: Path) -> None:
 
 
 def test_plugin_new_keeps_existing_plugins_readme(tmp_path: Path) -> None:
-    app_dir = _demo_project(tmp_path, "onefile")
+    app_dir = _demo_project(tmp_path)
     plugins_dir = app_dir / "src-pywing" / "plugins"
     plugins_dir.mkdir(parents=True)
     readme = plugins_dir / "README.md"
@@ -783,7 +625,7 @@ def test_plugin_new_package_rejects_conflicts(tmp_path: Path) -> None:
 
 
 def test_plugin_list_rejects_invalid_config(tmp_path: Path) -> None:
-    app_dir = _demo_project(tmp_path, "onefile")
+    app_dir = _demo_project(tmp_path)
     toml_path = app_dir / "pywing.toml"
     toml_path.write_text(
         toml_path.read_text(encoding="utf-8") + "\n[plugins]\nnope = true\n",
@@ -802,7 +644,7 @@ def test_package_plugin_config_resolves_for_list_and_build(
     import types
     from types import SimpleNamespace
 
-    app_dir = _demo_project(tmp_path, "onefile")
+    app_dir = _demo_project(tmp_path)
     toml_path = app_dir / "pywing.toml"
     toml_path.write_text(
         toml_path.read_text(encoding="utf-8") + "\n[plugins]\nexternal = true\n",
@@ -830,13 +672,21 @@ def test_package_plugin_config_resolves_for_list_and_build(
     assert rows["external"]["factory"] is None
     assert rows["external"]["module"] == "pywing_plugin_external"
 
-    result, commands = _run_build_on(monkeypatch, "linux", app_dir)
+    calls = _stub_build_fast(monkeypatch, platform="linux")
+    result = CliRunner().invoke(
+        main, ["build", "--path", str(app_dir), "--skip-frontend"]
+    )
     assert result.exit_code == 0, result.output
-    assert "--include-module=pywing_plugin_external" in commands[0]
+    assert len(calls) == 1
+    assert calls[0]["project"].plugins.get("external") is True
 
 
 def test_linux_bundle_app_rejected(monkeypatch, tmp_path: Path) -> None:
-    app_dir = _demo_project(tmp_path, "onefile")
-    result, _ = _run_build_on(monkeypatch, "linux", app_dir, "--bundle", "app")
+    app_dir = _demo_project(tmp_path)
+    _stub_build_fast(monkeypatch, platform="linux")
+    result = CliRunner().invoke(
+        main,
+        ["build", "--path", str(app_dir), "--skip-frontend", "--bundle", "app"],
+    )
     assert result.exit_code != 0
     assert "--bundle app" in result.output
