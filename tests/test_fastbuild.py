@@ -22,12 +22,15 @@ from pywing.fastbuild import (
     deps,
     files,
     hooks,
+    launcher,
     macapp,
     notarize,
     packager,
     runtime,
     signing,
     stdlib,
+    winapp,
+    wininstaller,
 )
 from pywing.project import ExtraResource, load_project, resources_path
 
@@ -154,6 +157,12 @@ def _fake_launcher(tmp_path: Path) -> Path:
     launcher.write_bytes(b"launcher")
     launcher.chmod(0o755)
     return launcher
+
+
+def _fake_windows_launcher(target, project, options, *, log=None) -> Path:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"launcher")
+    return target
 
 
 def test_project_parses_fast_build_options(tmp_path: Path) -> None:
@@ -1301,6 +1310,9 @@ def test_fast_build_creates_self_contained_bundle(tmp_path: Path, monkeypatch) -
     )
     monkeypatch.setattr(builder, "ensure_runtime", lambda **kwargs: runtime_dir)
     monkeypatch.setattr(builder, "build_launcher", lambda **kwargs: launcher)
+    monkeypatch.setattr(
+        builder, "build_windows_launcher", _fake_windows_launcher
+    )
 
     bundle = builder.build_fast(project)
 
@@ -1782,6 +1794,14 @@ def test_project_parses_distribution_build_options(tmp_path: Path) -> None:
             r"\[build\]\.notarize_keychain_profile must be a non-empty string",
         ),
         (
+            'publisher = ""\n',
+            r"\[build\]\.publisher must be a non-empty string",
+        ),
+        (
+            "publisher = 123\n",
+            r"\[build\]\.publisher must be a non-empty string",
+        ),
+        (
             'artifact_name = "{name}-{bogus}"\n',
             r"unknown placeholder",
         ),
@@ -2073,6 +2093,9 @@ def test_artifact_names_for_dmg_zip_and_defaults(tmp_path: Path) -> None:
     assert builder.render_artifact_name(project, options, output_format="zip") == (
         "demo-1.3.0-zip.zip"
     )
+    assert builder.render_artifact_name(
+        project, options, output_format="installer"
+    ) == "demo-1.3.0-installer.exe"
 
     default_dir = _demo_project(tmp_path / "default")
     default_project = load_project(default_dir)
@@ -2089,6 +2112,9 @@ def test_artifact_names_for_dmg_zip_and_defaults(tmp_path: Path) -> None:
     assert builder.render_artifact_name(default_project, default_options, output_format="zip") == (
         "demo.zip"
     )
+    assert builder.render_artifact_name(
+        default_project, default_options, output_format="installer"
+    ) == "demo-setup.exe"
 
 
 def test_packager_create_zip_uses_ditto(tmp_path: Path, monkeypatch) -> None:
@@ -3147,3 +3173,660 @@ def test_macos_app_build_manifest_sign_and_hook_order(
         )
     )
     assert manifest["signing"] == seen["signing"]
+
+
+def test_windows_version_info_and_resource_script(tmp_path: Path) -> None:
+    project_dir = _demo_project(
+        tmp_path,
+        pyproject='[project]\nname = "demo"\nversion = "1.2.3-beta"\n',
+        build_extra='icon = "assets/App.ico"\npublisher = "Acme 公司"\n',
+    )
+    toml_path = project_dir / "pywing.toml"
+    toml_path.write_text(
+        toml_path.read_text(encoding="utf-8").replace(
+            'title = "Demo"', 'title = "演示 \\"App\\""'
+        ),
+        encoding="utf-8",
+    )
+    icon = project_dir / "assets" / "App.ico"
+    icon.parent.mkdir()
+    icon.write_bytes(b"ico")
+    project = load_project(project_dir)
+    options = project.fast_options
+
+    assert winapp.validate_windows_icon(options) == icon.resolve()
+    info = winapp.windows_version_info(
+        project, options, launcher_name="demo.exe"
+    )
+    assert info.product_name == '演示 "App"'
+    assert info.file_description == '演示 "App"'
+    assert info.company_name == "Acme 公司"
+    assert info.internal_name == "demo"
+    assert info.original_filename == "demo.exe"
+    assert info.file_version == (1, 2, 3, 0)
+    assert info.version_string == "1.2.3"
+
+    script = winapp.render_resource_script(info, icon)
+    assert "1 ICON" in script
+    assert "App.ico" in script
+    assert "FILEVERSION 1,2,3,0" in script
+    assert "PRODUCTVERSION 1,2,3,0" in script
+    assert 'VALUE "ProductName", "演示 ""App"""' in script
+    assert 'VALUE "CompanyName", "Acme 公司"' in script
+    assert 'VALUE "OriginalFilename", "demo.exe"' in script
+
+
+def test_windows_icon_rejects_non_ico(tmp_path: Path) -> None:
+    project_dir = _demo_project(tmp_path, build_extra='icon = "icon.png"\n')
+    icon = project_dir / "icon.png"
+    icon.write_bytes(b"png")
+    project = load_project(project_dir)
+    with pytest.raises(RuntimeError, match=r"\.ico"):
+        winapp.validate_windows_icon(project.fast_options)
+
+
+def test_resolve_publisher_prefers_config_then_authors_then_title(
+    tmp_path: Path,
+) -> None:
+    configured_dir = _demo_project(
+        tmp_path / "configured",
+        pyproject='[project]\nname = "demo"\nauthors = [{name = "Alice"}]\n',
+        build_extra='publisher = "Configured Co"\n',
+    )
+    configured = load_project(configured_dir)
+    assert (
+        winapp.resolve_publisher(configured, configured.fast_options)
+        == "Configured Co"
+    )
+
+    author_dir = _demo_project(
+        tmp_path / "author",
+        pyproject='[project]\nname = "demo"\nauthors = [{name = "Alice"}]\n',
+    )
+    author = load_project(author_dir)
+    assert winapp.resolve_publisher(author, author.fast_options) == "Alice"
+
+    fallback_dir = _demo_project(tmp_path / "fallback")
+    fallback = load_project(fallback_dir)
+    assert winapp.resolve_publisher(fallback, fallback.fast_options) == "Demo"
+
+
+def test_build_windows_launcher_compiles_and_reuses_cache(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project_dir = _demo_project(
+        tmp_path,
+        pyproject='[project]\nname = "demo"\nversion = "0.5.0"\n',
+        build_extra='publisher = "Acme"\nicon = "assets/App.ico"\n',
+    )
+    icon = project_dir / "assets" / "App.ico"
+    icon.parent.mkdir()
+    icon.write_bytes(b"icon-bytes")
+    project = load_project(project_dir)
+    monkeypatch.setenv("PYWING_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("PYWING_LAUNCHER_BIN", raising=False)
+    calls: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(list(command))
+        rc_path = Path(command[4])
+        rc_text = rc_path.read_text(encoding="utf-8-sig")
+        assert "VERSIONINFO" in rc_text
+        assert "Acme" in rc_text
+        assert '1 ICON' in rc_text
+        output = Path(command[3])
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"PE-EXE")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(launcher.subprocess, "run", fake_run)
+
+    target = tmp_path / "out" / "demo.exe"
+    result = launcher.build_windows_launcher(
+        target, project, project.fast_options
+    )
+    assert result == target
+    assert target.read_bytes() == b"PE-EXE"
+    assert len(calls) == 1
+    assert Path(calls[0][3]).is_file()
+    assert not Path(calls[0][5]).exists()
+
+    second = tmp_path / "out2" / "demo.exe"
+    launcher.build_windows_launcher(second, project, project.fast_options)
+    assert second.read_bytes() == b"PE-EXE"
+    assert len(calls) == 1
+
+
+def test_build_windows_launcher_reports_compiler_failure(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project_dir = _demo_project(tmp_path)
+    project = load_project(project_dir)
+    monkeypatch.setenv("PYWING_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("PYWING_LAUNCHER_BIN", raising=False)
+    calls: list[list[str]] = []
+
+    def failing_run(command, **kwargs):
+        calls.append(list(command))
+        return subprocess.CompletedProcess(command, 1, "", "rc failed")
+
+    monkeypatch.setattr(launcher.subprocess, "run", failing_run)
+    with pytest.raises(RuntimeError, match="failed to build Windows launcher"):
+        launcher.build_windows_launcher(
+            tmp_path / "demo.exe", project, project.fast_options
+        )
+    assert not Path(calls[0][3]).exists()
+
+
+def test_build_windows_launcher_honors_override_binary(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project_dir = _demo_project(tmp_path)
+    project = load_project(project_dir)
+    override = tmp_path / "custom-launcher.exe"
+    override.write_bytes(b"custom")
+    monkeypatch.setenv("PYWING_LAUNCHER_BIN", str(override))
+    monkeypatch.setattr(
+        launcher.subprocess,
+        "run",
+        lambda *args, **kwargs: pytest.fail("should not compile"),
+    )
+    target = tmp_path / "out" / "demo.exe"
+    launcher.build_windows_launcher(target, project, project.fast_options)
+    assert target.read_bytes() == b"custom"
+
+
+def test_resolve_iscc_from_env_path_and_common_location(
+    tmp_path: Path,
+) -> None:
+    fake = tmp_path / "ISCC.exe"
+    fake.write_bytes(b"")
+    assert wininstaller.resolve_iscc({"ISCC": str(fake), "PATH": ""}) == (
+        fake.resolve()
+    )
+    assert wininstaller.resolve_iscc(
+        {"INNO_SETUP_ISCC": str(fake), "PATH": ""}
+    ) == fake.resolve()
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    on_path = bin_dir / "ISCC.exe"
+    on_path.write_bytes(b"")
+    assert wininstaller.resolve_iscc({"PATH": str(bin_dir)}) == (
+        on_path.resolve()
+    )
+
+    local = tmp_path / "local"
+    common = local / "Programs" / "Inno Setup 6" / "ISCC.exe"
+    common.parent.mkdir(parents=True)
+    common.write_bytes(b"")
+    assert wininstaller.resolve_iscc(
+        {"LOCALAPPDATA": str(local), "PATH": ""}
+    ) == common.resolve()
+
+    with pytest.raises(RuntimeError, match="Inno Setup"):
+        wininstaller.resolve_iscc({"PATH": ""})
+
+
+def test_render_inno_script_contains_expected_entries(tmp_path: Path) -> None:
+    project_dir = _demo_project(
+        tmp_path,
+        pyproject=(
+            '[project]\nname = "demo"\nversion = "1.2.3"\n'
+            'authors = [{name = "Alice"}]\n'
+        ),
+        build_extra='publisher = "Acme"\n',
+    )
+    toml_path = project_dir / "pywing.toml"
+    toml_path.write_text(
+        toml_path.read_text(encoding="utf-8").replace(
+            'title = "Demo"', "title = 'Demo \"App\" {x}'"
+        ),
+        encoding="utf-8",
+    )
+    icon = project_dir / "app.ico"
+    icon.write_bytes(b"ico")
+    project = load_project(project_dir)
+    bundle_dir = project_dir / "dist" / "demo-fast"
+    output_dir = project_dir / "dist"
+
+    script = wininstaller.render_inno_script(
+        project=project,
+        options=project.fast_options,
+        launcher_name="demo.exe",
+        icon=icon,
+        publisher="Acme",
+        bundle_dir=bundle_dir,
+        output_dir=output_dir,
+        output_base="demo-setup",
+    )
+
+    assert 'AppId={{' in script
+    assert 'AppName="Demo ""App"" {{x}"' in script
+    assert 'DefaultDirName="{autopf}\\Demo ""App"" {{x}"' in script
+    assert 'AppPublisher="Acme"' in script
+    assert 'AppVersion="1.2.3"' in script
+    assert "VersionInfoVersion=1.2.3.0" in script
+    assert 'OutputBaseFilename="demo-setup"' in script
+    assert f'SetupIconFile="{icon.resolve()}"' in script
+    assert 'UninstallDisplayIcon="{app}\\demo.exe"' in script
+    assert "recursesubdirs createallsubdirs" in script
+    assert f'{bundle_dir.resolve()}{os.sep}*' in script
+    assert 'Filename: "{app}\\demo.exe"' in script
+    assert 'Tasks: desktopicon' in script
+    assert "Flags: nowait postinstall skipifsilent" in script
+
+
+def test_create_inno_installer_invokes_iscc_and_cleans_script(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project_dir = _demo_project(
+        tmp_path,
+        pyproject='[project]\nname = "demo"\nversion = "1.0.0"\n',
+    )
+    project = load_project(project_dir)
+    bundle_dir = tmp_path / "staging" / "demo-fast"
+    bundle_dir.mkdir(parents=True)
+    (bundle_dir / "demo.exe").write_bytes(b"launcher")
+    output_path = tmp_path / "staging" / "demo-setup.exe"
+    fake_iscc = tmp_path / "ISCC.exe"
+    fake_iscc.write_bytes(b"")
+    calls: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(list(command))
+        script_path = Path(command[-1])
+        script_text = script_path.read_text(encoding="utf-8-sig")
+        assert "AppName=" in script_text
+        assert script_path.name.startswith(".pywing-installer-")
+        output_path.write_bytes(b"installer")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(wininstaller, "resolve_iscc", lambda: fake_iscc)
+    monkeypatch.setattr(wininstaller.subprocess, "run", fake_run)
+
+    result = wininstaller.create_inno_installer(
+        bundle_dir,
+        output_path,
+        project=project,
+        options=project.fast_options,
+        launcher_name="demo.exe",
+        icon=None,
+        publisher="Demo",
+    )
+
+    assert result == output_path
+    assert output_path.read_bytes() == b"installer"
+    assert len(calls) == 1
+    assert calls[0][0] == str(fake_iscc)
+    assert calls[0][1] == "/Qp"
+    assert not list(output_path.parent.glob(".pywing-installer-*.iss"))
+
+
+def test_create_inno_installer_reports_failure_and_removes_partial_output(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project_dir = _demo_project(tmp_path)
+    project = load_project(project_dir)
+    bundle_dir = tmp_path / "bundle"
+    bundle_dir.mkdir()
+    output_path = tmp_path / "out" / "demo-setup.exe"
+    fake_iscc = tmp_path / "ISCC.exe"
+    fake_iscc.write_bytes(b"")
+
+    def failing_run(command, **kwargs):
+        output_path.write_bytes(b"partial")
+        return subprocess.CompletedProcess(command, 1, "", "syntax error")
+
+    monkeypatch.setattr(wininstaller, "resolve_iscc", lambda: fake_iscc)
+    monkeypatch.setattr(wininstaller.subprocess, "run", failing_run)
+
+    with pytest.raises(RuntimeError, match="ISCC exit code 1"):
+        wininstaller.create_inno_installer(
+            bundle_dir,
+            output_path,
+            project=project,
+            options=project.fast_options,
+            launcher_name="demo.exe",
+            icon=None,
+            publisher="Demo",
+        )
+    assert not output_path.exists()
+
+
+def test_create_inno_installer_requires_produced_file(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project_dir = _demo_project(tmp_path)
+    project = load_project(project_dir)
+    bundle_dir = tmp_path / "bundle"
+    bundle_dir.mkdir()
+    output_path = tmp_path / "out" / "demo-setup.exe"
+    fake_iscc = tmp_path / "ISCC.exe"
+    fake_iscc.write_bytes(b"")
+    monkeypatch.setattr(wininstaller, "resolve_iscc", lambda: fake_iscc)
+    monkeypatch.setattr(
+        wininstaller.subprocess,
+        "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(command, 0, "", ""),
+    )
+
+    with pytest.raises(RuntimeError, match="did not produce expected installer"):
+        wininstaller.create_inno_installer(
+            bundle_dir,
+            output_path,
+            project=project,
+            options=project.fast_options,
+            launcher_name="demo.exe",
+            icon=None,
+            publisher="Demo",
+        )
+
+
+def test_packager_create_portable_zip_roundtrip(tmp_path: Path) -> None:
+    source = tmp_path / "demo-fast"
+    (source / "app" / "site-packages").mkdir(parents=True)
+    (source / "empty").mkdir()
+    (source / "demo.exe").write_bytes(b"MZ-launcher")
+    (source / "app" / "site-packages" / "dep.py").write_text(
+        "VALUE = 1\n", encoding="utf-8"
+    )
+    output = tmp_path / "out" / "demo.zip"
+
+    result = packager.create_portable_zip(source, output)
+
+    assert result == output
+    with zipfile.ZipFile(output) as archive:
+        names = set(archive.namelist())
+        file_info = archive.getinfo("demo-fast/app/site-packages/dep.py")
+        assert file_info.compress_type == zipfile.ZIP_DEFLATED
+        assert archive.read("demo-fast/demo.exe") == b"MZ-launcher"
+    assert "demo-fast/" in names
+    assert "demo-fast/demo.exe" in names
+    assert "demo-fast/app/site-packages/dep.py" in names
+    assert "demo-fast/empty/" in names
+
+    extract_dir = tmp_path / "extract"
+    with zipfile.ZipFile(output) as archive:
+        archive.extractall(extract_dir)
+    assert (extract_dir / "demo-fast" / "demo.exe").read_bytes() == b"MZ-launcher"
+    assert (extract_dir / "demo-fast" / "empty").is_dir()
+
+
+def _prepare_windows_build(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    build_extra: str = "",
+    pyproject: str | None = None,
+    icon: bool = False,
+) -> tuple[Path, object]:
+    site = tmp_path / "site"
+    _write_dist(site, "pywing", files={"pywing/__init__.py": ""})
+    _write_dist(
+        site,
+        "demodep",
+        files={"demodep.py": "VALUE = 1\n"},
+        top_level=["demodep"],
+    )
+    project_dir = _demo_project(
+        tmp_path,
+        build_extra=build_extra,
+        pyproject=pyproject
+        or (
+            '[project]\nname = "demo"\nversion = "0.5.0"\n'
+            'dependencies = ["demodep"]\n'
+        ),
+    )
+    if icon:
+        icon_path = project_dir / "assets" / "App.ico"
+        icon_path.parent.mkdir()
+        icon_path.write_bytes(b"ico")
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    runtime_dir = _fake_runtime(tmp_path)
+    monkeypatch.setattr(
+        builder, "resolve_dependencies", lambda *args, **kwargs: plan
+    )
+    monkeypatch.setattr(builder, "ensure_runtime", lambda **kwargs: runtime_dir)
+    monkeypatch.setattr(builder.sys, "platform", "win32")
+    monkeypatch.setattr(
+        builder,
+        "build_launcher",
+        lambda **kwargs: pytest.fail("Windows build should compile app launcher"),
+    )
+    monkeypatch.setattr(
+        builder, "build_windows_launcher", _fake_windows_launcher
+    )
+    return project_dir, project
+
+
+def test_fast_build_windows_zip_bundle(tmp_path: Path, monkeypatch) -> None:
+    project_dir, project = _prepare_windows_build(tmp_path, monkeypatch)
+    calls: list[tuple[str, str]] = []
+
+    def fake_launcher(target, proj, options, *, log=None):
+        calls.append((target.name, proj.name))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"launcher")
+        return target
+
+    monkeypatch.setattr(builder, "build_windows_launcher", fake_launcher)
+
+    result = builder.build_fast(project, bundle_format="zip")
+
+    assert result == (project_dir / "dist" / "demo.zip").resolve()
+    assert calls == [("demo.exe", "demo")]
+    bundle = project_dir / "dist" / "demo-fast"
+    assert bundle.is_dir()
+    assert (bundle / "demo.exe").read_bytes() == b"launcher"
+    with zipfile.ZipFile(result) as archive:
+        names = set(archive.namelist())
+    assert "demo-fast/" in names
+    assert "demo-fast/demo.exe" in names
+    assert "demo-fast/build-manifest.json" in names
+    assert "demo-fast/app/site-packages/demodep.py" in names
+    manifest = json.loads(
+        (bundle / "build-manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["layout"] == "directory"
+    assert manifest["signing"]["enabled"] is False
+    assert manifest["artifacts"] == [
+        {"format": "dir", "path": "demo-fast"},
+        {"format": "zip", "path": "demo.zip"},
+    ]
+    assert "demo.exe" in {entry["path"] for entry in manifest["files"]}
+
+
+def test_fast_build_windows_installer_bundle(tmp_path: Path, monkeypatch) -> None:
+    project_dir, project = _prepare_windows_build(
+        tmp_path,
+        monkeypatch,
+        pyproject=(
+            '[project]\nname = "demo"\nversion = "1.2.0"\n'
+            'authors = [{name = "Alice"}]\n'
+            'dependencies = ["demodep"]\n'
+        ),
+        build_extra='icon = "assets/App.ico"\n',
+        icon=True,
+    )
+    calls: list[dict] = []
+
+    def fake_installer(bundle_dir, output_path, **kwargs):
+        assert (bundle_dir / "demo.exe").is_file()
+        calls.append(
+            {
+                "bundle_name": bundle_dir.name,
+                "output_name": output_path.name,
+                **kwargs,
+            }
+        )
+        output_path.write_bytes(b"installer")
+        return output_path
+
+    monkeypatch.setattr(builder, "create_inno_installer", fake_installer)
+
+    result = builder.build_fast(project, bundle_format="installer")
+
+    assert result == (project_dir / "dist" / "demo-setup.exe").resolve()
+    assert result.read_bytes() == b"installer"
+    bundle = project_dir / "dist" / "demo-fast"
+    assert (bundle / "demo.exe").is_file()
+    assert len(calls) == 1
+    assert calls[0]["bundle_name"] == "demo-fast"
+    assert calls[0]["output_name"] == "demo-setup.exe"
+    assert calls[0]["launcher_name"] == "demo.exe"
+    assert calls[0]["icon"] == (project_dir / "assets" / "App.ico").resolve()
+    assert calls[0]["publisher"] == "Alice"
+    manifest = json.loads(
+        (bundle / "build-manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["artifacts"] == [
+        {"format": "dir", "path": "demo-fast"},
+        {"format": "installer", "path": "demo-setup.exe"},
+    ]
+
+
+def test_fast_build_windows_installer_failure_preserves_existing_outputs(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project_dir, project = _prepare_windows_build(tmp_path, monkeypatch)
+    dist = project_dir / "dist"
+    old_bundle = dist / "demo-fast"
+    old_bundle.mkdir(parents=True)
+    (old_bundle / "old.txt").write_text("old", encoding="utf-8")
+    old_installer = dist / "demo-setup.exe"
+    old_installer.write_bytes(b"old-setup")
+
+    def failing_installer(*args, **kwargs):
+        raise RuntimeError("ISCC exploded")
+
+    monkeypatch.setattr(builder, "create_inno_installer", failing_installer)
+
+    with pytest.raises(RuntimeError, match="ISCC exploded"):
+        builder.build_fast(project, bundle_format="installer")
+
+    assert (old_bundle / "old.txt").read_text(encoding="utf-8") == "old"
+    assert old_installer.read_bytes() == b"old-setup"
+    assert not list(dist.glob(".pywing-build-*"))
+
+
+def test_windows_build_rejects_non_ico_icon(tmp_path: Path, monkeypatch) -> None:
+    project_dir = _demo_project(tmp_path, build_extra='icon = "icon.png"\n')
+    (project_dir / "icon.png").write_bytes(b"png")
+    project = load_project(project_dir)
+    monkeypatch.setattr(builder.sys, "platform", "win32")
+    with pytest.raises(RuntimeError, match=r"\.ico"):
+        builder.build_fast(project, bundle_format="zip")
+
+
+@pytest.mark.parametrize("fmt", ["zip", "installer"])
+def test_cli_fast_passes_windows_bundle_formats(
+    tmp_path: Path, monkeypatch, fmt: str
+) -> None:
+    project_dir = _demo_project(tmp_path)
+    artifact = tmp_path / ("demo-setup.exe" if fmt == "installer" else "demo.zip")
+    artifact.write_bytes(b"x" * 2048)
+    calls: list[dict] = []
+
+    def fake_build(project, **kwargs):
+        calls.append(kwargs)
+        return artifact
+
+    monkeypatch.setattr(fastbuild, "build_fast", fake_build)
+    monkeypatch.setattr("pywing.cli.sys.platform", "win32")
+    result = CliRunner().invoke(
+        main,
+        ["build", "--path", str(project_dir), "--fast", "--bundle", fmt],
+    )
+    assert result.exit_code == 0, result.output
+    assert calls and calls[0]["bundle_format"] == fmt
+    assert "Built" in result.output
+
+
+def test_cli_fast_windows_uses_configured_installer_bundle(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project_dir = _demo_project(
+        tmp_path, build_extra='bundle = "installer"\n'
+    )
+    artifact = tmp_path / "demo-setup.exe"
+    artifact.write_bytes(b"x")
+    calls: list[dict] = []
+
+    def fake_build(project, **kwargs):
+        calls.append(kwargs)
+        return artifact
+
+    monkeypatch.setattr(fastbuild, "build_fast", fake_build)
+    monkeypatch.setattr("pywing.cli.sys.platform", "win32")
+    result = CliRunner().invoke(
+        main, ["build", "--path", str(project_dir), "--fast"]
+    )
+    assert result.exit_code == 0, result.output
+    assert calls and calls[0]["bundle_format"] == "installer"
+
+
+def test_cli_fast_installer_rejected_off_windows(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project_dir = _demo_project(tmp_path)
+    monkeypatch.setattr(fastbuild, "build_fast", lambda *a, **k: pytest.fail("no"))
+    monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
+    result = CliRunner().invoke(
+        main,
+        [
+            "build",
+            "--path",
+            str(project_dir),
+            "--skip-frontend",
+            "--fast",
+            "--bundle",
+            "installer",
+        ],
+    )
+    assert result.exit_code != 0
+    assert "--bundle installer is only supported on Windows" in result.output
+
+
+def test_cli_fast_zip_rejected_on_linux(tmp_path: Path, monkeypatch) -> None:
+    project_dir = _demo_project(tmp_path)
+    monkeypatch.setattr(fastbuild, "build_fast", lambda *a, **k: pytest.fail("no"))
+    monkeypatch.setattr("pywing.cli.sys.platform", "linux")
+    result = CliRunner().invoke(
+        main,
+        [
+            "build",
+            "--path",
+            str(project_dir),
+            "--skip-frontend",
+            "--fast",
+            "--bundle",
+            "zip",
+        ],
+    )
+    assert result.exit_code != 0
+    assert "--bundle zip is only supported on macOS and Windows" in result.output
+
+
+@pytest.mark.parametrize("fmt", ["zip", "installer"])
+def test_cli_windows_outer_formats_require_fast(
+    tmp_path: Path, monkeypatch, fmt: str
+) -> None:
+    project_dir = _demo_project(tmp_path)
+    monkeypatch.setattr("pywing.cli.sys.platform", "win32")
+    result = CliRunner().invoke(
+        main,
+        [
+            "build",
+            "--path",
+            str(project_dir),
+            "--skip-frontend",
+            "--bundle",
+            fmt,
+        ],
+    )
+    assert result.exit_code != 0
+    assert f"--bundle {fmt} is only supported with --fast" in result.output

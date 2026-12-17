@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import zipfile
 from pathlib import Path
 
 from .runtime import LogFn, say
@@ -34,6 +35,40 @@ def _run(
             message += f"\n{detail}"
         raise RuntimeError(message)
     return completed
+
+
+def create_portable_zip(
+    source_dir: Path, output_path: Path, *, log: LogFn | None = None
+) -> Path:
+    """Archive a directory bundle with the standard library ``zipfile``."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    if output_path.exists():
+        output_path.unlink()
+    source_dir = source_dir.resolve()
+    root_name = source_dir.name
+    say(log, f"[fast] creating zip: {output_path.name}")
+    try:
+        with zipfile.ZipFile(
+            output_path,
+            "w",
+            compression=zipfile.ZIP_DEFLATED,
+            compresslevel=6,
+        ) as archive:
+            root_info = zipfile.ZipInfo(root_name + "/")
+            root_info.external_attr = 0x10
+            archive.writestr(root_info, b"")
+            for path in sorted(source_dir.rglob("*")):
+                arcname = f"{root_name}/{path.relative_to(source_dir).as_posix()}"
+                if path.is_dir():
+                    dir_info = zipfile.ZipInfo(arcname + "/")
+                    dir_info.external_attr = 0x10
+                    archive.writestr(dir_info, b"")
+                elif path.is_file():
+                    archive.write(path, arcname)
+    except BaseException:
+        output_path.unlink(missing_ok=True)
+        raise
+    return output_path
 
 
 def create_zip(

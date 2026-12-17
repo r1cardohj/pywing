@@ -363,7 +363,7 @@ def test_bundle_rejected_off_macos(
     monkeypatch, tmp_path: Path, bundle_format: str
 ) -> None:
     app_dir = _demo_project(tmp_path, "onefile")
-    monkeypatch.setattr("pywing.cli.sys.platform", "win32")
+    monkeypatch.setattr("pywing.cli.sys.platform", "linux")
     result = CliRunner().invoke(
         main,
         [

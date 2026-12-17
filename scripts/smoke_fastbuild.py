@@ -20,6 +20,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -163,11 +164,17 @@ def _create_project(work_dir: Path) -> tuple[Path, Path]:
         "[build]\n"
         'frontend_dist = "src"\n'
         'artifact_name = "smoke-fast"\n'
+        'publisher = "Smoke Publisher"\n'
+        'icon = "assets/App.ico"\n'
         "prune_stdlib = true\n"
         "\n"
         "[plugins]\n"
         "smoke = true\n",
     )
+    icon_source = REPO_ROOT / "examples" / "window-demo" / "src" / "icon.ico"
+    icon_path = project_dir / "assets" / "App.ico"
+    icon_path.parent.mkdir(parents=True, exist_ok=True)
+    icon_path.write_bytes(icon_source.read_bytes())
     _write_file(project_dir / "src" / "index.html", "<!doctype html><h1>smoke</h1>\n")
     _write_file(
         project_dir / "src-pywing" / "main.py",
@@ -372,8 +379,189 @@ def main() -> int:
                     f"bundle imported {key} from outside site-packages: {resolved}"
                 ) from None
 
+        if sys.platform == "win32":
+            _verify_windows_packaging(
+                work_dir=work_dir,
+                project_dir=project_dir,
+                build_env=build_env,
+                expected=expected,
+            )
+
         print("fast bundle smoke test passed:", report_path.parent, flush=True)
         return 0
+
+
+def _clean_launch_env() -> dict[str, str]:
+    env = os.environ.copy()
+    for key in (
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "PYTHONSTARTUP",
+        "PYWING_DEV",
+        "PYWING_DEV_URL",
+    ):
+        env.pop(key, None)
+    return env
+
+
+def _windows_version_info(path: Path) -> dict[str, object]:
+    env = os.environ.copy()
+    env["PYWING_SMOKE_EXE"] = str(path)
+    command = (
+        "$v=(Get-Item -LiteralPath $env:PYWING_SMOKE_EXE).VersionInfo; "
+        "[pscustomobject]@{ProductName=$v.ProductName; "
+        "FileDescription=$v.FileDescription; FileVersion=$v.FileVersion; "
+        "CompanyName=$v.CompanyName; InternalName=$v.InternalName; "
+        "OriginalFilename=$v.OriginalFilename} | ConvertTo-Json -Compress"
+    )
+    completed = _run(
+        ["powershell", "-NoProfile", "-Command", command],
+        cwd=REPO_ROOT,
+        env=env,
+        timeout=60.0,
+    )
+    if completed.returncode != 0:
+        raise SystemExit(
+            f"failed to read version info for {path}\n"
+            + _display_output(completed)
+        )
+    output = (completed.stdout or "").strip()
+    if not output:
+        raise SystemExit(f"empty version info output for {path}")
+    info = json.loads(output.splitlines()[-1])
+    return {
+        key: value.strip() if isinstance(value, str) else value
+        for key, value in info.items()
+    }
+
+
+def _verify_windows_packaging(
+    *,
+    work_dir: Path,
+    project_dir: Path,
+    build_env: dict[str, str],
+    expected: dict[str, object],
+) -> None:
+    dist = project_dir / "dist"
+    exe = dist / "smoke-fast" / "fastbuild-smoke.exe"
+    info = _windows_version_info(exe)
+    expected_info = {
+        "ProductName": "Fastbuild Smoke",
+        "FileDescription": "Fastbuild Smoke",
+        "FileVersion": "0.0.1",
+        "CompanyName": "Smoke Publisher",
+        "InternalName": "fastbuild-smoke",
+        "OriginalFilename": "fastbuild-smoke.exe",
+    }
+    mismatches = {
+        key: {"expected": value, "actual": info.get(key)}
+        for key, value in expected_info.items()
+        if info.get(key) != value
+    }
+    if mismatches:
+        raise SystemExit(f"launcher version info mismatch: {mismatches}")
+
+    zip_cmd = [
+        sys.executable,
+        "-m",
+        "pywing.cli",
+        "build",
+        "--path",
+        str(project_dir),
+        "--fast",
+        "--skip-frontend",
+        "--no-sign",
+        "--console",
+        "--bundle",
+        "zip",
+    ]
+    print("building Windows zip bundle:", " ".join(zip_cmd), flush=True)
+    zip_build = _run(zip_cmd, cwd=REPO_ROOT, env=build_env, timeout=600.0)
+    if zip_build.stdout:
+        print(zip_build.stdout, end="")
+    if zip_build.stderr:
+        print(zip_build.stderr, end="", file=sys.stderr)
+    if zip_build.returncode != 0:
+        raise SystemExit(
+            f"zip build failed with exit code {zip_build.returncode}\n"
+            + _display_output(zip_build)
+        )
+    zip_path = dist / "smoke-fast.zip"
+    if not zip_path.is_file():
+        raise SystemExit(f"zip artifact not found: {zip_path}")
+    extract_dir = work_dir / "zip-extract"
+    with zipfile.ZipFile(zip_path) as archive:
+        names = set(archive.namelist())
+        archive.extractall(extract_dir)
+    if "smoke-fast/fastbuild-smoke.exe" not in names:
+        raise SystemExit("zip archive is missing the launcher executable")
+    if "smoke-fast/build-manifest.json" not in names:
+        raise SystemExit("zip archive is missing build-manifest.json")
+    extracted_bundle = extract_dir / "smoke-fast"
+    zip_report = work_dir / "report-zip.json"
+    launched = _run(
+        [str(extracted_bundle / "fastbuild-smoke.exe"), str(zip_report)],
+        cwd=work_dir,
+        env=_clean_launch_env(),
+        timeout=120.0,
+    )
+    if launched.returncode != 0 or not zip_report.is_file():
+        raise SystemExit(
+            "zip bundle launcher failed with exit code "
+            f"{launched.returncode}\n{_display_output(launched)}"
+        )
+    report = json.loads(zip_report.read_text(encoding="utf-8"))
+    report_mismatches = {
+        key: {"expected": value, "actual": report.get(key)}
+        for key, value in expected.items()
+        if report.get(key) != value
+    }
+    if report_mismatches:
+        raise SystemExit(f"zip bundle report mismatch: {report_mismatches}")
+    extracted_site = extracted_bundle / "app" / "site-packages"
+    try:
+        Path(os.path.normcase(str(Path(report["smoke_dep_file"]).resolve()))).relative_to(
+            Path(os.path.normcase(str(extracted_site.resolve())))
+        )
+    except ValueError:
+        raise SystemExit("zip bundle imported smoke_dep from outside its bundle")
+
+    try:
+        from pywing.fastbuild.wininstaller import resolve_iscc
+
+        resolve_iscc()
+    except Exception:  # noqa: BLE001 - optional local tool
+        print(
+            "Inno Setup not available; skipping installer smoke test",
+            flush=True,
+        )
+        return
+    installer_cmd = [
+        *zip_cmd[:-1],
+        "installer",
+    ]
+    print("building Windows installer:", " ".join(installer_cmd), flush=True)
+    installer_build = _run(
+        installer_cmd, cwd=REPO_ROOT, env=build_env, timeout=600.0
+    )
+    if installer_build.stdout:
+        print(installer_build.stdout, end="")
+    if installer_build.stderr:
+        print(installer_build.stderr, end="", file=sys.stderr)
+    if installer_build.returncode != 0:
+        raise SystemExit(
+            f"installer build failed with exit code {installer_build.returncode}\n"
+            + _display_output(installer_build)
+        )
+    installer_path = dist / "smoke-fast.exe"
+    if not installer_path.is_file() or installer_path.stat().st_size == 0:
+        raise SystemExit(f"installer artifact not found: {installer_path}")
+    installer_info = _windows_version_info(installer_path)
+    if installer_info.get("ProductName") != "Fastbuild Smoke":
+        raise SystemExit(
+            f"installer version info mismatch: {installer_info}"
+        )
+    print("Windows zip and installer packaging verified", flush=True)
 
 
 def _diagnose_launch_failure(

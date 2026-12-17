@@ -305,11 +305,12 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
 @click.option(
     "--bundle",
     "bundle_format",
-    type=click.Choice(["dir", "app", "dmg", "zip"]),
+    type=click.Choice(["dir", "app", "dmg", "zip", "installer"]),
     default=None,
     help=(
         "Bundle format override. Defaults to [build].bundle (default: 'dir'). "
-        "'app', 'dmg', and 'zip' are macOS only; 'dmg' and 'zip' require --fast."
+        "'app'/'dmg' are macOS only, 'installer' is Windows only; 'dmg', "
+        "'zip', and 'installer' require --fast."
     ),
 )
 @click.option(
@@ -327,8 +328,8 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     is_flag=True,
     help=(
         "Experimental: bundle the cached standalone Python runtime instead of "
-        "compiling with Nuitka (fast builds; directory output, or .app/.dmg/.zip "
-        "with --bundle / [build].bundle)."
+        "compiling with Nuitka (fast builds; directory output, .app/.dmg/.zip "
+        "on macOS, or .zip/installer on Windows with --bundle / [build].bundle)."
     ),
 )
 @click.option(
@@ -363,11 +364,19 @@ def build_cmd(
     else:
         selected_bundle = project.fast_options.bundle
         bundle_source = f'[build].bundle = "{selected_bundle}"'
-    if selected_bundle in {"app", "dmg", "zip"} and sys.platform != "darwin":
+    if selected_bundle in {"app", "dmg"} and sys.platform != "darwin":
         raise click.ClickException(
             f"{bundle_source} is only supported on macOS"
         )
-    if selected_bundle in {"dmg", "zip"} and not fast:
+    if selected_bundle == "zip" and sys.platform not in {"darwin", "win32"}:
+        raise click.ClickException(
+            f"{bundle_source} is only supported on macOS and Windows"
+        )
+    if selected_bundle == "installer" and sys.platform != "win32":
+        raise click.ClickException(
+            f"{bundle_source} is only supported on Windows"
+        )
+    if selected_bundle in {"dmg", "zip", "installer"} and not fast:
         raise click.ClickException(
             f"{bundle_source} is only supported with --fast"
         )

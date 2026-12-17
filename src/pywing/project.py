@@ -42,6 +42,7 @@ class FastBuildOptions:
     after_sign: tuple[str, ...] = ()
     artifact_name: str | None = None
     bundle: str = "dir"
+    publisher: str | None = None
     sign: bool = True
     signing_identity: str | None = None
     hardened_runtime: bool | None = None
@@ -100,9 +101,12 @@ dev_url = "http://127.0.0.1:5173"
 before_dev_command = "npm run dev"
 before_build_command = "npm run build"
 
-# Bundle format: "dir", "app", "dmg", or "zip".
-# "app", "dmg", and "zip" are macOS only; "dmg" and "zip" require --fast.
+# Bundle format: "dir", "app", "dmg", "zip", or "installer".
+# "app" and "dmg" are macOS only, "installer" is Windows only; "dmg", "zip",
+# and "installer" require --fast.
 bundle = "dir"
+# Company/publisher shown in Windows exe metadata and the installer.
+# publisher = "Your Company"
 
 # macOS code signing and notarization for app/dmg/zip bundles.
 sign = true
@@ -356,10 +360,21 @@ def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildO
     if not isinstance(raw_bundle, str) or not raw_bundle.strip():
         raise ValueError("pywing.toml [build].bundle must be a non-empty string")
     bundle = raw_bundle.strip().lower()
-    if bundle not in {"dir", "app", "dmg", "zip"}:
+    if bundle not in {"dir", "app", "dmg", "zip", "installer"}:
         raise ValueError(
-            "pywing.toml [build].bundle must be one of: dir, app, dmg, zip"
+            "pywing.toml [build].bundle must be one of: "
+            "dir, app, dmg, zip, installer"
         )
+
+    raw_publisher = build.get("publisher")
+    if raw_publisher is None:
+        publisher = None
+    elif not isinstance(raw_publisher, str) or not raw_publisher.strip():
+        raise ValueError(
+            "pywing.toml [build].publisher must be a non-empty string"
+        )
+    else:
+        publisher = raw_publisher.strip()
 
     sign = build.get("sign", True)
     if not isinstance(sign, bool):
@@ -422,6 +437,7 @@ def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildO
         after_sign=_command_list(build, "after_sign"),
         artifact_name=_parse_artifact_name(build),
         bundle=bundle,
+        publisher=publisher,
         sign=sign,
         signing_identity=signing_identity,
         hardened_runtime=hardened_runtime,

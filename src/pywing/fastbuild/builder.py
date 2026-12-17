@@ -25,7 +25,11 @@ from .files import (
     project_ignore,
     replace_path,
 )
-from .launcher import build_launcher, launcher_filename
+from .launcher import (
+    build_launcher,
+    build_windows_launcher,
+    launcher_filename,
+)
 from .macapp import ICON_FILENAME, install_icon, write_app_metadata
 from .manifest import app_version, write_manifest
 from .notarize import (
@@ -35,7 +39,7 @@ from .notarize import (
     resolve_notarization_config,
     staple_artifact,
 )
-from .packager import create_dmg, create_zip
+from .packager import create_dmg, create_portable_zip, create_zip
 from .runtime import (
     LogFn,
     ensure_runtime,
@@ -49,9 +53,16 @@ from .signing import (
     sign_macos_app,
     signing_manifest_entry,
 )
+from .winapp import resolve_publisher, validate_windows_icon
+from .wininstaller import create_inno_installer
 
-BUNDLE_FORMATS = frozenset({"dir", "app", "dmg", "zip"})
-_BUNDLE_EXTENSIONS = {"app": ".app", "dmg": ".dmg", "zip": ".zip"}
+BUNDLE_FORMATS = frozenset({"dir", "app", "dmg", "zip", "installer"})
+_BUNDLE_EXTENSIONS = {
+    "app": ".app",
+    "dmg": ".dmg",
+    "zip": ".zip",
+    "installer": ".exe",
+}
 
 
 def _precompile(app_dir: Path, runtime_dir: Path, *, log: LogFn | None) -> None:
@@ -112,6 +123,8 @@ def render_artifact_name(
             return f"{project.name}-fast"
         if output_format == "app":
             return f"{project.name}.app"
+        if output_format == "installer":
+            return f"{project.name}-setup.exe"
         return f"{project.name}.{output_format}"
     tokens = {
         "name": project.name,
@@ -215,7 +228,7 @@ def build_fast(
     no_sign: bool = False,
     log: LogFn | None = None,
 ) -> Path:
-    """Build a directory bundle, macOS ``.app``, ``.dmg``, or ``.zip``."""
+    """Build a directory bundle, macOS app/dmg/zip, or Windows zip/installer."""
     started = time.perf_counter()
     if bundle_format is not None:
         requested_format = bundle_format
@@ -225,9 +238,17 @@ def build_fast(
         requested_format = project.fast_options.bundle
     if requested_format not in BUNDLE_FORMATS:
         raise RuntimeError(f"unsupported bundle format: {requested_format!r}")
-    app_bundle = requested_format in {"app", "dmg", "zip"}
-    if app_bundle and sys.platform != "darwin":
+    if requested_format in {"app", "dmg"} and sys.platform != "darwin":
         raise RuntimeError("macOS bundles are only supported on macOS")
+    if requested_format == "zip" and sys.platform not in {"darwin", "win32"}:
+        raise RuntimeError(
+            "zip bundles are only supported on macOS and Windows"
+        )
+    if requested_format == "installer" and sys.platform != "win32":
+        raise RuntimeError(
+            "Windows installers are only supported on Windows"
+        )
+    app_bundle = requested_format in {"app", "dmg", "zip"} and sys.platform == "darwin"
     assets = project.frontend_dist
     if not (assets / "index.html").is_file():
         raise RuntimeError(
@@ -256,10 +277,13 @@ def build_fast(
     notarization_target: str | None = None
     if notarization_config.enabled:
         notarization_target = "dmg" if requested_format == "dmg" else "app"
+    windows_icon = validate_windows_icon(options) if sys.platform == "win32" else None
     plan = resolve_dependencies(project, options, log=log)
 
     runtime_dir = ensure_runtime(log=log)
-    launcher = build_launcher(log=log)
+    launcher: Path | None = None
+    if sys.platform != "win32":
+        launcher = build_launcher(log=log)
 
     out_dir = project.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -269,9 +293,12 @@ def build_fast(
     final_dir = _safe_output_path(out_dir, bundle_name, project.root, "bundle")
     artifact_name: str | None = None
     final_artifact: Path | None = None
-    if requested_format in {"dmg", "zip"}:
+    if requested_format in {"dmg", "zip", "installer"}:
         artifact_name = render_artifact_name(
-            project, options, app_bundle=True, output_format=requested_format
+            project,
+            options,
+            app_bundle=app_bundle,
+            output_format=requested_format,
         )
         final_artifact = _safe_output_path(
             out_dir, artifact_name, project.root, "artifact"
@@ -367,10 +394,19 @@ def build_fast(
             macos_dir / launcher_name if app_bundle else staging / launcher_name
         )
         assert launcher_dest is not None
-        shutil.copy2(launcher, launcher_dest)
-        launcher_dest.chmod(
-            launcher_dest.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
-        )
+        if sys.platform == "win32":
+            build_windows_launcher(
+                launcher_dest, project, options, log=log
+            )
+        else:
+            assert launcher is not None
+            shutil.copy2(launcher, launcher_dest)
+            launcher_dest.chmod(
+                launcher_dest.stat().st_mode
+                | stat.S_IXUSR
+                | stat.S_IXGRP
+                | stat.S_IXOTH
+            )
 
         if options.precompile:
             _precompile(app_dir, runtime_dir, log=log)
@@ -502,8 +538,22 @@ def build_fast(
                 if notarization_config.enabled:
                     notarize_file(staged_artifact, notarization_config, log=log)
                     staple_artifact(staged_artifact, log=log)
-            else:
-                create_zip(staging, staged_artifact, log=log)
+            elif requested_format == "zip":
+                if app_bundle:
+                    create_zip(staging, staged_artifact, log=log)
+                else:
+                    create_portable_zip(staging, staged_artifact, log=log)
+            elif requested_format == "installer":
+                create_inno_installer(
+                    staging,
+                    staged_artifact,
+                    project=project,
+                    options=options,
+                    launcher_name=launcher_name,
+                    icon=windows_icon,
+                    publisher=resolve_publisher(project, options),
+                    log=log,
+                )
 
         if final_dir.exists():
             shutil.rmtree(final_dir)
