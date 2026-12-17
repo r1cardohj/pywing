@@ -1,4 +1,4 @@
-name: Publish to PyPI
+name: Publish
 
 on:
   push:
@@ -118,3 +118,44 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  # Independent of Python launchers/wheel. Publishes packages/api version as-is
+  # (may diverge from the pywing tag / PyPI version). Skips if that version is
+  # already on the registry so Python-only tags stay green.
+  publish-npm:
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@pywing/api
+    permissions:
+      id-token: write # npm Trusted Publishing (OIDC), no NPM_TOKEN
+      contents: read
+    defaults:
+      run:
+        working-directory: packages/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # Trusted Publishing needs Node >= 22.14 and npm >= 11.5.1
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - name: Ensure npm supports Trusted Publishing
+        # Global install; working-directory from defaults is irrelevant here.
+        working-directory: .
+        run: npm install -g npm@latest
+      - name: Install and verify
+        run: |
+          npm ci
+          npm test
+          npm run typecheck
+      - name: Publish @pywing/api
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          if npm view "@pywing/api@${version}" version >/dev/null 2>&1; then
+            echo "Already published @pywing/api@${version} — skipping"
+            exit 0
+          fi
+          echo "Publishing @pywing/api@${version}"
+          npm publish --access public
