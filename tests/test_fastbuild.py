@@ -3352,6 +3352,7 @@ def test_resolve_iscc_from_env_path_and_common_location(
     bin_dir.mkdir()
     on_path = bin_dir / "ISCC.exe"
     on_path.write_bytes(b"")
+    on_path.chmod(0o755)
     assert wininstaller.resolve_iscc({"PATH": str(bin_dir)}) == (
         on_path.resolve()
     )
