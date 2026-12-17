@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pywing"
-version = "0.0.5"
+version = "0.0.6"
 description = "A minimal Python desktop framework with native webviews (WebView2, WKWebView, and WebKitGTK)."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -40,6 +40,8 @@ packages = ["src/pywing"]
 "src/pywing/templates/app/index.html" = "pywing/templates/app/index.html"
 "src/pywing/templates/app/src/main.js" = "pywing/templates/app/src/main.js"
 "src/pywing/templates/app/src/style.css" = "pywing/templates/app/src/style.css"
+"src/pywing/templates/app/src/assets/logo.svg" = "pywing/templates/app/src/assets/logo.svg"
+"src/pywing/templates/app/src/assets/mascot.png" = "pywing/templates/app/src/assets/mascot.png"
 "src/pywing/templates/app/src_pywing/main.py.tmpl" = "pywing/templates/app/src_pywing/main.py.tmpl"
 "src/pywing/templates/app/.gitignore" = "pywing/templates/app/.gitignore"
 

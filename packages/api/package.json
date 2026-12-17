@@ -1,6 +1,6 @@
 {
   "name": "@pywing/api",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "description": "Typed JavaScript/TypeScript API for pywing desktop apps.",
   "license": "MIT",
   "type": "module",

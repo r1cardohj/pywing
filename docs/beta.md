@@ -21,25 +21,24 @@ will be expanded as the beta progresses and before a stable release.
 
 | Package | Version | Registry |
 | --- | --- | --- |
-| `pywing` (Python) | `0.0.5` | [PyPI](https://pypi.org/project/pywing/) |
-| `@pywing/api` (JS/TS) | `0.0.4` | [npm](https://www.npmjs.com/package/@pywing/api) |
+| `pywing` (Python) | `0.0.6` | [PyPI](https://pypi.org/project/pywing/) |
+| `@pywing/api` (JS/TS) | `0.0.6` | [npm](https://www.npmjs.com/package/@pywing/api) |
 
-Prefer keeping `pywing` and `@pywing/api` in sync when both ship. This Python
-release (`0.0.5`) does not bump the npm package; pin `@pywing/api` at `0.0.4`
-until the next frontend API release.
+The Python package and the frontend API package share a version number and are
+released together. Keep them in sync.
 
 ### Pinning versions
 
 ```bash
 # Python
-uv add "pywing==0.0.5"
-# or: pip install "pywing==0.0.5"
+uv add "pywing==0.0.6"
+# or: pip install "pywing==0.0.6"
 ```
 
 ```json
 {
   "dependencies": {
-    "@pywing/api": "0.0.4"
+    "@pywing/api": "0.0.6"
   }
 }
 ```
