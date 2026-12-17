@@ -69,8 +69,9 @@ jobs:
         run: if not exist src\pywing\platforms\win\bin\pywing_native.dll exit /b 1
 
   # Prebuilt fast-bundle launchers (PyInstaller-style). Artifacts feed publish.
+  # Temporarily also on pull_request for PR #15 verification; revert after artifacts land.
   build-launchers:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
     strategy:
       fail-fast: false
       matrix:
