@@ -1,0 +1,60 @@
+---
+layout: home
+
+hero:
+  name: pywing
+  text: Desktop apps in Python with the system WebView
+  tagline: Beta release — APIs may change at any time without notice.
+  image:
+    src: /mascot.png
+    alt: pywing mascot
+  actions:
+    - theme: brand
+      text: Beta status & stability
+      link: /beta
+    - theme: alt
+      text: Writing plugins
+      link: /plugins
+    - theme: alt
+      text: GitHub
+      link: https://github.com/r1cardohj/pywing
+
+features:
+  - title: System WebView
+    details: WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux — no bundled browser.
+  - title: Python backend
+    details: Define async commands and emit events from Python 3.12+, with native OS APIs.
+  - title: Vite frontend
+    details: Typed @pywing/api bindings, plus mockInvoke for frontend tests without the desktop shell.
+  - title: Lightweight packaging
+    details: pyw build bundles a pruned standalone Python runtime via fastbuild.
+---
+
+::: danger Beta software
+**pywing is in Beta.** Everything on this site describes pre-release software:
+public APIs (Python and `@pywing/api`) may be renamed, removed, or changed in
+incompatible ways in any release, including patch releases. Pin exact versions
+in real projects and expect to update code when upgrading.
+
+See [Beta status & stability](/beta) for what is stable today.
+:::
+
+## Quick start
+
+```bash
+uv init my-app && cd my-app
+uv add pywing
+uv run pyw init
+uv run pyw dev
+```
+
+`pyw init` scaffolds Vite + `src-pywing` into the **current directory** (and
+refuses to overwrite existing files). To create a subdirectory instead:
+`uv run pyw new my-app`.
+
+## Documentation status
+
+This documentation site was just launched and is still being filled in. The
+pages currently available are [Beta status & stability](/beta),
+[Writing plugins](/plugins), and [Frontend mocks](/frontend-mocks). More guides
+(CLI, window API, events, packaging) are planned.

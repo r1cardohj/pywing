@@ -94,7 +94,7 @@ await ping("hi");
 
 A complete working example (plugin repo with Python backend + `js/` npm frontend,
 plus an app using options and events) lives in
-[`examples/package-plugin-demo`](../examples/package-plugin-demo).
+[`examples/package-plugin-demo`](https://github.com/r1cardohj/pywing/tree/master/examples/package-plugin-demo).
 
 ## Plugin contract
 

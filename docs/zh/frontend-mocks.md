@@ -1,6 +1,6 @@
 # 前端 Mock（`@pywing/api/mocks`）
 
-[English](frontend-mocks.md) | 中文
+[English](/frontend-mocks) | 中文
 
 当你想在**不启动**桌面壳或 Python 后端的情况下，测试调用 `invoke` / `listen`
 的前端代码时（单元测试、Storybook、静态预览等），使用 `@pywing/api/mocks`。

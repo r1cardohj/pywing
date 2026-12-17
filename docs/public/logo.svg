@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="pywing">
+  <!-- wings (behind the body) -->
+  <path fill="#63C5EA" d="M24 34C21 29 15 25 9 26c-3.5.5-5 3.5-2.5 5.5-3 1-4 4.5-1.5 6-2 2.5 0 6 3.5 5 4-1 7.5-3 10.5-5z"/>
+  <path fill="#63C5EA" d="M40 34c3-5 9-9 15-8 3.5.5 5 3.5 2.5 5.5 3 1 4 4.5 1.5 6 2 2.5 0 6-3.5 5-4-1-7.5-3-10.5-5z"/>
+
+  <!-- coiled body -->
+  <ellipse cx="32" cy="50" rx="20" ry="9.5" fill="#7CBF47"/>
+
+  <!-- neck -->
+  <path fill="#7CBF47" d="M24 30c-1 8-2 13 0 18h16c2-5 1-10 0-18z"/>
+  <!-- lighter belly stripe -->
+  <path fill="#D8EA8E" d="M28 33c-1 5-1 9 0 12h6c-2-4-3-8-3-12z"/>
+
+  <!-- head -->
+  <circle cx="32" cy="21" r="14" fill="#7CBF47"/>
+
+  <!-- eyes -->
+  <circle cx="26.5" cy="19" r="4.6" fill="#fff"/>
+  <circle cx="37.5" cy="19" r="4.6" fill="#fff"/>
+  <circle cx="28" cy="19.5" r="2.1" fill="#1d1d1f"/>
+  <circle cx="39" cy="19.5" r="2.1" fill="#1d1d1f"/>
+
+  <!-- nostrils -->
+  <circle cx="30.5" cy="25.5" r="1" fill="#3f7a1f"/>
+  <circle cx="34.5" cy="25.5" r="1" fill="#3f7a1f"/>
+
+  <!-- tongue -->
+  <path fill="#F696A8" d="M29 30c-1 4 0 8 3 8s3-3 2-6c0-1-1-2-2-2z"/>
+</svg>

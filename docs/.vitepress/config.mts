@@ -1,0 +1,96 @@
+import { defineConfig } from "vitepress";
+
+const REPO = "https://github.com/r1cardohj/pywing";
+// Set VITEPRESS_BASE=/pywing/ when deploying to a GitHub Pages project site.
+const base = process.env.VITEPRESS_BASE || "/";
+
+export default defineConfig({
+  base,
+  title: "pywing",
+  description:
+    "Lightweight cross-platform desktop app framework in Python (Beta).",
+  cleanUrls: true,
+  lastUpdated: true,
+  head: [
+    ["meta", { name: "robots", content: "noindex, nofollow" }],
+    [
+      "link",
+      { rel: "icon", type: "image/svg+xml", href: `${base}logo.svg` },
+    ],
+  ],
+  locales: {
+    root: {
+      label: "English",
+      lang: "en",
+      themeConfig: {
+        nav: [
+          { text: "Beta status", link: "/beta" },
+          { text: "Plugins", link: "/plugins" },
+          { text: "Frontend mocks", link: "/frontend-mocks" },
+          { text: "GitHub", link: REPO },
+        ],
+        sidebar: [
+          {
+            text: "Guide",
+            items: [
+              { text: "Beta status & stability", link: "/beta" },
+              { text: "Writing plugins", link: "/plugins" },
+              { text: "Frontend mocks", link: "/frontend-mocks" },
+            ],
+          },
+        ],
+        outline: { label: "On this page" },
+        docFooter: { prev: "Previous page", next: "Next page" },
+        langMenuLabel: "Change language",
+        returnToTopLabel: "Return to top",
+        sidebarMenuLabel: "Menu",
+        darkModeSwitchLabel: "Appearance",
+        footer: {
+          message:
+            "Beta software — APIs may change at any time without notice.",
+          copyright: "Released under the MIT License",
+        },
+      },
+    },
+    zh: {
+      label: "简体中文",
+      lang: "zh-CN",
+      link: "/zh/",
+      themeConfig: {
+        nav: [
+          { text: "Beta 状态", link: "/zh/beta" },
+          { text: "插件", link: "/zh/plugins" },
+          { text: "前端 Mock", link: "/zh/frontend-mocks" },
+          { text: "GitHub", link: REPO },
+        ],
+        sidebar: [
+          {
+            text: "指南",
+            items: [
+              { text: "Beta 状态与稳定性", link: "/zh/beta" },
+              { text: "编写插件", link: "/zh/plugins" },
+              { text: "前端 Mock", link: "/zh/frontend-mocks" },
+            ],
+          },
+        ],
+        outline: { label: "本页目录" },
+        docFooter: { prev: "上一页", next: "下一页" },
+        langMenuLabel: "切换语言",
+        returnToTopLabel: "回到顶部",
+        sidebarMenuLabel: "菜单",
+        darkModeSwitchLabel: "外观",
+        footer: {
+          message: "Beta 版本 — API 随时可能发生不兼容变更。",
+          copyright: "基于 MIT 许可证发布",
+        },
+      },
+    },
+  },
+  themeConfig: {
+    logo: "/logo.svg",
+    search: {
+      provider: "local",
+    },
+    socialLinks: [{ icon: "github", link: REPO }],
+  },
+});

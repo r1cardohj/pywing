@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/r1cardohj/pywing/master/docs/public/logo.svg" width="96" height="96" alt="pywing logo">
+</p>
+
 # pywing
 
 [![CI](https://github.com/r1cardohj/pywing/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/r1cardohj/pywing/actions/workflows/ci.yml)
@@ -24,6 +28,8 @@ uv run pyw dev
 
 `pyw init` 会把 Vite + `src-pywing` 脚手架写入**当前目录**（若目标文件已存在则拒绝覆盖）。若要新建子目录，可用：`uv run pyw new my-app`。
 
-插件开发指南：[编写 pywing 插件](docs/plugins.zh-CN.md)
+插件开发指南：[编写 pywing 插件](docs/zh/plugins.md)
 
-不启动桌面壳的前端测试：[前端 Mock](docs/frontend-mocks.zh-CN.md)（`@pywing/api/mocks` 的 `mockInvoke`）
+不启动桌面壳的前端测试：[前端 Mock](docs/zh/frontend-mocks.md)（`@pywing/api/mocks` 的 `mockInvoke`）
+
+文档站（VitePress，beta）：源码位于 [`docs/`](docs/)，本地预览：`cd docs && npm install && npm run dev`。
