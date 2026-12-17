@@ -9,10 +9,64 @@ permissions:
   contents: read
 
 jobs:
+  build-launchers:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: pywing-launcher-linux-x86_64
+            output: src/pywing/platforms/linux/bin/pywing-launcher-x86_64
+          - os: macos-latest
+            artifact: pywing-launcher-darwin-arm64
+            output: src/pywing/platforms/mac/bin/pywing-launcher-arm64
+          - os: windows-latest
+            artifact: pywing-launcher-windows-x86_64
+            output: src/pywing/platforms/win/bin/pywing-launcher.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Unix launcher
+        if: runner.os != 'Windows'
+        run: |
+          chmod +x scripts/build_launcher.sh
+          scripts/build_launcher.sh "${{ matrix.output }}"
+          test -f "${{ matrix.output }}"
+      - name: Build Windows launcher
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          scripts\build_launcher.bat src\pywing\platforms\win\bin\pywing-launcher.exe
+          if not exist src\pywing\platforms\win\bin\pywing-launcher.exe exit /b 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.output }}
+          if-no-files-found: error
+
   build:
+    needs: build-launchers
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pywing-launcher-*
+          path: .launcher-artifacts
+          merge-multiple: false
+      - name: Stage launchers into package tree
+        run: |
+          chmod +x scripts/stage_launcher_artifacts.sh
+          scripts/stage_launcher_artifacts.sh .launcher-artifacts
+          # Hatchling only packs VCS-tracked files by default; mark staged
+          # binaries so the universal wheel includes every platform launcher.
+          git add -f \
+            src/pywing/platforms/linux/bin/pywing-launcher-* \
+            src/pywing/platforms/mac/bin/pywing-launcher-* \
+            src/pywing/platforms/win/bin/pywing-launcher.exe
+          ls -la src/pywing/platforms/linux/bin/
+          ls -la src/pywing/platforms/mac/bin/
+          ls -la src/pywing/platforms/win/bin/
       - uses: astral-sh/setup-uv@v5
       - name: Check tag matches package version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -25,6 +79,25 @@ jobs:
             exit 1
           fi
       - run: uv build
+      - name: Confirm wheel ships launchers
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          from pathlib import Path
+          wheels = list(Path("dist").glob("*.whl"))
+          assert wheels, "no wheel built"
+          with zipfile.ZipFile(wheels[0]) as zf:
+              names = set(zf.namelist())
+          required = {
+              "pywing/platforms/linux/bin/pywing-launcher-x86_64",
+              "pywing/platforms/mac/bin/pywing-launcher-arm64",
+              "pywing/platforms/win/bin/pywing-launcher.exe",
+          }
+          missing = sorted(required - names)
+          if missing:
+              raise SystemExit(f"wheel missing launchers: {missing}")
+          print("wheel includes required launchers")
+          PY
       - run: uvx --from twine twine check dist/*
       - uses: actions/upload-artifact@v4
         with:

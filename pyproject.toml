@@ -31,6 +31,7 @@ packages = ["src/pywing"]
 [tool.hatch.build.targets.wheel.force-include]
 "src/pywing/assets/bridge.js" = "pywing/assets/bridge.js"
 "src/pywing/assets/pywing.d.ts" = "pywing/assets/pywing.d.ts"
+"src/pywing/platforms/linux/bin/pywing-launcher-x86_64" = "pywing/platforms/linux/bin/pywing-launcher-x86_64"
 "src/pywing/platforms/win/bin/pywing_native.dll" = "pywing/platforms/win/bin/pywing_native.dll"
 "src/pywing/platforms/win/bin/WebView2Loader.dll" = "pywing/platforms/win/bin/WebView2Loader.dll"
 "src/pywing/templates/app/package.json" = "pywing/templates/app/package.json"

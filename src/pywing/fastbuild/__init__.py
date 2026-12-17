@@ -12,14 +12,21 @@ from .runtime import (
     runtime_python_series,
     runtime_triple,
 )
-from .launcher import build_launcher, launcher_filename
+from .launcher import (
+    build_launcher,
+    launcher_arch,
+    launcher_filename,
+    packaged_launcher_path,
+)
 
 __all__ = [
     "build_fast",
     "build_launcher",
     "cache_root",
     "ensure_runtime",
+    "launcher_arch",
     "launcher_filename",
+    "packaged_launcher_path",
     "resolve_runtime_asset",
     "runtime_python",
     "runtime_python_series",
