@@ -54,8 +54,8 @@ def _ctx(tmp_path: Path, services: PlatformServices | None = None) -> PluginCont
 def test_plugins_package_only_imports_requested_plugins() -> None:
     """Importing App or one plugin must not eagerly load the other plugins.
 
-    This keeps Nuitka packaging import-driven: unused built-in plugins stay out
-    of packaged apps.
+    This keeps packaging import-driven: unused built-in plugins stay out of
+    packaged apps.
     """
     builtins = {
         "pywing.plugins.clipboard",

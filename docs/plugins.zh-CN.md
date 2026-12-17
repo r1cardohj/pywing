@@ -77,8 +77,7 @@ enabled = true
 
 `enabled` 由 pywing 消费，其余键会传给 `create(**options)`。
 
-`pyw build` 会解析插件模块并自动加上
-`--include-module=pywing_plugin_github`，不需要手动配置。
+`pyw build` 会解析插件模块并自动把它收进 fastbuild 打包产物，不需要手动配置。
 
 在应用里安装前端包并导入类型化函数：
 

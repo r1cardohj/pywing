@@ -49,8 +49,17 @@ def find_window(title: str) -> int:
 
 def main() -> int:
     if "--exe" in sys.argv:
-        # Packaged hello: proves splash assets survive onefile bundling.
-        cmd = [str(ROOT / "examples" / "hello" / "dist" / "pywing-hello-onefile.exe")]
+        # Packaged hello: proves splash assets survive fastbuild bundling.
+        cmd = [
+            str(
+                ROOT
+                / "examples"
+                / "hello"
+                / "dist"
+                / "pywing-hello-fast"
+                / "pywing-hello.exe"
+            )
+        ]
         title = "pywing hello"
     else:
         cmd = [sys.executable, "-c", CODE]

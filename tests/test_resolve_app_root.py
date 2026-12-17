@@ -13,7 +13,7 @@ def test_resolve_src_pywing_layout(tmp_path: Path) -> None:
     assert resolve_app_root(entry) == tmp_path.resolve()
 
 
-def test_resolve_flat_nuitka_layout(tmp_path: Path) -> None:
+def test_resolve_flat_packaged_layout(tmp_path: Path) -> None:
     (tmp_path / "dist-frontend").mkdir()
     (tmp_path / "dist-frontend" / "index.html").write_text("<html></html>", encoding="utf-8")
     entry = tmp_path / "main.py"

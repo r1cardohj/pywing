@@ -10,7 +10,14 @@ from pathlib import Path
 import psutil
 import win32gui
 
-EXE = Path(__file__).resolve().parents[2] / "examples" / "hello" / "dist" / "pywing-hello-onefile.exe"
+EXE = (
+    Path(__file__).resolve().parents[2]
+    / "examples"
+    / "hello"
+    / "dist"
+    / "pywing-hello-fast"
+    / "pywing-hello.exe"
+)
 if "--exe" in sys.argv:
     EXE = Path(sys.argv[sys.argv.index("--exe") + 1]).resolve()
 

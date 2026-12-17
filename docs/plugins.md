@@ -77,8 +77,8 @@ enabled = true
 
 `enabled` is consumed by pywing; all other keys go to `create(**options)`.
 
-`pyw build` resolves the plugin module and automatically includes it with
-`--include-module=pywing_plugin_github`.
+`pyw build` resolves the plugin module and automatically collects it into the
+fastbuild bundle.
 
 Install the frontend package in the app and import the typed bindings:
 

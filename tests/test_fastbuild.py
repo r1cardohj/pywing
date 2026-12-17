@@ -1539,7 +1539,7 @@ def test_cli_fast_calls_fast_builder(tmp_path: Path, monkeypatch) -> None:
         return bundle
 
     monkeypatch.setattr(fastbuild, "build_fast", fake_build)
-    result = CliRunner().invoke(main, ["build", "--path", str(project_dir), "--fast"])
+    result = CliRunner().invoke(main, ["build", "--path", str(project_dir)])
     assert result.exit_code == 0, result.output
     assert calls == ["demo"]
     assert "Built" in result.output
@@ -1561,7 +1561,7 @@ def test_cli_fast_passes_app_bundle_flag(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
     result = CliRunner().invoke(
         main,
-        ["build", "--path", str(project_dir), "--fast", "--bundle", "app"],
+        ["build", "--path", str(project_dir), "--bundle", "app"],
     )
     assert result.exit_code == 0, result.output
     assert calls and calls[0]["bundle_format"] == "app"
@@ -1587,34 +1587,12 @@ def test_cli_fast_passes_outer_bundle_format(
     monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
     result = CliRunner().invoke(
         main,
-        ["build", "--path", str(project_dir), "--fast", "--bundle", fmt],
+        ["build", "--path", str(project_dir), "--bundle", fmt],
     )
     assert result.exit_code == 0, result.output
     assert calls and calls[0]["bundle_format"] == fmt
     assert "Built" in result.output
     assert str(artifact) in result.output
-
-
-@pytest.mark.parametrize("fmt", ["dmg", "zip"])
-def test_cli_outer_bundle_formats_require_fast(
-    tmp_path: Path, monkeypatch, fmt: str
-) -> None:
-    project_dir = _demo_project(tmp_path)
-    monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
-    result = CliRunner().invoke(
-        main,
-        [
-            "build",
-            "--path",
-            str(project_dir),
-            "--skip-frontend",
-            "--bundle",
-            fmt,
-        ],
-    )
-    assert result.exit_code != 0
-    assert f"--bundle {fmt} is only supported with --fast" in result.output
-
 
 @pytest.mark.parametrize("fmt", ["app", "dmg", "zip"])
 def test_cli_fast_uses_configured_bundle_format(
@@ -1632,7 +1610,7 @@ def test_cli_fast_uses_configured_bundle_format(
     monkeypatch.setattr(fastbuild, "build_fast", fake_build)
     monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
     result = CliRunner().invoke(
-        main, ["build", "--path", str(project_dir), "--fast"]
+        main, ["build", "--path", str(project_dir)]
     )
     assert result.exit_code == 0, result.output
     assert calls and calls[0]["bundle_format"] == fmt
@@ -1655,28 +1633,10 @@ def test_cli_fast_bundle_flag_overrides_configured_bundle(
     monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
     result = CliRunner().invoke(
         main,
-        ["build", "--path", str(project_dir), "--fast", "--bundle", "app"],
+        ["build", "--path", str(project_dir), "--bundle", "app"],
     )
     assert result.exit_code == 0, result.output
     assert calls and calls[0]["bundle_format"] == "app"
-
-
-@pytest.mark.parametrize("fmt", ["dmg", "zip"])
-def test_cli_configured_outer_bundle_requires_fast(
-    tmp_path: Path, monkeypatch, fmt: str
-) -> None:
-    project_dir = _demo_project(tmp_path, build_extra=f'bundle = "{fmt}"\n')
-    monkeypatch.setattr("pywing.cli.sys.platform", "darwin")
-    result = CliRunner().invoke(
-        main,
-        ["build", "--path", str(project_dir), "--skip-frontend"],
-    )
-    assert result.exit_code != 0
-    assert (
-        f'[build].bundle = "{fmt}" is only supported with --fast'
-        in result.output
-    )
-
 
 def test_cli_fast_passes_no_sign(tmp_path: Path, monkeypatch) -> None:
     project_dir = _demo_project(tmp_path)
@@ -1696,7 +1656,6 @@ def test_cli_fast_passes_no_sign(tmp_path: Path, monkeypatch) -> None:
             "build",
             "--path",
             str(project_dir),
-            "--fast",
             "--bundle",
             "app",
             "--no-sign",
@@ -3786,7 +3745,7 @@ def test_cli_fast_passes_windows_bundle_formats(
     monkeypatch.setattr("pywing.cli.sys.platform", "win32")
     result = CliRunner().invoke(
         main,
-        ["build", "--path", str(project_dir), "--fast", "--bundle", fmt],
+        ["build", "--path", str(project_dir), "--bundle", fmt],
     )
     assert result.exit_code == 0, result.output
     assert calls and calls[0]["bundle_format"] == fmt
@@ -3811,7 +3770,7 @@ def test_cli_fast_windows_uses_configured_installer_bundle(
     monkeypatch.setattr(fastbuild, "build_fast", fake_build)
     monkeypatch.setattr("pywing.cli.sys.platform", "win32")
     result = CliRunner().invoke(
-        main, ["build", "--path", str(project_dir), "--fast"]
+        main, ["build", "--path", str(project_dir)]
     )
     assert result.exit_code == 0, result.output
     assert calls and calls[0]["bundle_format"] == "installer"
@@ -3830,7 +3789,6 @@ def test_cli_fast_installer_rejected_off_windows(
             "--path",
             str(project_dir),
             "--skip-frontend",
-            "--fast",
             "--bundle",
             "installer",
         ],
@@ -3850,36 +3808,12 @@ def test_cli_fast_zip_rejected_on_linux(tmp_path: Path, monkeypatch) -> None:
             "--path",
             str(project_dir),
             "--skip-frontend",
-            "--fast",
             "--bundle",
             "zip",
         ],
     )
     assert result.exit_code != 0
     assert "--bundle zip is only supported on macOS and Windows" in result.output
-
-
-@pytest.mark.parametrize("fmt", ["zip", "installer"])
-@windows_only
-def test_cli_windows_outer_formats_require_fast(
-    tmp_path: Path, monkeypatch, fmt: str
-) -> None:
-    project_dir = _demo_project(tmp_path)
-    monkeypatch.setattr("pywing.cli.sys.platform", "win32")
-    result = CliRunner().invoke(
-        main,
-        [
-            "build",
-            "--path",
-            str(project_dir),
-            "--skip-frontend",
-            "--bundle",
-            fmt,
-        ],
-    )
-    assert result.exit_code != 0
-    assert f"--bundle {fmt} is only supported with --fast" in result.output
-
 
 def test_compile_sourceless_tree_imports_and_preserves_traceback_lines(
     tmp_path: Path, monkeypatch

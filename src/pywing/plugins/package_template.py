@@ -86,8 +86,8 @@ example_option = "value"
 
 pywing resolves the installed package through the `pywing.plugins` entry point
 declared in `pyproject.toml` (with `{module_name}:create` as the convention
-fallback in frozen builds). `pyw build` automatically includes `{module_name}`
-in the Nuitka build.
+fallback in frozen builds). `pyw build` automatically collects `{module_name}`
+into the fastbuild bundle.
 
 ## Frontend package
 

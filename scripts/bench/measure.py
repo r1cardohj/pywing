@@ -170,12 +170,15 @@ def main() -> int:
         cmd = [sys.executable, str(BENCH_ROOT / "src-pywing" / "main.py")]
         mode = "source"
     else:
-        exe = args.exe or BENCH_ROOT / "dist" / "pywing-bench-onefile.exe"
+        exe = (
+            args.exe
+            or BENCH_ROOT / "dist" / "pywing-bench-fast" / "pywing-bench.exe"
+        )
         if not exe.is_file():
             print(f"exe not found: {exe}")
             return 1
         cmd = [str(exe)]
-        mode = f"onefile:{exe.name}"
+        mode = f"fastbuild:{exe.name}"
 
     results = []
     for i in range(args.runs):
@@ -211,14 +214,17 @@ def main() -> int:
     output = {
         "mode": mode,
         "exe_bytes": (
-            (args.exe or BENCH_ROOT / "dist" / "pywing-bench-onefile.exe").stat().st_size
+            (
+                args.exe
+                or BENCH_ROOT / "dist" / "pywing-bench-fast" / "pywing-bench.exe"
+            ).stat().st_size
             if not args.dev
             else None
         ),
         "runs": results,
         "summary": summary,
     }
-    out_path = BENCH_ROOT / f"results-{'dev' if args.dev else 'onefile'}.json"
+    out_path = BENCH_ROOT / f"results-{'dev' if args.dev else 'fastbuild'}.json"
     out_path.write_text(json.dumps(output, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))
     print(f"saved: {out_path}")
