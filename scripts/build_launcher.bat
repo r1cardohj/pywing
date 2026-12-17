@@ -3,14 +3,17 @@ rem Build the small pywing fast-bundle launcher (MSVC, GUI subsystem).
 rem Usage: scripts\build_launcher.bat [output.exe] [resources.rc] [build_dir]
 rem Optional: set VCVARS64 to a vcvars64.bat path to override compiler detection.
 setlocal
-set ROOT=%~dp0..
-set SRC=%ROOT%\native\launcher\main.cpp
-set OUT=%ROOT%\src\pywing\platforms\win\bin\pywing-launcher.exe
-if not "%~1"=="" set "OUT=%~1"
-set RC=
-if not "%~2"=="" set "RC=%~2"
-set BUILD_DIR=%ROOT%\native\build
-if not "%~3"=="" set "BUILD_DIR=%~3"
+rem Resolve ROOT to an absolute path (script lives in <repo>/scripts).
+set "ROOT=%~dp0.."
+for %%I in ("%ROOT%") do set "ROOT=%%~fI"
+set "SRC=%ROOT%\native\launcher\main.cpp"
+set "OUT=%ROOT%\src\pywing\platforms\win\bin\pywing-launcher.exe"
+rem Expand optional args to absolute paths before cd'ing into BUILD_DIR.
+if not "%~1"=="" set "OUT=%~f1"
+set "RC="
+if not "%~2"=="" set "RC=%~f2"
+set "BUILD_DIR=%ROOT%\native\build"
+if not "%~3"=="" set "BUILD_DIR=%~f3"
 for %%F in ("%OUT%") do set "OUT_DIR=%%~dpF"
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
 if not exist "%ROOT%\src\pywing\platforms\win\bin" mkdir "%ROOT%\src\pywing\platforms\win\bin"
