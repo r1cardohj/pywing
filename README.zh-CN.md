@@ -13,7 +13,7 @@
 
 [English](README.md) | 中文
 
-pywing 是一个使用 Python（而不是 Rust）构建的轻量级跨平台桌面应用框架：采用 Vite 前端 + Python 后端，直接调用系统原生 API 和系统 WebView（Windows 上为 WebView2，macOS 上为 WKWebView，Linux 上为 WebKitGTK）。`pyw build` 通过 fastbuild 打包为精简的独立 Python 运行时（目录包、macOS `.app`/`.dmg`/`.zip`，或 Windows `.zip`/安装包），运行时同样保持轻量。
+pywing 是一个使用 Python（而不是 Rust）构建的轻量级跨平台桌面应用框架：采用 Vite 前端 + Python 后端，直接调用系统原生 API 和系统 WebView（Windows 上为 WebView2，macOS 上为 WKWebView，Linux 上为 WebKitGTK）。`pyw build` 通过 fastbuild 打包为精简的独立 Python 运行时（目录包、macOS `.app`/`.dmg`/`.zip`，或 Windows `.zip`/安装包），运行时同样保持轻量。Wheel 会附带 CI 预编译的原生 launcher，因此默认打包不需要本机 C++ 工具链（缺少预编译文件时仍可回退到本地编译）。
 
 > **注意：** 项目正在快速迭代，API 随时可能变更。
 

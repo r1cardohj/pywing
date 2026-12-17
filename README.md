@@ -13,7 +13,7 @@
 
 English | [中文](README.zh-CN.md)
 
-pywing is a lightweight, cross-platform desktop app framework built in Python instead of Rust: a Vite frontend with a Python backend using native OS APIs and the system WebView (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux). `pyw build` packages apps with fastbuild into a pruned standalone Python runtime (directory, macOS `.app`/`.dmg`/`.zip`, or Windows `.zip`/installer) and stays lightweight at runtime.
+pywing is a lightweight, cross-platform desktop app framework built in Python instead of Rust: a Vite frontend with a Python backend using native OS APIs and the system WebView (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux). `pyw build` packages apps with fastbuild into a pruned standalone Python runtime (directory, macOS `.app`/`.dmg`/`.zip`, or Windows `.zip`/installer) and stays lightweight at runtime. Wheels ship CI-built native launchers, so packaging does not need a local C++ toolchain by default (compile-from-source remains a fallback).
 
 > **Warn:** pywing is under rapid development — the API may change at any time.
 

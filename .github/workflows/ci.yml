@@ -68,6 +68,43 @@ jobs:
         shell: cmd
         run: if not exist src\pywing\platforms\win\bin\pywing_native.dll exit /b 1
 
+  # Prebuilt fast-bundle launchers (PyInstaller-style). Artifacts feed publish.
+  build-launchers:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: pywing-launcher-linux-x86_64
+            output: src/pywing/platforms/linux/bin/pywing-launcher-x86_64
+          - os: macos-latest
+            artifact: pywing-launcher-darwin-arm64
+            output: src/pywing/platforms/mac/bin/pywing-launcher-arm64
+          - os: windows-latest
+            artifact: pywing-launcher-windows-x86_64
+            output: src/pywing/platforms/win/bin/pywing-launcher.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Unix launcher
+        if: runner.os != 'Windows'
+        run: |
+          chmod +x scripts/build_launcher.sh
+          scripts/build_launcher.sh "${{ matrix.output }}"
+          test -f "${{ matrix.output }}"
+      - name: Build Windows launcher
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          scripts\build_launcher.bat src\pywing\platforms\win\bin\pywing-launcher.exe
+          if not exist src\pywing\platforms\win\bin\pywing-launcher.exe exit /b 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.output }}
+          if-no-files-found: error
+
   fastbuild-smoke:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     strategy:

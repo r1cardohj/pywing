@@ -3241,6 +3241,83 @@ def test_resolve_publisher_prefers_config_then_authors_then_title(
     assert winapp.resolve_publisher(fallback, fallback.fast_options) == "Demo"
 
 
+def test_packaged_launcher_path_prefers_arch_specific(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "platforms"
+    if sys.platform == "win32":
+        path = root / "win" / "bin" / "pywing-launcher.exe"
+    elif sys.platform == "darwin":
+        path = root / "mac" / "bin" / f"pywing-launcher-{launcher.launcher_arch()}"
+    else:
+        path = root / "linux" / "bin" / f"pywing-launcher-{launcher.launcher_arch()}"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"prebuilt")
+    monkeypatch.setattr(launcher, "_platforms_root", lambda: root)
+    assert launcher.packaged_launcher_path() == path
+
+
+def test_build_launcher_uses_packaged_prebuilt(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "platforms"
+    if sys.platform == "win32":
+        prebuilt = root / "win" / "bin" / "pywing-launcher.exe"
+    elif sys.platform == "darwin":
+        prebuilt = root / "mac" / "bin" / f"pywing-launcher-{launcher.launcher_arch()}"
+    else:
+        prebuilt = root / "linux" / "bin" / f"pywing-launcher-{launcher.launcher_arch()}"
+    prebuilt.parent.mkdir(parents=True)
+    prebuilt.write_bytes(b"packaged-launcher")
+    monkeypatch.setattr(launcher, "_platforms_root", lambda: root)
+    monkeypatch.delenv("PYWING_LAUNCHER_BIN", raising=False)
+    monkeypatch.delenv("PYWING_FORCE_COMPILE_LAUNCHER", raising=False)
+    monkeypatch.setattr(
+        launcher.subprocess,
+        "run",
+        lambda *args, **kwargs: pytest.fail("should not compile when prebuilt exists"),
+    )
+    result = launcher.build_launcher()
+    assert result == prebuilt
+    assert result.read_bytes() == b"packaged-launcher"
+
+
+def test_build_launcher_override_beats_prebuilt(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "platforms"
+    if sys.platform == "win32":
+        prebuilt = root / "win" / "bin" / "pywing-launcher.exe"
+    elif sys.platform == "darwin":
+        prebuilt = root / "mac" / "bin" / f"pywing-launcher-{launcher.launcher_arch()}"
+    else:
+        prebuilt = root / "linux" / "bin" / f"pywing-launcher-{launcher.launcher_arch()}"
+    prebuilt.parent.mkdir(parents=True)
+    prebuilt.write_bytes(b"packaged")
+    override = tmp_path / "override-launcher"
+    override.write_bytes(b"override")
+    monkeypatch.setattr(launcher, "_platforms_root", lambda: root)
+    monkeypatch.setenv("PYWING_LAUNCHER_BIN", str(override))
+    assert launcher.build_launcher().read_bytes() == b"override"
+
+
+@windows_only
+def test_build_windows_launcher_uses_prebuilt_without_compile(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project_dir = _demo_project(tmp_path)
+    project = load_project(project_dir)
+    root = tmp_path / "platforms"
+    prebuilt = root / "win" / "bin" / "pywing-launcher.exe"
+    prebuilt.parent.mkdir(parents=True)
+    prebuilt.write_bytes(b"PE-PREBUILT")
+    monkeypatch.setattr(launcher, "_platforms_root", lambda: root)
+    monkeypatch.delenv("PYWING_LAUNCHER_BIN", raising=False)
+    monkeypatch.delenv("PYWING_FORCE_COMPILE_LAUNCHER", raising=False)
+    monkeypatch.setattr(
+        launcher.subprocess,
+        "run",
+        lambda *args, **kwargs: pytest.fail("should not compile when prebuilt exists"),
+    )
+    target = tmp_path / "out" / "demo.exe"
+    launcher.build_windows_launcher(target, project, project.fast_options)
+    assert target.read_bytes() == b"PE-PREBUILT"
+
+
 @windows_only
 def test_build_windows_launcher_compiles_and_reuses_cache(
     tmp_path: Path, monkeypatch
@@ -3256,6 +3333,13 @@ def test_build_windows_launcher_compiles_and_reuses_cache(
     project = load_project(project_dir)
     monkeypatch.setenv("PYWING_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.delenv("PYWING_LAUNCHER_BIN", raising=False)
+    monkeypatch.delenv("PYWING_FORCE_COMPILE_LAUNCHER", raising=False)
+    # Icon requests branding: compile even if a packaged prebuilt exists.
+    root = tmp_path / "platforms"
+    prebuilt = root / "win" / "bin" / "pywing-launcher.exe"
+    prebuilt.parent.mkdir(parents=True)
+    prebuilt.write_bytes(b"PE-PREBUILT")
+    monkeypatch.setattr(launcher, "_platforms_root", lambda: root)
     calls: list[list[str]] = []
 
     def fake_run(command, **kwargs):
@@ -3296,6 +3380,9 @@ def test_build_windows_launcher_reports_compiler_failure(
     project = load_project(project_dir)
     monkeypatch.setenv("PYWING_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.delenv("PYWING_LAUNCHER_BIN", raising=False)
+    monkeypatch.delenv("PYWING_FORCE_COMPILE_LAUNCHER", raising=False)
+    # No packaged prebuilt → must compile; failure should surface.
+    monkeypatch.setattr(launcher, "_platforms_root", lambda: tmp_path / "missing")
     calls: list[list[str]] = []
 
     def failing_run(command, **kwargs):
