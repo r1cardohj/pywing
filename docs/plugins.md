@@ -266,6 +266,10 @@ src-pywing/plugins/my_tool.py
 src/plugins/my_tool.js        # or .ts with --ts / when tsconfig.json exists
 ```
 
+TypeScript wrappers import `invoke` from `@pywing/api` (same as package plugins).
+New apps from `pyw new` / `pyw init` already depend on that package; they no longer
+ship a `pywing.d.ts` ambient bridge file.
+
 and appends to `pywing.toml`:
 
 ```toml

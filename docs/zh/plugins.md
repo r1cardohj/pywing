@@ -263,6 +263,9 @@ src-pywing/plugins/my_tool.py
 src/plugins/my_tool.js        # 或使用 --ts / 项目有 tsconfig.json 时生成 .ts
 ```
 
+TypeScript wrapper 从 `@pywing/api` 导入 `invoke`（与可发布插件包一致）。
+`pyw new` / `pyw init` 生成的新应用已依赖该包，不再附带 `pywing.d.ts` 环境声明文件。
+
 并在 `pywing.toml` 追加：
 
 ```toml
