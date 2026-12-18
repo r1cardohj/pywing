@@ -45,6 +45,15 @@ windows_only = pytest.mark.skipif(
 )
 
 
+def _symlink_or_skip(link: Path, target: str) -> None:
+    try:
+        link.symlink_to(target)
+    except OSError as exc:
+        if sys.platform == "win32" and getattr(exc, "winerror", None) == 1314:
+            pytest.skip("creating symlinks on Windows requires additional privileges")
+        raise
+
+
 def _demo_project(
     tmp_path: Path,
     *,
@@ -2135,7 +2144,7 @@ def test_packager_create_dmg_layout_and_command(tmp_path: Path, monkeypatch) -> 
     contents = app / "Contents"
     contents.mkdir(parents=True)
     (contents / "Info.plist").write_text("<plist/>", encoding="utf-8")
-    (contents / "link").symlink_to("Info.plist")
+    _symlink_or_skip(contents / "link", "Info.plist")
     output = tmp_path / "out" / "Demo.dmg"
     staging = tmp_path / ".dmg-src"
     calls = []
@@ -2182,6 +2191,7 @@ def test_packager_create_dmg_reports_failure_and_cleans_source(
 ) -> None:
     app = tmp_path / "Demo.app"
     app.mkdir()
+    _symlink_or_skip(tmp_path / "symlink-probe", "target")
     output = tmp_path / "Demo.dmg"
     staging = tmp_path / ".dmg-src"
 
@@ -2688,7 +2698,7 @@ def _write_fake_app(tmp_path: Path):
     deep.write_bytes(macho)
     shallow = resources / "app" / "ext.so"
     shallow.write_bytes(macho)
-    (resources / "runtime" / "bin" / "python3").symlink_to("python3.12")
+    _symlink_or_skip(resources / "runtime" / "bin" / "python3", "python3.12")
     (resources / "data.txt").write_text("data", encoding="utf-8")
     return app, main, deep, shallow
 

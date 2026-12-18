@@ -183,8 +183,10 @@ def _require_str(
     *,
     allow_empty: bool = False,
     default: str | None = None,
-) -> str | None:
+) -> str:
     if value is None:
+        if default is None:
+            raise ConfigError(path, key, "must be a non-empty string, got None")
         return default
     if not isinstance(value, str):
         raise ConfigError(

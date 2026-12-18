@@ -11,7 +11,7 @@ import tomllib
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, cast
 
 from packaging.markers import default_environment
 from packaging.requirements import InvalidRequirement, Requirement
@@ -314,7 +314,7 @@ def _marker_matches(req: Requirement, extras: Iterable[str]) -> bool:
         return True
     values = list(extras) or [""]
     for extra in values:
-        environment = dict(_MARKER_ENV)
+        environment = cast("dict[str, str]", dict(_MARKER_ENV))
         environment["extra"] = extra
         if req.marker.evaluate(environment):
             return True

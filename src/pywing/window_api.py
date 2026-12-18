@@ -15,7 +15,9 @@ from pywing.platforms.base import UnboundWindowController, WindowController
 # targets the calling web view. The host replaces it with the sender's id.
 SELF_WINDOW = "__self__"
 
-_UNBOUND = UnboundWindowController()
+# The concrete methods and __abstractmethods__ reset are installed dynamically
+# by platforms.base after ABCMeta has collected the abstract method names.
+_UNBOUND = UnboundWindowController()  # ty: ignore[abstract-class-instantiation]
 _controller: WindowController = _UNBOUND
 
 

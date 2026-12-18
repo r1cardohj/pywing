@@ -462,10 +462,11 @@ def build_fast(
             )
 
         launcher_name = launcher_filename(project.name)
-        launcher_dest = (
-            macos_dir / launcher_name if app_bundle else staging / launcher_name
-        )
-        assert launcher_dest is not None
+        if app_bundle:
+            assert macos_dir is not None
+            launcher_dest = macos_dir / launcher_name
+        else:
+            launcher_dest = staging / launcher_name
         if sys.platform == "win32":
             build_windows_launcher(
                 launcher_dest, project, options, log=log

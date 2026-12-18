@@ -49,7 +49,7 @@ def command(func: CommandHandler | None = None, *, name: str | None = None):
     """
 
     def decorator(fn: CommandHandler) -> CommandHandler:
-        cmd_name = name or fn.__name__
+        cmd_name = name or getattr(fn, "__name__", type(fn).__name__)
         _GLOBAL_REGISTRY.register(cmd_name, fn)
         return fn
 
