@@ -3,20 +3,26 @@
 Creates a small application that uses:
 
 * a declared third-party dependency from an isolated fixture site,
+* a dependency discovered through a literal ``importlib.import_module()`` call,
+* package data read through ``importlib.resources`` and the native sqlite3
+  extension loaded from the bundled runtime,
 * a plugin package discovered through ``pywing.plugins`` entry points,
 * a transitive dependency required only by that plugin,
 * standard-library modules imported by the dependency/plugin but not directly
   by the app entry script (exercising static dependency and stdlib pruning).
 
-The bundle is built with the real CLI, then launched through the native
-launcher with a sanitized environment (no PYTHONPATH pointing at the fixture).
-The app writes a JSON report that this script validates.
+An unreferenced distribution must stay out of the bundle. The bundle is built
+with the real CLI, launched through the native launcher with a sanitized
+environment, rebuilt after relocating the runtime cache, and finally launched
+again after both the bundle and source tree have been moved. Each app run writes
+a JSON report that this script validates.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -115,6 +121,34 @@ def _create_project(work_dir: Path) -> tuple[Path, Path]:
 
     _write_dist(
         fixture_site,
+        "smoke-dynamic-dep",
+        files={
+            "smoke_dynamic_dep/__init__.py": "",
+            "smoke_dynamic_dep/payload.py": (
+                "from importlib import resources\n"
+                'MARKER = "dynamic-import"\n'
+                "def read_message():\n"
+                "    return (\n"
+                '        resources.files("smoke_dynamic_dep")\n'
+                '        .joinpath("data/message.txt")\n'
+                '        .read_text(encoding="utf-8")\n'
+                "        .strip()\n"
+                "    )\n"
+            ),
+            "smoke_dynamic_dep/data/message.txt": "dynamic-data\n",
+        },
+        top_level=["smoke_dynamic_dep"],
+    )
+
+    _write_dist(
+        fixture_site,
+        "smoke-unused-dep",
+        files={"smoke_unused/__init__.py": 'MARKER = "unused"\n'},
+        top_level=["smoke_unused"],
+    )
+
+    _write_dist(
+        fixture_site,
         "smoke-plugin-dep",
         files={"smoke_plugin_dep/__init__.py": 'MARKER = "plugin-dep"\n'},
         top_level=["smoke_plugin_dep"],
@@ -180,12 +214,15 @@ def _create_project(work_dir: Path) -> tuple[Path, Path]:
         project_dir / "src-pywing" / "main.py",
         "from __future__ import annotations\n"
         "\n"
+        "import importlib\n"
         "import sys\n"
         "from pathlib import Path\n"
         "\n"
         "import smoke_dep\n"
         "from pywing.plugins.config import load_configured_plugins\n"
         "from pywing.project import load_project\n"
+        "\n"
+        "dynamic = importlib.import_module('smoke_dynamic_dep.payload')\n"
         "\n"
         "def main():\n"
         "    report_path = Path(sys.argv[1]).resolve()\n"
@@ -200,11 +237,19 @@ def _create_project(work_dir: Path) -> tuple[Path, Path]:
         "        ),\n"
         "        'sqlite': smoke_dep.sqlite_roundtrip(),\n"
         "        'xml': smoke_dep.xml_roundtrip(),\n"
+        "        'dynamic_marker': dynamic.MARKER,\n"
+        "        'package_data': dynamic.read_message(),\n"
         "        'plugin_names': [item.name for item in plugins],\n"
         "        'plugin_ping': plugin.ping(),\n"
         "        'smoke_dep_file': str(Path(smoke_dep.__file__).resolve()),\n"
         "        'plugin_file': str(\n"
         "            Path(sys.modules['pywing_plugin_smoke'].__file__).resolve()\n"
+        "        ),\n"
+        "        'dynamic_dep_file': str(\n"
+        "            Path(sys.modules['smoke_dynamic_dep.payload'].__file__).resolve()\n"
+        "        ),\n"
+        "        'sqlite_native_file': str(\n"
+        "            Path(sys.modules['_sqlite3'].__file__).resolve()\n"
         "        ),\n"
         "    }\n"
         "    smoke_dep.write_report(report_path, report)\n"
@@ -289,6 +334,7 @@ def main() -> int:
         package_names = {package["name"] for package in manifest["packages"]}
         expected_packages = {
             "smoke-dep",
+            "smoke-dynamic-dep",
             "smoke-plugin-dep",
             "pywing-plugin-smoke",
         }
@@ -298,15 +344,38 @@ def main() -> int:
                 "bundle manifest is missing packages: "
                 + ", ".join(missing_packages)
             )
+        if "smoke-unused-dep" in package_names:
+            raise SystemExit("unreferenced smoke-unused-dep was bundled")
+        package_reasons = {
+            package["name"]: package["reasons"]
+            for package in manifest["packages"]
+        }
+        if not any(
+            "imported by src-pywing/main.py" in reason
+            for reason in package_reasons["smoke-dynamic-dep"]
+        ):
+            raise SystemExit(
+                "dynamic dependency is missing its import provenance: "
+                f"{package_reasons['smoke-dynamic-dep']}"
+            )
+        if not any(
+            "plugin module" in reason
+            for reason in package_reasons["pywing-plugin-smoke"]
+        ):
+            raise SystemExit("plugin dependency is missing its plugin provenance")
         site_packages = bundle / "app" / "site-packages"
         for relative in (
             "smoke_dep/helpers.pyc",
+            "smoke_dynamic_dep/payload.pyc",
+            "smoke_dynamic_dep/data/message.txt",
             "smoke_plugin_dep/__init__.pyc",
             "pywing_plugin_smoke/__init__.pyc",
             "pywing_plugin_smoke-1.0.dist-info/entry_points.txt",
         ):
             if not (site_packages / relative).is_file():
                 raise SystemExit(f"bundled file missing: {relative}")
+        if list(site_packages.glob("smoke_unused*")):
+            raise SystemExit("unreferenced smoke_unused module or metadata was bundled")
         if any((bundle / "app").rglob("*.py")):
             raise SystemExit("bytecode-only bundle still contains .py sources")
         if not (bundle / "bootstrap.pyc").is_file():
@@ -327,6 +396,9 @@ def main() -> int:
             "PYTHONSTARTUP",
             "PYWING_DEV",
             "PYWING_DEV_URL",
+            "PYWING_PROJECT_ROOT",
+            "PYWING_RESOURCES_DIR",
+            "PYWING_CACHE_DIR",
         ):
             launch_env.pop(key, None)
         launch_cmd = [str(launcher), str(report_path)]
@@ -339,7 +411,8 @@ def main() -> int:
             raise SystemExit(
                 f"bundle launcher failed with exit code {launched.returncode}\n"
                 f"launcher output:\n{_display_output(launched)}\n"
-                f"direct bootstrap diagnostic:\n{diagnostic}"
+                f"direct bootstrap diagnostic:\n{diagnostic}\n"
+                f"{_dependency_trace(bundle)}"
             )
         if not report_path.is_file():
             diagnostic = _diagnose_launch_failure(
@@ -348,39 +421,27 @@ def main() -> int:
             raise SystemExit(
                 "bundle exited successfully but did not write the report\n"
                 f"launcher output:\n{_display_output(launched)}\n"
-                f"direct bootstrap diagnostic:\n{diagnostic}"
+                f"direct bootstrap diagnostic:\n{diagnostic}\n"
+                f"{_dependency_trace(bundle)}"
             )
 
-        report = json.loads(report_path.read_text(encoding="utf-8"))
         expected = {
             "frozen": True,
             "dep_version": "1.0",
             "email_subject": "pong",
             "sqlite": "ok",
             "xml": "ok",
+            "dynamic_marker": "dynamic-import",
+            "package_data": "dynamic-data",
             "plugin_names": ["smoke"],
             "plugin_ping": "cG9uZw==:plugin-dep",
         }
-        mismatches = {
-            key: {"expected": value, "actual": report.get(key)}
-            for key, value in expected.items()
-            if report.get(key) != value
-        }
-        if mismatches:
-            raise SystemExit(f"bundle report mismatch: {mismatches}")
-        for key in ("smoke_dep_file", "plugin_file"):
-            raw_path = report.get(key)
-            if not isinstance(raw_path, str):
-                raise SystemExit(f"bundle report missing path: {key}")
-            resolved = Path(raw_path).resolve()
-            try:
-                Path(os.path.normcase(str(resolved))).relative_to(
-                    Path(os.path.normcase(str(site_packages.resolve())))
-                )
-            except ValueError:
-                raise SystemExit(
-                    f"bundle imported {key} from outside site-packages: {resolved}"
-                ) from None
+        _validate_report(
+            report_path,
+            expected=expected,
+            site_packages=site_packages,
+            bundle=bundle,
+        )
 
         if sys.platform == "win32":
             _verify_windows_packaging(
@@ -389,6 +450,16 @@ def main() -> int:
                 build_env=build_env,
                 expected=expected,
             )
+
+        _verify_relocated_cache_and_bundle(
+            work_dir=work_dir,
+            project_dir=project_dir,
+            fixture_site=fixture_site,
+            build_cmd=build_cmd,
+            build_env=build_env,
+            bundle=bundle,
+            expected=expected,
+        )
 
         print("fast bundle smoke test passed:", report_path.parent, flush=True)
         return 0
@@ -402,9 +473,164 @@ def _clean_launch_env() -> dict[str, str]:
         "PYTHONSTARTUP",
         "PYWING_DEV",
         "PYWING_DEV_URL",
+        "PYWING_PROJECT_ROOT",
+        "PYWING_RESOURCES_DIR",
+        "PYWING_CACHE_DIR",
     ):
         env.pop(key, None)
     return env
+
+
+def _dependency_trace(bundle: Path) -> str:
+    """Render package provenance from the manifest for failure diagnostics."""
+    manifest_path = bundle / "build-manifest.json"
+    if not manifest_path.is_file():
+        return f"dependency trace unavailable; manifest not found: {manifest_path}"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return f"dependency trace unavailable; could not read manifest: {exc}"
+    lines = ["dependency trace:"]
+    for package in manifest.get("packages", []):
+        reasons = ", ".join(package.get("reasons", [])) or "no recorded reason"
+        lines.append(
+            f"  {package.get('name')} {package.get('version')}: {reasons}"
+        )
+    warnings = manifest.get("warnings", [])
+    if warnings:
+        lines.append("dependency warnings:")
+        lines.extend(f"  {warning}" for warning in warnings)
+    return "\n".join(lines)
+
+
+def _assert_report_path(raw_path: object, root: Path, label: str) -> None:
+    if not isinstance(raw_path, str):
+        raise SystemExit(f"bundle report missing path: {label}")
+    resolved = Path(raw_path).resolve()
+    try:
+        Path(os.path.normcase(str(resolved))).relative_to(
+            Path(os.path.normcase(str(root.resolve())))
+        )
+    except ValueError:
+        raise SystemExit(
+            f"bundle loaded {label} from outside {root}: {resolved}"
+        ) from None
+
+
+def _validate_report(
+    report_path: Path,
+    *,
+    expected: dict[str, object],
+    site_packages: Path,
+    bundle: Path,
+) -> None:
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    mismatches = {
+        key: {"expected": value, "actual": report.get(key)}
+        for key, value in expected.items()
+        if report.get(key) != value
+    }
+    if mismatches:
+        raise SystemExit(
+            f"bundle report mismatch: {mismatches}\n{_dependency_trace(bundle)}"
+        )
+    for key in ("smoke_dep_file", "dynamic_dep_file", "plugin_file"):
+        _assert_report_path(report.get(key), site_packages, key)
+    native = report.get("sqlite_native_file")
+    if not isinstance(native, str) or not native.endswith((".pyd", ".so")):
+        raise SystemExit(f"sqlite3 did not load a native extension: {native!r}")
+    _assert_report_path(native, bundle / "runtime", "sqlite_native_file")
+
+
+def _verify_relocated_cache_and_bundle(
+    *,
+    work_dir: Path,
+    project_dir: Path,
+    fixture_site: Path,
+    build_cmd: list[str],
+    build_env: dict[str, str],
+    bundle: Path,
+    expected: dict[str, object],
+) -> None:
+    """Rebuild from a relocated cache, then run after hiding all source trees."""
+    from pywing.fastbuild.runtime import cache_root, runtime_triple
+
+    initial_cache = Path(
+        build_env.get("PYWING_CACHE_DIR") or cache_root()
+    ).expanduser().resolve()
+    minor = f"{sys.version_info.major}.{sys.version_info.minor}"
+    runtime_name = f"cpython-{minor}-{runtime_triple()}"
+    source_runtime = initial_cache / "runtimes" / runtime_name
+    if not source_runtime.is_dir():
+        raise SystemExit(f"built runtime not found in its cache: {source_runtime}")
+
+    relocated_cache = (work_dir / "relocated-cache").resolve()
+    relocated_runtime = relocated_cache / "runtimes" / runtime_name
+    relocated_runtime.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(source_runtime, relocated_runtime, symlinks=True)
+
+    relocated_env = build_env.copy()
+    relocated_env["PYWING_CACHE_DIR"] = str(relocated_cache)
+    print("rebuilding with relocated runtime cache:", relocated_cache, flush=True)
+    rebuilt = _run(build_cmd, cwd=REPO_ROOT, env=relocated_env, timeout=600.0)
+    if rebuilt.stdout:
+        print(rebuilt.stdout, end="")
+    if rebuilt.stderr:
+        print(rebuilt.stderr, end="", file=sys.stderr)
+    if rebuilt.returncode != 0:
+        raise SystemExit(
+            "build with relocated runtime cache failed with exit code "
+            f"{rebuilt.returncode}\n{_display_output(rebuilt)}"
+        )
+    if (
+        "using cached runtime:" not in rebuilt.stdout
+        or str(relocated_cache) not in rebuilt.stdout
+        or "downloading Python" in rebuilt.stdout
+    ):
+        raise SystemExit(
+            "rebuild did not reuse the relocated runtime cache\n"
+            + _display_output(rebuilt)
+        )
+
+    external_dir = work_dir / "external-run"
+    external_dir.mkdir()
+    external_bundle = external_dir / bundle.name
+    shutil.move(str(bundle), str(external_bundle))
+    project_dir.rename(work_dir / "app-source-unavailable")
+    fixture_site.rename(work_dir / "fixture-site-unavailable")
+    assert not project_dir.exists()
+    assert not fixture_site.exists()
+
+    launcher = external_bundle / (
+        "fastbuild-smoke.exe" if sys.platform == "win32" else "fastbuild-smoke"
+    )
+    report_path = work_dir / "report-relocated.json"
+    launch_env = _clean_launch_env()
+    print("launching relocated bundle without source trees:", launcher, flush=True)
+    launched = _run(
+        [str(launcher), str(report_path)],
+        cwd=external_dir,
+        env=launch_env,
+        timeout=120.0,
+    )
+    if launched.returncode != 0 or not report_path.is_file():
+        diagnostic = _diagnose_launch_failure(
+            external_bundle, report_path, launch_env
+        )
+        raise SystemExit(
+            "relocated bundle failed after source trees were hidden\n"
+            f"launcher exit code: {launched.returncode}\n"
+            f"launcher output:\n{_display_output(launched)}\n"
+            f"direct bootstrap diagnostic:\n{diagnostic}\n"
+            f"{_dependency_trace(external_bundle)}"
+        )
+    _validate_report(
+        report_path,
+        expected=expected,
+        site_packages=external_bundle / "app" / "site-packages",
+        bundle=external_bundle,
+    )
+    print("relocated cache and source-independent bundle verified", flush=True)
 
 
 def _windows_version_info(path: Path) -> dict[str, object]:
