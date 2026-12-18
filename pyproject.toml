@@ -23,7 +23,7 @@ dependencies = [
 pyw = "pywing.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.17", "ty>=1.5"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pywing"]
@@ -51,4 +51,33 @@ package = true
 [dependency-groups]
 dev = [
   "pytest>=8",
+  "ruff>=0.17",
+  "ty>=1.5",
 ]
+
+[tool.ruff]
+target-version = "py312"
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# GTK versions must be selected before importing the GI repositories.
+"src/pywing/platforms/linux/host.py" = ["E402"]
+
+[tool.ty.environment]
+# Check cross-platform source without assuming the host OS's native APIs.
+python-platform = "all"
+
+[tool.ty.src]
+# Native backends, platform test doubles, and ad-hoc benchmark/smoke scripts
+# need separate platform-aware typing passes before they can be useful gates.
+exclude = ["scripts", "tests", "src/pywing/platforms"]
+
+[[tool.ty.overrides]]
+# Doctor intentionally probes optional native GUI dependencies at runtime.
+include = ["src/pywing/doctor.py"]
+
+[tool.ty.overrides.rules]
+import-not-found = "ignore"

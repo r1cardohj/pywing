@@ -10,7 +10,7 @@ import queue
 import select
 import threading
 from collections.abc import Callable
-from ctypes import c_char_p, c_int, c_long, c_uint, c_ubyte, c_ulong, c_void_p
+from ctypes import c_char_p, c_int, c_long, c_ubyte, c_uint, c_ulong, c_void_p
 from typing import Any
 
 from pywing.platforms.capabilities import (

@@ -336,4 +336,4 @@ def build_frontend(project: PywingProject, *, log: LogFn | None = None) -> Path:
     say(f"[pywing] frontend dist: {out}")
     return out
 
-from pywing.frontend_url import frontend_url
+from pywing.frontend_url import frontend_url  # noqa: E402,F401 - compatibility re-export

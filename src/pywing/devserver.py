@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Callable, TypedDict
 
 from pywing.devprotocol import (
     DEV_DIR_NAME,
@@ -14,7 +14,8 @@ from pywing.devprotocol import (
     clear_dev_state,
     request_ui_reload,
 )
-from pywing.frontend import start_vite_dev, stop_process as stop_frontend
+from pywing.frontend import start_vite_dev
+from pywing.frontend import stop_process as stop_frontend
 from pywing.project import PywingProject
 
 _WATCH_SUFFIXES = {
@@ -55,6 +56,14 @@ _IGNORE_DIR_NAMES = {
 
 
 _CONTENT_EVENT_TYPES = {"created", "modified", "moved", "deleted"}
+
+
+class _ReloadState(TypedDict):
+    proc: subprocess.Popen[bytes] | None
+    timer: threading.Timer | None
+    stopping: bool
+    pending_kind: str | None
+    pending_reason: str
 
 
 def _should_ignore(path: Path, root: Path) -> bool:
@@ -209,7 +218,7 @@ def run_with_reload(
         say("[pywing dev] static frontend mode")
 
     lock = threading.Lock()
-    state: dict[str, object] = {
+    state: _ReloadState = {
         "proc": None,
         "timer": None,
         "stopping": False,
@@ -221,7 +230,7 @@ def run_with_reload(
         with lock:
             if state["stopping"]:
                 return
-            old: subprocess.Popen[bytes] | None = state["proc"]  # type: ignore[assignment]
+            old: subprocess.Popen[bytes] | None = state["proc"]
             say(f"[pywing dev] restart python ({reason})")
             _stop_process(old)
             state["proc"] = _start_app(project, dev_url=dev_url)
@@ -258,7 +267,7 @@ def run_with_reload(
                 state["pending_kind"] = "ui"
             state["pending_reason"] = reason
 
-            timer: threading.Timer | None = state["timer"]  # type: ignore[assignment]
+            timer: threading.Timer | None = state["timer"]
             if timer is not None:
                 timer.cancel()
             new_timer = threading.Timer(debounce_s, flush_pending)

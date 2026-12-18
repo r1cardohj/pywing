@@ -18,9 +18,9 @@ from pywing.async_runtime import AsyncRuntime
 from pywing.bridge import bridge_source as _bridge_source
 from pywing.devprotocol import clear_dev_state, is_dev_mode, write_hwnd
 from pywing.events import EMITTER
-from pywing.platforms.win.dev import WM_PYWING_IPC_REPLY, WM_PYWING_RELOAD_UI
 from pywing.menu import Menu, MenuItem
 from pywing.platforms.win import monitors as win32_monitors
+from pywing.platforms.win.dev import WM_PYWING_IPC_REPLY, WM_PYWING_RELOAD_UI
 from pywing.platforms.win.native import Native
 from pywing.platforms.win.native_menu import (
     build_menu_bar,
@@ -32,6 +32,10 @@ from pywing.platforms.win.tray_icon import (
     add_tray_icon,
     remove_tray_icon,
 )
+from pywing.platforms.win.window_controller import (
+    WM_PYWING_WIN_OP,
+    Win32WindowController,
+)
 from pywing.protocol import (
     PYWING_ORIGIN,
     PYWING_SCHEME,
@@ -40,10 +44,6 @@ from pywing.protocol import (
     map_pywing_uri,
     resolve_asset_root,
     resolve_url,
-)
-from pywing.platforms.win.window_controller import (
-    WM_PYWING_WIN_OP,
-    Win32WindowController,
 )
 from pywing.window import WindowNotFoundError, WindowOptions, normalize_theme
 from pywing.window_api import (
@@ -89,8 +89,8 @@ def _create_webview_environment(native: Native, user_data: Path) -> None:
 def _run_ui_on_current_thread(app: App) -> None:
     import pythoncom
 
-    from pywing.platforms.win.loop import run_message_loop
     from pywing.platforms.win import gdiplus
+    from pywing.platforms.win.loop import run_message_loop
     from pywing.platforms.win.splash_renderer import (
         SplashRenderer,
         splash_colors,
@@ -103,8 +103,8 @@ def _run_ui_on_current_thread(app: App) -> None:
         center_window,
         close_window,
         create_main_window,
-        destroy_icon,
         desired_style,
+        destroy_icon,
         get_bounds,
         get_client_size,
         get_style,

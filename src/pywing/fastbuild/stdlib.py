@@ -33,7 +33,7 @@ import tokenize
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Iterator
+from typing import Iterable
 
 from .runtime import LogFn, say
 

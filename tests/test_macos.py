@@ -82,6 +82,7 @@ def test_mac_controller_ignores_operations_queued_before_unbind() -> None:
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_tray_image_fits_the_menu_bar(tmp_path: Path) -> None:
     from AppKit import NSImage, NSMakeSize
+
     from pywing.platforms.mac import host as mac_host
 
     # No icon: a template symbol, never the 128pt application icon.
@@ -105,6 +106,7 @@ def test_mac_tray_image_fits_the_menu_bar(tmp_path: Path) -> None:
 
 def _install_menu(menu, title: str = "pywing hello"):
     from AppKit import NSApplication
+
     from pywing.platforms.mac.host import MacHost, MenuActionHandler
 
     app = SimpleNamespace(menu=menu, options=SimpleNamespace(title=title))
@@ -179,7 +181,7 @@ def test_mac_main_menu_has_a_standard_edit_menu() -> None:
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_default_menu_has_app_and_window_items() -> None:
     from AppKit import NSEventModifierFlagCommand, NSEventModifierFlagOption
-    from pywing.platforms.mac.host import MacHost
+
 
     host, ns_app, main_menu = _install_menu(None)
     app_menu = main_menu.itemAtIndex_(0).submenu()
@@ -345,7 +347,7 @@ def test_mac_splash_stacks_image_and_text_without_overlap(tmp_path: Path) -> Non
             (sub.frame() for sub in view.subviews()), key=lambda f: f.origin.y
         )
         assert len(frames) == expected
-        for lower, upper in zip(frames, frames[1:]):
+        for lower, upper in zip(frames, frames[1:], strict=False):
             assert upper.origin.y >= lower.origin.y + lower.size.height
         # The whole stack is centred vertically.
         bottom = frames[0].origin.y
@@ -357,6 +359,7 @@ def test_mac_splash_stacks_image_and_text_without_overlap(tmp_path: Path) -> Non
 def test_mac_splash_plays_a_gif_and_stops_on_request(tmp_path: Path) -> None:
     from AppKit import NSImageView
     from Foundation import NSDate, NSRunLoop
+
     from pywing import SplashOptions
     from pywing.platforms.mac.gif import decode_gif
     from pywing.platforms.mac.host import MacHost
@@ -400,6 +403,7 @@ def test_mac_splash_plays_a_gif_and_stops_on_request(tmp_path: Path) -> None:
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_splash_falls_back_to_a_still_image(tmp_path: Path) -> None:
     from AppKit import NSImageView
+
     from pywing import SplashOptions
     from pywing.platforms.mac.host import MacHost
     from pywing.window import WindowOptions
@@ -430,6 +434,7 @@ def test_mac_splash_falls_back_to_a_still_image(tmp_path: Path) -> None:
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_create_window_attaches_and_stops_the_splash_animator(tmp_path: Path) -> None:
     from AppKit import NSApplication
+
     from pywing import SplashOptions
     from pywing.platforms.mac.host import MacHost
     from pywing.window import WindowOptions
@@ -484,6 +489,7 @@ def test_mac_dev_reload_socket(tmp_path: Path) -> None:
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_scheme_handler_serves_files_and_rejects_traversal(tmp_path: Path) -> None:
     from Foundation import NSURL
+
     from pywing.platforms.mac.resources import PywingSchemeHandler
 
     (tmp_path / "index.html").write_text("<h1>ok</h1>", encoding="utf-8")
@@ -526,6 +532,7 @@ def test_mac_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
         NSResizableWindowMask,
         NSTitledWindowMask,
     )
+
     from pywing.platforms.mac.host import MacHost
     from pywing.window import WindowNotFoundError, WindowOptions
 

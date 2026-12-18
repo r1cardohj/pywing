@@ -424,9 +424,9 @@ def _launch(launcher: Path, work_dir: Path, phase: str) -> dict[str, object]:
     )
     try:
         output, _ = process.communicate(timeout=LAUNCH_TIMEOUT)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         _terminate_process_tree(process)
-        raise RuntimeError(f"packaged app timed out during phase {phase}")
+        raise RuntimeError(f"packaged app timed out during phase {phase}") from exc
     finally:
         output = output if "output" in locals() else ""
         log_path = work_dir / "logs" / f"launch-{phase}.log"
