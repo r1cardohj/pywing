@@ -98,12 +98,18 @@ def test_cli_help() -> None:
     assert "init" in result.output
     assert "dev" in result.output
     assert "build" in result.output
+    assert "doctor" in result.output
 
     init_help = runner.invoke(main, ["init", "--help"])
     assert init_help.exit_code == 0
     assert "current directory" in init_help.output.lower()
     assert "toml-only" not in init_help.output
     assert "--force" not in init_help.output
+
+    doctor_help = runner.invoke(main, ["doctor", "--help"])
+    assert doctor_help.exit_code == 0
+    assert "diagnose" in doctor_help.output.lower()
+    assert "--json" in doctor_help.output
 
 
 def _assert_scaffolded_app(app_dir: Path, *, name: str, title: str | None = None) -> None:
