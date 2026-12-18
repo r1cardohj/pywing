@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import difflib
 import os
 import string
 import sys
 import tomllib
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -12,6 +14,37 @@ from typing import Any
 DEFAULT_FRONTEND_DIR = "src"
 DEFAULT_FRONTEND_DIST = "dist-frontend"
 ARTIFACT_NAME_FIELDS = frozenset({"name", "version", "platform", "arch", "format"})
+_BUNDLE_FORMATS = frozenset({"dir", "app", "dmg", "zip", "installer"})
+
+
+class ConfigError(ValueError):
+    """A pywing.toml validation error with location and remediation guidance."""
+
+    def __init__(
+        self,
+        path: Path,
+        key: str,
+        message: str,
+        *,
+        hint: str | None = None,
+    ) -> None:
+        self.path = path
+        self.key = key
+        self.message = message
+        self.hint = hint
+        super().__init__(self._format())
+
+    def _format(self) -> str:
+        key = self.key
+        if "." in key:
+            section, _, rest = key.partition(".")
+            formatted_key = f"[{section}].{rest}"
+        else:
+            formatted_key = f"[{key}]"
+        text = f"{self.path}: {formatted_key} {self.message}"
+        if self.hint:
+            text += f"\n  hint: {self.hint}"
+        return text
 
 
 @dataclass(frozen=True)
@@ -140,70 +173,191 @@ def find_project_root(start: Path | None = None) -> Path | None:
     return None
 
 
-def _build_string_list(build: dict[str, Any], key: str) -> tuple[str, ...]:
+def _type_name(value: Any) -> str:
+    return type(value).__name__
+
+
+def _require_str(
+    value: Any,
+    path: Path,
+    key: str,
+    *,
+    allow_empty: bool = False,
+    default: str | None = None,
+) -> str | None:
+    if value is None:
+        return default
+    if not isinstance(value, str):
+        raise ConfigError(
+            path,
+            key,
+            f"must be a non-empty string, got {_type_name(value)}",
+            hint="Use a quoted TOML string, e.g. \"value\".",
+        )
+    text = value.strip()
+    if not allow_empty and not text:
+        raise ConfigError(
+            path,
+            key,
+            "must be a non-empty string",
+            hint="Remove the field or provide a non-empty value.",
+        )
+    return text
+
+
+def _require_bool(value: Any, path: Path, key: str, *, default: bool) -> bool:
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise ConfigError(
+            path,
+            key,
+            f"must be a boolean, got {_type_name(value)}",
+            hint="Use true or false (without quotes).",
+        )
+    return value
+
+
+def _require_int(
+    value: Any,
+    path: Path,
+    key: str,
+    *,
+    default: int,
+    minimum: int | None = None,
+    maximum: int | None = None,
+) -> int:
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ConfigError(
+            path,
+            key,
+            f"must be an integer, got {_type_name(value)}",
+            hint="Use a whole number without quotes, e.g. 960.",
+        )
+    if minimum is not None and value < minimum:
+        raise ConfigError(
+            path,
+            key,
+            f"must be at least {minimum}, got {value}",
+            hint=f"Choose a value between {minimum} and {maximum or 'unlimited'}.",
+        )
+    if maximum is not None and value > maximum:
+        raise ConfigError(
+            path,
+            key,
+            f"must be at most {maximum}, got {value}",
+            hint=f"Choose a value between {minimum or 0} and {maximum}.",
+        )
+    return value
+
+
+def _warn_unknown_fields(
+    table: dict[str, Any],
+    allowed: set[str],
+    section: str,
+    path: Path,
+) -> None:
+    for field_name in sorted(set(table) - allowed):
+        suggestion = difflib.get_close_matches(field_name, allowed, n=1)
+        hint = f' did you mean "{suggestion[0]}"?' if suggestion else ""
+        warnings.warn(
+            f'{path}: [{section}] unknown field "{field_name}";{hint}',
+            UserWarning,
+            stacklevel=3,
+        )
+
+
+def _build_string_list(
+    build: dict[str, Any], key: str, path: Path
+) -> tuple[str, ...]:
     value = build.get(key)
     if value is None:
         return ()
     if not isinstance(value, list) or not all(
         isinstance(item, str) and item.strip() for item in value
     ):
-        raise ValueError(
-            f"pywing.toml [build].{key} must be a list of non-empty strings"
+        raise ConfigError(
+            path,
+            f"build.{key}",
+            "must be a list of non-empty strings",
+            hint='Example: ["package-one", "package-two"].',
         )
     return tuple(item.strip() for item in value)
 
 
-def _command_list(build: dict[str, Any], key: str) -> tuple[str, ...]:
+def _command_list(
+    build: dict[str, Any], key: str, path: Path
+) -> tuple[str, ...]:
     value = build.get(key)
     if value is None:
         return ()
     if isinstance(value, str):
         text = value.strip()
         if not text:
-            raise ValueError(
-                f"pywing.toml [build].{key} must be a non-empty string "
-                "or a list of non-empty strings"
+            raise ConfigError(
+                path,
+                f"build.{key}",
+                "must be a non-empty string or a list of non-empty strings",
+                hint='Example: "npm run postbuild" or ["cmd1", "cmd2"].',
             )
         return (text,)
     if not isinstance(value, list) or not all(
         isinstance(item, str) and item.strip() for item in value
     ):
-        raise ValueError(
-            f"pywing.toml [build].{key} must be a non-empty string "
-            "or a list of non-empty strings"
+        raise ConfigError(
+            path,
+            f"build.{key}",
+            "must be a non-empty string or a list of non-empty strings",
+            hint='Example: "npm run postbuild" or ["cmd1", "cmd2"].',
         )
     return tuple(item.strip() for item in value)
 
 
-def _parse_file_patterns(build: dict[str, Any]) -> tuple[str, ...]:
+def _parse_file_patterns(build: dict[str, Any], path: Path) -> tuple[str, ...]:
     patterns: list[str] = []
-    for raw in _build_string_list(build, "files"):
+    for raw in _build_string_list(build, "files", path):
         negated = raw.startswith("!")
         pattern = raw[1:].strip() if negated else raw
         if not pattern:
-            raise ValueError("pywing.toml [build].files patterns must not be empty")
+            raise ConfigError(
+                path,
+                "build.files",
+                "patterns must not be empty",
+                hint='Use relative glob patterns such as "src-pywing/**".',
+            )
         pattern = pattern.replace("\\", "/")
         while pattern.startswith("./"):
             pattern = pattern[2:]
         if pattern.startswith("/") or (
             len(pattern) >= 2 and pattern[1] == ":"
         ):
-            raise ValueError(
-                f"pywing.toml [build].files pattern must be relative: {raw!r}"
+            raise ConfigError(
+                path,
+                "build.files",
+                f"pattern must be relative: {raw!r}",
+                hint="Remove the leading drive letter or slash.",
             )
         parts = [part for part in pattern.split("/") if part not in {"", "."}]
         if not parts or ".." in parts:
-            raise ValueError(
-                f"pywing.toml [build].files pattern is unsafe: {raw!r}"
+            raise ConfigError(
+                path,
+                "build.files",
+                f"pattern is unsafe: {raw!r}",
+                hint='Avoid ".." and empty path segments.',
             )
         patterns.append(("!" if negated else "") + "/".join(parts))
     return tuple(patterns)
 
 
-def _normalize_extra_destination(raw: Any, label: str) -> str:
+def _normalize_extra_destination(raw: Any, label: str, path: Path) -> str:
     if not isinstance(raw, str) or not raw.strip():
-        raise ValueError(
-            f"pywing.toml {label}.destination must be a non-empty string"
+        raise ConfigError(
+            path,
+            label,
+            "destination must be a non-empty string",
+            hint='Example: destination = "assets".',
         )
     destination = raw.strip().replace("\\", "/")
     while destination.startswith("./"):
@@ -214,13 +368,19 @@ def _normalize_extra_destination(raw: Any, label: str) -> str:
         or destination.startswith("/")
         or (len(destination) >= 2 and destination[1] == ":")
     ):
-        raise ValueError(
-            f"pywing.toml {label}.destination must be relative to the resource root"
+        raise ConfigError(
+            path,
+            label,
+            "destination must be relative to the resource root",
+            hint="Remove the leading drive letter or slash.",
         )
     parts = [part for part in destination.split("/") if part not in {"", "."}]
     if not parts or ".." in parts:
-        raise ValueError(
-            f"pywing.toml {label}.destination is unsafe: {raw!r}"
+        raise ConfigError(
+            path,
+            label,
+            f"destination is unsafe: {raw!r}",
+            hint='Avoid ".." and empty path segments.',
         )
     return "/".join(parts)
 
@@ -234,224 +394,246 @@ def _default_extra_destination(project_root: Path, source: Path) -> str:
 
 
 def _parse_extra_resources(
-    project_root: Path, build: dict[str, Any]
+    project_root: Path, build: dict[str, Any], path: Path
 ) -> tuple[ExtraResource, ...]:
     value = build.get("extra_resources")
     if value is None:
         return ()
     if not isinstance(value, list):
-        raise ValueError(
-            "pywing.toml [build].extra_resources must be a list of paths or tables"
+        raise ConfigError(
+            path,
+            "build.extra_resources",
+            "must be a list of paths or tables",
+            hint='Example: ["assets", {source = "config.json", destination = "config.json"}].',
         )
     root = project_root.resolve()
     entries: list[ExtraResource] = []
     for index, item in enumerate(value):
-        label = f"[build].extra_resources[{index}]"
+        label = f"build.extra_resources[{index}]"
         raw_destination: Any = None
         if isinstance(item, str):
             raw_source = item.strip()
             if not raw_source:
-                raise ValueError(
-                    f"pywing.toml {label} must be a non-empty path string"
+                raise ConfigError(
+                    path,
+                    label,
+                    "must be a non-empty path string",
+                    hint='Use a relative path such as "assets".',
                 )
         elif isinstance(item, dict):
             unknown = sorted(set(item) - {"source", "destination"})
             if unknown:
-                raise ValueError(
-                    f"pywing.toml {label} has unknown key(s): "
-                    + ", ".join(unknown)
+                raise ConfigError(
+                    path,
+                    label,
+                    "has unknown key(s): " + ", ".join(unknown),
+                    hint="Only source and destination are supported.",
                 )
             raw_source_value = item.get("source")
             if not isinstance(raw_source_value, str) or not raw_source_value.strip():
-                raise ValueError(
-                    f"pywing.toml {label}.source must be a non-empty string"
+                raise ConfigError(
+                    path,
+                    f"{label}.source",
+                    "must be a non-empty string",
+                    hint='Example: source = "assets".',
                 )
             raw_source = raw_source_value.strip()
             raw_destination = item.get("destination")
         else:
-            raise ValueError(
-                f"pywing.toml {label} must be a path string or a table with 'source'"
+            raise ConfigError(
+                path,
+                label,
+                "must be a path string or a table with 'source'",
+                hint='Use "assets" or {source = "assets", destination = "assets"}.',
             )
         source_path = Path(raw_source).expanduser()
         source = (
             source_path if source_path.is_absolute() else root / source_path
         ).resolve()
         if source == root:
-            raise ValueError(
-                f"pywing.toml {label} source must not be the project root"
+            raise ConfigError(
+                path,
+                f"{label}.source",
+                "must not be the project root",
+                hint="Choose a specific file or subdirectory.",
             )
         destination = (
             _default_extra_destination(root, source)
             if raw_destination is None
-            else _normalize_extra_destination(raw_destination, label)
+            else _normalize_extra_destination(raw_destination, label, path)
         )
         entries.append(ExtraResource(source=source, destination=destination))
     return tuple(entries)
 
 
-def _parse_artifact_name(build: dict[str, Any]) -> str | None:
+def _parse_artifact_name(build: dict[str, Any], path: Path) -> str | None:
     raw = build.get("artifact_name")
     if raw is None:
         return None
     if not isinstance(raw, str) or not raw.strip():
-        raise ValueError(
-            "pywing.toml [build].artifact_name must be a non-empty string"
+        raise ConfigError(
+            path,
+            "build.artifact_name",
+            "must be a non-empty string",
+            hint='Example: "{name}-{version}-{platform}".',
         )
     template = raw.strip()
     if "/" in template or "\\" in template:
-        raise ValueError(
-            "pywing.toml [build].artifact_name must not contain path separators"
+        raise ConfigError(
+            path,
+            "build.artifact_name",
+            "must not contain path separators",
+            hint="Use placeholders such as {name}, {version}, {platform}, {arch}, {format}.",
         )
     try:
         parsed = list(string.Formatter().parse(template))
     except ValueError as exc:
-        raise ValueError(
-            f"pywing.toml [build].artifact_name is invalid: {exc}"
+        raise ConfigError(
+            path,
+            "build.artifact_name",
+            f"is invalid: {exc}",
+            hint="Check braces and placeholder syntax.",
         ) from exc
     for _literal, field_name, format_spec, conversion in parsed:
         if field_name is None:
             continue
         if field_name not in ARTIFACT_NAME_FIELDS:
             allowed = ", ".join(sorted(ARTIFACT_NAME_FIELDS))
-            raise ValueError(
-                "pywing.toml [build].artifact_name has unknown placeholder "
-                f"{{{field_name}}}; allowed: {allowed}"
+            raise ConfigError(
+                path,
+                "build.artifact_name",
+                f"has unknown placeholder {{{field_name}}}",
+                hint=f"Allowed placeholders: {allowed}.",
             )
         if format_spec or conversion:
-            raise ValueError(
-                "pywing.toml [build].artifact_name does not support "
-                "format specs or conversions"
+            raise ConfigError(
+                path,
+                "build.artifact_name",
+                "does not support format specs or conversions",
+                hint="Use simple placeholders like {name} instead of {name:>10}.",
             )
     return template
 
 
-def _parse_stdlib_modules(build: dict[str, Any], key: str) -> tuple[str, ...]:
+def _parse_stdlib_modules(
+    build: dict[str, Any], key: str, path: Path
+) -> tuple[str, ...]:
     modules: list[str] = []
-    for raw in _build_string_list(build, key):
+    for raw in _build_string_list(build, key, path):
         name = raw.strip()
         parts = name.split(".")
         if not name or any(not part.isidentifier() for part in parts):
-            raise ValueError(
-                f"pywing.toml [build].{key} entries must be dotted Python "
-                f"module names, got {raw!r}"
+            raise ConfigError(
+                path,
+                f"build.{key}",
+                f"entries must be dotted Python module names, got {raw!r}",
+                hint='Example: ["sqlite3", "email.parser"].',
             )
         modules.append(name)
     return tuple(modules)
 
 
-def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildOptions:
-    precompile = build.get("precompile", True)
-    if not isinstance(precompile, bool):
-        raise ValueError("pywing.toml [build].precompile must be a boolean")
-
-    prune_stdlib = build.get("prune_stdlib", True)
-    if not isinstance(prune_stdlib, bool):
-        raise ValueError("pywing.toml [build].prune_stdlib must be a boolean")
-
-    bytecode_only = build.get("bytecode_only", True)
-    if not isinstance(bytecode_only, bool):
-        raise ValueError("pywing.toml [build].bytecode_only must be a boolean")
-
-    prune_pywin32 = build.get("prune_pywin32", True)
-    if not isinstance(prune_pywin32, bool):
-        raise ValueError("pywing.toml [build].prune_pywin32 must be a boolean")
+def _parse_fast_options(
+    project_root: Path, build: dict[str, Any], path: Path
+) -> FastBuildOptions:
+    precompile = _require_bool(
+        build.get("precompile"), path, "build.precompile", default=True
+    )
+    prune_stdlib = _require_bool(
+        build.get("prune_stdlib"), path, "build.prune_stdlib", default=True
+    )
+    bytecode_only = _require_bool(
+        build.get("bytecode_only"), path, "build.bytecode_only", default=True
+    )
+    prune_pywin32 = _require_bool(
+        build.get("prune_pywin32"), path, "build.prune_pywin32", default=True
+    )
 
     def _paths(key: str) -> tuple[Path, ...]:
         return tuple(
             (project_root / raw).resolve()
-            for raw in _build_string_list(build, key)
+            for raw in _build_string_list(build, key, path)
         )
 
     raw_icon = build.get("icon")
     if raw_icon is None:
         icon = None
-    elif not isinstance(raw_icon, str) or not raw_icon.strip():
-        raise ValueError("pywing.toml [build].icon must be a non-empty string")
     else:
-        icon = (project_root / raw_icon.strip()).resolve()
+        icon_text = _require_str(raw_icon, path, "build.icon")
+        icon = (project_root / icon_text).resolve()
 
     raw_bundle = build.get("bundle", "dir")
-    if not isinstance(raw_bundle, str) or not raw_bundle.strip():
-        raise ValueError("pywing.toml [build].bundle must be a non-empty string")
-    bundle = raw_bundle.strip().lower()
-    if bundle not in {"dir", "app", "dmg", "zip", "installer"}:
-        raise ValueError(
-            "pywing.toml [build].bundle must be one of: "
-            "dir, app, dmg, zip, installer"
+    bundle_text = _require_str(raw_bundle, path, "build.bundle", default="dir")
+    bundle = bundle_text.lower()
+    if bundle not in _BUNDLE_FORMATS:
+        raise ConfigError(
+            path,
+            "build.bundle",
+            f"must be one of: {', '.join(sorted(_BUNDLE_FORMATS))}",
+            hint='Example: bundle = "dir".',
         )
 
     raw_publisher = build.get("publisher")
-    if raw_publisher is None:
-        publisher = None
-    elif not isinstance(raw_publisher, str) or not raw_publisher.strip():
-        raise ValueError(
-            "pywing.toml [build].publisher must be a non-empty string"
-        )
-    else:
-        publisher = raw_publisher.strip()
+    publisher = (
+        None
+        if raw_publisher is None
+        else _require_str(raw_publisher, path, "build.publisher")
+    )
 
-    sign = build.get("sign", True)
-    if not isinstance(sign, bool):
-        raise ValueError("pywing.toml [build].sign must be a boolean")
+    sign = _require_bool(build.get("sign"), path, "build.sign", default=True)
 
     raw_identity = build.get("signing_identity")
-    if raw_identity is None:
-        signing_identity = None
-    elif not isinstance(raw_identity, str) or not raw_identity.strip():
-        raise ValueError(
-            "pywing.toml [build].signing_identity must be a non-empty string"
-        )
-    else:
-        signing_identity = raw_identity.strip()
+    signing_identity = (
+        None
+        if raw_identity is None
+        else _require_str(raw_identity, path, "build.signing_identity")
+    )
 
     hardened_runtime = build.get("hardened_runtime")
     if hardened_runtime is not None and not isinstance(hardened_runtime, bool):
-        raise ValueError(
-            "pywing.toml [build].hardened_runtime must be a boolean"
+        raise ConfigError(
+            path,
+            "build.hardened_runtime",
+            f"must be a boolean, got {_type_name(hardened_runtime)}",
+            hint="Use true or false (without quotes).",
         )
 
     raw_entitlements = build.get("entitlements")
     if raw_entitlements is None:
         entitlements = None
-    elif not isinstance(raw_entitlements, str) or not raw_entitlements.strip():
-        raise ValueError(
-            "pywing.toml [build].entitlements must be a non-empty string"
-        )
     else:
-        entitlements = (project_root / raw_entitlements.strip()).resolve()
+        entitlements_text = _require_str(raw_entitlements, path, "build.entitlements")
+        entitlements = (project_root / entitlements_text).resolve()
 
-    notarize = build.get("notarize", False)
-    if not isinstance(notarize, bool):
-        raise ValueError("pywing.toml [build].notarize must be a boolean")
+    notarize = _require_bool(
+        build.get("notarize"), path, "build.notarize", default=False
+    )
 
     raw_notary_profile = build.get("notarize_keychain_profile")
-    if raw_notary_profile is None:
-        notarize_keychain_profile = None
-    elif not isinstance(raw_notary_profile, str) or not raw_notary_profile.strip():
-        raise ValueError(
-            "pywing.toml [build].notarize_keychain_profile must be a non-empty string"
-        )
-    else:
-        notarize_keychain_profile = raw_notary_profile.strip()
+    notarize_keychain_profile = (
+        None
+        if raw_notary_profile is None
+        else _require_str(raw_notary_profile, path, "build.notarize_keychain_profile")
+    )
 
     return FastBuildOptions(
-        include_packages=_build_string_list(build, "include_packages"),
-        exclude_packages=_build_string_list(build, "exclude_packages"),
-        extras=_build_string_list(build, "extras"),
+        include_packages=_build_string_list(build, "include_packages", path),
+        exclude_packages=_build_string_list(build, "exclude_packages", path),
+        extras=_build_string_list(build, "extras", path),
         hookspath=_paths("hookspath"),
         runtime_hooks=_paths("runtime_hooks"),
         precompile=precompile,
         bytecode_only=bytecode_only,
         prune_stdlib=prune_stdlib,
         prune_pywin32=prune_pywin32,
-        include_stdlib=_parse_stdlib_modules(build, "include_stdlib"),
-        exclude_stdlib=_parse_stdlib_modules(build, "exclude_stdlib"),
+        include_stdlib=_parse_stdlib_modules(build, "include_stdlib", path),
+        exclude_stdlib=_parse_stdlib_modules(build, "exclude_stdlib", path),
         icon=icon,
-        files=_parse_file_patterns(build),
-        extra_resources=_parse_extra_resources(project_root, build),
-        after_pack=_command_list(build, "after_pack"),
-        after_sign=_command_list(build, "after_sign"),
-        artifact_name=_parse_artifact_name(build),
+        files=_parse_file_patterns(build, path),
+        extra_resources=_parse_extra_resources(project_root, build, path),
+        after_pack=_command_list(build, "after_pack", path),
+        after_sign=_command_list(build, "after_sign", path),
+        artifact_name=_parse_artifact_name(build, path),
         bundle=bundle,
         publisher=publisher,
         sign=sign,
@@ -463,17 +645,76 @@ def _parse_fast_options(project_root: Path, build: dict[str, Any]) -> FastBuildO
     )
 
 
-def _parse_dev_url(raw: str) -> tuple[str, int]:
+def _parse_dev_url(raw: str, path: Path, key: str) -> tuple[str, int]:
     text = raw.strip()
     if "://" in text:
         text = text.split("://", 1)[1]
     host, _, port_s = text.partition(":")
     host = host or "127.0.0.1"
+    port_text = port_s or "5173"
     try:
-        port = int(port_s or "5173")
-    except ValueError:
-        port = 5173
+        port = int(port_text)
+    except ValueError as exc:
+        raise ConfigError(
+            path,
+            key,
+            f"port must be an integer, got {port_text!r}",
+            hint='Use a URL such as "http://127.0.0.1:5173".',
+        ) from exc
+    if not 1 <= port <= 65535:
+        raise ConfigError(
+            path,
+            key,
+            f"port must be between 1 and 65535, got {port}",
+            hint='Use a URL such as "http://127.0.0.1:5173".',
+        )
     return host, port
+
+
+_APP_FIELDS = {
+    "name",
+    "entry",
+    "title",
+    "width",
+    "height",
+    "url",
+    "bundle_id",
+    "frontend_dir",
+    "dev_url",
+}
+_BUILD_FIELDS = {
+    "output",
+    "frontend_dir",
+    "frontend_dist",
+    "dev_url",
+    "before_dev_command",
+    "before_build_command",
+    "include_packages",
+    "exclude_packages",
+    "extras",
+    "hookspath",
+    "runtime_hooks",
+    "precompile",
+    "bytecode_only",
+    "prune_stdlib",
+    "prune_pywin32",
+    "include_stdlib",
+    "exclude_stdlib",
+    "icon",
+    "files",
+    "extra_resources",
+    "after_pack",
+    "after_sign",
+    "artifact_name",
+    "bundle",
+    "publisher",
+    "sign",
+    "signing_identity",
+    "hardened_runtime",
+    "entitlements",
+    "notarize",
+    "notarize_keychain_profile",
+}
 
 
 def load_project(root: Path | None = None, *, require_entry: bool = True) -> PywingProject:
@@ -490,15 +731,53 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
             "Run inside a pywing app, or pass --path."
         )
 
-    data = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+    try:
+        data = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(
+            toml_path,
+            "file",
+            f"invalid TOML: {exc}",
+            hint="Check the TOML syntax near the reported line.",
+        ) from exc
+
     app = data.get("app") or {}
     build = data.get("build") or {}
     plugins = data.get("plugins") or {}
+    if not isinstance(app, dict):
+        raise ConfigError(
+            toml_path,
+            "app",
+            f"must be a table, got {_type_name(app)}",
+            hint="Use [app] to start the application section.",
+        )
+    if not isinstance(build, dict):
+        raise ConfigError(
+            toml_path,
+            "build",
+            f"must be a table, got {_type_name(build)}",
+            hint="Use [build] to start the build section.",
+        )
     if not isinstance(plugins, dict):
-        raise ValueError("pywing.toml [plugins] must be a table")
+        raise ConfigError(
+            toml_path,
+            "plugins",
+            f"must be a table, got {_type_name(plugins)}",
+            hint="Use [plugins] to start the plugins section.",
+        )
 
-    name = str(app.get("name") or project_root.name)
-    entry_rel = str(app.get("entry") or "src-pywing/main.py")
+    _warn_unknown_fields(app, _APP_FIELDS, "app", toml_path)
+    _warn_unknown_fields(build, _BUILD_FIELDS, "build", toml_path)
+
+    name = _require_str(
+        app.get("name"), toml_path, "app.name", default=project_root.name
+    )
+    entry_rel = _require_str(
+        app.get("entry"),
+        toml_path,
+        "app.entry",
+        default="src-pywing/main.py",
+    )
     entry = (project_root / entry_rel).resolve()
     if (
         require_entry
@@ -507,54 +786,110 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
     ):
         raise FileNotFoundError(f"entry not found: {entry}")
 
-    frontend_rel = str(
-        build.get("frontend_dir") or app.get("frontend_dir") or DEFAULT_FRONTEND_DIR
+    frontend_rel = _require_str(
+        build.get("frontend_dir") or app.get("frontend_dir"),
+        toml_path,
+        "build.frontend_dir",
+        default=DEFAULT_FRONTEND_DIR,
     )
     frontend_dir = (project_root / frontend_rel).resolve()
     frontend_dist = (
         project_root
-        / str(build.get("frontend_dist") or DEFAULT_FRONTEND_DIST)
+        / _require_str(
+            build.get("frontend_dist"),
+            toml_path,
+            "build.frontend_dist",
+            default=DEFAULT_FRONTEND_DIST,
+        )
     ).resolve()
 
     raw_dev_url = build.get("dev_url") or app.get("dev_url")
-    dev_url = str(raw_dev_url).strip().rstrip("/") if raw_dev_url else None
+    dev_url = (
+        _require_str(raw_dev_url, toml_path, "build.dev_url", allow_empty=True)
+        if raw_dev_url is not None
+        else None
+    )
+    if dev_url is not None:
+        dev_url = dev_url.rstrip("/")
     if dev_url == "":
         dev_url = None
     host, port = (
-        _parse_dev_url(dev_url) if dev_url is not None else ("127.0.0.1", 5173)
+        _parse_dev_url(dev_url, toml_path, "build.dev_url")
+        if dev_url is not None
+        else ("127.0.0.1", 5173)
     )
-    before_dev_command = str(build.get("before_dev_command") or "").strip()
-    before_build_command = str(build.get("before_build_command") or "").strip()
+    before_dev_command = _require_str(
+        build.get("before_dev_command"),
+        toml_path,
+        "build.before_dev_command",
+        allow_empty=True,
+        default="",
+    )
+    before_build_command = _require_str(
+        build.get("before_build_command"),
+        toml_path,
+        "build.before_build_command",
+        allow_empty=True,
+        default="",
+    )
     if before_dev_command and dev_url is None:
-        raise ValueError(
-            "pywing.toml [build] before_dev_command requires dev_url"
+        raise ConfigError(
+            toml_path,
+            "build.before_dev_command",
+            "requires dev_url",
+            hint='Set dev_url, e.g. dev_url = "http://127.0.0.1:5173".',
         )
     raw_bundle_id = app.get("bundle_id")
-    if raw_bundle_id is None:
-        bundle_id = None
-    elif not isinstance(raw_bundle_id, str) or not raw_bundle_id.strip():
-        raise ValueError("pywing.toml [app].bundle_id must be a non-empty string")
-    else:
-        bundle_id = raw_bundle_id.strip()
+    bundle_id = (
+        None
+        if raw_bundle_id is None
+        else _require_str(raw_bundle_id, toml_path, "app.bundle_id")
+    )
 
     return PywingProject(
         root=project_root,
         name=name,
         entry=entry,
-        title=str(app.get("title") or name),
-        width=int(app.get("width") or 960),
-        height=int(app.get("height") or 640),
-        url=str(app.get("url") or "pywing://localhost/"),
+        title=_require_str(
+            app.get("title"), toml_path, "app.title", default=name
+        ),
+        width=_require_int(
+            app.get("width"),
+            toml_path,
+            "app.width",
+            default=960,
+            minimum=100,
+            maximum=10000,
+        ),
+        height=_require_int(
+            app.get("height"),
+            toml_path,
+            "app.height",
+            default=640,
+            minimum=100,
+            maximum=10000,
+        ),
+        url=_require_str(
+            app.get("url"),
+            toml_path,
+            "app.url",
+            default="pywing://localhost/",
+        ),
         frontend_dir=frontend_dir,
         frontend_dist=frontend_dist,
         dev_url=dev_url,
         dev_host=host,
         dev_port=port,
-        output_dir=(project_root / str(build.get("output") or "dist")).resolve(),
+        output_dir=(
+            project_root
+            / _require_str(
+                build.get("output"), toml_path, "build.output", default="dist"
+            )
+        ).resolve(),
         before_dev_command=before_dev_command,
         before_build_command=before_build_command,
         plugins=dict(plugins),
-        fast_options=_parse_fast_options(project_root, build),
+        fast_options=_parse_fast_options(project_root, build, toml_path),
         bundle_id=bundle_id,
     )
 
