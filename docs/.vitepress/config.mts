@@ -34,6 +34,7 @@ export default defineConfig({
             text: "Guide",
             items: [
               { text: "Beta status & stability", link: "/beta" },
+              { text: "0.1 API stability", link: "/api-stability" },
               { text: "Writing plugins", link: "/plugins" },
               { text: "Frontend mocks", link: "/frontend-mocks" },
             ],
@@ -68,6 +69,7 @@ export default defineConfig({
             text: "指南",
             items: [
               { text: "Beta 状态与稳定性", link: "/zh/beta" },
+              { text: "0.1 API 稳定性", link: "/zh/api-stability" },
               { text: "编写插件", link: "/zh/plugins" },
               { text: "前端 Mock", link: "/zh/frontend-mocks" },
             ],

@@ -56,5 +56,6 @@ refuses to overwrite existing files). To create a subdirectory instead:
 
 This documentation site was just launched and is still being filled in. The
 pages currently available are [Beta status & stability](/beta),
-[Writing plugins](/plugins), and [Frontend mocks](/frontend-mocks). More guides
+[0.1 API stability](/api-stability), [Writing plugins](/plugins), and
+[Frontend mocks](/frontend-mocks). More guides
 (CLI, window API, events, packaging) are planned.
