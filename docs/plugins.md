@@ -48,7 +48,7 @@ to your own npm scope) before publishing if you prefer.
 name = "pywing-plugin-github"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["pywing>=0.0.6"]
+dependencies = ["pywing>=0.0.6,<0.2"]
 
 [project.entry-points."pywing.plugins"]
 github = "pywing_plugin_github:create"
@@ -66,6 +66,32 @@ pywing resolves the installed package through the `pywing.plugins` entry point
 named `github` (falling back to the `pywing_plugin_github:create` module convention
 when entry point metadata is unavailable in a frozen build). No `factory` path is
 needed.
+
+### Compatibility declaration
+
+The `pywing` dependency is also the plugin's compatibility declaration. When
+package metadata is available, development mode, `pyw plugin list`, and fastbuild
+all enforce the same specifier. An incompatible declaration raises
+`PluginCompatibilityError` before the plugin is imported.
+
+A missing declaration means compatibility is unverified, not incompatible; this
+also keeps convention-based frozen builds without distribution metadata usable.
+Local `factory = "module:function"` plugins do not have package compatibility
+metadata.
+
+### Resolution failures
+
+Plugin loading uses distinct error categories:
+
+- `PluginNotFoundError`: no entry point or convention module is installed, or a
+  resolved package module is missing.
+- `PluginCompatibilityError`: the declared pywing range is invalid or excludes
+  the running version.
+- `PluginFactoryError`: the factory cannot be imported, is not callable, raises
+  an exception, or does not return a `Plugin` instance.
+- `TypeError`: the configured options do not match the factory signature.
+- `NotSupportedError`: the plugin or its required capability is unavailable on
+  the current platform.
 
 Options in a table are passed as keyword arguments to the factory:
 

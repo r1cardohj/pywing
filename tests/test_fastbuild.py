@@ -498,7 +498,7 @@ def test_prune_runtime_windows_layout_keeps_stdlib(tmp_path: Path) -> None:
     assert not (runtime_dir / "include").exists()
 
 
-def test_pywing_runtime_dependencies_exclude_build_tooling(tmp_path: Path) -> None:
+def test_pywing_runtime_dependencies_include_plugin_resolver_packaging(tmp_path: Path) -> None:
     site = tmp_path / "site"
     _write_dist(
         site,
@@ -532,11 +532,11 @@ def test_pywing_runtime_dependencies_exclude_build_tooling(tmp_path: Path) -> No
     )
     names = {package.name for package in plan.packages}
     expected = {
-        "darwin": {"pyobjc-framework-cocoa", "pyobjc-framework-webkit"},
-        "win32": {"pywin32"},
-    }.get(sys.platform, set())
+        "darwin": {"packaging", "pyobjc-framework-cocoa", "pyobjc-framework-webkit"},
+        "win32": {"packaging", "pywin32"},
+    }.get(sys.platform, {"packaging"})
     assert names == expected
-    assert not ({"click", "packaging", "watchdog"} & names)
+    assert not ({"click", "watchdog"} & names)
 
 
 def test_app_declared_build_package_is_still_bundled(tmp_path: Path) -> None:

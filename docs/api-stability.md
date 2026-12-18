@@ -126,6 +126,8 @@ Stable:
 - `PluginContext.base_dir` and `PluginContext.services`
 - The `dialogs`, `clipboard`, `notifications`, and `single_instance` services
 - `NotSupportedError`
+- `PluginNotFoundError`, `PluginCompatibilityError`, and `PluginFactoryError`
+  from `pywing.plugins.config`
 - The `pywing.plugins` entry-point group and `create(**options) -> Plugin`
   factory convention
 - Built-in `clipboard`, `dialogs`, `notifications`, and `single_instance` plugins

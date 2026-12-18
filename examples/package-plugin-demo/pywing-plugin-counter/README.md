@@ -30,6 +30,10 @@ declared in `pyproject.toml` (with `pywing_plugin_counter:create` as the convent
 fallback in frozen builds). `pyw build` automatically collects
 `pywing_plugin_counter` into the fastbuild bundle.
 
+The `pywing>=0.0.6,<0.2` dependency in `pyproject.toml` is also the plugin's
+compatibility declaration. Development, plugin inspection, and fastbuild enforce
+it when package metadata is available.
+
 Commands:
 
 - `increment(step?)` — add `step` (or the configured default) and emit

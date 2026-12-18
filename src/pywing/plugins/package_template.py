@@ -89,6 +89,11 @@ declared in `pyproject.toml` (with `{module_name}:create` as the convention
 fallback in frozen builds). `pyw build` automatically collects `{module_name}`
 into the fastbuild bundle.
 
+The `pywing>=0.0.6,<0.2` dependency in `pyproject.toml` is also the plugin's
+compatibility declaration. Development, `pyw plugin list`, and fastbuild enforce
+it when package metadata is available. A missing declaration means compatibility
+is unverified, not that the plugin is incompatible.
+
 ## Frontend package
 
 `js/` is a standard TypeScript npm package that calls the plugin through
@@ -164,7 +169,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
-  "pywing>=0.0.6",
+  "pywing>=0.0.6,<0.2",
 ]
 
 [project.entry-points."pywing.plugins"]

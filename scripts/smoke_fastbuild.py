@@ -176,7 +176,7 @@ def _create_project(work_dir: Path) -> tuple[Path, Path]:
             ),
         },
         top_level=["pywing_plugin_smoke"],
-        requires=("smoke-plugin-dep>=1.0",),
+        requires=("smoke-plugin-dep>=1.0", "pywing>=0.0.6,<0.2"),
         entry_points="[pywing.plugins]\nsmoke = pywing_plugin_smoke:create\n",
     )
 
@@ -333,6 +333,7 @@ def main() -> int:
         )
         package_names = {package["name"] for package in manifest["packages"]}
         expected_packages = {
+            "packaging",
             "smoke-dep",
             "smoke-dynamic-dep",
             "smoke-plugin-dep",
@@ -365,6 +366,7 @@ def main() -> int:
             raise SystemExit("plugin dependency is missing its plugin provenance")
         site_packages = bundle / "app" / "site-packages"
         for relative in (
+            "packaging/requirements.pyc",
             "smoke_dep/helpers.pyc",
             "smoke_dynamic_dep/payload.pyc",
             "smoke_dynamic_dep/data/message.txt",

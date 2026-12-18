@@ -1,34 +1,10 @@
-"""Load plugins registered in ``pywing.toml`` under ``[plugins]``.
+"""Resolve and load plugins configured in ``pywing.toml``.
 
-Supported forms::
-
-    [plugins]
-    dialogs = true
-    clipboard = true
-    notifications = true
-    github = true              # installed package's pywing.plugins entry point
-
-    [plugins.single_instance]
-    app_id = "com.example.app"
-    activate = true
-
-    [plugins.github]
-    token = "ghp_..."          # name is resolved via entry point / convention
-
-    [plugins.my_plugin]
-    factory = "my_app.plugins:create_plugin"   # module:callable
-    some_option = "value"
-
-A package plugin can be installed from PyPI / Git / a local path and exposes an
-entry point named after the plugin:
-
-    [project.entry-points."pywing.plugins"]
-    github = "pywing_plugin_github:create"
-
-If entry point metadata is not available (for example in a frozen build),
-``pywing_plugin_<name>:create`` is used as the fallback convention.
-
-A plugin can be disabled with ``false`` or ``enabled = false``.
+Package plugins resolve through the ``pywing.plugins`` entry-point group, then
+through the ``pywing_plugin_<name>:create`` module convention. Package metadata
+may declare a compatible pywing range with ``Requires-Dist: pywing...``; when
+present, that declaration is enforced consistently by development, inspection,
+and fastbuild resolution.
 """
 
 from __future__ import annotations
@@ -36,8 +12,16 @@ from __future__ import annotations
 import importlib
 import importlib.metadata
 import importlib.util
+import inspect
+import sys
+from dataclasses import dataclass, field
 from typing import Any
 
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
+
+from pywing import __version__ as PYWING_VERSION
+from pywing.platforms.capabilities import NotSupportedError
 from pywing.plugins.base import Plugin
 
 ENTRY_POINT_GROUP = "pywing.plugins"
@@ -60,6 +44,32 @@ BUILTIN_DESCRIPTIONS: dict[str, str] = {
     "single_instance": "Single-instance lock and activation",
     "global_shortcut": "Global keyboard shortcut registration and events",
 }
+
+
+class PluginNotFoundError(ValueError):
+    """No installed package or module can satisfy a configured plugin."""
+
+
+class PluginCompatibilityError(ValueError):
+    """A plugin's declared pywing requirement excludes the running version."""
+
+
+class PluginFactoryError(RuntimeError):
+    """A resolved plugin factory cannot be imported or called successfully."""
+
+
+@dataclass(frozen=True)
+class _PluginSpec:
+    name: str
+    module: str
+    attribute: str
+    options: dict[str, Any]
+    source: str
+    distribution: Any = field(default=None, compare=False, repr=False)
+
+    @property
+    def location(self) -> str:
+        return f"{self.module}:{self.attribute}"
 
 
 def _parse_factory(name: str, factory_spec: Any) -> tuple[str, str]:
@@ -104,10 +114,29 @@ def _convention_module_name(name: str) -> str:
     return "pywing_plugin_" + name.strip().lower().replace("-", "_")
 
 
-def _entry_point_spec(name: str) -> tuple[str, str] | None:
+def _package_name_hint(name: str) -> str:
+    return "pywing-plugin-" + name.strip().lower().replace("_", "-")
+
+
+def _distribution_name(dist: Any) -> str:
+    try:
+        metadata = dist.metadata
+    except Exception:  # noqa: BLE001 — incomplete metadata in frozen builds
+        metadata = None
+    if metadata is not None:
+        try:
+            name = metadata.get("Name")
+        except Exception:  # noqa: BLE001
+            name = None
+        if name:
+            return str(name)
+    return str(getattr(dist, "name", "") or "unknown distribution")
+
+
+def _entry_point_spec(name: str) -> tuple[str, str, Any | None] | None:
     try:
         entry_points = importlib.metadata.entry_points(group=ENTRY_POINT_GROUP)
-    except Exception:  # noqa: BLE001 — metadata lookup must not break startup
+    except Exception:  # noqa: BLE001 — metadata may be absent in frozen builds
         return None
     for entry_point in entry_points:
         if getattr(entry_point, "name", None) != name:
@@ -117,15 +146,33 @@ def _entry_point_spec(name: str) -> tuple[str, str] | None:
         module_name = module_name.strip()
         attr = attr.strip()
         if not sep or not module_name or not attr:
-            raise ValueError(
+            raise PluginFactoryError(
                 f"plugin {name!r} has an invalid {ENTRY_POINT_GROUP} entry point: "
                 f"{value!r}"
             )
-        return module_name, attr
+        return module_name, attr, getattr(entry_point, "dist", None)
     return None
 
 
-def _convention_plugin_spec(name: str) -> tuple[str, str] | None:
+def _distribution_for_module(module_name: str, plugin_name: str) -> Any | None:
+    try:
+        mapping = importlib.metadata.packages_distributions()
+    except Exception:  # noqa: BLE001 — optional metadata
+        mapping = {}
+    for dist_name in mapping.get(module_name, ()):
+        try:
+            return importlib.metadata.distribution(dist_name)
+        except importlib.metadata.PackageNotFoundError:
+            continue
+    try:
+        return importlib.metadata.distribution(_package_name_hint(plugin_name))
+    except importlib.metadata.PackageNotFoundError:
+        return None
+    except Exception:  # noqa: BLE001 — optional metadata
+        return None
+
+
+def _convention_plugin_spec(name: str) -> tuple[str, str, Any | None] | None:
     module_name = _convention_module_name(name)
     try:
         spec = importlib.util.find_spec(module_name)
@@ -133,42 +180,86 @@ def _convention_plugin_spec(name: str) -> tuple[str, str] | None:
         return None
     if spec is None:
         return None
-    return module_name, "create"
+    return module_name, "create", _distribution_for_module(module_name, name)
 
 
-def _installed_plugin_spec(name: str) -> tuple[str, str] | None:
-    """Resolve an installed plugin package by entry point or module convention."""
-    return _entry_point_spec(name) or _convention_plugin_spec(name)
+def _installed_plugin_spec(name: str) -> tuple[str, str, Any | None, str] | None:
+    """Resolve an installed package by entry point or module convention."""
+    entry_point = _entry_point_spec(name)
+    if entry_point is not None:
+        module, attr, dist = entry_point
+        return module, attr, dist, "entry_point"
+    convention = _convention_plugin_spec(name)
+    if convention is not None:
+        module, attr, dist = convention
+        return module, attr, dist, "convention"
+    return None
 
 
 def _missing_plugin_message(name: str) -> str:
-    package_hint = "pywing-plugin-" + name.strip().lower().replace("_", "-")
     return (
         f"unknown plugin {name!r} in pywing.toml; plugin {name!r} is not installed "
         f"(no {ENTRY_POINT_GROUP!r} entry point or {_convention_module_name(name)!r} "
         f"module found). Built-in plugins are {', '.join(sorted(BUILTIN_PLUGINS))}; "
-        f"install a package such as {package_hint}, or set "
+        f"install a package such as {_package_name_hint(name)}, or set "
         f'factory = "module:function" under [plugins.{name}]'
     )
 
 
-def _resolve_spec(
-    name: str, value: Any
-) -> tuple[str, str, dict[str, Any]] | None:
-    """Return (module, attribute, options) or None when the plugin is disabled."""
+def _check_compatibility(name: str, dist: Any | None) -> None:
+    """Enforce Requires-Dist declarations for pywing when metadata is present."""
+    if dist is None:
+        return
+    try:
+        requirements = list(dist.requires or ())
+    except Exception:  # noqa: BLE001 — incomplete metadata is not incompatibility
+        return
+    for raw in requirements:
+        try:
+            requirement = Requirement(str(raw))
+        except InvalidRequirement as exc:
+            # Do not reject unrelated broken metadata from another dependency.
+            raw_lower = str(raw).strip().lower()
+            if raw_lower.startswith("pywing") and not raw_lower.startswith(
+                ("pywing-", "pywing_")
+            ):
+                raise PluginCompatibilityError(
+                    f"plugin {name!r} has an invalid pywing compatibility "
+                    f"declaration {raw!r}: {exc}"
+                ) from exc
+            continue
+        if canonicalize_name(requirement.name) != "pywing":
+            continue
+        if requirement.marker is not None and not requirement.marker.evaluate():
+            continue
+        if not requirement.specifier:
+            continue
+        if not requirement.specifier.contains(PYWING_VERSION, prereleases=True):
+            raise PluginCompatibilityError(
+                f"plugin {name!r} from {_distribution_name(dist)} requires "
+                f"'pywing{requirement.specifier}', but pywing {PYWING_VERSION} "
+                "is installed. Install a compatible plugin version or change "
+                "the pywing version."
+            )
+
+
+def _resolve_plugin(name: str, value: Any) -> _PluginSpec | None:
+    """Return the single resolution result shared by load, inspect, and build."""
     parsed = _parse_entry(name, value)
     if parsed is None:
         return None
     options, factory = parsed
     if factory is not None:
-        return factory[0], factory[1], options
+        return _PluginSpec(name, factory[0], factory[1], options, "factory")
     if name in BUILTIN_PLUGINS:
         module_name, attr = BUILTIN_PLUGINS[name]
-        return module_name, attr, options
+        return _PluginSpec(name, module_name, attr, options, "builtin")
     resolved = _installed_plugin_spec(name)
-    if resolved is not None:
-        return resolved[0], resolved[1], options
-    raise ValueError(_missing_plugin_message(name))
+    if resolved is None:
+        raise PluginNotFoundError(_missing_plugin_message(name))
+    module_name, attr, dist, source = resolved
+    _check_compatibility(name, dist)
+    return _PluginSpec(name, module_name, attr, options, source, dist)
 
 
 def plugin_import_targets(plugins_config: dict[str, Any] | None) -> list[str]:
@@ -177,12 +268,11 @@ def plugin_import_targets(plugins_config: dict[str, Any] | None) -> list[str]:
     for name, value in (plugins_config or {}).items():
         if not isinstance(name, str):
             raise ValueError("[plugins] keys must be plugin names")
-        spec = _resolve_spec(name, value)
+        spec = _resolve_plugin(name, value)
         if spec is None:
             continue
-        module_name = spec[0]
-        if module_name not in targets:
-            targets.append(module_name)
+        if spec.module not in targets:
+            targets.append(spec.module)
     return targets
 
 
@@ -198,7 +288,7 @@ def plugin_overview(
     for name, value in raw.items():
         if not isinstance(name, str):
             raise ValueError("[plugins] keys must be plugin names")
-        spec = _resolve_spec(name, value)
+        spec = _resolve_plugin(name, value)
         options: dict[str, Any] = {}
         factory: str | None = None
         if isinstance(value, bool):
@@ -210,15 +300,11 @@ def plugin_overview(
             raw_factory = options.pop("factory", None)
             if raw_factory is not None:
                 factory = str(raw_factory)
-        if factory is not None:
-            kind = "custom"
-            module = spec[0] if spec is not None else None
-        elif name in BUILTIN_PLUGINS:
-            kind = "builtin"
-            module = BUILTIN_PLUGINS[name][0]
-        else:
-            kind = "custom"
-            module = spec[0] if spec is not None else None
+        kind = (
+            "builtin"
+            if factory is None and name in BUILTIN_PLUGINS
+            else "custom"
+        )
         configured[name] = {
             "name": name,
             "kind": kind,
@@ -226,7 +312,8 @@ def plugin_overview(
             "configured": True,
             "options": options,
             "factory": factory,
-            "module": module,
+            "module": spec.module if spec is not None else None,
+            "resolution": spec.source if spec is not None else None,
             "description": BUILTIN_DESCRIPTIONS.get(name, ""),
         }
 
@@ -244,6 +331,7 @@ def plugin_overview(
                     "options": {},
                     "factory": None,
                     "module": BUILTIN_PLUGINS[name][0],
+                    "resolution": "builtin",
                     "description": BUILTIN_DESCRIPTIONS[name],
                 }
             )
@@ -253,10 +341,48 @@ def plugin_overview(
     return rows
 
 
+def _call_factory(spec: _PluginSpec, factory_fn: Any) -> Plugin:
+    try:
+        signature = inspect.signature(factory_fn)
+    except (TypeError, ValueError):
+        signature = None
+    if signature is not None:
+        try:
+            signature.bind(**spec.options)
+        except TypeError as exc:
+            raise TypeError(
+                f"invalid options for plugin {spec.name!r} at {spec.location}: {exc}"
+            ) from exc
+    try:
+        instance = factory_fn(**spec.options)
+    except NotSupportedError as exc:
+        raise NotSupportedError(
+            f"plugin {spec.name!r} is not supported on {sys.platform}: {exc}"
+        ) from exc
+    except TypeError as exc:
+        if signature is None:
+            raise TypeError(
+                f"invalid options for plugin {spec.name!r} at {spec.location}: {exc}"
+            ) from exc
+        raise PluginFactoryError(
+            f"plugin {spec.name!r} factory {spec.location} failed: {exc}"
+        ) from exc
+    except Exception as exc:  # noqa: BLE001 — preserve a distinct failure category
+        raise PluginFactoryError(
+            f"plugin {spec.name!r} factory {spec.location} failed: {exc}"
+        ) from exc
+    if not isinstance(instance, Plugin):
+        raise PluginFactoryError(
+            f"plugin {spec.name!r} factory {spec.location} must return a "
+            "Plugin instance"
+        )
+    return instance
+
+
 def load_configured_plugins(
     plugins_config: dict[str, Any] | None,
 ) -> list[Plugin]:
-    """Instantiate plugins listed in ``pywing.toml``."""
+    """Resolve and instantiate plugins listed in ``pywing.toml``."""
     if not plugins_config:
         return []
     if not isinstance(plugins_config, dict):
@@ -264,51 +390,36 @@ def load_configured_plugins(
 
     plugins: list[Plugin] = []
     for name, value in plugins_config.items():
-        parsed = _parse_entry(name, value)
-        if parsed is None:
+        spec = _resolve_plugin(name, value)
+        if spec is None:
             continue
-        options, factory = parsed
-        is_package_plugin = factory is None and name not in BUILTIN_PLUGINS
-        if factory is not None:
-            module_name, attr = factory
-        elif name in BUILTIN_PLUGINS:
-            module_name, attr = BUILTIN_PLUGINS[name]
-        else:
-            resolved = _installed_plugin_spec(name)
-            if resolved is not None:
-                module_name, attr = resolved
-            else:
-                # Frozen builds may not expose importlib.metadata entry points
-                # or support find_spec for compiled modules; the package
-                # template convention still lets us import the plugin.
-                module_name = _convention_module_name(name)
-                attr = "create"
         try:
-            module = importlib.import_module(module_name)
-        except ImportError as exc:
-            if is_package_plugin:
-                raise ValueError(_missing_plugin_message(name)) from exc
-            raise ImportError(
-                f"cannot import plugin {name!r} from module {module_name!r}: {exc}"
+            module = importlib.import_module(spec.module)
+        except NotSupportedError as exc:
+            raise NotSupportedError(
+                f"plugin {name!r} is not supported on {sys.platform}: {exc}"
             ) from exc
-        factory_fn = getattr(module, attr, None)
+        except ModuleNotFoundError as exc:
+            if spec.source in {"entry_point", "convention"} and exc.name == spec.module:
+                raise PluginNotFoundError(
+                    f"plugin {name!r} resolved to {spec.location} via {spec.source}, "
+                    "but its module is unavailable. Reinstall the plugin package."
+                ) from exc
+            raise PluginFactoryError(
+                f"plugin {name!r} factory {spec.location} could not be imported: "
+                f"{exc}"
+            ) from exc
+        except Exception as exc:  # noqa: BLE001 — module initialization failed
+            raise PluginFactoryError(
+                f"plugin {name!r} factory {spec.location} could not be imported: "
+                f"{exc}"
+            ) from exc
+        factory_fn = getattr(module, spec.attribute, None)
         if factory_fn is None or not callable(factory_fn):
-            if is_package_plugin:
-                raise ValueError(
-                    f'plugin "{name}" is not valid: {module_name}:{attr} is not callable'
-                )
-            raise ValueError(
-                f"plugin {name!r}: {module_name}:{attr} is not callable"
+            raise PluginFactoryError(
+                f"plugin {name!r} factory {spec.location} is not callable"
             )
-        try:
-            instance = factory_fn(**options)
-        except TypeError as exc:
-            raise TypeError(f"invalid options for plugin {name!r}: {exc}") from exc
-        if not isinstance(instance, Plugin):
-            raise TypeError(
-                f"plugin {name!r}: {module_name}:{attr} must return a Plugin instance"
-            )
-        plugins.append(instance)
+        plugins.append(_call_factory(spec, factory_fn))
     return plugins
 
 
@@ -316,6 +427,9 @@ __all__ = [
     "BUILTIN_DESCRIPTIONS",
     "BUILTIN_PLUGINS",
     "ENTRY_POINT_GROUP",
+    "PluginCompatibilityError",
+    "PluginFactoryError",
+    "PluginNotFoundError",
     "load_configured_plugins",
     "plugin_import_targets",
     "plugin_overview",

@@ -49,7 +49,7 @@ Python 后端发布到 PyPI；`js/` 是标准的 TypeScript npm 包，依赖 `@p
 name = "pywing-plugin-github"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["pywing>=0.0.6"]
+dependencies = ["pywing>=0.0.6,<0.2"]
 
 [project.entry-points."pywing.plugins"]
 github = "pywing_plugin_github:create"
@@ -66,6 +66,28 @@ github = true
 pywing 会通过名为 `github` 的 `pywing.plugins` entry point 找到已安装的插件包（在
 冻结构建中如果没有 entry point 元数据，会回退到
 `pywing_plugin_github:create` 命名约定）。不需要填写 `factory` 路径。
+
+### 兼容性声明
+
+`pywing` 依赖同时也是插件的兼容性声明。当包元数据可用时，开发模式、
+`pyw plugin list` 和 fastbuild 会执行同一个版本约束。声明不兼容时，会在导入
+插件前抛出 `PluginCompatibilityError`。
+
+没有声明表示兼容性尚未验证，不代表不兼容；这也保证缺少分发元数据的 frozen
+构建仍可使用命名约定回退。本地 `factory = "module:function"` 插件没有包兼容性
+元数据。
+
+### 解析失败
+
+插件加载使用不同的错误类别：
+
+- `PluginNotFoundError`：没有已安装的 entry point 或命名约定模块，或者解析到的
+  包缺少对应模块。
+- `PluginCompatibilityError`：pywing 版本声明无效，或不包含当前运行版本。
+- `PluginFactoryError`：工厂无法导入、不可调用、执行时抛出异常，或没有返回
+  `Plugin` 实例。
+- `TypeError`：配置选项与工厂函数签名不匹配。
+- `NotSupportedError`：插件或其所需能力在当前平台不可用。
 
 表格里的其他配置会作为关键字参数传给工厂函数：
 

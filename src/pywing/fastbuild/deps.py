@@ -24,15 +24,17 @@ from .files import iter_project_python_files, local_top_level_names
 from .hooks import HookRegistry
 from .runtime import LogFn, say
 
-# Runtime-only dependencies. Build/dev tooling such as click, packaging, and
-# watchdog stays out of the bundle unless the app itself declares it.
+# Runtime-only dependencies. Build/dev tooling such as click and watchdog stays
+# out of the bundle unless the app itself declares it. packaging is required at
+# runtime to enforce third-party plugin compatibility declarations.
 RUNTIME_DEPENDENCIES = {
     "darwin": [
+        "packaging",
         "pyobjc-framework-Cocoa",
         "pyobjc-framework-WebKit",
     ],
-    "win32": ["pywin32"],
-    "linux": [],
+    "win32": ["packaging", "pywin32"],
+    "linux": ["packaging"],
 }
 
 _INTERNAL_DISTRIBUTIONS = {"pywing"}
