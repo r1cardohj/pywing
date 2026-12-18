@@ -6,6 +6,10 @@
   const pending = new Map();
   // event name -> Set of subscriber callbacks
   const listeners = new Map();
+  const runtime = Object.freeze({
+    pywingVersion: "__PYWING_VERSION__",
+    protocolVersion: __PYWING_PROTOCOL_VERSION__,
+  });
 
   function settle(message) {
     const entry = pending.get(message.id);
@@ -456,7 +460,7 @@
   // await pywing.window.setTitle("Settings")
   // await pywing.plugins.dialogs.openFile({ title: "Pick a file" })
   window.pywing = new Proxy(
-    { invoke, listen, window: windowApi, plugins: pluginsApi, plugin: pluginProxy },
+    { invoke, listen, window: windowApi, plugins: pluginsApi, plugin: pluginProxy, runtime },
     {
       get(target, prop, receiver) {
         if (prop in target) {

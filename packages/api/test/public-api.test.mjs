@@ -9,6 +9,7 @@ const stableExports = [
   "dialogs",
   "getCurrentWindow",
   "invoke",
+  "InvokeError",
   "isBridgeAvailable",
   "isPluginAvailable",
   "listen",

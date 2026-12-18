@@ -146,6 +146,7 @@ PluginManager 在调用 `on_startup()` 前初始化插件服务；调用
 `@pywing/api` 的稳定导出：
 
 - `invoke`、`listen`、`isBridgeAvailable`、`whenBridgeReady`
+- `InvokeError`
 - `getCurrentWindow`
 - `plugin`、`listPlugins`、`isPluginAvailable`
 - `dialogs`、`clipboard`、`notifications`
@@ -158,8 +159,10 @@ PluginManager 在调用 `on_startup()` 前初始化插件服务；调用
 核心接口。完整原始 `PywingBridge`、`WindowBridgeApi` 和 `PluginsBridgeApi`
 结构为内部接口。
 
-`listen()` 返回幂等的取消订阅函数。bridge 已存在时 `whenBridgeReady()` 立即
-完成；超时或运行环境不支持时 reject。
+`listen()` 返回幂等的取消订阅函数。bridge 已存在且版本兼容时
+`whenBridgeReady()` 立即完成；超时、版本不兼容或运行环境不支持时 reject。
+Python 与 npm 包采用锁步发布：规范化后的包版本必须完全一致，bridge 协议版本也
+必须受支持。兼容性检查会在发送第一条 bridge 命令前完成。
 
 ### 当前窗口控制
 
@@ -191,7 +194,8 @@ class InvokeError extends Error {
 
 稳定错误码为 `bridge_unavailable`、`command_not_found`、`invalid_arguments`、
 `not_supported`、`version_mismatch`、`timeout` 和 `internal_error`。Python
-traceback 是诊断信息，不是生产 API 契约。
+traceback 是诊断信息，不是生产 API 契约。`version_mismatch` 的 `details` 包含
+实际和期望的包/协议版本；`timeout` 表示 bridge 未就绪，而不是版本不兼容。
 
 ### 前端 Mock
 

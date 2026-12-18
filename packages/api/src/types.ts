@@ -186,6 +186,11 @@ export interface PluginsBridgeApi {
   };
 }
 
+export interface PywingRuntimeInfo {
+  pywingVersion: string;
+  protocolVersion: number;
+}
+
 export interface PywingBridge {
   invoke<T = unknown>(
     cmd: string,
@@ -198,4 +203,5 @@ export interface PywingBridge {
   window: WindowBridgeApi;
   plugins: PluginsBridgeApi;
   plugin<T extends object = PluginCommands>(name: string): Plugin<T>;
+  runtime: PywingRuntimeInfo;
 }

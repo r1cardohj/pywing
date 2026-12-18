@@ -20,6 +20,7 @@ gi.require_version("WebKit2", "4.1")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, WebKit2  # noqa: E402
 
 from pywing.async_runtime import AsyncRuntime
+from pywing.bridge import bridge_source as _bridge_source
 from pywing.devprotocol import clear_dev_state, is_dev_mode
 from pywing.events import EMITTER
 from pywing.menu import Menu, MenuItem
@@ -54,11 +55,6 @@ def _trace(label: str) -> None:
             pass
     else:
         print(f"[pywing trace] {line}", flush=True)
-
-
-def _bridge_source() -> str:
-    path = Path(__file__).resolve().parents[2] / "assets" / "bridge.js"
-    return path.read_text(encoding="utf-8")
 
 
 def _resolve_asset(path: Path, base_dir: Path) -> Path:

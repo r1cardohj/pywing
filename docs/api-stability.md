@@ -156,6 +156,7 @@ or internal.
 Stable exports from `@pywing/api`:
 
 - `invoke`, `listen`, `isBridgeAvailable`, `whenBridgeReady`
+- `InvokeError`
 - `getCurrentWindow`
 - `plugin`, `listPlugins`, `isPluginAvailable`
 - `dialogs`, `clipboard`, `notifications`
@@ -170,8 +171,11 @@ For no-bundler applications, only the equivalent core `window.pywing.invoke`,
 `WindowBridgeApi`, and `PluginsBridgeApi` structures are internal.
 
 `listen()` returns an idempotent unsubscribe function. `whenBridgeReady()`
-resolves immediately when a bridge exists and rejects on timeout or in an
-unsupported environment.
+resolves immediately when a compatible bridge exists and rejects on timeout,
+version incompatibility, or in an unsupported environment. The Python and npm
+packages are released in lockstep: their normalized package versions must match
+exactly, and the bridge protocol version must be supported. Compatibility is
+checked before the first bridge command is sent.
 
 ### Current-window control
 
@@ -204,7 +208,10 @@ class InvokeError extends Error {
 
 Stable codes are `bridge_unavailable`, `command_not_found`, `invalid_arguments`,
 `not_supported`, `version_mismatch`, `timeout`, and `internal_error`. Python
-tracebacks are diagnostic data, not a production API contract.
+tracebacks are diagnostic data, not a production API contract. A
+`version_mismatch` error includes the actual and expected package/protocol
+versions in `details`; `timeout` means the bridge did not become ready, not that
+the installed versions are incompatible.
 
 ### Frontend mocks
 

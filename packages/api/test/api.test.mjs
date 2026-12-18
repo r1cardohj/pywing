@@ -11,6 +11,7 @@ import {
   getCurrentWindow,
   globalShortcut,
   invoke,
+  InvokeError,
   isBridgeAvailable,
   isPluginAvailable,
   listen,
@@ -22,6 +23,11 @@ import {
   plugins,
   whenBridgeReady,
 } from "../dist/index.js";
+import {
+  BRIDGE_PROTOCOL_VERSION,
+  normalizePackageVersion,
+  PYWING_API_VERSION,
+} from "../dist/version.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -169,6 +175,10 @@ function installMockBridge() {
       isAvailable: () => record("bridge.plugin.isAvailable", true)(),
       ping: (args) => record(`plugin:${name}|ping`, "pong")(args),
     }),
+    runtime: {
+      pywingVersion: PYWING_API_VERSION,
+      protocolVersion: BRIDGE_PROTOCOL_VERSION,
+    },
   };
   const host = makeHost(bridge);
   globalThis.window = host;
@@ -185,7 +195,78 @@ test("invoke delegates to the injected bridge", async () => {
 test("invoke rejects when the bridge is unavailable", async () => {
   globalThis.window = {};
   assert.equal(isBridgeAvailable(), false);
-  await assert.rejects(invoke("greet"), /bridge is not available/);
+  await assert.rejects(invoke("greet"), (error) => {
+    assert.ok(error instanceof InvokeError);
+    assert.equal(error.code, "bridge_unavailable");
+    assert.match(error.message, /bridge is not available/);
+    return true;
+  });
+});
+
+test("invoke rejects package mismatch before delegating any command", async () => {
+  const { bridge, calls } = installMockBridge();
+  bridge.runtime.pywingVersion = "0.0.7";
+  await assert.rejects(invoke("greet"), (error) => {
+    assert.ok(error instanceof InvokeError);
+    assert.equal(error.code, "version_mismatch");
+    assert.equal(error.details.reason, "package_mismatch");
+    assert.match(error.message, /0\.0\.7/);
+    assert.match(error.message, /matching versions/);
+    return true;
+  });
+  assert.equal(calls.length, 0);
+});
+
+test("invoke rejects protocol mismatch before delegating any command", async () => {
+  const { bridge, calls } = installMockBridge();
+  bridge.runtime.protocolVersion = BRIDGE_PROTOCOL_VERSION + 1;
+  await assert.rejects(invoke("greet"), (error) => {
+    assert.ok(error instanceof InvokeError);
+    assert.equal(error.code, "version_mismatch");
+    assert.equal(error.details.reason, "protocol_mismatch");
+    assert.match(error.message, /protocol mismatch/);
+    return true;
+  });
+  assert.equal(calls.length, 0);
+});
+
+test("invoke fails safely on missing or invalid version metadata", async () => {
+  const invalidRuntimes = [
+    undefined,
+    {},
+    { protocolVersion: BRIDGE_PROTOCOL_VERSION },
+    { protocolVersion: "1", pywingVersion: PYWING_API_VERSION },
+    { protocolVersion: BRIDGE_PROTOCOL_VERSION, pywingVersion: "not-a-version" },
+  ];
+  for (const runtime of invalidRuntimes) {
+    const { bridge, calls } = installMockBridge();
+    bridge.runtime = runtime;
+    await assert.rejects(invoke("greet"), (error) => {
+      assert.ok(error instanceof InvokeError);
+      assert.equal(error.code, "version_mismatch");
+      assert.match(error.details.reason, /^invalid_/);
+      return true;
+    });
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("package version stays synchronized with package.json", () => {
+  const pkg = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, "../package.json"), "utf8")
+  );
+  assert.equal(PYWING_API_VERSION, pkg.version);
+});
+
+test("PEP 440 and npm prerelease versions compare equally", () => {
+  assert.equal(normalizePackageVersion("0.1.0"), "0.1.0");
+  assert.equal(normalizePackageVersion("0.1.0rc1"), "0.1.0-rc.1");
+  assert.equal(normalizePackageVersion("0.1.0-rc.1"), "0.1.0-rc.1");
+  assert.equal(normalizePackageVersion("0.1.0b2"), "0.1.0-b.2");
+  assert.equal(normalizePackageVersion("0.1.0-beta.2"), "0.1.0-b.2");
+  assert.equal(normalizePackageVersion("0.1.0-alpha.3"), "0.1.0-a.3");
+  assert.equal(normalizePackageVersion("invalid"), null);
+  assert.equal(normalizePackageVersion(undefined), null);
 });
 
 test("whenBridgeReady resolves immediately when bridge exists", async () => {
@@ -210,7 +291,32 @@ test("whenBridgeReady waits for the pywing-ready event", async () => {
 
 test("whenBridgeReady rejects on timeout", async () => {
   globalThis.window = makeHost(undefined);
-  await assert.rejects(whenBridgeReady(10), /did not become ready/);
+  await assert.rejects(whenBridgeReady(10), (error) => {
+    assert.ok(error instanceof InvokeError);
+    assert.equal(error.code, "timeout");
+    assert.match(error.message, /did not become ready/);
+    return true;
+  });
+});
+
+test("whenBridgeReady distinguishes incompatibility from readiness", async () => {
+  const { bridge, calls } = installMockBridge();
+  bridge.runtime.pywingVersion = "0.0.7";
+  await assert.rejects(whenBridgeReady(10), (error) => {
+    assert.ok(error instanceof InvokeError);
+    assert.equal(error.code, "version_mismatch");
+    return true;
+  });
+  assert.equal(calls.length, 0);
+});
+
+test("whenBridgeReady reports unsupported environments", async () => {
+  globalThis.window = {};
+  await assert.rejects(whenBridgeReady(10), (error) => {
+    assert.ok(error instanceof InvokeError);
+    assert.equal(error.code, "bridge_unavailable");
+    return true;
+  });
 });
 
 test("listen delegates and returns the unlisten function", () => {
@@ -285,10 +391,13 @@ test("plugins namespace aggregates the plugin helpers", async () => {
 });
 
 test("package facade matches the real injected bridge.js", async () => {
-  const source = fs.readFileSync(
-    path.resolve(__dirname, "../../../src/pywing/assets/bridge.js"),
-    "utf8"
-  );
+  const source = fs
+    .readFileSync(
+      path.resolve(__dirname, "../../../src/pywing/assets/bridge.js"),
+      "utf8"
+    )
+    .replaceAll("__PYWING_VERSION__", PYWING_API_VERSION)
+    .replaceAll("__PYWING_PROTOCOL_VERSION__", String(BRIDGE_PROTOCOL_VERSION));
   const handlers = [];
   const posted = [];
   const fakeWindow = {
