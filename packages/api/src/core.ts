@@ -1,3 +1,4 @@
+import { InvokeError } from "./errors.js";
 import { getBridge, requireBridge } from "./internal.js";
 
 export async function invoke<T = unknown>(
@@ -17,12 +18,17 @@ function hostWindow(): Window | undefined {
 
 export function whenBridgeReady(timeoutMs = 5000): Promise<void> {
   if (getBridge()) {
-    return Promise.resolve();
+    return Promise.resolve().then(() => {
+      requireBridge();
+    });
   }
   const host = hostWindow();
   if (!host || typeof host.addEventListener !== "function") {
     return Promise.reject(
-      new Error("pywing bridge is not available in this environment")
+      new InvokeError(
+        "pywing bridge is not available in this environment",
+        "bridge_unavailable"
+      )
     );
   }
   return new Promise((resolve, reject) => {
@@ -43,16 +49,29 @@ export function whenBridgeReady(timeoutMs = 5000): Promise<void> {
         resolve();
       }
     };
-    const onReady = () => finish();
+    const onReady = () => {
+      try {
+        requireBridge();
+        finish();
+      } catch (error) {
+        finish(error as Error);
+      }
+    };
     const timer = setTimeout(
-      () => finish(new Error("pywing bridge did not become ready in time")),
+      () =>
+        finish(
+          new InvokeError(
+            "pywing bridge did not become ready in time",
+            "timeout"
+          )
+        ),
       timeoutMs
     );
     host.addEventListener("pywing-ready", onReady, { once: true });
     // The bridge may have been installed between the first check and the
     // listener registration.
     if (getBridge()) {
-      finish();
+      onReady();
     }
   });
 }

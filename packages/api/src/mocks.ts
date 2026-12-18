@@ -31,6 +31,7 @@ import type {
   WindowBridgeApi,
   WindowInfo,
 } from "./types.js";
+import { BRIDGE_PROTOCOL_VERSION, PYWING_API_VERSION } from "./version.js";
 
 export type MockInvokeHandler = (
   cmd: string,
@@ -563,6 +564,10 @@ export function installMockInvoke(
     window: buildWindowApi(invoke),
     plugins: buildPluginsApi(invoke, listen),
     plugin: buildPluginProxy(invoke),
+    runtime: {
+      pywingVersion: PYWING_API_VERSION,
+      protocolVersion: BRIDGE_PROTOCOL_VERSION,
+    },
   };
 
   const host = hostWindow();

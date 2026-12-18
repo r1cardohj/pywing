@@ -4,17 +4,30 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const source = fs.readFileSync(
-  path.join(__dirname, "..", "..", "src", "pywing", "assets", "bridge.js"),
-  "utf8"
-);
+const packageVersion = require(path.join(
+  __dirname,
+  "..",
+  "..",
+  "packages",
+  "api",
+  "package.json"
+)).version;
+
+const source = fs
+  .readFileSync(
+    path.join(__dirname, "..", "..", "src", "pywing", "assets", "bridge.js"),
+    "utf8"
+  )
+  .replaceAll("__PYWING_VERSION__", packageVersion)
+  .replaceAll("__PYWING_PROTOCOL_VERSION__", "1");
 
 function createBridge(platform = "webview2") {
   const handlers = [];
   const posted = [];
   const errors = [];
+  const readySnapshots = [];
   const window = {
-    dispatchEvent: () => {},
+    dispatchEvent: () => readySnapshots.push({ ...window.pywing.runtime }),
   };
   if (platform === "webview2") {
     window.chrome = {
@@ -48,6 +61,7 @@ function createBridge(platform = "webview2") {
     pywing: window.pywing,
     posted,
     errors,
+    readySnapshots,
     receive: (data) => {
       if (platform === "webkit") window.__pywingReceive(data);
       else handlers.forEach((handler) => handler({ data }));
@@ -56,6 +70,16 @@ function createBridge(platform = "webview2") {
 }
 
 async function main() {
+  // Compatibility metadata is installed before the ready event fires.
+  {
+    const bridge = createBridge();
+    assert.equal(bridge.pywing.runtime.pywingVersion, packageVersion);
+    assert.equal(bridge.pywing.runtime.protocolVersion, 1);
+    assert.deepEqual(bridge.readySnapshots, [
+      { pywingVersion: packageVersion, protocolVersion: 1 },
+    ]);
+  }
+
   // listen() must be a real bridge API, not a proxied command call.
   {
     const bridge = createBridge();

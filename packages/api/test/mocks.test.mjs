@@ -16,6 +16,7 @@ import {
   mockInvoke,
   uninstallMockInvoke,
 } from "../dist/mocks.js";
+import { BRIDGE_PROTOCOL_VERSION, PYWING_API_VERSION } from "../dist/version.js";
 
 afterEach(() => {
   uninstallMockInvoke();
@@ -31,6 +32,10 @@ test("mockInvoke installs a bridge and intercepts invoke", async () => {
   });
 
   assert.equal(isBridgeAvailable(), true);
+  assert.deepEqual(globalThis.window.pywing.runtime, {
+    pywingVersion: PYWING_API_VERSION,
+    protocolVersion: BRIDGE_PROTOCOL_VERSION,
+  });
   assert.equal(await invoke("greet", { name: "Ada" }), "Hello, Ada!");
 });
 

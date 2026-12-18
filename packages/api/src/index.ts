@@ -1,4 +1,5 @@
 export { invoke, isBridgeAvailable, whenBridgeReady } from "./core.js";
+export { InvokeError } from "./errors.js";
 export { listen } from "./event.js";
 export {
   getCurrentWindow,

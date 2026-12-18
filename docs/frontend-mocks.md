@@ -84,6 +84,9 @@ See `examples/hello/test/mock-invoke.test.mjs`.
 
 ## Notes
 
+- The mock bridge includes matching package and bridge-protocol version metadata,
+  so normal application code passes the same compatibility checks as the real shell.
+  Tests may alter `window.pywing.runtime` to simulate a version mismatch.
 - Always uninstall between tests when the runner reuses the same `globalThis.window`.
 - For headless **Python** host tests (no WebView), see `pywing.testing.MockRuntime`
   instead — that mocks the backend, not `@pywing/api`.

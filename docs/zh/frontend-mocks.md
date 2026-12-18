@@ -82,6 +82,9 @@ npm test
 
 ## 说明
 
+- mock bridge 默认携带匹配的包版本和 bridge 协议版本，因此应用代码会像在真实
+  桌面壳中一样通过兼容性检查。测试可以修改 `window.pywing.runtime` 来模拟版本
+  不兼容。
 - 测试跑完后若复用同一个 `globalThis.window`，务必在 `afterEach` 里 uninstall。
 - 无 WebView 的 **Python** 宿主侧测试请用 `pywing.testing.MockRuntime`——那是后端
   mock，不是 `@pywing/api`。
