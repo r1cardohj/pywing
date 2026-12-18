@@ -139,10 +139,9 @@ jobs:
       - name: Build and run a real fast bundle
         run: uv run python scripts/smoke_fastbuild.py
 
-  # These need a real window station. Keep them visible but non-blocking until
-  # they prove stable on the hosted runners.
+  # These need a real window station. Run them on PRs but keep them non-blocking
+  # until #29 promotes the stable checks to merge gates.
   gui-smoke:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -156,3 +155,14 @@ jobs:
       - run: uv run python scripts/smoke_gui.py
       - run: uv run python scripts/smoke_events.py
       - run: uv run python scripts/smoke_windows.py
+      - name: Run packaged IPC and plugin E2E tests
+        env:
+          PYWING_E2E_WORK_DIR: ${{ runner.temp }}/pywing-packaged-e2e
+        run: uv run python scripts/smoke_packaged_e2e.py
+      - name: Upload packaged E2E diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: packaged-e2e-${{ runner.os }}
+          path: ${{ runner.temp }}/pywing-packaged-e2e/
+          if-no-files-found: ignore
