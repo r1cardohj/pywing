@@ -53,5 +53,5 @@ uv run pyw dev
 ## 文档状态
 
 本文档站刚刚上线，内容仍在逐步补充。目前可用的页面有
-[Beta 状态与稳定性](/zh/beta)、[编写插件](/zh/plugins)、
-[前端 Mock](/zh/frontend-mocks)。更多指南（CLI、窗口 API、事件、打包）正在计划中。
+[Beta 状态与稳定性](/zh/beta)、[0.1 API 稳定性](/zh/api-stability)、
+[编写插件](/zh/plugins)、[前端 Mock](/zh/frontend-mocks)。更多指南（CLI、窗口 API、事件、打包）正在计划中。
