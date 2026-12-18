@@ -7,6 +7,11 @@ from pywing.app import App
 from pywing.commands import CommandRegistry
 from pywing.platforms.base import WindowController
 from pywing.plugins.base import Plugin, PluginContext
+from pywing.plugins.config import (
+    PluginCompatibilityError,
+    PluginFactoryError,
+    PluginNotFoundError,
+)
 from pywing.project import resolve_app_root
 from pywing.testing import InvokeError, MockRuntime
 
@@ -102,4 +107,7 @@ def test_stable_plugin_and_testing_surfaces_exist() -> None:
         "__enter__",
         "__exit__",
     } <= set(dir(MockRuntime))
+    assert issubclass(PluginNotFoundError, ValueError)
+    assert issubclass(PluginCompatibilityError, ValueError)
+    assert issubclass(PluginFactoryError, RuntimeError)
     assert issubclass(InvokeError, RuntimeError)

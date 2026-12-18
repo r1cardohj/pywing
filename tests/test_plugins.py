@@ -233,12 +233,138 @@ def test_load_configured_plugins_resolves_installed_package_entry_point(
     assert plugin_import_targets({"external": False}) == []
 
 
+@pytest.mark.parametrize(
+    "requirements",
+    [["pywing>=0.0.6,<0.2"], ["some-other-dependency>=1"]],
+)
+def test_package_plugin_accepts_compatible_or_missing_pywing_declaration(
+    monkeypatch, requirements: list[str]
+) -> None:
+    import importlib.metadata
+    from types import SimpleNamespace
+
+    from pywing.plugins.config import (
+        load_configured_plugins,
+        plugin_import_targets,
+        plugin_overview,
+    )
+
+    module = types.ModuleType("pywing_plugin_versioned")
+
+    class Versioned(Plugin):
+        name = "versioned"
+
+    module.create = lambda: Versioned()  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    dist = SimpleNamespace(
+        requires=requirements,
+        metadata={"Name": "pywing-plugin-versioned"},
+    )
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda **kwargs: [
+            SimpleNamespace(
+                name="versioned",
+                value="pywing_plugin_versioned:create",
+                dist=dist,
+            )
+        ],
+    )
+
+    assert load_configured_plugins({"versioned": True})[0].name == "versioned"
+    assert plugin_import_targets({"versioned": True}) == [
+        "pywing_plugin_versioned"
+    ]
+    row = next(item for item in plugin_overview({"versioned": True}) if item["name"] == "versioned")
+    assert row["resolution"] == "entry_point"
+
+
+@pytest.mark.parametrize("declaration", ["pywing>=99", "pywing???"])
+def test_package_plugin_rejects_invalid_or_incompatible_pywing_declaration(
+    monkeypatch, declaration: str
+) -> None:
+    import importlib.metadata
+    from types import SimpleNamespace
+
+    from pywing.plugins.config import (
+        PluginCompatibilityError,
+        load_configured_plugins,
+        plugin_import_targets,
+        plugin_overview,
+    )
+
+    dist = SimpleNamespace(
+        requires=[declaration], metadata={"Name": "pywing-plugin-versioned"}
+    )
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda **kwargs: [
+            SimpleNamespace(
+                name="versioned",
+                value="pywing_plugin_versioned:create",
+                dist=dist,
+            )
+        ],
+    )
+
+    for resolve in (load_configured_plugins, plugin_import_targets, plugin_overview):
+        with pytest.raises(PluginCompatibilityError) as excinfo:
+            resolve({"versioned": True})
+        assert "versioned" in str(excinfo.value)
+
+
+def test_plugin_factory_failures_have_a_distinct_error(monkeypatch) -> None:
+    from pywing.plugins.config import PluginFactoryError, load_configured_plugins
+
+    with pytest.raises(PluginFactoryError, match="could not be imported"):
+        load_configured_plugins(
+            {"broken": {"factory": "missing_plugin_factory_module:create"}}
+        )
+
+    module = types.ModuleType("broken_plugin_factory")
+
+    def create() -> object:
+        raise RuntimeError("factory boom")
+
+    module.create = create  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    with pytest.raises(PluginFactoryError, match="factory boom"):
+        load_configured_plugins({"broken": {"factory": "broken_plugin_factory:create"}})
+
+    module.create = lambda: object()  # type: ignore[attr-defined]
+    with pytest.raises(PluginFactoryError, match="must return a Plugin instance"):
+        load_configured_plugins({"broken": {"factory": "broken_plugin_factory:create"}})
+
+
+def test_plugin_unsupported_platform_keeps_capability_error(monkeypatch) -> None:
+    from pywing.plugins.config import load_configured_plugins
+
+    module = types.ModuleType("unsupported_plugin_factory")
+
+    def create() -> object:
+        raise NotSupportedError("Wayland is not available")
+
+    module.create = create  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    with pytest.raises(NotSupportedError, match="not supported on") as excinfo:
+        load_configured_plugins(
+            {"unsupported": {"factory": "unsupported_plugin_factory:create"}}
+        )
+    assert "Wayland" in str(excinfo.value)
+
+
 def test_load_configured_plugins_uses_convention_without_entry_points(
     monkeypatch, tmp_path: Path
 ) -> None:
     import importlib.metadata
 
-    from pywing.plugins.config import load_configured_plugins
+    from pywing.plugins.config import (
+        load_configured_plugins,
+        plugin_import_targets,
+        plugin_overview,
+    )
 
     package = tmp_path / "pywing_plugin_convcheck"
     package.mkdir()
@@ -255,18 +381,30 @@ def test_load_configured_plugins_uses_convention_without_entry_points(
 
     plugins = load_configured_plugins({"convcheck": True})
     assert [plugin.name for plugin in plugins] == ["convcheck"]
+    assert plugin_import_targets({"convcheck": True}) == [
+        "pywing_plugin_convcheck"
+    ]
+    row = next(
+        item for item in plugin_overview({"convcheck": True})
+        if item["name"] == "convcheck"
+    )
+    assert row["resolution"] == "convention"
 
 
 def test_load_configured_plugins_reports_missing_package_plugin() -> None:
-    from pywing.plugins.config import load_configured_plugins, plugin_import_targets
+    from pywing.plugins.config import (
+        PluginNotFoundError,
+        load_configured_plugins,
+        plugin_import_targets,
+    )
 
-    with pytest.raises(ValueError, match="not installed") as excinfo:
+    with pytest.raises(PluginNotFoundError, match="not installed") as excinfo:
         load_configured_plugins({"definitely_missing_pkg": True})
     message = str(excinfo.value)
     assert "unknown plugin" in message
     assert "pywing.plugins" in message
     assert "pywing-plugin-definitely-missing-pkg" in message
-    with pytest.raises(ValueError, match="not installed"):
+    with pytest.raises(PluginNotFoundError, match="not installed"):
         plugin_import_targets({"definitely_missing_pkg": True})
     with pytest.raises(ValueError, match="must be true, false, or a table"):
         load_configured_plugins({"dialogs": "yes"})
@@ -274,6 +412,24 @@ def test_load_configured_plugins_reports_missing_package_plugin() -> None:
         load_configured_plugins({"dialogs": {"enabled": "yes"}})
     with pytest.raises(TypeError, match="invalid options"):
         load_configured_plugins({"dialogs": {"unknown_option": 1}})
+
+
+def test_resolved_package_with_missing_module_is_not_a_factory_error(monkeypatch) -> None:
+    import importlib.metadata
+    from types import SimpleNamespace
+
+    from pywing.plugins.config import PluginNotFoundError, load_configured_plugins
+
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda **kwargs: [
+            SimpleNamespace(name="ghost", value="missing_ghost_plugin:create")
+        ],
+    )
+    with pytest.raises(PluginNotFoundError, match="resolved to") as excinfo:
+        load_configured_plugins({"ghost": True})
+    assert "Reinstall" in str(excinfo.value)
 
 
 def test_app_loads_plugins_from_config(tmp_path: Path) -> None:

@@ -118,6 +118,8 @@ resizable、always-on-top、center 和 min/max size，均为实验性接口。
 - `PluginContext.base_dir` 和 `PluginContext.services`
 - `dialogs`、`clipboard`、`notifications`、`single_instance` 服务
 - `NotSupportedError`
+- 来自 `pywing.plugins.config` 的 `PluginNotFoundError`、
+  `PluginCompatibilityError`、`PluginFactoryError`
 - `pywing.plugins` entry point 组和 `create(**options) -> Plugin` 工厂约定
 - 内置 `clipboard`、`dialogs`、`notifications`、`single_instance` 插件
 
