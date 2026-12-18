@@ -35,7 +35,7 @@ import clr  # noqa: E402
 
 mark("import clr (CLR + pythonnet init)")
 
-import WebView2  # noqa: E402
+import WebView2  # noqa: E402,F401 - import timing is the benchmark
 
 mark("import WebView2 (loads Core + loader)")
 

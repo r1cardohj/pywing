@@ -48,13 +48,13 @@ from .runtime import (
     runtime_python_series,
     say,
 )
-from .stdlib import find_stdlib_layout, prune_runtime_stdlib
 from .signing import (
     resolve_signing_config,
     sign_disk_image,
     sign_macos_app,
     signing_manifest_entry,
 )
+from .stdlib import find_stdlib_layout, prune_runtime_stdlib
 from .winapp import resolve_publisher, validate_windows_icon
 from .wininstaller import create_inno_installer
 

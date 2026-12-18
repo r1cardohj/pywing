@@ -10,7 +10,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-
 DEFAULT_FRONTEND_DIR = "src"
 DEFAULT_FRONTEND_DIST = "dist-frontend"
 ARTIFACT_NAME_FIELDS = frozenset({"name", "version", "platform", "arch", "format"})

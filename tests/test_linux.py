@@ -183,12 +183,10 @@ def test_linux_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
 
     gi.require_version("Gtk", "3.0")
     gi.require_version("WebKit2", "4.1")
-    from gi.repository import Gtk
+    from gi.repository import GdkPixbuf, Gtk
 
     from pywing.platforms.linux.host import LinuxHost
     from pywing.window import WindowNotFoundError, WindowOptions
-
-    from gi.repository import GdkPixbuf
 
     Gtk.init([])
     pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, 16, 16)

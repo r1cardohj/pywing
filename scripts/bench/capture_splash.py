@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 import time
@@ -107,7 +106,13 @@ def main() -> int:
         second_path = OUT.with_name("splash2.png")
         second.save(second_path)
         changed = sum(
-            1 for a, b in zip(image.convert("RGB").getdata(), second.convert("RGB").getdata()) if a != b
+            1
+            for a, b in zip(
+                image.convert("RGB").getdata(),
+                second.convert("RGB").getdata(),
+                strict=True,
+            )
+            if a != b
         )
         print(f"saved {second_path}; pixels changed between frames: {changed}")
         return 0

@@ -14,7 +14,8 @@ from pywing.devprotocol import (
     clear_dev_state,
     request_ui_reload,
 )
-from pywing.frontend import start_vite_dev, stop_process as stop_frontend
+from pywing.frontend import start_vite_dev
+from pywing.frontend import stop_process as stop_frontend
 from pywing.project import PywingProject
 
 _WATCH_SUFFIXES = {

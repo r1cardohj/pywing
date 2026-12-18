@@ -35,6 +35,18 @@ jobs:
           npm ci
           npm test
 
+  python-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --group dev --python 3.12
+      - name: Ruff
+        run: uv run ruff check .
+      - name: ty (informational)
+        continue-on-error: true
+        run: uv run ty check --output-format github
+
   test:
     strategy:
       fail-fast: false

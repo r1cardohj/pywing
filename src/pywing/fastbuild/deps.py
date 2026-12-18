@@ -17,8 +17,8 @@ from packaging.markers import default_environment
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 
-from pywing.project import FastBuildOptions, PywingProject
 from pywing.plugins.config import plugin_import_targets
+from pywing.project import FastBuildOptions, PywingProject
 
 from .files import iter_project_python_files, local_top_level_names
 from .hooks import HookRegistry
