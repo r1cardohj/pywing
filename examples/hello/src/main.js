@@ -97,3 +97,8 @@ whenBridgeReady()
     out.className = "err";
     out.textContent = "Bridge not ready.";
   });
+
+// Only benchmark builds use this URL and expose the opt-in backend commands.
+if (new URLSearchParams(window.location.search).has("benchmark")) {
+  import("./benchmark.js").then(({ runBenchmark }) => runBenchmark());
+}

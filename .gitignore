@@ -29,6 +29,7 @@ examples/**/dist/
 # benchmark outputs
 scripts/bench/results-*.json
 scripts/bench/*.png
+prototype/windows-sidecar/build/
 
 # VitePress
 docs/.vitepress/cache/
