@@ -13,6 +13,9 @@ hero:
       text: Beta status & stability
       link: /beta
     - theme: alt
+      text: CLI reference
+      link: /cli
+    - theme: alt
       text: Writing plugins
       link: /plugins
     - theme: alt
@@ -42,20 +45,25 @@ See [Beta status & stability](/beta) for what is stable today.
 ## Quick start
 
 ```bash
-uv init my-app && cd my-app
-uv add pywing
-uv run pyw init
-uv run pyw dev
+mkdir my-app && cd my-app
+python -m pip install pywing
+pyw init
+npm install
+pyw dev
 ```
 
 `pyw init` scaffolds Vite + `src-pywing` into the **current directory** (and
 refuses to overwrite existing files). To create a subdirectory instead:
-`uv run pyw new my-app`.
+`pyw new my-app`. uv is optional (`uv add pywing` / `uv run pyw init`).
 
-## Documentation status
+## Documentation
 
-This documentation site was just launched and is still being filled in. The
-pages currently available are [Beta status & stability](/beta),
-[0.1 API stability](/api-stability), [Writing plugins](/plugins), and
-[Frontend mocks](/frontend-mocks). More guides
-(CLI, window API, events, packaging) are planned.
+- [CLI reference](/cli) — `init`, `new`, `dev`, `build`, `plugin`, `doctor`
+- [Window API](/window)
+- [Commands, events, and errors](/ipc)
+- [Plugin API](/plugin-api)
+- [0.1 API stability](/api-stability)
+- [Writing plugins](/plugins)
+- [Frontend mocks](/frontend-mocks)
+
+A dedicated packaging guide is still planned.

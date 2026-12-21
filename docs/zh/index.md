@@ -13,6 +13,9 @@ hero:
       text: Beta 状态与稳定性
       link: /zh/beta
     - theme: alt
+      text: CLI 参考
+      link: /zh/cli
+    - theme: alt
       text: 编写插件
       link: /zh/plugins
     - theme: alt
@@ -41,17 +44,24 @@ features:
 ## 快速开始
 
 ```bash
-uv init my-app && cd my-app
-uv add pywing
-uv run pyw init
-uv run pyw dev
+mkdir my-app && cd my-app
+python -m pip install pywing
+pyw init
+npm install
+pyw dev
 ```
 
 `pyw init` 会把 Vite + `src-pywing` 脚手架写入**当前目录**（若目标文件已存在则拒绝覆盖）。
-若要新建子目录，可用：`uv run pyw new my-app`。
+若要新建子目录，可用：`pyw new my-app`。uv 是可选的（`uv add pywing` / `uv run pyw init`）。
 
-## 文档状态
+## 文档
 
-本文档站刚刚上线，内容仍在逐步补充。目前可用的页面有
-[Beta 状态与稳定性](/zh/beta)、[0.1 API 稳定性](/zh/api-stability)、
-[编写插件](/zh/plugins)、[前端 Mock](/zh/frontend-mocks)。更多指南（CLI、窗口 API、事件、打包）正在计划中。
+- [CLI 参考](/zh/cli) — `init`、`new`、`dev`、`build`、`plugin`、`doctor`
+- [窗口 API](/zh/window)
+- [命令、事件与错误](/zh/ipc)
+- [插件 API](/zh/plugin-api)
+- [0.1 API 稳定性](/zh/api-stability)
+- [编写插件](/zh/plugins)
+- [前端 Mock](/zh/frontend-mocks)
+
+专门的打包指南仍在计划中。

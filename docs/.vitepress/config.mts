@@ -25,8 +25,9 @@ export default defineConfig({
       themeConfig: {
         nav: [
           { text: "Beta status", link: "/beta" },
+          { text: "CLI", link: "/cli" },
+          { text: "API", link: "/ipc" },
           { text: "Plugins", link: "/plugins" },
-          { text: "Frontend mocks", link: "/frontend-mocks" },
           { text: "GitHub", link: REPO },
         ],
         sidebar: [
@@ -35,8 +36,17 @@ export default defineConfig({
             items: [
               { text: "Beta status & stability", link: "/beta" },
               { text: "0.1 API stability", link: "/api-stability" },
+              { text: "CLI", link: "/cli" },
               { text: "Writing plugins", link: "/plugins" },
               { text: "Frontend mocks", link: "/frontend-mocks" },
+            ],
+          },
+          {
+            text: "API reference",
+            items: [
+              { text: "Window API", link: "/window" },
+              { text: "Commands, events, errors", link: "/ipc" },
+              { text: "Plugin API", link: "/plugin-api" },
             ],
           },
         ],
@@ -60,8 +70,9 @@ export default defineConfig({
       themeConfig: {
         nav: [
           { text: "Beta 状态", link: "/zh/beta" },
+          { text: "CLI", link: "/zh/cli" },
+          { text: "API", link: "/zh/ipc" },
           { text: "插件", link: "/zh/plugins" },
-          { text: "前端 Mock", link: "/zh/frontend-mocks" },
           { text: "GitHub", link: REPO },
         ],
         sidebar: [
@@ -70,8 +81,17 @@ export default defineConfig({
             items: [
               { text: "Beta 状态与稳定性", link: "/zh/beta" },
               { text: "0.1 API 稳定性", link: "/zh/api-stability" },
+              { text: "CLI", link: "/zh/cli" },
               { text: "编写插件", link: "/zh/plugins" },
               { text: "前端 Mock", link: "/zh/frontend-mocks" },
+            ],
+          },
+          {
+            text: "API 参考",
+            items: [
+              { text: "窗口 API", link: "/zh/window" },
+              { text: "命令、事件与错误", link: "/zh/ipc" },
+              { text: "插件 API", link: "/zh/plugin-api" },
             ],
           },
         ],

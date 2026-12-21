@@ -1,6 +1,6 @@
 # 编写 pywing 插件
 
-一个 pywing 插件由两部分组成：
+接口细节见 [插件 API](/zh/plugin-api)。一个 pywing 插件由两部分组成：
 
 - 后端：继承 `pywing.plugins.base.Plugin` 的 Python 类
 - 前端（可选）：通过 `@pywing/api` 调用插件命令的一层 JS/TS wrapper
@@ -14,10 +14,10 @@
 
 ## 快速开始：可分发插件包
 
-```powershell
+```bash
 pyw plugin new github --package
 cd pywing-plugin-github
-uv pip install -e .          # Python 后端（或：python -m pip install -e .）
+python -m pip install -e .   # Python 后端；也可以用 uv pip install -e .
 cd js
 npm install
 npm run build                # TypeScript 前端包
@@ -103,7 +103,7 @@ enabled = true
 
 在应用里安装前端包并导入类型化函数：
 
-```powershell
+```bash
 npm install pywing-plugin-github
 ```
 
@@ -140,7 +140,7 @@ class GithubPlugin(Plugin):
         return {"ping": self.ping, "fetch_repo": self.fetch_repo}
 
     def on_startup(self, ctx: PluginContext) -> bool | None:
-        super().on_startup(ctx)  # 需要使用 self.services 时必须调用
+        super().on_startup(ctx)  # 把 ctx.services 保存到 self.services
         return True
 
     def on_window_ready(self, window_id: int) -> None:
@@ -173,7 +173,7 @@ def create() -> Plugin:
 
 | Hook | 调用时机 | 说明 |
 |---|---|---|
-| `on_startup(ctx)` | 第一个窗口创建之前 | 需调用 `super().on_startup(ctx)` 才能使用 `self.services`；返回 `False` 可中止启动且不创建窗口（例如单实例的次实例） |
+| `on_startup(ctx)` | 第一个窗口创建之前 | 使用 `self.services` 前先调用 `super().on_startup(ctx)`；返回 `False` 可中止启动且不创建窗口（例如单实例的次实例） |
 | `on_window_ready(window_id)` | 某个窗口的 WebView 挂载、bridge 注入之后 | 异常只记录日志，不会影响窗口 |
 | `on_shutdown()` | 应用事件循环退出时 | 按插件注册的逆序清理资源 |
 
@@ -274,7 +274,7 @@ window.pywing.plugin("github").ping({ value: "hi" });
 
 只在当前应用内使用的插件不需要 `--package`：
 
-```powershell
+```bash
 pyw plugin new my-tool
 ```
 
@@ -367,11 +367,11 @@ handler 只接收对应注册项的 `Pressed`/`Released` 事件。底层 `global
 ## 测试与发布
 
 1. 以 editable 方式安装后端包：
-   ```powershell
-   uv pip install -e ./pywing-plugin-github
+   ```bash
+   python -m pip install -e ./pywing-plugin-github
    ```
 2. 构建前端包：
-   ```powershell
+   ```bash
    cd ./pywing-plugin-github/js
    npm install
    npm run build
@@ -382,17 +382,15 @@ handler 只接收对应注册项的 `Pressed`/`Released` 事件。底层 `global
 
 发布 Python 后端：
 
-```powershell
-uv build
-uv publish
-# 或者：
+```bash
 python -m build
 twine upload dist/*
+# 可选：uv build && uv publish
 ```
 
 发布 npm 前端包：
 
-```powershell
+```bash
 cd js
 npm publish --access public
 ```

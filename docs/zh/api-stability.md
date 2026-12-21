@@ -123,10 +123,10 @@ resizable、always-on-top、center 和 min/max size，均为实验性接口。
 - `pywing.plugins` entry point 组和 `create(**options) -> Plugin` 工厂约定
 - 内置 `clipboard`、`dialogs`、`notifications`、`single_instance` 插件
 
-PluginManager 在调用 `on_startup()` 前初始化插件服务；调用
-`super().on_startup()` 是可选的。`PluginContext.app`、`PluginContext.registry`、
-`PluginManager`，以及 `config`、`global_shortcut` 内置插件按实际情况属于
-实验性或内部接口。
+`Plugin.on_startup()` 会把 `PluginContext.services` 保存到插件上。覆盖该方法
+且需要使用 `self.services` 时，必须先调用 `super().on_startup(ctx)`。
+`PluginContext.app`、`PluginContext.registry`、`PluginManager`，以及
+`config`、`global_shortcut` 内置插件按实际情况属于实验性或内部接口。
 
 ### Python 测试
 
@@ -218,7 +218,7 @@ traceback 是诊断信息，不是生产 API 契约。`version_mismatch` 的 `de
 - `pyw build`
 - `pyw plugin new`
 - `pyw plugin list`
-- `pyw doctor`，在对应实现 Issue 完成后生效
+- `pyw doctor`
 
 成功退出码为 0，失败为非零。文档化的 `--json` schema 保持稳定，允许新增字段。
 人类可读输出不是解析接口。

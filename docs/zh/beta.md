@@ -12,7 +12,7 @@ API、`@pywing/api` 的 JavaScript/TypeScript API、CLI 参数、配置项以及
 - 升级前先查看 release notes / 提交历史。
 :::
 
-本页是发布与稳定性信息的占位页，会随着 beta 推进以及在稳定版发布前不断补充。
+本页汇总发布与稳定性信息，会随着 beta 推进以及在稳定版发布前不断补充。
 
 ## 当前版本
 
@@ -27,8 +27,8 @@ Python 包与前端 API 包共用版本号并一起发布，请保持两者一�
 
 ```bash
 # Python
-uv add "pywing==0.0.6"
-# 或：pip install "pywing==0.0.6"
+python -m pip install "pywing==0.0.6"
+# 可选：uv add "pywing==0.0.6"
 ```
 
 ```json
@@ -44,7 +44,7 @@ uv add "pywing==0.0.6"
 - **能用，但在变。** 现在就可以用 pywing 构建并发布真实应用，尤其适合原型和内部工具。
 - **API 未冻结。** 名称、签名、默认值、事件名和配置项都可能在没有弃用期的情况下变化。
 - **平台支持不均衡。** Windows 是首要目标；macOS 与 Linux 已支持，但验证程度较低（见下表）。
-- **文档尚不完整。** 本站刚上线，不少章节仍是占位内容。
+- **文档尚不完整。** CLI、窗口、IPC 和插件参考已经提供；打包与平台能力对照仍在编写。
 
 ## 平台支持
 
@@ -123,32 +123,34 @@ uv run python scripts/smoke_windows.py
 | 打包（`pyw build` / fastbuild） | Beta | 包结构、支持的目标格式及配置项可能变化 |
 | Python 测试宿主（`pywing.testing.MockRuntime`） | Beta | 可以使用，但未冻结 |
 | 前端 Mock（`@pywing/api/mocks`） | Beta | `mockInvoke` API 仍可能变化 |
-| 文档 | 建设中 | 本站目前是占位优先的 beta 版本 |
+| 文档 | 建设中 | 已发布 CLI、窗口、IPC 和插件参考 |
 
 ## 快速开始
 
 ```bash
-uv init my-app && cd my-app
-uv add pywing
-uv run pyw init
-uv run pyw dev
+mkdir my-app && cd my-app
+python -m pip install pywing
+pyw init
+npm install
+pyw dev
 ```
 
 `pyw init` 会把 Vite + `src-pywing` 脚手架写入**当前目录**，若目标文件已存在则拒绝覆盖。
-若要新建子目录，请使用 `uv run pyw new my-app`。
+若要新建子目录，请使用 `pyw new my-app`。uv 仍然是可选的。
 
 当前可用的指南：
 
+- [CLI 参考](/zh/cli)
+- [窗口 API](/zh/window)
+- [命令、事件与错误](/zh/ipc)
+- [插件 API](/zh/plugin-api)
 - [编写插件](/zh/plugins)
 - [前端 Mock](/zh/frontend-mocks)
 
 ## 已知缺口与文档路线图
 
-以下章节仍在计划中，后续会补到这里：
+以下章节仍在计划中：
 
-- CLI 参考（`pyw init`、`new`、`dev`、`build`、`plugin`）
-- 窗口 API 参考与窗口配置
-- 事件与 IPC 模型（命令、流式事件、错误处理）
 - 打包指南（`pyw build`、`pywing.toml` 的 `[build]` 配置、代码签名）
 - 各平台后端的能力对照表
 - 不兼容版本之间的迁移说明
