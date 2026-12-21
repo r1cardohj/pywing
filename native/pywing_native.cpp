@@ -20,9 +20,12 @@ namespace {
 ComPtr<ICoreWebView2Environment> g_env;
 
 // Handler signatures use cdecl throughout, matching ctypes.CDLL/CFUNCTYPE.
-typedef void(__cdecl* PnMessageHandler)(void* user, const char* json);
+typedef void(__cdecl* PnMessageHandler)(void* user, const char* json, const char* source);
 typedef void(__cdecl* PnSimpleHandler)(void* user);
 typedef void(__cdecl* PnResourceHandler)(void* user, void* args);
+// Return 1 to allow, 0 to cancel.
+typedef int(__cdecl* PnAllowHandler)(void* user, const char* uri);
+typedef void(__cdecl* PnUriHandler)(void* user, const char* uri);
 
 struct PnWebView {
   ComPtr<ICoreWebView2Controller> controller;
@@ -30,7 +33,11 @@ struct PnWebView {
   PnMessageHandler on_message = nullptr;
   PnSimpleHandler on_navigation = nullptr;
   PnResourceHandler on_resource = nullptr;
+  PnAllowHandler on_navigation_starting = nullptr;
+  PnUriHandler on_new_window = nullptr;
   void* user = nullptr;
+  void* nav_user = nullptr;
+  void* new_window_user = nullptr;
 };
 
 // Pump until the async COM callback fires. WM_QUIT is re-posted so the outer
@@ -157,15 +164,75 @@ __declspec(dllexport) void pn_on_web_message(PnWebView* view, PnMessageHandler h
             if (!view->on_message) return S_OK;
             LPWSTR raw = nullptr;
             args->get_WebMessageAsJson(&raw);
+            LPWSTR source_raw = nullptr;
+            args->get_Source(&source_raw);
             if (raw) {
               std::string utf8 = to_utf8(raw);
-              view->on_message(view->user, utf8.c_str());
+              std::string source = to_utf8(source_raw);
+              view->on_message(view->user, utf8.c_str(), source.c_str());
               CoTaskMemFree(raw);
             }
+            if (source_raw) CoTaskMemFree(source_raw);
             return S_OK;
           })
           .Get(),
       &token);
+}
+
+__declspec(dllexport) void pn_on_navigation_starting(PnWebView* view, PnAllowHandler handler,
+                                                    void* user) {
+  if (!view) return;
+  view->on_navigation_starting = handler;
+  view->nav_user = user;
+  EventRegistrationToken token;
+  view->core->add_NavigationStarting(
+      Callback<ICoreWebView2NavigationStartingEventHandler>(
+          [view](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+            if (!view->on_navigation_starting) return S_OK;
+            LPWSTR raw = nullptr;
+            args->get_Uri(&raw);
+            std::string utf8 = to_utf8(raw);
+            if (raw) CoTaskMemFree(raw);
+            int allow = view->on_navigation_starting(view->nav_user, utf8.c_str());
+            if (!allow) args->put_Cancel(TRUE);
+            return S_OK;
+          })
+          .Get(),
+      &token);
+}
+
+__declspec(dllexport) void pn_on_new_window(PnWebView* view, PnUriHandler handler, void* user) {
+  if (!view) return;
+  view->on_new_window = handler;
+  view->new_window_user = user;
+  EventRegistrationToken token;
+  view->core->add_NewWindowRequested(
+      Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+          [view](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
+            args->put_Handled(TRUE);
+            if (!view->on_new_window) return S_OK;
+            LPWSTR raw = nullptr;
+            args->get_Uri(&raw);
+            std::string utf8 = to_utf8(raw);
+            if (raw) CoTaskMemFree(raw);
+            view->on_new_window(view->new_window_user, utf8.c_str());
+            return S_OK;
+          })
+          .Get(),
+      &token);
+}
+
+__declspec(dllexport) const wchar_t* pn_document_uri(PnWebView* view) {
+  static std::wstring uri;
+  uri.clear();
+  if (!view || !view->core) return L"";
+  LPWSTR raw = nullptr;
+  if (FAILED(view->core->get_Source(&raw))) return L"";
+  if (raw) {
+    uri = raw;
+    CoTaskMemFree(raw);
+  }
+  return uri.c_str();
 }
 
 __declspec(dllexport) void pn_on_navigation_completed(PnWebView* view,

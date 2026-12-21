@@ -151,8 +151,9 @@ Codes that `@pywing/api` already raises:
 The 0.1 contract also names `command_not_found`, `invalid_arguments`,
 `not_supported`, and `internal_error`. On the current `0.0.x` runtime, a
 failed Python command still rejects `invoke()` with a generic `Error` whose
-message is the backend exception text. Do not parse that text. Python
-tracebacks in IPC replies are diagnostic data, not a production API.
+message is the backend exception text. Do not parse that text. Production
+IPC replies omit Python tracebacks; `traceback` is included only when
+`App(debug=True)`. See [Security](/security) for the WebView trust boundary.
 
 `NotSupportedError` is the Python exception for a missing platform capability.
 When a command raises it, the frontend currently sees a rejected promise with

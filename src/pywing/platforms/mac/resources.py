@@ -8,7 +8,7 @@ from pathlib import Path
 import objc
 from Foundation import NSData, NSHTTPURLResponse, NSObject
 
-from pywing.protocol import guess_mime, map_pywing_uri
+from pywing.protocol import PYWING_CORS_ORIGIN, guess_mime, map_pywing_uri
 
 logger = logging.getLogger("pywing.mac.resources")
 
@@ -30,7 +30,7 @@ class PywingSchemeHandler(NSObject):
             {
                 "Content-Type": mime,
                 "Content-Length": str(len(body)),
-                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Origin": PYWING_CORS_ORIGIN,
                 "Cache-Control": "no-cache",
             },
         )

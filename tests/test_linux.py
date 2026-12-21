@@ -168,13 +168,97 @@ def test_linux_web_message_window_self_target(tmp_path: Path) -> None:
                 "args": {"title": "Hi", "window": "__self__"},
             }
         ),
+        "pywing://localhost/",
     )
     assert router.messages[0]["args"] == {"title": "Hi", "window": 7}
     host.on_web_message(
         7,
         json.dumps({"id": "2", "cmd": "window_list", "args": {}}),
+        "pywing://localhost/",
     )
     assert router.messages[1]["args"] == {}
+    host.on_web_message(
+        7,
+        json.dumps({"id": "3", "cmd": "window_list", "args": {}}),
+        "https://example.com/",
+    )
+    assert len(router.messages) == 2
+
+
+@requires_gtk
+def test_linux_cancels_untrusted_navigation_and_new_windows(tmp_path: Path) -> None:
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("WebKit2", "4.1")
+    from gi.repository import Gtk
+
+    from pywing.platforms.linux.host import LinuxHost
+    from pywing.security import SecurityPolicy
+    from pywing.window import WindowOptions
+
+    Gtk.init([])
+    app = SimpleNamespace(
+        splash=None,
+        base_dir=tmp_path,
+        background_rgb=(255, 255, 255),
+        options=SimpleNamespace(close_to_tray=False, title="pywing hello"),
+        tray=None,
+        menu=None,
+        plugins=SimpleNamespace(
+            window_ready=lambda *_: None, shutdown=lambda: None
+        ),
+        security=SecurityPolicy(),
+    )
+    host = LinuxHost(app)
+    host._bridge_js = ""
+    host._gtk_ready = True
+    window_id = host.create_window(
+        WindowOptions(title="sec", width=400, height=300, url="about:blank")
+    )
+    state = host.windows[window_id]
+    opened: list[str] = []
+
+    def pump(seconds: float = 0.2) -> None:
+        from gi.repository import GLib
+
+        deadline = [True]
+
+        def stop() -> bool:
+            deadline[0] = False
+            return False
+
+        GLib.timeout_add(int(seconds * 1000), stop)
+        while deadline[0]:
+            Gtk.main_iteration_do(False)
+
+    pump(0.3)
+    before = state.webview.get_uri()
+    state.webview.load_uri("https://example.com/")
+    pump(0.8)
+    after = state.webview.get_uri() or ""
+    assert "example.com" not in after
+    assert before is None or "example.com" not in (before or "")
+
+    import pywing.security as security_mod
+
+    original = security_mod.open_external_url
+
+    def fake_open(url: str) -> bool:
+        opened.append(url)
+        return True
+
+    security_mod.open_external_url = fake_open  # type: ignore[method-assign]
+    try:
+        created = host._on_create(window_id, SimpleNamespace(
+            get_request=lambda: SimpleNamespace(get_uri=lambda: "https://example.com/out")
+        ))
+        assert created is None
+        assert opened == ["https://example.com/out"]
+        assert list(host.windows) == [window_id]
+    finally:
+        security_mod.open_external_url = original  # type: ignore[method-assign]
+        host.shutdown()
 
 
 @requires_gtk

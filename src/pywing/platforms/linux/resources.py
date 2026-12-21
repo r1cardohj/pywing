@@ -7,7 +7,7 @@ from pathlib import Path
 
 from gi.repository import Gio, GLib, WebKit2
 
-from pywing.protocol import guess_mime, map_pywing_uri
+from pywing.protocol import PYWING_CORS_ORIGIN, guess_mime, map_pywing_uri
 
 logger = logging.getLogger("pywing.linux.resources")
 
@@ -61,6 +61,17 @@ class PywingSchemeHandler:
             response = WebKit2.URISchemeResponse.new(stream, len(body))
             response.set_status(status, None)
             response.set_content_type(mime)
+            try:
+                headers = response.get_http_headers()
+                if headers is None:
+                    from gi.repository import Soup
+
+                    headers = Soup.MessageHeaders.new(Soup.MessageHeadersType.RESPONSE)
+                    response.set_http_headers(headers)
+                headers.append("Access-Control-Allow-Origin", PYWING_CORS_ORIGIN)
+                headers.append("Cache-Control", "no-cache")
+            except Exception:  # noqa: BLE001 — older WebKitGTK may lack header APIs
+                pass
             request.finish_with_response(response)
             return
         request.finish(stream, len(body), mime)

@@ -84,7 +84,12 @@ from pywing.protocol import (
     PYWING_SCHEME,
     is_pywing_url,
     resolve_asset_root,
-    resolve_url,
+)
+from pywing.security import (
+    drop_untrusted_ipc,
+    handle_new_window,
+    policy_from_app,
+    resolve_trusted_url,
 )
 from pywing.window import (
     WindowNotFoundError,
@@ -105,6 +110,17 @@ TRAY_ICON_SIZE = 18.0
 """Longest edge of a status bar image in points; the menu bar is about 22pt."""
 _TRACE = os.environ.get("PYWING_TRACE") == "1"
 _TRACE_OUT = os.environ.get("PYWING_TRACE_OUT")
+
+
+def _navigation_url(action) -> str | None:
+    try:
+        request = action.request()
+        url = request.URL() if request is not None else None
+        if url is None:
+            return None
+        return str(url.absoluteString())
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _trace(label: str) -> None:
@@ -373,7 +389,16 @@ class ScriptMessageHandler(NSObject):
         return self
 
     def userContentController_didReceiveScriptMessage_(self, controller, message) -> None:
-        self.host.on_web_message(self.window_id, message.body())
+        source = None
+        try:
+            frame = message.frameInfo()
+            request = frame.request() if frame is not None else None
+            url = request.URL() if request is not None else None
+            if url is not None:
+                source = str(url.absoluteString())
+        except Exception:  # noqa: BLE001 — missing frame info is treated as untrusted
+            source = None
+        self.host.on_web_message(self.window_id, message.body(), source)
 
 
 class NavigationDelegate(NSObject):
@@ -392,6 +417,42 @@ class NavigationDelegate(NSObject):
 
     def webView_didFailNavigation_withError_(self, webview, navigation, error) -> None:
         logger.error("WKWebView navigation failed: %s", error)
+
+    def webView_decidePolicyForNavigationAction_decisionHandler_(
+        self, webview, action, decisionHandler
+    ) -> None:
+        url = _navigation_url(action)
+        target = None
+        try:
+            target = action.targetFrame()
+        except Exception:  # noqa: BLE001
+            target = None
+        if target is None:
+            # New-window navigations are cancelled here; createWebView opens http(s).
+            decisionHandler(0)
+            return
+        main = True
+        try:
+            main = bool(target.isMainFrame())
+        except Exception:  # noqa: BLE001
+            try:
+                main = bool(target.mainFrame())
+            except Exception:  # noqa: BLE001
+                main = True
+        if not main:
+            decisionHandler(1)
+            return
+        if self.host.allow_navigation(url):
+            decisionHandler(1)
+        else:
+            logger.warning("cancelled untrusted navigation")
+            decisionHandler(0)
+
+    def webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_(
+        self, webview, configuration, action, features
+    ):
+        self.host.open_external_if_http(_navigation_url(action))
+        return None
 
 
 class WindowDelegate(NSObject):
@@ -508,10 +569,13 @@ class MacHost:
             )
         except FileNotFoundError as exc:
             asset_error = exc
-        self._primary_url = resolve_url(
+        policy = policy_from_app(self.app)
+        self._primary_url = resolve_trusted_url(
             self.app.options.url,
             self.app.base_dir,
             asset_root=self._asset_root,
+            policy=policy,
+            what="app URL",
         )
         if self._asset_root is None:
             if is_pywing_url(self._primary_url) and asset_error is not None:
@@ -652,6 +716,7 @@ class MacHost:
             self, window_id
         )
         webview.setNavigationDelegate_(navigation_delegate)
+        webview.setUIDelegate_(navigation_delegate)
         window_delegate = WindowDelegate.alloc().initWithHost_windowID_(
             self, window_id
         )
@@ -690,8 +755,12 @@ class MacHost:
             state.fullscreen = True
             window.toggleFullScreen_(None)
         _trace("window-shown")
-        target_url = resolve_url(
-            options.url, self.app.base_dir, asset_root=self._asset_root
+        target_url = resolve_trusted_url(
+            options.url,
+            self.app.base_dir,
+            asset_root=self._asset_root,
+            policy=policy_from_app(self.app),
+            what="window URL",
         )
         target = NSURL.URLWithString_(target_url)
         if target is None:
@@ -699,8 +768,9 @@ class MacHost:
         if target_url == "about:blank":
             webview.loadHTMLString_baseURL_("", None)
         elif target.isFileURL():
-            webview.loadFileURL_allowingReadAccessToURL_(
-                target, target.URLByDeletingLastPathComponent()
+            raise ValueError(
+                f"file:// documents are not allowed ({target_url}). "
+                "Serve local HTML through pywing://localhost/."
             )
         else:
             webview.loadRequest_(NSURLRequest.requestWithURL_(target))
@@ -1029,7 +1099,15 @@ class MacHost:
             except Exception:  # noqa: BLE001 — match other backend behavior
                 logger.exception("menu action failed: %s", item.id)
 
-    def on_web_message(self, window_id: int, raw) -> None:
+    def allow_navigation(self, url: str | None) -> bool:
+        return policy_from_app(self.app).allow_toplevel_navigation(url)
+
+    def open_external_if_http(self, url: str | None) -> None:
+        handle_new_window(url)
+
+    def on_web_message(self, window_id: int, raw, source_url: str | None = None) -> None:
+        if drop_untrusted_ipc(source_url, policy_from_app(self.app)):
+            return
         try:
             message = raw
             # The bridge sends a JSON string. Tolerate a double-encoded value too.
@@ -1092,9 +1170,16 @@ class MacHost:
             state.animator = None
         if state.window.contentView() is not state.webview:
             state.window.setContentView_(state.webview)
-        state.webview.evaluateJavaScript_completionHandler_(
-            self._bridge_js, self.javascript_completed
-        )
+        current = None
+        try:
+            url = state.webview.URL()
+            current = str(url.absoluteString()) if url is not None else None
+        except Exception:  # noqa: BLE001
+            current = None
+        if policy_from_app(self.app).is_trusted_url(current):
+            state.webview.evaluateJavaScript_completionHandler_(
+                self._bridge_js, self.javascript_completed
+            )
         _trace("navigation-completed")
 
     def show_primary(self) -> None:

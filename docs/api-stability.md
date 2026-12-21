@@ -208,7 +208,8 @@ class InvokeError extends Error {
 
 Stable codes are `bridge_unavailable`, `command_not_found`, `invalid_arguments`,
 `not_supported`, `version_mismatch`, `timeout`, and `internal_error`. Python
-tracebacks are diagnostic data, not a production API contract. A
+tracebacks are diagnostic data, not a production API contract, and are
+omitted from IPC replies unless `App(debug=True)`. A
 `version_mismatch` error includes the actual and expected package/protocol
 versions in `details`; `timeout` means the bridge did not become ready, not that
 the installed versions are incompatible.

@@ -715,10 +715,12 @@ def test_mac_web_message_window_self_target(tmp_path: Path) -> None:
                 "args": {"title": "Hi", "window": "__self__"},
             }
         ),
+        "pywing://localhost/",
     )
     assert router.messages[0]["args"] == {"title": "Hi", "window": 7}
     host.on_web_message(
         7,
         json.dumps({"id": "2", "cmd": "window_list", "args": {}}),
+        "pywing://localhost/",
     )
     assert router.messages[1]["args"] == {}

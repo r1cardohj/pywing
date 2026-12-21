@@ -27,7 +27,13 @@ from pywing.menu import Menu, MenuItem
 from pywing.platforms.linux.dev import ReloadServer
 from pywing.platforms.linux.resources import PywingSchemeHandler
 from pywing.platforms.linux.window_controller import LinuxWindowController
-from pywing.protocol import is_pywing_url, resolve_asset_root, resolve_url
+from pywing.protocol import is_pywing_url, resolve_asset_root
+from pywing.security import (
+    drop_untrusted_ipc,
+    handle_new_window,
+    policy_from_app,
+    resolve_trusted_url,
+)
 from pywing.window import WindowNotFoundError, WindowOptions, normalize_theme
 from pywing.window_api import (
     SELF_WINDOW,
@@ -187,10 +193,13 @@ class LinuxHost:
             )
         except FileNotFoundError as exc:
             asset_error = exc
-        self._primary_url = resolve_url(
+        policy = policy_from_app(self.app)
+        self._primary_url = resolve_trusted_url(
             self.app.options.url,
             self.app.base_dir,
             asset_root=self._asset_root,
+            policy=policy,
+            what="app URL",
         )
         if self._asset_root is None:
             if is_pywing_url(self._primary_url) and asset_error is not None:
@@ -380,13 +389,29 @@ class LinuxHost:
         manager.connect(
             "script-message-received::pywing",
             lambda _mgr, result, wid=window_id: self.on_web_message(
-                wid, self._js_result_to_text(result)
+                wid,
+                self._js_result_to_text(result),
+                self._message_source(wid, result),
             ),
         )
         state.handlers.append(
             webview.connect(
                 "load-changed",
                 lambda _wv, event, wid=window_id: self._on_load_changed(wid, event),
+            )
+        )
+        state.handlers.append(
+            webview.connect(
+                "decide-policy",
+                lambda wv, decision, decision_type, wid=window_id: self._on_decide_policy(
+                    wid, wv, decision, decision_type
+                ),
+            )
+        )
+        state.handlers.append(
+            webview.connect(
+                "create",
+                lambda _wv, action, wid=window_id: self._on_create(wid, action),
             )
         )
         state.handlers.append(
@@ -428,8 +453,12 @@ class LinuxHost:
             window.fullscreen()
         _trace("window-shown")
 
-        target_url = resolve_url(
-            options.url, self.app.base_dir, asset_root=self._asset_root
+        target_url = resolve_trusted_url(
+            options.url,
+            self.app.base_dir,
+            asset_root=self._asset_root,
+            policy=policy_from_app(self.app),
+            what="window URL",
         )
         if target_url == "about:blank":
             webview.load_html("", None)
@@ -599,7 +628,103 @@ class LinuxHost:
             except Exception:
                 return ""
 
-    def on_web_message(self, window_id: int, raw) -> None:
+    def _message_source(self, window_id: int, result) -> str | None:
+        for attr in ("get_frame", "get_security_origin"):
+            getter = getattr(result, attr, None)
+            if getter is None:
+                continue
+            try:
+                value = getter()
+            except Exception:  # noqa: BLE001
+                continue
+            if value is None:
+                continue
+            uri = getattr(value, "get_uri", None)
+            if callable(uri):
+                try:
+                    text = uri()
+                    if text:
+                        return str(text)
+                except Exception:  # noqa: BLE001
+                    pass
+            text = str(value)
+            if text and text != "None":
+                return text
+        state = self.windows.get(window_id)
+        if state is None:
+            return None
+        try:
+            uri = state.webview.get_uri()
+        except Exception:  # noqa: BLE001
+            return None
+        return str(uri) if uri else None
+
+    def _on_decide_policy(self, window_id: int, webview, decision, decision_type) -> bool:
+        policy = policy_from_app(self.app)
+        if decision_type == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
+            uri = self._policy_uri(decision)
+            handle_new_window(uri)
+            decision.ignore()
+            return True
+        if decision_type != WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
+            return False
+        if not self._policy_is_main_frame(decision):
+            decision.use()
+            return True
+        uri = self._policy_uri(decision)
+        if policy.allow_toplevel_navigation(uri):
+            decision.use()
+            return True
+        logger.warning("cancelled untrusted navigation")
+        decision.ignore()
+        return True
+
+    @staticmethod
+    def _policy_uri(decision) -> str | None:
+        try:
+            action = decision.get_navigation_action()
+            request = action.get_request() if action is not None else None
+            uri = request.get_uri() if request is not None else None
+            return str(uri) if uri else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _policy_is_main_frame(decision) -> bool:
+        checker = getattr(decision, "is_main_frame", None)
+        if callable(checker):
+            try:
+                return bool(checker())
+            except Exception:  # noqa: BLE001
+                pass
+        getter = getattr(decision, "get_frame_name", None)
+        if callable(getter):
+            try:
+                import warnings
+
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", DeprecationWarning)
+                    name = getter()
+            except Exception:  # noqa: BLE001
+                name = None
+            if name:
+                return False
+        return True
+
+    def _on_create(self, window_id: int, action):
+        uri = None
+        try:
+            request = action.get_request()
+            uri = request.get_uri() if request is not None else None
+        except Exception:  # noqa: BLE001
+            uri = None
+        handle_new_window(str(uri) if uri else None)
+        return None
+
+    def on_web_message(self, window_id: int, raw, source_url: str | None = None) -> None:
+        source = source_url if source_url is not None else self._message_source(window_id, None)
+        if drop_untrusted_ipc(source, policy_from_app(self.app)):
+            return
         try:
             message = raw
             for _ in range(2):
@@ -660,13 +785,19 @@ class LinuxHost:
             state.webview.set_no_show_all(False)
             state.webview.show()
         # Re-inject bridge for navigations that replace the document without
-        # re-running START scripts (file:// edge cases).
+        # re-running START scripts. Skip untrusted documents.
+        current = None
         try:
-            state.webview.evaluate_javascript(
-                self._bridge_js, -1, None, None, None, None, None
-            )
+            current = state.webview.get_uri()
         except Exception:  # noqa: BLE001
-            logger.exception("failed to reinject bridge on window %s", window_id)
+            current = None
+        if policy_from_app(self.app).is_trusted_url(str(current) if current else None):
+            try:
+                state.webview.evaluate_javascript(
+                    self._bridge_js, -1, None, None, None, None, None
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("failed to reinject bridge on window %s", window_id)
         _trace("navigation-completed")
 
     def show_primary(self) -> None:

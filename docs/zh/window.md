@@ -115,4 +115,6 @@ await window.setSize({ width: 960, height: 640 });
 
 `[app].title`、`width`、`height` 决定主窗口的初始状态。运行时修改通过
 `get_window()` 或 `getCurrentWindow()`。`[app].url` 默认为
-`pywing://localhost/`，对应 `[build].frontend_dist`。
+`pywing://localhost/`，对应 `[build].frontend_dist`。远程地址和 `file:`
+URL 会被拒绝，除非该来源列在 `[security] remote_origins` 中；见
+[安全](/zh/security)。

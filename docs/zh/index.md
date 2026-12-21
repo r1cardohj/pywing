@@ -59,6 +59,7 @@ pyw dev
 - [CLI 参考](/zh/cli) — `init`、`new`、`dev`、`build`、`plugin`、`doctor`
 - [窗口 API](/zh/window)
 - [命令、事件与错误](/zh/ipc)
+- [安全](/zh/security)
 - [插件 API](/zh/plugin-api)
 - [0.1 API 稳定性](/zh/api-stability)
 - [编写插件](/zh/plugins)
