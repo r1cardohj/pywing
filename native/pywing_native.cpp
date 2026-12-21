@@ -78,6 +78,12 @@ __declspec(dllexport) HRESULT pn_env_create(const wchar_t* user_data,
                                             const wchar_t** origins,
                                             int origin_count) {
   auto options = Make<CoreWebView2EnvironmentOptions>();
+  // Match wry/Tauri's WebView2 defaults: disable Edge's selection mini-menu,
+  // PDF out-of-process UI, and SmartScreen in app webviews, and keep browser
+  // extensions disabled.
+  options->put_AdditionalBrowserArguments(
+      L"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection");
+  options->put_AreBrowserExtensionsEnabled(FALSE);
   ComPtr<CoreWebView2CustomSchemeRegistration> registration;
   if (scheme && origins && origin_count > 0) {
     registration = Make<CoreWebView2CustomSchemeRegistration>(scheme);
