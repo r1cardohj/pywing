@@ -491,6 +491,8 @@ def test_prune_runtime_windows_layout_keeps_stdlib(tmp_path: Path) -> None:
     (dlls / "_tkinter.pyd").write_bytes(b"x")
     (dlls / "_sqlite3.pyd").write_bytes(b"x")
     (runtime_dir / "python.exe").write_bytes(b"x")
+    (runtime_dir / "python3.dll").write_bytes(b"abi")
+    (runtime_dir / "python314.dll").write_bytes(b"embed")
     (runtime_dir / "include").mkdir()
 
     runtime._prune_runtime(runtime_dir)
@@ -499,12 +501,28 @@ def test_prune_runtime_windows_layout_keeps_stdlib(tmp_path: Path) -> None:
     assert (lib / "logging" / "__init__.py").is_file()
     assert (dlls / "_sqlite3.pyd").is_file()
     assert (runtime_dir / "python.exe").is_file()
+    assert (runtime_dir / "python314.dll").is_file()
+    assert runtime.find_windows_python_dll(runtime_dir) == runtime_dir / "python314.dll"
+    assert runtime.ensure_windows_python_dll(runtime_dir).name == "python314.dll"
     for name in ("ensurepip", "idlelib", "tkinter", "turtledemo", "lib2to3", "pydoc_data", "site-packages", "test"):
         assert not (lib / name).exists()
     assert not (runtime_dir / "tcl").exists()
     assert not (dlls / "tcl86t.dll").exists()
     assert not (dlls / "_tkinter.pyd").exists()
     assert not (runtime_dir / "include").exists()
+
+
+def test_find_windows_python_dll_skips_stable_abi_forwarder(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime"
+    runtime_dir.mkdir()
+    (runtime_dir / "python3.dll").write_bytes(b"abi")
+    (runtime_dir / "python312.dll").write_bytes(b"old")
+    (runtime_dir / "python313.dll").write_bytes(b"new")
+    assert runtime.find_windows_python_dll(runtime_dir) == runtime_dir / "python313.dll"
+    (runtime_dir / "python313.dll").unlink()
+    (runtime_dir / "python312.dll").unlink()
+    with pytest.raises(RuntimeError, match="python3\\*\\.dll"):
+        runtime.ensure_windows_python_dll(runtime_dir)
 
 
 def test_pywing_runtime_dependencies_include_plugin_resolver_packaging(tmp_path: Path) -> None:

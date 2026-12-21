@@ -199,6 +199,13 @@ jobs:
           key: ${{ runner.os }}-pywing-fastbuild-py3.12-${{ hashFiles('src/pywing/fastbuild/runtime.py') }}
       - run: uv sync --group dev --python 3.12
         if: needs.build-changes.outputs.fastbuild == 'true'
+      - name: Compile Windows launcher from this revision
+        if: needs.build-changes.outputs.fastbuild == 'true' && runner.os == 'Windows'
+        shell: cmd
+        run: |
+          scripts\build_launcher.bat %RUNNER_TEMP%\pywing-launcher.exe
+          if not exist %RUNNER_TEMP%\pywing-launcher.exe exit /b 1
+          echo PYWING_LAUNCHER_BIN=%RUNNER_TEMP%\pywing-launcher.exe>> %GITHUB_ENV%
       - name: Build and run a real fast bundle
         if: needs.build-changes.outputs.fastbuild == 'true'
         run: uv run python scripts/smoke_fastbuild.py
@@ -242,6 +249,13 @@ jobs:
             ~/Library/Caches/pywing
             ~/AppData/Local/pywing/cache
           key: ${{ runner.os }}-pywing-fastbuild-py3.12-${{ hashFiles('src/pywing/fastbuild/runtime.py') }}
+      - name: Compile Windows launcher from this revision
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          scripts\build_launcher.bat %RUNNER_TEMP%\pywing-launcher.exe
+          if not exist %RUNNER_TEMP%\pywing-launcher.exe exit /b 1
+          echo PYWING_LAUNCHER_BIN=%RUNNER_TEMP%\pywing-launcher.exe>> %GITHUB_ENV%
       - name: Run packaged IPC and plugin E2E tests
         env:
           PYWING_E2E_WORK_DIR: ${{ runner.temp }}/pywing-packaged-e2e

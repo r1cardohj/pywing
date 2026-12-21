@@ -45,6 +45,7 @@ from .prune import prune_pywin32
 from .runtime import (
     LogFn,
     ensure_runtime,
+    ensure_windows_python_dll,
     runtime_python_series,
     say,
 )
@@ -374,6 +375,8 @@ def build_fast(
             bootstrap_resources_rel = "resources"
 
         shutil.copytree(runtime_dir, bundle_root / "runtime", symlinks=True)
+        if sys.platform == "win32":
+            ensure_windows_python_dll(bundle_root / "runtime")
 
         app_dir = bundle_root / "app"
         if options.files:

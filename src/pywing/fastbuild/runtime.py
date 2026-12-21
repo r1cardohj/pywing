@@ -65,6 +65,41 @@ def runtime_python(runtime_dir: Path) -> Path:
     return runtime_dir / "bin" / "python3"
 
 
+_WINDOWS_PYTHON_DLL = re.compile(r"python3(\d+)\.dll", re.IGNORECASE)
+
+
+def find_windows_python_dll(runtime_dir: Path) -> Path | None:
+    """Return the versioned CPython DLL (python3XX.dll) inside *runtime_dir*.
+
+    ``python3.dll`` is the stable-ABI forwarder and is ignored. When several
+    versioned DLLs are present, the highest minor version wins.
+    """
+    matches: list[tuple[int, Path]] = []
+    try:
+        candidates = list(runtime_dir.glob("python3*.dll"))
+    except OSError:
+        return None
+    for candidate in candidates:
+        match = _WINDOWS_PYTHON_DLL.fullmatch(candidate.name)
+        if match is None or not candidate.is_file():
+            continue
+        matches.append((int(match.group(1)), candidate))
+    if not matches:
+        return None
+    matches.sort(key=lambda item: item[0])
+    return matches[-1][1]
+
+
+def ensure_windows_python_dll(runtime_dir: Path) -> Path:
+    """Require the embeddable CPython DLL used by the Windows launcher."""
+    dll = find_windows_python_dll(runtime_dir)
+    if dll is None:
+        raise RuntimeError(
+            f"bundled Windows runtime is missing python3*.dll under {runtime_dir}"
+        )
+    return dll
+
+
 def runtime_python_series(runtime_dir: Path) -> tuple[int, int] | None:
     """Best-effort major/minor detection for a cached runtime directory."""
     lib = runtime_dir / "lib"
@@ -75,10 +110,11 @@ def runtime_python_series(runtime_dir: Path) -> tuple[int, int] | None:
             match = re.fullmatch(r"python(\d+)\.(\d+)", candidate.name)
             if match:
                 return int(match.group(1)), int(match.group(2))
-    for candidate in sorted(runtime_dir.glob("python*.dll")):
-        match = re.fullmatch(r"python(\d)(\d+)\.dll", candidate.name)
+    dll = find_windows_python_dll(runtime_dir)
+    if dll is not None:
+        match = _WINDOWS_PYTHON_DLL.fullmatch(dll.name)
         if match:
-            return int(match.group(1)), int(match.group(2))
+            return 3, int(match.group(1))
     return None
 
 

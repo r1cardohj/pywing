@@ -7,9 +7,12 @@
 //   <bundle>/app/              project root (pywing.toml, entry, frontend)
 //   <bundle>/app/site-packages pywing + third-party dependencies
 //
-// The launcher only locates the bundled runtime and process; all application
-// logic stays in Python.
+// Unix launchers exec the bundled interpreter. The Windows launcher loads
+// python3*.dll from the runtime directory and runs the bootstrap on its own
+// main thread, so a packaged app is a single process.
 
+#include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -171,32 +174,233 @@ int launch(int argc, char** argv) {
   return 127;
 }
 #else
-std::wstring quote_arg(const std::wstring& arg) {
-  if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
-    return arg;
-  }
-  std::wstring out = L"\"";
-  for (auto it = arg.begin();; ++it) {
-    size_t backslashes = 0;
-    while (it != arg.end() && *it == L'\\') {
-      ++backslashes;
-      ++it;
-    }
-    if (it == arg.end()) {
-      out.append(backslashes * 2, L'\\');
-      break;
-    }
-    if (*it == L'"') {
-      out.append(backslashes * 2 + 1, L'\\');
-      out.push_back(L'"');
-    } else {
-      out.append(backslashes, L'\\');
-      out.push_back(*it);
-    }
-  }
-  out.push_back(L'"');
-  return out;
-}
+using Py_ssize_t = ptrdiff_t;
+
+struct PyStatus {
+  enum { _PyStatus_TYPE_OK = 0, _PyStatus_TYPE_ERROR = 1, _PyStatus_TYPE_EXIT = 2 } _type;
+  const char* func;
+  const char* err_msg;
+  int exitcode;
+};
+
+struct PyWideStringList {
+  Py_ssize_t length;
+  wchar_t** items;
+};
+
+// python-build-standalone Windows builds keep the GIL and are release builds,
+// so the layouts below omit Py_GIL_DISABLED, Py_DEBUG, and Py_STATS fields.
+// Field order follows CPython's public PyConfig for each minor version.
+struct PyConfig312 {
+  int _config_init;
+  int isolated;
+  int use_environment;
+  int dev_mode;
+  int install_signal_handlers;
+  int use_hash_seed;
+  unsigned long hash_seed;
+  int faulthandler;
+  int tracemalloc;
+  int perf_profiling;
+  int import_time;
+  int code_debug_ranges;
+  int show_ref_count;
+  int dump_refs;
+  wchar_t* dump_refs_file;
+  int malloc_stats;
+  wchar_t* filesystem_encoding;
+  wchar_t* filesystem_errors;
+  wchar_t* pycache_prefix;
+  int parse_argv;
+  PyWideStringList orig_argv;
+  PyWideStringList argv;
+  PyWideStringList xoptions;
+  PyWideStringList warnoptions;
+  int site_import;
+  int bytes_warning;
+  int warn_default_encoding;
+  int inspect;
+  int interactive;
+  int optimization_level;
+  int parser_debug;
+  int write_bytecode;
+  int verbose;
+  int quiet;
+  int user_site_directory;
+  int configure_c_stdio;
+  int buffered_stdio;
+  wchar_t* stdio_encoding;
+  wchar_t* stdio_errors;
+  int legacy_windows_stdio;
+  wchar_t* check_hash_pycs_mode;
+  int use_frozen_modules;
+  int safe_path;
+  int int_max_str_digits;
+  int pathconfig_warnings;
+  wchar_t* program_name;
+  wchar_t* pythonpath_env;
+  wchar_t* home;
+  wchar_t* platlibdir;
+  int module_search_paths_set;
+  PyWideStringList module_search_paths;
+  wchar_t* stdlib_dir;
+  wchar_t* executable;
+  wchar_t* base_executable;
+  wchar_t* prefix;
+  wchar_t* base_prefix;
+  wchar_t* exec_prefix;
+  wchar_t* base_exec_prefix;
+  int skip_source_first_line;
+  wchar_t* run_command;
+  wchar_t* run_module;
+  wchar_t* run_filename;
+  int _install_importlib;
+  int _init_main;
+  int _is_python_build;
+};
+
+struct PyConfig313 {
+  int _config_init;
+  int isolated;
+  int use_environment;
+  int dev_mode;
+  int install_signal_handlers;
+  int use_hash_seed;
+  unsigned long hash_seed;
+  int faulthandler;
+  int tracemalloc;
+  int perf_profiling;
+  int import_time;
+  int code_debug_ranges;
+  int show_ref_count;
+  int dump_refs;
+  wchar_t* dump_refs_file;
+  int malloc_stats;
+  wchar_t* filesystem_encoding;
+  wchar_t* filesystem_errors;
+  wchar_t* pycache_prefix;
+  int parse_argv;
+  PyWideStringList orig_argv;
+  PyWideStringList argv;
+  PyWideStringList xoptions;
+  PyWideStringList warnoptions;
+  int site_import;
+  int bytes_warning;
+  int warn_default_encoding;
+  int inspect;
+  int interactive;
+  int optimization_level;
+  int parser_debug;
+  int write_bytecode;
+  int verbose;
+  int quiet;
+  int user_site_directory;
+  int configure_c_stdio;
+  int buffered_stdio;
+  wchar_t* stdio_encoding;
+  wchar_t* stdio_errors;
+  int legacy_windows_stdio;
+  wchar_t* check_hash_pycs_mode;
+  int use_frozen_modules;
+  int safe_path;
+  int int_max_str_digits;
+  int cpu_count;
+  int pathconfig_warnings;
+  wchar_t* program_name;
+  wchar_t* pythonpath_env;
+  wchar_t* home;
+  wchar_t* platlibdir;
+  int module_search_paths_set;
+  PyWideStringList module_search_paths;
+  wchar_t* stdlib_dir;
+  wchar_t* executable;
+  wchar_t* base_executable;
+  wchar_t* prefix;
+  wchar_t* base_prefix;
+  wchar_t* exec_prefix;
+  wchar_t* base_exec_prefix;
+  int skip_source_first_line;
+  wchar_t* run_command;
+  wchar_t* run_module;
+  wchar_t* run_filename;
+  wchar_t* sys_path_0;
+  int _install_importlib;
+  int _init_main;
+  int _is_python_build;
+};
+
+struct PyConfig314 {
+  int _config_init;
+  int isolated;
+  int use_environment;
+  int dev_mode;
+  int install_signal_handlers;
+  int use_hash_seed;
+  unsigned long hash_seed;
+  int faulthandler;
+  int tracemalloc;
+  int perf_profiling;
+  int remote_debug;
+  int import_time;
+  int code_debug_ranges;
+  int show_ref_count;
+  int dump_refs;
+  wchar_t* dump_refs_file;
+  int malloc_stats;
+  wchar_t* filesystem_encoding;
+  wchar_t* filesystem_errors;
+  wchar_t* pycache_prefix;
+  int parse_argv;
+  PyWideStringList orig_argv;
+  PyWideStringList argv;
+  PyWideStringList xoptions;
+  PyWideStringList warnoptions;
+  int site_import;
+  int bytes_warning;
+  int warn_default_encoding;
+  int inspect;
+  int interactive;
+  int optimization_level;
+  int parser_debug;
+  int write_bytecode;
+  int verbose;
+  int quiet;
+  int user_site_directory;
+  int configure_c_stdio;
+  int buffered_stdio;
+  wchar_t* stdio_encoding;
+  wchar_t* stdio_errors;
+  int legacy_windows_stdio;
+  wchar_t* check_hash_pycs_mode;
+  int use_frozen_modules;
+  int safe_path;
+  int int_max_str_digits;
+  int thread_inherit_context;
+  int context_aware_warnings;
+  int cpu_count;
+  int pathconfig_warnings;
+  wchar_t* program_name;
+  wchar_t* pythonpath_env;
+  wchar_t* home;
+  wchar_t* platlibdir;
+  int module_search_paths_set;
+  PyWideStringList module_search_paths;
+  wchar_t* stdlib_dir;
+  wchar_t* executable;
+  wchar_t* base_executable;
+  wchar_t* prefix;
+  wchar_t* base_prefix;
+  wchar_t* exec_prefix;
+  wchar_t* base_exec_prefix;
+  int skip_source_first_line;
+  wchar_t* run_command;
+  wchar_t* run_module;
+  wchar_t* run_filename;
+  wchar_t* sys_path_0;
+  int _install_importlib;
+  int _init_main;
+  int _is_python_build;
+};
 
 std::wstring to_wide(const std::string& text) {
   if (text.empty()) return {};
@@ -217,96 +421,296 @@ std::wstring get_env(const wchar_t* name) {
   return value;
 }
 
+void fail_box(const std::wstring& message) {
+  MessageBoxW(nullptr, message.c_str(), L"pywing", MB_ICONERROR);
+}
+
+bool attach_parent_console() {
+  if (!AttachConsole(ATTACH_PARENT_PROCESS)) return false;
+  FILE* unused = nullptr;
+  freopen_s(&unused, "CONOUT$", "w", stdout);
+  freopen_s(&unused, "CONOUT$", "w", stderr);
+  freopen_s(&unused, "CONIN$", "r", stdin);
+  return true;
+}
+
+std::wstring lower_copy(std::wstring value) {
+  for (wchar_t& ch : value) {
+    if (ch >= L'A' && ch <= L'Z') ch = static_cast<wchar_t>(ch - L'A' + L'a');
+  }
+  return value;
+}
+
+// Accept python3<minor>.dll such as python312.dll. Skip the stable-ABI
+// forwarder python3.dll, which does not export the initialization API.
+bool parse_python_dll_minor(const std::wstring& filename, int* minor) {
+  const std::wstring name = lower_copy(filename);
+  const std::wstring prefix = L"python3";
+  const std::wstring suffix = L".dll";
+  if (name.size() <= prefix.size() + suffix.size()) return false;
+  if (name.compare(0, prefix.size(), prefix) != 0) return false;
+  if (name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) {
+    return false;
+  }
+  const std::wstring digits =
+      name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+  if (digits.empty()) return false;
+  int value = 0;
+  for (wchar_t ch : digits) {
+    if (ch < L'0' || ch > L'9') return false;
+    value = value * 10 + (ch - L'0');
+    if (value > 99) return false;
+  }
+  *minor = value;
+  return true;
+}
+
+fs::path find_python_dll(const fs::path& runtime, int* minor) {
+  std::error_code ec;
+  fs::path found;
+  int found_minor = -1;
+  for (fs::directory_iterator it(runtime, ec), end; !ec && it != end;
+       it.increment(ec)) {
+    if (!it->is_regular_file(ec)) continue;
+    int candidate_minor = 0;
+    if (!parse_python_dll_minor(it->path().filename().wstring(),
+                                &candidate_minor)) {
+      continue;
+    }
+    if (candidate_minor > found_minor) {
+      found = it->path();
+      found_minor = candidate_minor;
+    }
+  }
+  if (minor) *minor = found_minor;
+  return found;
+}
+
+void prepend_env_path(const wchar_t* name, const std::wstring& prefix) {
+  if (prefix.empty()) return;
+  std::wstring value = prefix;
+  std::wstring existing = get_env(name);
+  if (!existing.empty()) value += L";" + existing;
+  SetEnvironmentVariableW(name, value.c_str());
+}
+
+template <typename Fn>
+Fn load_symbol(HMODULE module, const char* name) {
+  return reinterpret_cast<Fn>(
+      reinterpret_cast<void*>(GetProcAddress(module, name)));
+}
+
+template <typename PyConfig>
+int run_embedded_python(HMODULE python, const fs::path& runtime,
+                        const fs::path& app_root, const fs::path& bootstrap,
+                        const fs::path& launcher_exe, bool console) {
+  auto init_isolated =
+      load_symbol<void (*)(PyConfig*)>(python, "PyConfig_InitIsolatedConfig");
+  auto config_clear = load_symbol<void (*)(PyConfig*)>(python, "PyConfig_Clear");
+  auto set_string = load_symbol<PyStatus (*)(PyConfig*, wchar_t**, const wchar_t*)>(
+      python, "PyConfig_SetString");
+  auto set_argv =
+      load_symbol<PyStatus (*)(PyConfig*, Py_ssize_t, wchar_t* const*)>(
+          python, "PyConfig_SetArgv");
+  auto config_read = load_symbol<PyStatus (*)(PyConfig*)>(python, "PyConfig_Read");
+  auto append_path =
+      load_symbol<PyStatus (*)(PyWideStringList*, const wchar_t*)>(
+          python, "PyWideStringList_Append");
+  auto status_exception =
+      load_symbol<int (*)(PyStatus)>(python, "PyStatus_Exception");
+  auto initialize = load_symbol<PyStatus (*)(const PyConfig*)>(
+      python, "Py_InitializeFromConfig");
+  auto run_main = load_symbol<int (*)()>(python, "Py_RunMain");
+  if (!init_isolated || !config_clear || !set_string || !set_argv ||
+      !config_read || !append_path || !status_exception || !initialize ||
+      !run_main) {
+    fail_box(L"pywing launcher: bundled Python is missing the initialization API");
+    return 127;
+  }
+
+  PyConfig config{};
+  init_isolated(&config);
+  config.parse_argv = 0;
+  config.use_environment = 0;
+  config.user_site_directory = 0;
+  config.site_import = 1;
+  config.safe_path = 1;
+  config.write_bytecode = 0;
+  config.install_signal_handlers = 1;
+  if (console) config.configure_c_stdio = 1;
+
+  auto set_field = [&](wchar_t** field, const std::wstring& value) -> bool {
+    PyStatus status = set_string(&config, field, value.c_str());
+    if (status_exception(status)) {
+      config_clear(&config);
+      fail_box(L"pywing launcher: failed to configure bundled Python");
+      return false;
+    }
+    return true;
+  };
+
+  const fs::path python_exe = runtime / L"python.exe";
+  std::error_code ec;
+  const bool have_python_exe = fs::is_regular_file(python_exe, ec);
+  ec.clear();
+  const std::wstring executable =
+      have_python_exe ? python_exe.wstring() : launcher_exe.wstring();
+  if (!set_field(&config.home, runtime.wstring()) ||
+      !set_field(&config.program_name, launcher_exe.wstring()) ||
+      !set_field(&config.executable, executable) ||
+      !set_field(&config.base_executable, executable) ||
+      !set_field(&config.stdlib_dir, (runtime / L"Lib").wstring()) ||
+      !set_field(&config.platlibdir, L"DLLs") ||
+      !set_field(&config.run_filename, bootstrap.wstring())) {
+    return 2;
+  }
+
+  std::vector<std::wstring> arg_storage;
+  arg_storage.push_back(bootstrap.wstring());
+  int argc = 0;
+  LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  if (argv) {
+    for (int i = 1; i < argc; ++i) arg_storage.emplace_back(argv[i]);
+    LocalFree(argv);
+  }
+  std::vector<wchar_t*> raw_args;
+  raw_args.reserve(arg_storage.size());
+  for (auto& arg : arg_storage) raw_args.push_back(arg.data());
+  PyStatus status =
+      set_argv(&config, static_cast<Py_ssize_t>(raw_args.size()), raw_args.data());
+  if (status_exception(status)) {
+    config_clear(&config);
+    fail_box(L"pywing launcher: failed to set Python arguments");
+    return 2;
+  }
+
+  status = config_read(&config);
+  if (status_exception(status)) {
+    config_clear(&config);
+    fail_box(L"pywing launcher: failed to read Python configuration");
+    return 2;
+  }
+
+  std::vector<fs::path> search_paths;
+  for (fs::directory_iterator it(runtime, ec), end; !ec && it != end;
+       it.increment(ec)) {
+    if (!it->is_regular_file(ec)) continue;
+    const std::wstring name = lower_copy(it->path().filename().wstring());
+    if (name.size() > 10 && name.compare(0, 6, L"python") == 0 &&
+        name.compare(name.size() - 4, 4, L".zip") == 0) {
+      search_paths.push_back(it->path());
+    }
+  }
+  search_paths.push_back(runtime / L"Lib");
+  search_paths.push_back(runtime / L"DLLs");
+  search_paths.push_back(app_root);
+  const fs::path site = app_root / L"site-packages";
+  if (fs::is_directory(site, ec)) search_paths.push_back(site);
+  for (const wchar_t* extra : {L"win32", L"win32\\lib", L"Pythonwin"}) {
+    const fs::path candidate = site / extra;
+    if (fs::is_directory(candidate, ec)) search_paths.push_back(candidate);
+  }
+
+  config.module_search_paths_set = 0;
+  for (const auto& path : search_paths) {
+    status = append_path(&config.module_search_paths, path.wstring().c_str());
+    if (status_exception(status)) {
+      config_clear(&config);
+      fail_box(L"pywing launcher: failed to set Python module search paths");
+      return 2;
+    }
+  }
+  config.module_search_paths_set = 1;
+
+  status = initialize(&config);
+  config_clear(&config);
+  if (status_exception(status)) {
+    fail_box(L"pywing launcher: failed to initialize bundled Python");
+    return 127;
+  }
+  return run_main();
+}
+
 int run_windows() {
   wchar_t module[32768];
   DWORD module_len = GetModuleFileNameW(nullptr, module, 32768);
   if (module_len == 0 || module_len >= 32768) return 2;
-  const fs::path root = fs::path(module).parent_path();
+  const fs::path launcher_exe = fs::path(module);
+  const fs::path root = launcher_exe.parent_path();
   const fs::path app_root =
       (root / to_wide(read_conf(root, "app", "app"))).lexically_normal();
   const std::string entry_rel = read_conf(root, "entry", "src-pywing/main.py");
   if (entry_rel.empty() || fs::path(entry_rel).is_absolute()) {
-    MessageBoxW(nullptr, L"pywing launcher: invalid entry in launcher.conf",
-                L"pywing", MB_ICONERROR);
+    fail_box(L"pywing launcher: invalid entry in launcher.conf");
     return 2;
   }
   const fs::path entry = (app_root / to_wide(entry_rel)).lexically_normal();
-  const fs::path python = root / L"runtime" / L"python.exe";
+  const fs::path runtime = root / L"runtime";
   const fs::path bootstrap = resolve_bootstrap(root);
+  const bool console = read_conf(root, "console") == "1";
+  if (console) attach_parent_console();
+
   std::error_code ec;
-  if (!fs::is_regular_file(python, ec)) {
-    MessageBoxW(nullptr, (L"pywing launcher: bundled Python not found at " +
-                          python.wstring()).c_str(),
-                L"pywing", MB_ICONERROR);
+  int minor = -1;
+  const fs::path python_dll = find_python_dll(runtime, &minor);
+  if (python_dll.empty()) {
+    fail_box(L"pywing launcher: bundled python3*.dll not found in runtime");
     return 2;
   }
   if (!entry_exists(entry)) {
-    MessageBoxW(nullptr, (L"pywing launcher: app entry not found at " +
-                          entry.wstring()).c_str(),
-                L"pywing", MB_ICONERROR);
+    fail_box(L"pywing launcher: app entry not found at " + entry.wstring());
     return 2;
   }
   if (!fs::is_regular_file(bootstrap, ec)) {
-    MessageBoxW(nullptr, (L"pywing launcher: bootstrap not found at " +
-                          bootstrap.wstring()).c_str(),
-                L"pywing", MB_ICONERROR);
+    fail_box(L"pywing launcher: bootstrap not found at " + bootstrap.wstring());
+    return 2;
+  }
+  ec.clear();
+  if (!fs::is_directory(app_root, ec)) {
+    fail_box(L"pywing launcher: app directory not found at " + app_root.wstring());
     return 2;
   }
 
+  prepend_env_path(L"PATH", runtime.wstring());
+  const fs::path dlls = runtime / L"DLLs";
+  if (fs::is_directory(dlls, ec)) prepend_env_path(L"PATH", dlls.wstring());
   const fs::path site = app_root / L"site-packages";
-  std::wstring pythonpath = site.wstring();
-  for (const wchar_t* extra : {L"win32", L"win32\\lib", L"Pythonwin"}) {
-    const fs::path candidate = site / extra;
-    if (fs::is_directory(candidate, ec)) {
-      pythonpath += L";" + candidate.wstring();
-    }
-  }
-  std::wstring existing = get_env(L"PYTHONPATH");
-  if (!existing.empty()) pythonpath += L";" + existing;
-  SetEnvironmentVariableW(L"PYTHONPATH", pythonpath.c_str());
   const fs::path pywin32_bin = site / L"pywin32_system32";
   if (fs::is_directory(pywin32_bin, ec)) {
-    std::wstring path = pywin32_bin.wstring();
-    std::wstring old_path = get_env(L"PATH");
-    if (!old_path.empty()) path += L";" + old_path;
-    SetEnvironmentVariableW(L"PATH", path.c_str());
+    prepend_env_path(L"PATH", pywin32_bin.wstring());
   }
   SetEnvironmentVariableW(L"PYWING_PROJECT_ROOT", app_root.c_str());
   SetEnvironmentVariableW(L"PYTHONNOUSERSITE", L"1");
   SetEnvironmentVariableW(L"PYTHONDONTWRITEBYTECODE", L"1");
+  SetEnvironmentVariableW(L"PYTHONHOME", nullptr);
+  SetEnvironmentVariableW(L"PYTHONPATH", nullptr);
   SetEnvironmentVariableW(L"PYWING_DEV", nullptr);
   SetEnvironmentVariableW(L"PYWING_DEV_URL", nullptr);
   SetCurrentDirectoryW(app_root.c_str());
+  SetDllDirectoryW(runtime.c_str());
 
-  std::wstring command = quote_arg(python.wstring()) + L" -B -s " +
-                         quote_arg(bootstrap.wstring());
-  int argc = 0;
-  LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-  if (argv) {
-    for (int i = 1; i < argc; ++i) {
-      command += L" " + quote_arg(argv[i]);
-    }
-    LocalFree(argv);
-  }
-
-  STARTUPINFOW startup{};
-  startup.cb = sizeof(startup);
-  PROCESS_INFORMATION process{};
-  std::wstring mutable_command = command;
-  const DWORD flags = read_conf(root, "console") == "1" ? 0 : CREATE_NO_WINDOW;
-  if (!CreateProcessW(python.c_str(), mutable_command.data(), nullptr, nullptr,
-                      FALSE, flags, nullptr, app_root.c_str(), &startup,
-                      &process)) {
-    MessageBoxW(nullptr, L"pywing launcher: failed to start bundled Python",
-                L"pywing", MB_ICONERROR);
+  HMODULE python = LoadLibraryExW(python_dll.c_str(), nullptr,
+                                  LOAD_WITH_ALTERED_SEARCH_PATH);
+  if (!python) {
+    fail_box(L"pywing launcher: failed to load " + python_dll.wstring());
     return 127;
   }
-  WaitForSingleObject(process.hProcess, INFINITE);
-  DWORD code = 1;
-  GetExitCodeProcess(process.hProcess, &code);
-  CloseHandle(process.hThread);
-  CloseHandle(process.hProcess);
-  return static_cast<int>(code);
+
+  if (minor == 12) {
+    return run_embedded_python<PyConfig312>(python, runtime, app_root, bootstrap,
+                                            launcher_exe, console);
+  }
+  if (minor == 13) {
+    return run_embedded_python<PyConfig313>(python, runtime, app_root, bootstrap,
+                                            launcher_exe, console);
+  }
+  if (minor == 14) {
+    return run_embedded_python<PyConfig314>(python, runtime, app_root, bootstrap,
+                                            launcher_exe, console);
+  }
+  fail_box(L"pywing launcher: unsupported bundled Python DLL " +
+           python_dll.filename().wstring());
+  return 2;
 }
 #endif
 
