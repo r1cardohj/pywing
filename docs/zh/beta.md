@@ -50,15 +50,66 @@ uv add "pywing==0.0.6"
 
 | 平台 | WebView | 后端 | 打包产物 | CI 覆盖 |
 | --- | --- | --- | --- | --- |
-| Windows | WebView2 | Win32 + `pywing_native.dll` | `.zip` / 安装包 | 单元测试、fastbuild 冒烟、非阻塞 GUI 冒烟 |
-| macOS | WKWebView | AppKit（`pyobjc`） | `.app` / `.dmg` / `.zip` | 单元测试、fastbuild 冒烟、非阻塞 GUI 冒烟 |
-| Linux | WebKitGTK | GTK + WebKitGTK | 目录包 | 仅在 master 推送时跑 fastbuild 冒烟；GUI 测试未进入 CI |
+| Windows | WebView2 | Win32 + `pywing_native.dll` | `.zip` / 安装包 | 单元测试、按路径触发的 fastbuild 冒烟、阻塞的 GUI 与打包应用 E2E |
+| macOS | WKWebView | AppKit（`pyobjc`） | `.app` / `.dmg` / `.zip` | 单元测试、按路径触发的 fastbuild 冒烟、阻塞的打包应用 E2E；GUI 发布前人工检查 |
+| Linux | WebKitGTK | GTK + WebKitGTK | 目录包 | 单元测试、按路径触发的 fastbuild 冒烟；GUI 测试未进入 CI |
 
-- PR 阶段的 CI 在 **Windows 和 macOS** 上运行 Python 测试套件，在 Linux 上运行
-  JavaScript 包测试。
-- GUI 冒烟测试在 Windows 和 macOS 上运行，但目前是**非阻塞**的，因为托管 runner
-  对真实窗口的支持并不完全可靠。
+- PR 阶段的 CI 在 **Windows、macOS 和 Ubuntu** 上运行 Python 测试套件，并在
+  Ubuntu 上运行 JavaScript 包测试和 Ruff。
+- Windows GUI 冒烟以及 Windows/macOS 打包 IPC/插件 E2E 均为**阻塞检查**。打包
+  E2E 覆盖命令、事件、插件、配置持久化和应用干净退出。
+- 构建相关的 PR 以及每次 master 推送或手动触发都会在三个平台运行 fastbuild
+  冒烟。原生 shim 和 launcher 构建仍仅在 master 推送或手动触发时运行。
 - 新功能优先在 Windows 上开发。Linux 是验证最少的平台，遇到问题请反馈。
+
+## CI 合并门槛
+
+仓库维护者必须在 `master` 分支保护规则中将下列检查名称设为必需检查。仅修改
+workflow 并不能阻止合并：
+
+- `js-package` 和 `python-lint`；
+- `test (ubuntu-latest)`、`test (macos-latest)` 和 `test (windows-latest)`；
+- `gui-smoke (windows-latest)`；
+- `packaged-e2e (windows-latest)` 和 `packaged-e2e (macos-latest)`；
+- `fastbuild-smoke (ubuntu-latest)`、`fastbuild-smoke (macos-latest)` 和
+  `fastbuild-smoke (windows-latest)`。
+
+`ty` 仍是信息性检查，暂不应设为必需检查。这些检查首次出现在 PR 后，应将上述
+精确名称加入分支保护。只有在重复运行确认没有系统性不稳定后才应设为必需；必需
+检查失败时必须修复或明确重跑，不能忽略。
+
+fastbuild 路径过滤覆盖 CI workflow、依赖清单、原生 launcher 源码、fastbuild 与
+平台代码、插件、项目模板和 fastbuild 冒烟 fixture。无关 PR 上的三个矩阵任务会
+在不 checkout、不构建的情况下报告成功，因此必需检查不会一直处于等待状态，
+纯文档修改也能保持轻量。
+
+### 时长与缓存
+
+- `setup-uv` 按 runner 和 `uv.lock` 缓存 Python 包；`setup-node` 根据两个
+  JavaScript lockfile 缓存 npm 包。
+- 下载的 Python 3.12 fastbuild runtime 按 OS 缓存。缓存键包含
+  `fastbuild/runtime.py`，runtime 裁剪逻辑变化时会使旧缓存失效。
+- 在 2026-12-21 的 master 运行中，普通测试任务约需一分钟，缓存命中时 fastbuild
+  任务约需 15 秒到两分钟。普通 PR 可按约五分钟加 runner 排队时间预估；冷缓存、
+  下载和 Windows 安装包覆盖会耗时更长。
+- PR 并发策略会取消已被新提交取代的运行。GUI、打包 E2E 和 fastbuild 任务分别
+  设置 10、20 和 30 分钟超时，避免窗口或构建卡住后耗尽默认的六小时上限。
+
+### macOS GUI 发布前人工门槛
+
+托管 macOS GUI 自动化尚不足以稳定地作为合并门槛。给发布打标签前，必须在具有
+活动桌面会话的 macOS 机器上运行以下命令，并确认每条命令都成功退出：
+
+```bash
+uv sync --group dev
+uv run python scripts/smoke_gui.py
+uv run python scripts/smoke_events.py
+uv run python scripts/smoke_windows.py
+```
+
+确认窗口正常渲染、命令与事件往返完成、第二个窗口能打开并响应，以及所有应用都
+干净退出。在发布记录中写明提交、macOS 版本和检查结果。任何一项失败都不得打
+标签。此人工门槛是对阻塞的 macOS 打包应用 E2E 的补充，而不是替代。
 
 ## 各模块稳定程度
 

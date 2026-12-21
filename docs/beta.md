@@ -58,16 +58,76 @@ uv add "pywing==0.0.6"
 
 | Platform | WebView | Backend | Packaging | CI coverage |
 | --- | --- | --- | --- | --- |
-| Windows | WebView2 | Win32 + `pywing_native.dll` | `.zip` / installer | Unit tests, fastbuild smoke, non-blocking GUI smoke |
-| macOS | WKWebView | AppKit (`pyobjc`) | `.app` / `.dmg` / `.zip` | Unit tests, fastbuild smoke, non-blocking GUI smoke |
-| Linux | WebKitGTK | GTK + WebKitGTK | Directory bundle | fastbuild smoke on master push; GUI tests not in CI |
+| Windows | WebView2 | Win32 + `pywing_native.dll` | `.zip` / installer | Unit tests, filtered fastbuild smoke, blocking GUI and packaged-app E2E |
+| macOS | WKWebView | AppKit (`pyobjc`) | `.app` / `.dmg` / `.zip` | Unit tests, filtered fastbuild smoke, blocking packaged-app E2E; manual GUI release gate |
+| Linux | WebKitGTK | GTK + WebKitGTK | Directory bundle | Unit tests and filtered fastbuild smoke; GUI tests not in CI |
 
-- Pull-request CI runs the Python test suite on **Windows and macOS** and the
-  JavaScript package tests on Linux.
-- GUI smoke tests run on Windows and macOS but are currently **non-blocking**
-  because hosted runners are not fully reliable for real windows.
+- Pull-request CI runs the Python test suite on **Windows, macOS, and Ubuntu**,
+  plus JavaScript package tests and Ruff on Ubuntu.
+- Windows GUI smoke and packaged IPC/plugin E2E on Windows and macOS are
+  **blocking**. The packaged E2E checks commands, events, plugins, persistence,
+  and clean application shutdown.
+- Fastbuild smoke runs on all three platforms for build-related pull requests
+  and on every master push or manual dispatch. Native shim and launcher builds
+  still run on master pushes and manual dispatches.
 - Windows is where features are developed first. Linux is the least verified
   platform — expect rough edges and report issues.
+
+## CI merge gates
+
+Repository maintainers must require the following check names in the `master`
+branch protection rules. Changing the workflow alone does not prevent merging:
+
+- `js-package` and `python-lint`;
+- `test (ubuntu-latest)`, `test (macos-latest)`, and `test (windows-latest)`;
+- `gui-smoke (windows-latest)`;
+- `packaged-e2e (windows-latest)` and `packaged-e2e (macos-latest)`;
+- `fastbuild-smoke (ubuntu-latest)`, `fastbuild-smoke (macos-latest)`, and
+  `fastbuild-smoke (windows-latest)`.
+
+The `ty` check remains informational and must not be required yet. After these
+checks first appear on a pull request, add the exact names above to branch
+protection. Require them only after repeated runs show no systemic flakes; a
+failed required check must be fixed or explicitly rerun, not ignored.
+
+The fastbuild path filter covers the CI workflow, dependency manifests, native
+launcher sources, fastbuild and platform code, plugins, project templates, and
+the fastbuild smoke fixture. On unrelated pull requests, its three matrix jobs
+report success without checking out or building, so required checks do not stay
+pending and documentation-only changes remain lightweight.
+
+### Duration and caching
+
+- `setup-uv` caches Python packages per runner using `uv.lock`; `setup-node`
+  caches npm packages using both JavaScript lockfiles.
+- The downloaded Python 3.12 fastbuild runtime is cached per OS. The cache key
+  includes `fastbuild/runtime.py`, so changes to runtime pruning invalidate it.
+- On the 2026-12-21 master run, ordinary test jobs took about one minute and
+  warm fastbuild jobs took between 15 seconds and two minutes. A normal pull
+  request should budget roughly five minutes plus runner queue time; cold
+  caches, downloads, and Windows installer coverage can take longer.
+- Pull-request concurrency cancels superseded runs. GUI, packaged E2E, and
+  fastbuild jobs have 10-, 20-, and 30-minute timeouts respectively to prevent
+  stalled windows or builds from consuming the default six-hour limit.
+
+### Manual macOS GUI release gate
+
+Hosted macOS GUI automation is not yet reliable enough to be a merge gate.
+Before tagging a release, run these commands on a macOS machine with an active
+desktop session and confirm that every command exits successfully:
+
+```bash
+uv sync --group dev
+uv run python scripts/smoke_gui.py
+uv run python scripts/smoke_events.py
+uv run python scripts/smoke_windows.py
+```
+
+Confirm that the windows render, command and event round trips complete, the
+second window opens and responds, and all applications exit cleanly. Record the
+commit, macOS version, and results with the release. Do not tag while any of
+these checks fails. This manual gate complements rather than replaces the
+blocking macOS packaged-app E2E check.
 
 ## Stability by area
 

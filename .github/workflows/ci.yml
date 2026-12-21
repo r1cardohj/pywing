@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Lightweight PR path: JS package checks + pytest on a two-OS matrix.
+  # Lightweight PR path: JS package checks + pytest on all three desktop OSes.
   js-package:
     runs-on: ubuntu-latest
     steps:
@@ -40,6 +40,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
       - run: uv sync --group dev --python 3.12
       - name: Ruff
         run: uv run ruff check .
@@ -51,12 +54,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Two OSes on PRs — not ubuntu+macos+windows.
-        os: [windows-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -64,7 +69,54 @@ jobs:
       # bridge.js behavior tests need Node; the rest are pure Python.
       - run: uv run pytest -q
 
-  # Heavy jobs: master push and manual dispatch only (skip on PRs).
+  # Detect build inputs once. The fastbuild matrix always reports check results,
+  # but skips its expensive steps for unrelated PRs so required checks stay green.
+  build-changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      fastbuild: ${{ steps.changes.outputs.fastbuild }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            echo "fastbuild=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}" -- \
+            '.github/workflows/ci.yml' \
+            'examples/window-demo/src/icon.ico' \
+            'native/**' \
+            'pyproject.toml' \
+            'scripts/build_launcher.bat' \
+            'scripts/build_launcher.sh' \
+            'scripts/smoke_fastbuild.py' \
+            'src/pywing/cli.py' \
+            'src/pywing/fastbuild/**' \
+            'src/pywing/platforms/**' \
+            'src/pywing/plugins/**' \
+            'src/pywing/project.py' \
+            'src/pywing/templates/**' \
+            'uv.lock'
+          )"
+          if [[ -n "$changed" ]]; then
+            printf 'Build-related changes:\n%s\n' "$changed"
+            echo "fastbuild=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No build-related changes; fastbuild smoke will be skipped."
+            echo "fastbuild=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Native compilation and launcher artifacts: master push and manual dispatch.
   native-shim:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
@@ -118,15 +170,70 @@ jobs:
           if-no-files-found: error
 
   fastbuild-smoke:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: build-changes
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
+      - name: Skip fastbuild smoke for unrelated changes
+        if: needs.build-changes.outputs.fastbuild != 'true'
+        run: echo "No build-related files changed."
+      - uses: actions/checkout@v4
+        if: needs.build-changes.outputs.fastbuild == 'true'
+      - uses: astral-sh/setup-uv@v5
+        if: needs.build-changes.outputs.fastbuild == 'true'
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Cache fastbuild runtime
+        if: needs.build-changes.outputs.fastbuild == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pywing
+            ~/Library/Caches/pywing
+            ~/AppData/Local/pywing/cache
+          key: ${{ runner.os }}-pywing-fastbuild-py3.12-${{ hashFiles('src/pywing/fastbuild/runtime.py') }}
+      - run: uv sync --group dev --python 3.12
+        if: needs.build-changes.outputs.fastbuild == 'true'
+      - name: Build and run a real fast bundle
+        if: needs.build-changes.outputs.fastbuild == 'true'
+        run: uv run python scripts/smoke_fastbuild.py
+
+  # Windows native GUI checks are stable and blocking. macOS GUI behavior remains
+  # a documented manual release gate; packaged IPC/plugin E2E stays automated.
+  gui-smoke:
+    name: gui-smoke (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --group dev
+      - run: uv run python scripts/smoke_gui.py
+      - run: uv run python scripts/smoke_events.py
+      - run: uv run python scripts/smoke_windows.py
+
+  packaged-e2e:
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --group dev --python 3.12
       - name: Cache fastbuild runtime
         uses: actions/cache@v4
         with:
@@ -134,27 +241,7 @@ jobs:
             ~/.cache/pywing
             ~/Library/Caches/pywing
             ~/AppData/Local/pywing/cache
-          key: ${{ runner.os }}-pywing-fastbuild-${{ hashFiles('src/pywing/fastbuild/runtime.py', 'src/pywing/fastbuild/launcher.py') }}
-      - run: uv sync --group dev --python 3.12
-      - name: Build and run a real fast bundle
-        run: uv run python scripts/smoke_fastbuild.py
-
-  # These need a real window station. Run them on PRs but keep them non-blocking
-  # until #29 promotes the stable checks to merge gates.
-  gui-smoke:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - run: uv sync --group dev
-      - run: uv run python scripts/smoke_gui.py
-      - run: uv run python scripts/smoke_events.py
-      - run: uv run python scripts/smoke_windows.py
+          key: ${{ runner.os }}-pywing-fastbuild-py3.12-${{ hashFiles('src/pywing/fastbuild/runtime.py') }}
       - name: Run packaged IPC and plugin E2E tests
         env:
           PYWING_E2E_WORK_DIR: ${{ runner.temp }}/pywing-packaged-e2e
