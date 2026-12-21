@@ -107,8 +107,11 @@ Runs `[build].before_build_command` (template: `npm run build`) unless
 `--no-sign` skips macOS signing and notarization. Linux directory bundles still
 need system GTK 3 and WebKitGTK at runtime.
 
-A full packaging guide (signing, extra resources, pruning) is still being
-written. Stable `[app]` / `[build]` keys are listed in the
+Windows ZIP and installer verification, upgrade checks, and signature
+inspection are in the
+[Windows release checklist](/windows-release). A full packaging guide
+(extra resources, pruning) is still being written. Stable `[app]` /
+`[build]` keys are listed in the
 [stability contract](/api-stability#cli-and-configuration).
 
 ## `pyw plugin new`
@@ -167,10 +170,11 @@ pyw doctor [--path DIRECTORY] [--json]
 ```
 
 Runs read-only checks for OS, Python, pip, optional uv, Node/npm, fastbuild,
-cache, the standalone build runtime, the platform WebView, and (when a project
-is found) `pywing.toml`, the app entry, `npm install`, the dev port, plugins,
-and build readiness. Home-directory paths and common secret assignments are
-redacted. uv is optional: a missing uv is `skip`, not a failure.
+cache, the standalone build runtime, the platform WebView, and (when a
+project is found) `pywing.toml`, the app entry, `npm install`, the dev port,
+plugins, and build readiness.
+Home-directory paths and common secret assignments are redacted. uv is
+optional: a missing uv is `skip`, not a failure.
 
 Exit status is `1` when any check has `"status": "fail"`. Warnings alone still
 exit `0`.

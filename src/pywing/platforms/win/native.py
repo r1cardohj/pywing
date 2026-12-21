@@ -33,7 +33,14 @@ class Native:
                 "Build it with scripts/build_native.bat (MSVC + WebView2 SDK)."
             )
         os.add_dll_directory(str(BIN_DIR))
-        self.dll = ctypes.CDLL(str(DLL_PATH))
+        try:
+            self.dll = ctypes.CDLL(str(DLL_PATH))
+        except OSError as exc:
+            raise NativeError(
+                f"Failed to load native shim: {DLL_PATH}\n"
+                "Confirm WebView2Loader.dll is beside the shim.\n"
+                f"Details: {exc}"
+            ) from exc
         self._declare()
         # view handle -> callback objects, so the GC cannot free them
         self._callbacks: dict[int, list[object]] = {}

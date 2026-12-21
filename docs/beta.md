@@ -160,6 +160,7 @@ subdirectory instead. uv remains optional.
 Available guides:
 
 - [CLI reference](/cli)
+- [Windows clean-machine install and release checklist](/windows-release)
 - [Window API](/window)
 - [Commands, events, and errors](/ipc)
 - [Plugin API](/plugin-api)
@@ -170,7 +171,8 @@ Available guides:
 
 The following sections are still planned:
 
-- Packaging guide (`pyw build`, `pywing.toml` `[build]` options, code signing)
+- Packaging guide (`pyw build`, `pywing.toml` `[build]` options)
+- Windows Authenticode signing (artifacts are currently unsigned; see the [Windows release checklist](/windows-release))
 - Platform capability matrix per backend
 - Migration notes between breaking releases
 

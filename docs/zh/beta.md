@@ -141,6 +141,7 @@ pyw dev
 当前可用的指南：
 
 - [CLI 参考](/zh/cli)
+- [Windows 干净机器安装与发布清单](/zh/windows-release)
 - [窗口 API](/zh/window)
 - [命令、事件与错误](/zh/ipc)
 - [插件 API](/zh/plugin-api)
@@ -151,7 +152,8 @@ pyw dev
 
 以下章节仍在计划中：
 
-- 打包指南（`pyw build`、`pywing.toml` 的 `[build]` 配置、代码签名）
+- 打包指南（`pyw build`、`pywing.toml` 的 `[build]` 配置）
+- Windows Authenticode 签名（产物目前未签名；见 [Windows 发布清单](/zh/windows-release)）
 - 各平台后端的能力对照表
 - 不兼容版本之间的迁移说明
 

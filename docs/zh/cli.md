@@ -101,8 +101,10 @@ pyw build [--path DIRECTORY] [--console/--no-console]
 `--console` 会在 Windows 以及 macOS `.app` 包上附加控制台。`--no-sign` 跳过
 macOS 签名与公证。Linux 目录包在运行时仍需要系统 GTK 3 与 WebKitGTK。
 
-完整打包指南（签名、额外资源、裁剪）仍在编写。稳定的 `[app]` / `[build]`
-键见 [稳定性契约](/zh/api-stability)。
+Windows ZIP 与安装包验证、升级检查和签名检查见
+[Windows 发布清单](/zh/windows-release)。完整打包指南（额外资源、裁剪）
+仍在编写。稳定的 `[app]` / `[build]` 键见
+[稳定性契约](/zh/api-stability)。
 
 ## `pyw plugin new`
 
@@ -158,9 +160,10 @@ pyw doctor [--path DIRECTORY] [--json]
 ```
 
 只读检查操作系统、Python、pip、可选的 uv、Node/npm、fastbuild、缓存、独立
-构建运行时、平台 WebView；找到项目时还会检查 `pywing.toml`、应用入口、
-`npm install`、开发端口、插件和构建就绪状态。家目录路径和常见密钥赋值会被
-脱敏。uv 是可选的：未安装时状态为 `skip`，不算失败。
+构建运行时、平台 WebView；找到项目时还会检查
+`pywing.toml`、应用入口、`npm install`、开发端口、插件和构建就绪状态。
+家目录路径和常见密钥赋值会被脱敏。uv 是可选的：未安装时状态为 `skip`，
+不算失败。
 
 任一检查的 `"status"` 为 `"fail"` 时退出码为 `1`。仅有警告时仍退出 `0`。
 
