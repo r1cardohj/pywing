@@ -48,13 +48,13 @@ from .runtime import (
     runtime_python_series,
     say,
 )
-from .stdlib import find_stdlib_layout, prune_runtime_stdlib
 from .signing import (
     resolve_signing_config,
     sign_disk_image,
     sign_macos_app,
     signing_manifest_entry,
 )
+from .stdlib import find_stdlib_layout, prune_runtime_stdlib
 from .winapp import resolve_publisher, validate_windows_icon
 from .wininstaller import create_inno_installer
 
@@ -462,10 +462,11 @@ def build_fast(
             )
 
         launcher_name = launcher_filename(project.name)
-        launcher_dest = (
-            macos_dir / launcher_name if app_bundle else staging / launcher_name
-        )
-        assert launcher_dest is not None
+        if app_bundle:
+            assert macos_dir is not None
+            launcher_dest = macos_dir / launcher_name
+        else:
+            launcher_dest = staging / launcher_name
         if sys.platform == "win32":
             build_windows_launcher(
                 launcher_dest, project, options, log=log

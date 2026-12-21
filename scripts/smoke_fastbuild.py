@@ -754,7 +754,7 @@ def _verify_windows_packaging(
             Path(os.path.normcase(str(extracted_site.resolve())))
         )
     except ValueError:
-        raise SystemExit("zip bundle imported smoke_dep from outside its bundle")
+        raise SystemExit("zip bundle imported smoke_dep from outside its bundle") from None
 
     try:
         from pywing.fastbuild.wininstaller import resolve_iscc

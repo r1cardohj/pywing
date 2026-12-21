@@ -6,6 +6,7 @@ import runpy
 import shutil
 import sys
 from pathlib import Path
+from typing import Callable, TextIO, cast
 
 import click
 
@@ -37,7 +38,10 @@ def _echo_safe(message: str = "", *, err: bool = False) -> None:
     try:
         click.echo(message, err=err)
     except UnicodeEncodeError:
-        stream = click.get_text_stream("stderr" if err else "stdout")
+        get_text_stream = cast(
+            Callable[[str], TextIO], click.get_text_stream
+        )
+        stream = get_text_stream("stderr" if err else "stdout")
         encoding = getattr(stream, "encoding", None) or "utf-8"
         safe = message.encode(encoding, errors="replace").decode(
             encoding, errors="replace"

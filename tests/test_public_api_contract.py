@@ -15,7 +15,6 @@ from pywing.plugins.config import (
 from pywing.project import resolve_app_root
 from pywing.testing import InvokeError, MockRuntime
 
-
 STABLE_TOP_LEVEL = {
     "App",
     "Menu",

@@ -4,6 +4,12 @@ automatic dependency collection for pywing apps.
 
 from __future__ import annotations
 
+from .launcher import (
+    build_launcher,
+    launcher_arch,
+    launcher_filename,
+    packaged_launcher_path,
+)
 from .runtime import (
     cache_root,
     ensure_runtime,
@@ -11,12 +17,6 @@ from .runtime import (
     runtime_python,
     runtime_python_series,
     runtime_triple,
-)
-from .launcher import (
-    build_launcher,
-    launcher_arch,
-    launcher_filename,
-    packaged_launcher_path,
 )
 
 __all__ = [

@@ -10,7 +10,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-
 DEFAULT_FRONTEND_DIR = "src"
 DEFAULT_FRONTEND_DIST = "dist-frontend"
 ARTIFACT_NAME_FIELDS = frozenset({"name", "version", "platform", "arch", "format"})
@@ -184,8 +183,10 @@ def _require_str(
     *,
     allow_empty: bool = False,
     default: str | None = None,
-) -> str | None:
+) -> str:
     if value is None:
+        if default is None:
+            raise ConfigError(path, key, "must be a non-empty string, got None")
         return default
     if not isinstance(value, str):
         raise ConfigError(

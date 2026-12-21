@@ -5,7 +5,7 @@ from __future__ import annotations
 import ctypes
 import logging
 from collections.abc import Callable
-from ctypes import c_int32, c_long, c_uint32, c_ulong, c_void_p
+from ctypes import c_int32, c_uint32, c_ulong, c_void_p
 from typing import Any
 
 from pywing.platforms.capabilities import (

@@ -35,10 +35,10 @@ from AppKit import (
     NSImageNameApplicationIcon,
     NSImageScaleProportionallyUpOrDown,
     NSImageView,
+    NSMakeSize,
     NSMenu,
     NSMenuItem,
     NSMiniaturizableWindowMask,
-    NSMakeSize,
     NSNormalWindowLevel,
     NSResizableWindowMask,
     NSScreen,
@@ -54,15 +54,14 @@ from AppKit import (
     NSWindow,
     NSWindowCollectionBehaviorFullScreenPrimary,
     NSWindowStyleMaskBorderless,
-    NSWindowStyleMaskFullScreen,
 )
 from Foundation import (
+    NSURL,
     NSMakePoint,
     NSMakeRect,
     NSObject,
     NSThread,
     NSTimer,
-    NSURL,
     NSURLRequest,
 )
 from WebKit import (
@@ -81,7 +80,12 @@ from pywing.platforms.mac.dev import ReloadServer
 from pywing.platforms.mac.gif import GifError, decode_gif
 from pywing.platforms.mac.resources import PywingSchemeHandler
 from pywing.platforms.mac.window_controller import MacWindowController
-from pywing.protocol import PYWING_SCHEME, is_pywing_url, resolve_asset_root, resolve_url
+from pywing.protocol import (
+    PYWING_SCHEME,
+    is_pywing_url,
+    resolve_asset_root,
+    resolve_url,
+)
 from pywing.window import (
     WindowNotFoundError,
     WindowOptions,

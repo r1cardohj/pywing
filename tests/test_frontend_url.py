@@ -3,8 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from pywing.frontend import frontend_url
-from pywing.protocol import PYWING_INDEX_URL
 from pywing.project import DEFAULT_TOML
+from pywing.protocol import PYWING_INDEX_URL
 
 
 def test_frontend_url_default(monkeypatch, tmp_path: Path) -> None:

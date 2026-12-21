@@ -477,7 +477,7 @@ def _platform_webview_check() -> CheckResult:
     )
 
 
-def _project_warning(index: int, warning: Warning) -> CheckResult:
+def _project_warning(index: int, warning: Warning | str) -> CheckResult:
     return CheckResult(
         f"project-toml-warning-{index}",
         "pywing.toml warning",

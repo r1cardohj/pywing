@@ -92,7 +92,7 @@ def test_resolve_url_to_pywing(tmp_path: Path) -> None:
 
 
 def test_resolve_url_requires_asset_root_for_pywing_mapping(tmp_path: Path) -> None:
-    dist = _frontend_tree(tmp_path)
+    _frontend_tree(tmp_path)
     # Without an explicit asset root, local paths are plain file:// URIs.
     uri = resolve_url("dist-frontend/index.html", tmp_path)
     assert uri.startswith("file:")
