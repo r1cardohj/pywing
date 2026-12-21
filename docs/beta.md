@@ -49,10 +49,10 @@ python -m pip install "pywing==0.0.6"
   today, especially prototypes and internal tools.
 - **APIs are not frozen.** Names, signatures, defaults, event names, and
   configuration keys can change without a deprecation period.
-- **Platform coverage is uneven.** Windows is the primary target; macOS and
-  Linux are supported but verified less thoroughly (see below).
-- **Documentation is incomplete.** CLI, window, IPC, and plugin references
-  are available; packaging and platform matrices are still being written.
+- **Platform coverage is uneven.** Windows is the primary target; macOS is beta
+  and Linux has a narrowly declared Preview matrix.
+- **Documentation is incomplete.** Packaging and Linux Preview guides are
+  available; platform comparisons and migration notes remain in progress.
 
 ## Platform support
 
@@ -60,7 +60,7 @@ python -m pip install "pywing==0.0.6"
 | --- | --- | --- | --- | --- |
 | Windows | WebView2 | Win32 + `pywing_native.dll` | `.zip` / installer | Unit tests, filtered fastbuild smoke, blocking GUI and packaged-app E2E |
 | macOS | WKWebView | AppKit (`pyobjc`) | `.app` / `.dmg` / `.zip` | Unit tests, filtered fastbuild smoke, blocking packaged-app E2E; manual GUI release gate |
-| Linux | WebKitGTK | GTK + WebKitGTK | Directory bundle | Unit tests and filtered fastbuild smoke; GUI tests not in CI |
+| Linux Preview | WebKitGTK 4.1 | GTK 3 + WebKitGTK | Directory bundle | Unit tests, filtered fastbuild smoke, and declared Ubuntu 24.04 X11 GUI smoke; see [matrix](/linux-preview) |
 
 - Pull-request CI runs the Python test suite on **Windows, macOS, and Ubuntu**,
   plus JavaScript package tests and Ruff on Ubuntu.
@@ -80,7 +80,7 @@ branch protection rules. Changing the workflow alone does not prevent merging:
 
 - `js-package` and `python-lint`;
 - `test (ubuntu-latest)`, `test (macos-latest)`, and `test (windows-latest)`;
-- `gui-smoke (windows-latest)`;
+- `gui-smoke (windows-latest)` and `gui-smoke (ubuntu-24.04)`;
 - `packaged-e2e (windows-latest)` and `packaged-e2e (macos-latest)`;
 - `fastbuild-smoke (ubuntu-latest)`, `fastbuild-smoke (macos-latest)`, and
   `fastbuild-smoke (windows-latest)`.
@@ -161,6 +161,8 @@ Available guides:
 
 - [CLI reference](/cli)
 - [Reproducible benchmarks](/benchmarks)
+- [Packaging and troubleshooting](/packaging)
+- [Linux Preview support matrix](/linux-preview)
 - [Windows clean-machine install and release checklist](/windows-release)
 - [Window API](/window)
 - [Commands, events, and errors](/ipc)
@@ -172,10 +174,8 @@ Available guides:
 
 The following sections are still planned:
 
-- Packaging guide (`pyw build`, `pywing.toml` `[build]` options)
 - Windows Authenticode signing (artifacts are currently unsigned; see the [Windows release checklist](/windows-release))
-- Platform capability matrix per backend
-- Migration notes between breaking releases
+- Objective framework comparisons and migration notes between breaking releases
 
 ## Feedback
 

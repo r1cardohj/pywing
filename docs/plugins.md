@@ -375,8 +375,10 @@ available through `listen("global-shortcut", ...)` with the same payload.
 Accelerators support `Ctrl`/`Control`, `Alt`/`Option`, `Shift`,
 `Command`/`Cmd`/`Super`/`Win`/`Meta`, and `CommandOrControl`/`CmdOrCtrl`, plus
 letters, digits, `F1`–`F24` and common named keys (`Space`, `Enter`, `Tab`,
-`Escape`, arrows, `PageUp`, `PageDown`, etc.). On Wayland without X11, global
-shortcuts report `NotSupportedError`.
+`Escape`, arrows, `PageUp`, `PageDown`, etc.). Linux global shortcuts require
+X11. Pure Wayland reports `NotSupportedError`; an X11/XWayland path is
+best-effort rather than native Wayland support. See the
+[Linux Preview matrix](/linux-preview#x11-wayland-and-global-shortcuts).
 
 ## Testing and publishing
 

@@ -43,8 +43,8 @@ python -m pip install "pywing==0.0.6"
 
 - **能用，但在变。** 现在就可以用 pywing 构建并发布真实应用，尤其适合原型和内部工具。
 - **API 未冻结。** 名称、签名、默认值、事件名和配置项都可能在没有弃用期的情况下变化。
-- **平台支持不均衡。** Windows 是首要目标；macOS 与 Linux 已支持，但验证程度较低（见下表）。
-- **文档尚不完整。** CLI、窗口、IPC 和插件参考已经提供；打包与平台能力对照仍在编写。
+- **平台支持不均衡。** Windows 是首要目标；macOS 为 beta，Linux 只有范围明确且有限的 Preview 矩阵。
+- **文档尚不完整。** 已提供打包和 Linux Preview 指南；平台对比与迁移说明仍在完善。
 
 ## 平台支持
 
@@ -52,7 +52,7 @@ python -m pip install "pywing==0.0.6"
 | --- | --- | --- | --- | --- |
 | Windows | WebView2 | Win32 + `pywing_native.dll` | `.zip` / 安装包 | 单元测试、按路径触发的 fastbuild 冒烟、阻塞的 GUI 与打包应用 E2E |
 | macOS | WKWebView | AppKit（`pyobjc`） | `.app` / `.dmg` / `.zip` | 单元测试、按路径触发的 fastbuild 冒烟、阻塞的打包应用 E2E；GUI 发布前人工检查 |
-| Linux | WebKitGTK | GTK + WebKitGTK | 目录包 | 单元测试、按路径触发的 fastbuild 冒烟；GUI 测试未进入 CI |
+| Linux Preview | WebKitGTK 4.1 | GTK 3 + WebKitGTK | 目录包 | 单元测试、按路径触发的 fastbuild 冒烟和已声明的 Ubuntu 24.04 X11 GUI 冒烟；见[矩阵](/zh/linux-preview) |
 
 - PR 阶段的 CI 在 **Windows、macOS 和 Ubuntu** 上运行 Python 测试套件，并在
   Ubuntu 上运行 JavaScript 包测试和 Ruff。
@@ -69,7 +69,7 @@ workflow 并不能阻止合并：
 
 - `js-package` 和 `python-lint`；
 - `test (ubuntu-latest)`、`test (macos-latest)` 和 `test (windows-latest)`；
-- `gui-smoke (windows-latest)`；
+- `gui-smoke (windows-latest)` 和 `gui-smoke (ubuntu-24.04)`；
 - `packaged-e2e (windows-latest)` 和 `packaged-e2e (macos-latest)`；
 - `fastbuild-smoke (ubuntu-latest)`、`fastbuild-smoke (macos-latest)` 和
   `fastbuild-smoke (windows-latest)`。
@@ -142,6 +142,8 @@ pyw dev
 
 - [CLI 参考](/zh/cli)
 - [可复现基准测试](/zh/benchmarks)
+- [打包与故障排查](/zh/packaging)
+- [Linux Preview 支持矩阵](/zh/linux-preview)
 - [Windows 干净机器安装与发布清单](/zh/windows-release)
 - [窗口 API](/zh/window)
 - [命令、事件与错误](/zh/ipc)
@@ -153,10 +155,8 @@ pyw dev
 
 以下章节仍在计划中：
 
-- 打包指南（`pyw build`、`pywing.toml` 的 `[build]` 配置）
 - Windows Authenticode 签名（产物目前未签名；见 [Windows 发布清单](/zh/windows-release)）
-- 各平台后端的能力对照表
-- 不兼容版本之间的迁移说明
+- 客观框架对比和不兼容版本之间的迁移说明
 
 ## 反馈
 

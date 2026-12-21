@@ -57,6 +57,8 @@ pyw dev
 ## 文档
 
 - [CLI 参考](/zh/cli) — `init`、`new`、`dev`、`build`、`plugin`、`doctor`
+- [打包与故障排查](/zh/packaging)
+- [Linux Preview 支持矩阵](/zh/linux-preview)
 - [窗口 API](/zh/window)
 - [命令、事件与错误](/zh/ipc)
 - [安全](/zh/security)
@@ -65,5 +67,3 @@ pyw dev
 - [可复现基准测试](/zh/benchmarks)
 - [编写插件](/zh/plugins)
 - [前端 Mock](/zh/frontend-mocks)
-
-专门的打包指南仍在计划中。
