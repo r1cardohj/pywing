@@ -205,7 +205,6 @@ jobs:
         run: |
           scripts\build_launcher.bat %RUNNER_TEMP%\pywing-launcher.exe
           if not exist %RUNNER_TEMP%\pywing-launcher.exe exit /b 1
-          echo PYWING_LAUNCHER_BIN=%RUNNER_TEMP%\pywing-launcher.exe>> %GITHUB_ENV%
       - name: Build and run a real fast bundle
         if: needs.build-changes.outputs.fastbuild == 'true'
         run: uv run python scripts/smoke_fastbuild.py
@@ -255,10 +254,10 @@ jobs:
         run: |
           scripts\build_launcher.bat %RUNNER_TEMP%\pywing-launcher.exe
           if not exist %RUNNER_TEMP%\pywing-launcher.exe exit /b 1
-          echo PYWING_LAUNCHER_BIN=%RUNNER_TEMP%\pywing-launcher.exe>> %GITHUB_ENV%
       - name: Run packaged IPC and plugin E2E tests
         env:
           PYWING_E2E_WORK_DIR: ${{ runner.temp }}/pywing-packaged-e2e
+          PYWING_LAUNCHER_BIN: ${{ runner.os == 'Windows' && format('{0}/pywing-launcher.exe', runner.temp) || '' }}
         run: uv run python scripts/smoke_packaged_e2e.py
       - name: Upload packaged E2E diagnostics on failure
         if: failure()

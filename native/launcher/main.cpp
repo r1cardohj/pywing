@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -421,11 +422,62 @@ std::wstring get_env(const wchar_t* name) {
   return value;
 }
 
+std::string to_utf8(const std::wstring& text) {
+  if (text.empty()) return {};
+  int length = WideCharToMultiByte(CP_UTF8, 0, text.data(), (int)text.size(),
+                                   nullptr, 0, nullptr, nullptr);
+  std::string out(length, '\0');
+  WideCharToMultiByte(CP_UTF8, 0, text.data(), (int)text.size(), out.data(),
+                      length, nullptr, nullptr);
+  return out;
+}
+
+bool handle_is_redirected(DWORD id) {
+  HANDLE handle = GetStdHandle(id);
+  if (!handle || handle == INVALID_HANDLE_VALUE) return false;
+  DWORD type = GetFileType(handle);
+  return type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK;
+}
+
+bool stdio_is_redirected() {
+  return handle_is_redirected(STD_INPUT_HANDLE) ||
+         handle_is_redirected(STD_OUTPUT_HANDLE) ||
+         handle_is_redirected(STD_ERROR_HANDLE);
+}
+
+void write_utf8_handle(DWORD id, const std::string& text) {
+  HANDLE handle = GetStdHandle(id);
+  if (!handle || handle == INVALID_HANDLE_VALUE || text.empty()) return;
+  DWORD written = 0;
+  WriteFile(handle, text.data(), (DWORD)text.size(), &written, nullptr);
+}
+
+void trace_step(const std::wstring& step) {
+  std::wstring path = get_env(L"PYWING_LAUNCHER_TRACE");
+  if (path.empty()) return;
+  std::ofstream output(fs::path(path), std::ios::app);
+  if (!output) return;
+  output << to_utf8(step) << '\n';
+}
+
 void fail_box(const std::wstring& message) {
+  trace_step(L"error: " + message);
+  std::string utf8 = to_utf8(message);
+  utf8.push_back('\n');
+  // Redirected launches, including CI, cannot dismiss a modal dialog.
+  if (stdio_is_redirected() || GetConsoleWindow() != nullptr) {
+    DWORD target = handle_is_redirected(STD_ERROR_HANDLE) ? STD_ERROR_HANDLE
+                                                          : STD_OUTPUT_HANDLE;
+    write_utf8_handle(target, utf8);
+    return;
+  }
   MessageBoxW(nullptr, message.c_str(), L"pywing", MB_ICONERROR);
 }
 
 bool attach_parent_console() {
+  // Keep inherited pipes and files. Reopening CONOUT$ closes those handles,
+  // so a parent waiting on the process sees EOF while this process is alive.
+  if (stdio_is_redirected()) return false;
   if (!AttachConsole(ATTACH_PARENT_PROCESS)) return false;
   FILE* unused = nullptr;
   freopen_s(&unused, "CONOUT$", "w", stdout);
@@ -628,15 +680,21 @@ int run_embedded_python(HMODULE python, const fs::path& runtime,
     fail_box(L"pywing launcher: failed to initialize bundled Python");
     return 127;
   }
-  return run_main();
+  trace_step(L"python initialized");
+  int code = run_main();
+  trace_step(L"python exited");
+  return code;
 }
 
 int run_windows() {
+  SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX |
+               SEM_NOOPENFILEERRORBOX);
   wchar_t module[32768];
   DWORD module_len = GetModuleFileNameW(nullptr, module, 32768);
   if (module_len == 0 || module_len >= 32768) return 2;
   const fs::path launcher_exe = fs::path(module);
   const fs::path root = launcher_exe.parent_path();
+  trace_step(L"start " + launcher_exe.wstring());
   const fs::path app_root =
       (root / to_wide(read_conf(root, "app", "app"))).lexically_normal();
   const std::string entry_rel = read_conf(root, "entry", "src-pywing/main.py");
@@ -649,6 +707,7 @@ int run_windows() {
   const fs::path bootstrap = resolve_bootstrap(root);
   const bool console = read_conf(root, "console") == "1";
   if (console) attach_parent_console();
+  trace_step(console ? L"console requested" : L"console not requested");
 
   std::error_code ec;
   int minor = -1;
@@ -657,6 +716,7 @@ int run_windows() {
     fail_box(L"pywing launcher: bundled python3*.dll not found in runtime");
     return 2;
   }
+  trace_step(L"python dll " + python_dll.wstring());
   if (!entry_exists(entry)) {
     fail_box(L"pywing launcher: app entry not found at " + entry.wstring());
     return 2;
@@ -695,16 +755,20 @@ int run_windows() {
     fail_box(L"pywing launcher: failed to load " + python_dll.wstring());
     return 127;
   }
+  trace_step(L"loaded python");
 
   if (minor == 12) {
+    trace_step(L"starting python");
     return run_embedded_python<PyConfig312>(python, runtime, app_root, bootstrap,
                                             launcher_exe, console);
   }
   if (minor == 13) {
+    trace_step(L"starting python");
     return run_embedded_python<PyConfig313>(python, runtime, app_root, bootstrap,
                                             launcher_exe, console);
   }
   if (minor == 14) {
+    trace_step(L"starting python");
     return run_embedded_python<PyConfig314>(python, runtime, app_root, bootstrap,
                                             launcher_exe, console);
   }
@@ -720,6 +784,14 @@ int run_windows() {
 int main(int argc, char** argv) { return launch(argc, argv); }
 #else
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
-  return run_windows();
+  try {
+    return run_windows();
+  } catch (const std::exception& exc) {
+    fail_box(L"pywing launcher: " + to_wide(exc.what()));
+    return 2;
+  } catch (...) {
+    fail_box(L"pywing launcher: unexpected startup failure");
+    return 2;
+  }
 }
 #endif

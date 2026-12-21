@@ -391,21 +391,14 @@ def main() -> int:
 
         # Do not let the build/test environment or fixture site satisfy imports
         # that should come from the bundle itself.
-        launch_env = os.environ.copy()
-        for key in (
-            "PYTHONPATH",
-            "PYTHONHOME",
-            "PYTHONSTARTUP",
-            "PYWING_DEV",
-            "PYWING_DEV_URL",
-            "PYWING_PROJECT_ROOT",
-            "PYWING_RESOURCES_DIR",
-            "PYWING_CACHE_DIR",
-        ):
-            launch_env.pop(key, None)
-        launch_cmd = [str(launcher), str(report_path)]
+        launch_env = _clean_launch_env(work_dir / "launcher-trace.txt")
         print("launching bundle:", launcher, flush=True)
-        launched = _run(launch_cmd, cwd=work_dir, env=launch_env, timeout=120.0)
+        launched = _launch_bundle(
+            launcher,
+            report_path,
+            cwd=work_dir,
+            trace_path=work_dir / "launcher-trace.txt",
+        )
         if launched.returncode != 0:
             diagnostic = _diagnose_launch_failure(
                 bundle, report_path, launch_env
@@ -467,7 +460,7 @@ def main() -> int:
         return 0
 
 
-def _clean_launch_env() -> dict[str, str]:
+def _clean_launch_env(trace_path: Path | None = None) -> dict[str, str]:
     env = os.environ.copy()
     for key in (
         "PYTHONPATH",
@@ -478,9 +471,40 @@ def _clean_launch_env() -> dict[str, str]:
         "PYWING_PROJECT_ROOT",
         "PYWING_RESOURCES_DIR",
         "PYWING_CACHE_DIR",
+        "PYWING_LAUNCHER_TRACE",
     ):
         env.pop(key, None)
+    if trace_path is not None:
+        env["PYWING_LAUNCHER_TRACE"] = str(trace_path)
     return env
+
+
+def _launch_bundle(
+    launcher: Path,
+    report_path: Path,
+    *,
+    cwd: Path,
+    trace_path: Path,
+    timeout: float = 120.0,
+) -> subprocess.CompletedProcess[str]:
+    trace_path.unlink(missing_ok=True)
+    try:
+        return _run(
+            [str(launcher), str(report_path)],
+            cwd=cwd,
+            env=_clean_launch_env(trace_path),
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        trace = ""
+        if trace_path.is_file():
+            trace = trace_path.read_text(encoding="utf-8", errors="replace")
+        output = ((exc.stdout or "") + (exc.stderr or "")).strip()
+        raise SystemExit(
+            f"bundle launcher timed out after {timeout:.0f}s: {launcher}\n"
+            f"launcher output:\n{output or '<no output>'}\n"
+            f"launcher trace:\n{trace.strip() or '<no trace>'}"
+        ) from exc
 
 
 def _dependency_trace(bundle: Path) -> str:
@@ -607,13 +631,14 @@ def _verify_relocated_cache_and_bundle(
         "fastbuild-smoke.exe" if sys.platform == "win32" else "fastbuild-smoke"
     )
     report_path = work_dir / "report-relocated.json"
-    launch_env = _clean_launch_env()
+    trace_path = work_dir / "launcher-trace-relocated.txt"
+    launch_env = _clean_launch_env(trace_path)
     print("launching relocated bundle without source trees:", launcher, flush=True)
-    launched = _run(
-        [str(launcher), str(report_path)],
+    launched = _launch_bundle(
+        launcher,
+        report_path,
         cwd=external_dir,
-        env=launch_env,
-        timeout=120.0,
+        trace_path=trace_path,
     )
     if launched.returncode != 0 or not report_path.is_file():
         diagnostic = _diagnose_launch_failure(
@@ -729,11 +754,11 @@ def _verify_windows_packaging(
         raise SystemExit("zip archive is missing build-manifest.json")
     extracted_bundle = extract_dir / "smoke-fast"
     zip_report = work_dir / "report-zip.json"
-    launched = _run(
-        [str(extracted_bundle / "fastbuild-smoke.exe"), str(zip_report)],
+    launched = _launch_bundle(
+        extracted_bundle / "fastbuild-smoke.exe",
+        zip_report,
         cwd=work_dir,
-        env=_clean_launch_env(),
-        timeout=120.0,
+        trace_path=work_dir / "launcher-trace-zip.txt",
     )
     if launched.returncode != 0 or not zip_report.is_file():
         raise SystemExit(
