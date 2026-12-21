@@ -11,11 +11,11 @@
 
 | 角色 | 需要 | 不需要 |
 | --- | --- | --- |
-| 构建机 | Python 3.12+、pip、Node.js/npm、本机运行所需的 WebView2、可供 fastbuild 复制的 Visual C++ 运行库（`MSVCP140.dll` 等） | 默认 `pyw build` 不需要本机 C++ 工具链（使用预编译 launcher）。仅在重建 `pywing_native.dll` 或强制编译 launcher 时需要 MSVC。 |
+| 构建机 | Python 3.12+、pip、Node.js/npm、本机运行所需的 WebView2 | 默认 `pyw build` 不需要本机 C++ 工具链（使用预编译 launcher）。仅在重建 `pywing_native.dll` 或强制编译 launcher 时需要 MSVC。 |
 | 安装包构建 | Inno Setup 6（`ISCC.exe` 在 `PATH` 上，或设置 `ISCC` 环境变量） | — |
 | 干净安装机 | 带桌面会话的 Windows 10/11 或 Windows Server；Microsoft Edge WebView2 Evergreen 运行时 | Python、Node.js、Git、Visual Studio、Inno Setup |
 
-Windows 上的 `pyw doctor` 会报告 WebView2 和 Visual C++ 运行库。
+Windows 上的 `pyw doctor` 会报告 WebView2。
 
 ## 安装机运行前提
 
@@ -31,14 +31,15 @@ Windows 上的 `pyw doctor` 会报告 WebView2 和 Visual C++ 运行库。
 
    按该页面安装 Evergreen 运行时后再次启动。
 
-2. **Visual C++ 运行库。** `pywing_native.dll` 依赖 `MSVCP140.dll`、
-   `VCRUNTIME140.dll` 和 `VCRUNTIME140_1.dll`。当前 fastbuild 会把这些
-   DLL 复制到原生 shim 旁边，因此 ZIP 和安装包用户不必单独安装可再发行
-   组件。开发时的 `pyw dev` 仍需要开发机安装
-   [Visual C++ Redistributable (x64)](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)。
+2. **Visual C++ 运行库。** 当前源码用静态 CRT（`/MT`）构建
+   `pywing_native.dll`，与 launcher 相同。打包应用和 `pyw dev` 都不需要
+   在 shim 旁边放置 `MSVCP140.dll` 或 `VCRUNTIME140.dll`，也不需要为
+   shim 单独安装 Visual C++ Redistributable。捆绑的 CPython 运行时仍会
+   自带 `vcruntime140.dll`，因为 `python.exe` 会导入它。
 
-已发布的 `pywing==0.0.6` **不会**捆绑 CRT。用 0.0.6 构建的应用在缺少
-`MSVCP140.dll` 的电脑上无法加载原生 shim。
+已发布的 `pywing==0.0.6` 用动态 CRT（`/MD`）构建 `pywing_native.dll`，
+并且**不会**捆绑这些 DLL。用 0.0.6 构建的应用在缺少 `MSVCP140.dll` 的
+电脑上无法加载原生 shim。
 
 ## 构建 ZIP 与安装包
 
@@ -59,8 +60,10 @@ pyw build --bundle installer
 - ZIP：`dist\<AppName>.zip`
 - 安装包：`dist\<AppName>-setup.exe`
 
-确认构建日志包含 `using prebuilt launcher`；当前源码还应包含
-`bundled Visual C++ runtime`。默认构建必须在没有 `cl.exe` 时成功。
+确认构建日志包含 `using prebuilt launcher`。默认构建必须在没有 `cl.exe`
+时成功。打包后的 `site-packages\pywing\platforms\win\bin` 应包含
+`pywing_native.dll`、`WebView2Loader.dll` 以及该包使用的 launcher 副本；
+其中不应包含 `msvcp140.dll` 或 `vcruntime140.dll`。
 
 构建安装包前，在 `pyproject.toml` 中设置 `[project] version`。Inno Setup
 的 `AppVersion` 和卸载注册表项使用该值。没有 `pyproject.toml` 时，安装包
@@ -165,7 +168,7 @@ SmartScreen 可能发出警告。
 
 1. 按常规构建目录包、ZIP 和安装包。
 2. 先签署嵌套的 PE 文件：`pywing_native.dll`、`WebView2Loader.dll`，
-   然后是 `<AppName>.exe`。仅在策略要求时才重签第三方 CRT DLL。
+   然后是 `<AppName>.exe`。
 3. 最后签署 `<AppName>-setup.exe`。
 4. 为每个签名加上时间戳（`signtool sign /fd SHA256 /tr <url> /td SHA256`）。
 5. 用 `signtool verify /pa /v` 和 `Get-AuthenticodeSignature` 校验。
@@ -178,7 +181,7 @@ macOS 签名与公证凭据是另一项发布门槛。
 将下列清单复制到发布说明并填写空白项。
 
 - [ ] 构建机：`python -m pip install pywing`（uv 可选）
-- [ ] `pyw doctor` 退出码为 0（WebView2 与 Visual C++ 运行库可用）
+- [ ] `pyw doctor` 退出码为 0（WebView2 可用）
 - [ ] 在 `PATH` 中没有 `cl.exe` 时，`pyw build --bundle zip` 成功
 - [ ] `pyw build --bundle installer` 成功（构建机已安装 Inno Setup 6）
 - [ ] 在干净虚拟机上解压 ZIP，并在仅含系统目录的 `PATH` 下启动

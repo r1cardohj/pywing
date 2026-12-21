@@ -38,12 +38,7 @@ class Native:
         except OSError as exc:
             raise NativeError(
                 f"Failed to load native shim: {DLL_PATH}\n"
-                "The shim needs the Microsoft Visual C++ runtime "
-                "(MSVCP140.dll / VCRUNTIME140.dll). Packaged apps ship "
-                "those files next to the shim; for development, install "
-                "the Visual C++ Redistributable (x64):\n"
-                "https://learn.microsoft.com/en-us/cpp/windows/"
-                "latest-supported-vc-redist\n"
+                "Confirm WebView2Loader.dll is beside the shim.\n"
                 f"Details: {exc}"
             ) from exc
         self._declare()

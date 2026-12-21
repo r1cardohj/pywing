@@ -56,7 +56,6 @@ from .signing import (
 )
 from .stdlib import find_stdlib_layout, prune_runtime_stdlib
 from .winapp import resolve_publisher, validate_windows_icon
-from .wincrt import copy_windows_crt_dlls
 from .wininstaller import create_inno_installer
 
 BUNDLE_FORMATS = frozenset({"dir", "app", "dmg", "zip", "installer"})
@@ -393,16 +392,6 @@ def build_fast(
 
         pywing_source = Path(__file__).resolve().parent.parent
         copy_pywing_runtime(pywing_source, site_packages / "pywing")
-        if sys.platform == "win32":
-            crt_dir = site_packages / "pywing" / "platforms" / "win" / "bin"
-            copied_crt = copy_windows_crt_dlls(
-                crt_dir, extra_dirs=(bundle_root / "runtime",)
-            )
-            say(
-                log,
-                "[fast] bundled Visual C++ runtime: "
-                + ", ".join(path.name for path in copied_crt),
-            )
         copy_dependencies(plan, site_packages, log=log)
         installed_hooks = install_runtime_hooks(plan.runtime_hooks, site_packages)
         hook_source_paths = [site_packages / rel for rel in installed_hooks]

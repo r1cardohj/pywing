@@ -13,11 +13,11 @@ Setup. Those tools belong on the build machine.
 
 | Role | Required | Not required |
 | --- | --- | --- |
-| Build machine | Python 3.12+, pip, Node.js/npm, WebView2 for local runs, Visual C++ runtime DLLs (`MSVCP140.dll` and friends) so fastbuild can copy them | Local C++ toolchain for a default `pyw build` (prebuilt launcher). MSVC is only needed to rebuild `pywing_native.dll` or to force-compile a launcher. |
+| Build machine | Python 3.12+, pip, Node.js/npm, WebView2 for local runs | Local C++ toolchain for a default `pyw build` (prebuilt launcher). MSVC is only needed to rebuild `pywing_native.dll` or to force-compile a launcher. |
 | Installer build | Inno Setup 6 (`ISCC.exe` on `PATH`, or the `ISCC` environment variable) | — |
 | Clean install machine | Windows 10/11 or Windows Server with a desktop session; Microsoft Edge WebView2 Evergreen Runtime | Python, Node.js, Git, Visual Studio, Inno Setup |
 
-`pyw doctor` reports WebView2 and the Visual C++ runtime on Windows.
+`pyw doctor` reports WebView2 on Windows.
 
 ## Runtime prerequisites on the install machine
 
@@ -33,15 +33,16 @@ Setup. Those tools belong on the build machine.
 
    Install the Evergreen Runtime from that page, then launch the app again.
 
-2. **Visual C++ runtime.** `pywing_native.dll` imports `MSVCP140.dll`,
-   `VCRUNTIME140.dll`, and `VCRUNTIME140_1.dll`. Current fastbuild copies
-   those DLLs next to the shim, so ZIP and installer users do not install
-   the redistributable separately. Development (`pyw dev`) still needs the
-   [Visual C++ Redistributable (x64)](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
-   on the developer machine.
+2. **Visual C++ runtime.** Current sources build `pywing_native.dll` with
+   the static CRT (`/MT`), matching the launcher. Packaged apps and
+   `pyw dev` do not need `MSVCP140.dll` or `VCRUNTIME140.dll` beside the
+   shim, and they do not need a separate Visual C++ Redistributable
+   install for the shim. The bundled CPython runtime still ships its own
+   `vcruntime140.dll` because `python.exe` imports it.
 
-Published `pywing==0.0.6` packages do **not** bundle the CRT. Apps built
-with 0.0.6 fail to load the native shim on a PC that lacks `MSVCP140.dll`.
+Published `pywing==0.0.6` builds `pywing_native.dll` with the dynamic CRT
+(`/MD`) and does **not** bundle those DLLs. Apps built with 0.0.6 fail to
+load the native shim on a PC that lacks `MSVCP140.dll`.
 
 ## Build ZIP and installer artifacts
 
@@ -62,9 +63,11 @@ Default outputs:
 - ZIP: `dist\<AppName>.zip`
 - installer: `dist\<AppName>-setup.exe`
 
-Confirm the build log contains `using prebuilt launcher` and, on current
-sources, `bundled Visual C++ runtime`. A default build must succeed with
-`cl.exe` absent.
+Confirm the build log contains `using prebuilt launcher`. A default build
+must succeed with `cl.exe` absent. The packaged
+`site-packages\pywing\platforms\win\bin` directory should contain
+`pywing_native.dll`, `WebView2Loader.dll`, and the launcher copy used by
+the bundle; it should not contain `msvcp140.dll` or `vcruntime140.dll`.
 
 Set `[project] version` in `pyproject.toml` before building an installer.
 The Inno Setup `AppVersion` and the uninstall registry entry use that value.
@@ -179,8 +182,7 @@ Suggested environment variables for a future signing step:
 
 1. Build the directory bundle, ZIP, and installer as usual.
 2. Sign nested PE files first: `pywing_native.dll`, `WebView2Loader.dll`,
-   bundled CRT DLLs if they are unsigned vendor copies you re-sign only
-   when your policy requires it, then `<AppName>.exe`.
+   then `<AppName>.exe`.
 3. Sign `<AppName>-setup.exe` last.
 4. Timestamp every signature (`signtool sign /fd SHA256 /tr <url> /td SHA256`).
 5. Verify with `signtool verify /pa /v` and `Get-AuthenticodeSignature`.
@@ -193,7 +195,7 @@ macOS signing and notarization credentials are a separate release gate.
 Copy this list into the release notes and fill in the blanks.
 
 - [ ] Build machine: `python -m pip install pywing` (uv optional)
-- [ ] `pyw doctor` exits 0 (WebView2 and Visual C++ runtime present)
+- [ ] `pyw doctor` exits 0 (WebView2 present)
 - [ ] `pyw build --bundle zip` succeeds with no `cl.exe` on `PATH`
 - [ ] `pyw build --bundle installer` succeeds (Inno Setup 6 on the build machine)
 - [ ] ZIP extracted on a clean VM launches with a system-only `PATH`

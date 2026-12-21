@@ -298,27 +298,6 @@ def test_windows_webview_check(monkeypatch) -> None:
     assert "webview2" in missing.fix.lower()
 
 
-def test_doctor_windows_vc_runtime_check(monkeypatch) -> None:
-    import pywing.doctor as doctor
-
-    monkeypatch.setattr(doctor.sys, "platform", "win32")
-    monkeypatch.setattr(doctor, "missing_vc_runtime_dlls", lambda: ["msvcp140.dll"])
-    missing = doctor._windows_vc_runtime_check()
-    assert missing.id == "platform-vc-runtime"
-    assert missing.status == "fail"
-    assert "msvcp140.dll" in missing.detail
-    assert missing.fix is not None
-    assert "Visual C++ Redistributable" in missing.fix
-
-    monkeypatch.setattr(doctor, "missing_vc_runtime_dlls", lambda: [])
-    monkeypatch.setattr(
-        doctor, "find_vc_runtime_dll", lambda name: Path(r"C:\Windows\System32") / name
-    )
-    present = doctor._windows_vc_runtime_check()
-    assert present.status == "ok"
-    assert "msvcp140.dll" in present.detail.lower()
-
-
 def test_format_report_summary_and_exit_code() -> None:
     results = [
         CheckResult("python", "Python", "ok", "3.12"),

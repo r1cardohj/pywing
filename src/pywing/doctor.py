@@ -22,11 +22,6 @@ from pywing.fastbuild.runtime import (
     runtime_python_series,
     runtime_triple,
 )
-from pywing.fastbuild.wincrt import (
-    VC_REDIST_FIX,
-    find_vc_runtime_dll,
-    missing_vc_runtime_dlls,
-)
 from pywing.platforms.capabilities import NotSupportedError
 from pywing.plugins.config import (
     PluginCompatibilityError,
@@ -450,26 +445,6 @@ def _windows_webview_check() -> CheckResult:
     )
 
 
-def _windows_vc_runtime_check() -> CheckResult:
-    missing = missing_vc_runtime_dlls()
-    if not missing:
-        found = find_vc_runtime_dll("msvcp140.dll")
-        detail = str(found) if found is not None else "MSVCP140.dll available"
-        return CheckResult(
-            "platform-vc-runtime",
-            "Visual C++ Runtime",
-            "ok",
-            detail,
-        )
-    return CheckResult(
-        "platform-vc-runtime",
-        "Visual C++ Runtime",
-        "fail",
-        "missing " + ", ".join(missing),
-        VC_REDIST_FIX,
-    )
-
-
 def _macos_webview_check() -> CheckResult:
     try:
         import WebKit  # type: ignore[import-not-found]  # noqa: F401
@@ -767,8 +742,6 @@ def run_doctor(project_path: Path | None = None) -> list[CheckResult]:
         _build_runtime_check(),
         _platform_webview_check(),
     ]
-    if sys.platform == "win32":
-        results.append(_windows_vc_runtime_check())
     project, project_results = _load_project_for_doctor(project_path)
     results.extend(project_results)
     if project is not None:

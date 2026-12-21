@@ -160,7 +160,7 @@ pyw doctor [--path DIRECTORY] [--json]
 ```
 
 只读检查操作系统、Python、pip、可选的 uv、Node/npm、fastbuild、缓存、独立
-构建运行时、平台 WebView、Windows Visual C++ 运行库；找到项目时还会检查
+构建运行时、平台 WebView；找到项目时还会检查
 `pywing.toml`、应用入口、`npm install`、开发端口、插件和构建就绪状态。
 家目录路径和常见密钥赋值会被脱敏。uv 是可选的：未安装时状态为 `skip`，
 不算失败。

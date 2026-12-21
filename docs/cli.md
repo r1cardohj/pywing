@@ -170,9 +170,9 @@ pyw doctor [--path DIRECTORY] [--json]
 ```
 
 Runs read-only checks for OS, Python, pip, optional uv, Node/npm, fastbuild,
-cache, the standalone build runtime, the platform WebView, the Windows
-Visual C++ runtime, and (when a project is found) `pywing.toml`, the app
-entry, `npm install`, the dev port, plugins, and build readiness.
+cache, the standalone build runtime, the platform WebView, and (when a
+project is found) `pywing.toml`, the app entry, `npm install`, the dev port,
+plugins, and build readiness.
 Home-directory paths and common secret assignments are redacted. uv is
 optional: a missing uv is `skip`, not a failure.
 
