@@ -132,10 +132,10 @@ Stable:
   factory convention
 - Built-in `clipboard`, `dialogs`, `notifications`, and `single_instance` plugins
 
-Plugin services are initialized by the manager before `on_startup()` is called;
-calling `super().on_startup()` is optional. `PluginContext.app`,
-`PluginContext.registry`, `PluginManager`, and the `config` and
-`global_shortcut` built-ins are experimental or internal as applicable.
+`Plugin.on_startup()` stores `PluginContext.services` on the plugin. Overrides
+that use `self.services` must call `super().on_startup(ctx)` first.
+`PluginContext.app`, `PluginContext.registry`, `PluginManager`, and the `config`
+and `global_shortcut` built-ins are experimental or internal as applicable.
 
 ### Python testing
 
@@ -235,7 +235,7 @@ Stable command names and their primary options:
 - `pyw build`
 - `pyw plugin new`
 - `pyw plugin list`
-- `pyw doctor`, once its dedicated implementation issue is complete
+- `pyw doctor`
 
 Success exits with status 0 and failure with a nonzero status. Documented
 `--json` schemas are stable; additive fields are allowed. Human-readable output

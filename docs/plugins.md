@@ -2,6 +2,7 @@
 
 A pywing plugin is a Python class derived from `pywing.plugins.base.Plugin`,
 with optional frontend code that calls its commands through `@pywing/api`.
+The interface reference is the [Plugin API](/plugin-api).
 
 There are two ways to create one:
 
@@ -12,10 +13,10 @@ There are two ways to create one:
 
 ## Quick start: a distributable plugin package
 
-```powershell
+```bash
 pyw plugin new github --package
 cd pywing-plugin-github
-uv pip install -e .          # Python backend (or: python -m pip install -e .)
+python -m pip install -e .   # Python backend; uv pip install -e . also works
 cd js
 npm install
 npm run build                # TypeScript frontend package
@@ -108,7 +109,7 @@ fastbuild bundle.
 
 Install the frontend package in the app and import the typed bindings:
 
-```powershell
+```bash
 npm install pywing-plugin-github
 ```
 
@@ -146,7 +147,7 @@ class GithubPlugin(Plugin):
         return {"ping": self.ping, "fetch_repo": self.fetch_repo}
 
     def on_startup(self, ctx: PluginContext) -> bool | None:
-        super().on_startup(ctx)  # required if you use self.services
+        super().on_startup(ctx)  # stores ctx.services on self.services
         return True
 
     def on_window_ready(self, window_id: int) -> None:
@@ -180,7 +181,7 @@ def create() -> Plugin:
 
 | Hook | When it runs | Notes |
 |---|---|---|
-| `on_startup(ctx)` | Before the first window is created | Call `super().on_startup(ctx)` to populate `self.services`. Return `False` to abort startup cleanly without creating a window. |
+| `on_startup(ctx)` | Before the first window is created | Call `super().on_startup(ctx)` before using `self.services`. Return `False` to abort startup cleanly without creating a window. |
 | `on_window_ready(window_id)` | After a window's WebView is attached and the bridge is injected | Exceptions are logged and do not break the window. |
 | `on_shutdown()` | When the app event loop exits | Clean up resources; called in reverse plugin order. |
 
@@ -281,7 +282,7 @@ Static apps without a bundler can continue using the injected global
 
 For a plugin that lives inside one app, omit `--package`:
 
-```powershell
+```bash
 pyw plugin new my-tool
 ```
 
@@ -380,11 +381,11 @@ shortcuts report `NotSupportedError`.
 ## Testing and publishing
 
 1. Install the backend package in editable mode:
-   ```powershell
-   uv pip install -e ./pywing-plugin-github
+   ```bash
+   python -m pip install -e ./pywing-plugin-github
    ```
 2. Build the frontend package:
-   ```powershell
+   ```bash
    cd ./pywing-plugin-github/js
    npm install
    npm run build
@@ -396,17 +397,15 @@ shortcuts report `NotSupportedError`.
 
 Publish the Python backend:
 
-```powershell
-uv build
-uv publish
-# or:
+```bash
 python -m build
 twine upload dist/*
+# optional: uv build && uv publish
 ```
 
 Publish the npm frontend:
 
-```powershell
+```bash
 cd js
 npm publish --access public
 ```

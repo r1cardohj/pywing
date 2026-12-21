@@ -14,8 +14,8 @@ yet.
 - Read the release notes / commit history before bumping.
 :::
 
-This page is the placeholder home for release and stability information. It
-will be expanded as the beta progresses and before a stable release.
+This page is the home for release and stability information. It will be
+expanded as the beta progresses and before a stable release.
 
 ## Current version
 
@@ -31,8 +31,8 @@ released together. Keep them in sync.
 
 ```bash
 # Python
-uv add "pywing==0.0.6"
-# or: pip install "pywing==0.0.6"
+python -m pip install "pywing==0.0.6"
+# optional: uv add "pywing==0.0.6"
 ```
 
 ```json
@@ -51,8 +51,8 @@ uv add "pywing==0.0.6"
   configuration keys can change without a deprecation period.
 - **Platform coverage is uneven.** Windows is the primary target; macOS and
   Linux are supported but verified less thoroughly (see below).
-- **Documentation is incomplete.** This site is new and several sections are
-  still placeholders.
+- **Documentation is incomplete.** CLI, window, IPC, and plugin references
+  are available; packaging and platform matrices are still being written.
 
 ## Platform support
 
@@ -141,33 +141,35 @@ blocking macOS packaged-app E2E check.
 | Packaging (`pyw build` / fastbuild) | Beta | Bundle layout, supported targets, and config keys may change |
 | Python test host (`pywing.testing.MockRuntime`) | Beta | Stable enough to use, but not frozen |
 | Frontend mocks (`@pywing/api/mocks`) | Beta | `mockInvoke` API may still change |
-| Documentation | Work in progress | This site is a placeholder-first beta |
+| Documentation | Work in progress | CLI, window, IPC, and plugin references are published |
 
 ## Quick start
 
 ```bash
-uv init my-app && cd my-app
-uv add pywing
-uv run pyw init
-uv run pyw dev
+mkdir my-app && cd my-app
+python -m pip install pywing
+pyw init
+npm install
+pyw dev
 ```
 
 `pyw init` scaffolds Vite + `src-pywing` into the **current directory** and
-refuses to overwrite existing files. Use `uv run pyw new my-app` to create a
-subdirectory instead.
+refuses to overwrite existing files. Use `pyw new my-app` to create a
+subdirectory instead. uv remains optional.
 
-Available guides in beta:
+Available guides:
 
+- [CLI reference](/cli)
+- [Window API](/window)
+- [Commands, events, and errors](/ipc)
+- [Plugin API](/plugin-api)
 - [Writing plugins](/plugins)
 - [Frontend mocks](/frontend-mocks)
 
 ## Known gaps & documentation roadmap
 
-The following sections are planned and will be filled in here:
+The following sections are still planned:
 
-- CLI reference (`pyw init`, `new`, `dev`, `build`, `plugin`)
-- Window API reference and window options
-- Events and IPC model (commands, streaming events, error handling)
 - Packaging guide (`pyw build`, `pywing.toml` `[build]` options, code signing)
 - Platform capability matrix per backend
 - Migration notes between breaking releases
