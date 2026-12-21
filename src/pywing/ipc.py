@@ -19,8 +19,19 @@ ReplyFn = Callable[[dict[str, Any]], None]
 class IpcRouter:
     """Routes frontend invoke messages to registered Python commands."""
 
-    def __init__(self, registry: CommandRegistry) -> None:
+    def __init__(self, registry: CommandRegistry, *, debug: bool = False) -> None:
         self.registry = registry
+        self.debug = bool(debug)
+
+    def _failure(self, msg_id: Any, exc: BaseException) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "id": msg_id,
+            "ok": False,
+            "error": str(exc),
+        }
+        if self.debug:
+            payload["traceback"] = traceback.format_exc()
+        return payload
 
     def handle_message(self, raw: str | dict[str, Any]) -> dict[str, Any]:
         """Handle a message synchronously (tests / simple callers).
@@ -47,12 +58,7 @@ class IpcRouter:
             return {"id": msg_id, "ok": True, "result": result}
         except Exception as exc:  # noqa: BLE001 — surface to frontend
             logger.exception("command failed: %s", cmd)
-            return {
-                "id": msg_id,
-                "ok": False,
-                "error": str(exc),
-                "traceback": traceback.format_exc(),
-            }
+            return self._failure(msg_id, exc)
 
     def dispatch(
         self,
@@ -75,14 +81,7 @@ class IpcRouter:
                 on_done({"id": msg_id, "ok": True, "result": result})
             except Exception as exc:  # noqa: BLE001 — surface to frontend
                 logger.exception("command failed: %s", cmd)
-                on_done(
-                    {
-                        "id": msg_id,
-                        "ok": False,
-                        "error": str(exc),
-                        "traceback": traceback.format_exc(),
-                    }
-                )
+                on_done(self._failure(msg_id, exc))
 
         runtime.submit(_job())
 

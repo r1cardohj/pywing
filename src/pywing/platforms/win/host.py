@@ -37,13 +37,19 @@ from pywing.platforms.win.window_controller import (
     Win32WindowController,
 )
 from pywing.protocol import (
+    PYWING_CORS_ORIGIN,
     PYWING_ORIGIN,
     PYWING_SCHEME,
     guess_mime,
     is_pywing_url,
     map_pywing_uri,
     resolve_asset_root,
-    resolve_url,
+)
+from pywing.security import (
+    drop_untrusted_ipc,
+    handle_new_window,
+    policy_from_app,
+    resolve_trusted_url,
 )
 from pywing.window import WindowNotFoundError, WindowOptions, normalize_theme
 from pywing.window_api import (
@@ -83,7 +89,7 @@ def _trace(label: str) -> None:
 
 def _create_webview_environment(native: Native, user_data: Path) -> None:
     """Shared WebView2 environment, with the pywing:// custom scheme."""
-    native.create_environment(user_data, PYWING_SCHEME, [PYWING_ORIGIN, "*"])
+    native.create_environment(user_data, PYWING_SCHEME, [PYWING_ORIGIN])
 
 
 def _run_ui_on_current_thread(app: App) -> None:
@@ -136,7 +142,14 @@ def _run_ui_on_current_thread(app: App) -> None:
         asset_root = resolve_asset_root(app.base_dir, app.frontend_dist)
     except FileNotFoundError as exc:
         asset_error = exc
-    primary_url = resolve_url(app.options.url, app.base_dir, asset_root=asset_root)
+    policy = policy_from_app(app)
+    primary_url = resolve_trusted_url(
+        app.options.url,
+        app.base_dir,
+        asset_root=asset_root,
+        policy=policy,
+        what="app URL",
+    )
     if asset_root is None and is_pywing_url(primary_url) and asset_error is not None:
         raise asset_error
 
@@ -207,6 +220,9 @@ def _run_ui_on_current_thread(app: App) -> None:
         state = windows.get(hwnd)
         if not state or not state.get("view"):
             return
+        current = native.document_uri(state["view"])
+        if not policy.is_trusted_url(current):
+            return
         native.execute_script(state["view"], bridge_js)
 
     def reload_ui(hwnd: int | None = None) -> None:
@@ -233,7 +249,7 @@ def _run_ui_on_current_thread(app: App) -> None:
                 return
             headers = (
                 f"Content-Type: {guess_mime(path)}\n"
-                "Access-Control-Allow-Origin: *\n"
+                f"Access-Control-Allow-Origin: {PYWING_CORS_ORIGIN}\n"
                 "Cache-Control: no-cache"
             )
             native.respond_file(args, path, 200, headers)
@@ -261,7 +277,9 @@ def _run_ui_on_current_thread(app: App) -> None:
             except Exception:  # noqa: BLE001 — older runtimes lack Controller2
                 logger.debug("DefaultBackgroundColor unsupported", exc_info=True)
 
-        def on_web_message(raw: str) -> None:
+        def on_web_message(raw: str, source: str) -> None:
+            if drop_untrusted_ipc(source, policy):
+                return
             try:
                 message = json.loads(raw)
                 if isinstance(message, str):
@@ -285,7 +303,18 @@ def _run_ui_on_current_thread(app: App) -> None:
             _trace("navigation-completed")
             inject_bridge(hwnd)
 
+        def on_navigation_starting(uri: str) -> bool:
+            allowed = policy.allow_toplevel_navigation(uri)
+            if not allowed:
+                logger.warning("cancelled untrusted navigation")
+            return allowed
+
+        def on_new_window(uri: str) -> None:
+            handle_new_window(uri)
+
         native.on_web_message(view, on_web_message)
+        native.on_navigation_starting(view, on_navigation_starting)
+        native.on_new_window(view, on_new_window)
         native.on_navigation_completed(view, on_navigation_completed)
         native.add_init_script(view, bridge_js)
 
@@ -298,8 +327,12 @@ def _run_ui_on_current_thread(app: App) -> None:
         native.set_visible(view, True)
         _trace("webview-visible")
 
-        target_url = resolve_url(
-            options.url, app.base_dir, asset_root=asset_root
+        target_url = resolve_trusted_url(
+            options.url,
+            app.base_dir,
+            asset_root=asset_root,
+            policy=policy,
+            what="window URL",
         )
         try:
             native.navigate(view, target_url)

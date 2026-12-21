@@ -47,6 +47,7 @@ export default defineConfig({
             items: [
               { text: "Window API", link: "/window" },
               { text: "Commands, events, errors", link: "/ipc" },
+              { text: "Security", link: "/security" },
               { text: "Plugin API", link: "/plugin-api" },
             ],
           },
@@ -93,6 +94,7 @@ export default defineConfig({
             items: [
               { text: "窗口 API", link: "/zh/window" },
               { text: "命令、事件与错误", link: "/zh/ipc" },
+              { text: "安全", link: "/zh/security" },
               { text: "插件 API", link: "/zh/plugin-api" },
             ],
           },

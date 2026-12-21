@@ -127,4 +127,6 @@ instead.
 
 `[app].title`, `width`, and `height` set the initial primary window. Runtime
 changes go through `get_window()` or `getCurrentWindow()`. `[app].url` defaults
-to `pywing://localhost/`, which serves `[build].frontend_dist`.
+to `pywing://localhost/`, which serves `[build].frontend_dist`. Remote and
+`file:` URLs are refused unless the origin is listed in
+`[security] remote_origins`; see [Security](/security).

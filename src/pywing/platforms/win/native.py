@@ -14,9 +14,13 @@ from pathlib import Path
 BIN_DIR = Path(__file__).resolve().parent / "bin"
 DLL_PATH = BIN_DIR / "pywing_native.dll"
 
-MESSAGE_HANDLER = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_char_p)
+MESSAGE_HANDLER = ctypes.CFUNCTYPE(
+    None, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p
+)
 SIMPLE_HANDLER = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
 RESOURCE_HANDLER = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)
+ALLOW_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_char_p)
+URI_HANDLER = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_char_p)
 
 
 class NativeError(RuntimeError):
@@ -60,6 +64,10 @@ class Native:
         d.pn_settings.argtypes = [c.c_void_p, c.c_int, c.c_int]
         d.pn_settings.restype = c.c_long
         d.pn_on_web_message.argtypes = [c.c_void_p, MESSAGE_HANDLER, c.c_void_p]
+        d.pn_on_navigation_starting.argtypes = [c.c_void_p, ALLOW_HANDLER, c.c_void_p]
+        d.pn_on_new_window.argtypes = [c.c_void_p, URI_HANDLER, c.c_void_p]
+        d.pn_document_uri.argtypes = [c.c_void_p]
+        d.pn_document_uri.restype = c.c_wchar_p
         d.pn_on_navigation_completed.argtypes = [c.c_void_p, SIMPLE_HANDLER]
         d.pn_on_resource_requested.argtypes = [c.c_void_p, RESOURCE_HANDLER]
         d.pn_add_resource_filter.argtypes = [c.c_void_p, c.c_wchar_p]
@@ -113,13 +121,39 @@ class Native:
             "WebView2 settings",
         )
 
-    def on_web_message(self, view: int, handler: Callable[[str], None]) -> None:
-        def _relay(_user: int, raw: bytes) -> None:
-            handler(raw.decode("utf-8"))
+    def on_web_message(
+        self, view: int, handler: Callable[[str, str], None]
+    ) -> None:
+        def _relay(_user: int, raw: bytes, source: bytes) -> None:
+            handler(
+                raw.decode("utf-8") if raw else "",
+                source.decode("utf-8") if source else "",
+            )
 
         callback = MESSAGE_HANDLER(_relay)
         self._callbacks.setdefault(view, []).append(callback)
         self.dll.pn_on_web_message(view, callback, None)
+
+    def on_navigation_starting(
+        self, view: int, handler: Callable[[str], bool]
+    ) -> None:
+        def _relay(_user: int, uri: bytes) -> int:
+            return 1 if handler(uri.decode("utf-8") if uri else "") else 0
+
+        callback = ALLOW_HANDLER(_relay)
+        self._callbacks.setdefault(view, []).append(callback)
+        self.dll.pn_on_navigation_starting(view, callback, None)
+
+    def on_new_window(self, view: int, handler: Callable[[str], None]) -> None:
+        def _relay(_user: int, uri: bytes) -> None:
+            handler(uri.decode("utf-8") if uri else "")
+
+        callback = URI_HANDLER(_relay)
+        self._callbacks.setdefault(view, []).append(callback)
+        self.dll.pn_on_new_window(view, callback, None)
+
+    def document_uri(self, view: int) -> str:
+        return self.dll.pn_document_uri(view) or ""
 
     def on_navigation_completed(self, view: int, handler: Callable[[], None]) -> None:
         callback = SIMPLE_HANDLER(lambda _user: handler())

@@ -9,6 +9,7 @@ from pywing.commands import CommandRegistry, get_global_registry
 from pywing.ipc import IpcRouter
 from pywing.menu import Menu
 from pywing.plugins.base import Plugin, PluginManager
+from pywing.security import SecurityPolicy, has_url_scheme, require_loopback_dev_url
 from pywing.splash import SplashOptions
 from pywing.tray import TrayOptions
 from pywing.window import WindowOptions, parse_hex_color
@@ -65,16 +66,26 @@ class App:
             else (project.height if project is not None else 640)
         )
 
+        remote_origins = (
+            project.remote_origins if project is not None else ()
+        )
+        self.security = SecurityPolicy.from_origins(remote_origins)
+
         # URL: PYWING_DEV_URL > explicit url= > toml app.url > pywing://localhost/
         env_url = os.environ.get("PYWING_DEV_URL")
         if env_url:
-            resolved_url = env_url
+            resolved_url = require_loopback_dev_url(
+                env_url, what="PYWING_DEV_URL"
+            )
         elif url is not None:
             resolved_url = url
         else:
             from pywing.frontend_url import frontend_url
 
             resolved_url = frontend_url(base_dir=self.base_dir)
+
+        if has_url_scheme(resolved_url):
+            self.security.require_trusted_url(resolved_url, what="app URL")
 
         self.options = WindowOptions(
             title=resolved_title,
@@ -85,7 +96,7 @@ class App:
             close_to_tray=close_to_tray,
         )
         self.registry = registry or get_global_registry()
-        self.router = IpcRouter(self.registry)
+        self.router = IpcRouter(self.registry, debug=debug)
         if tray is True:
             self.tray: TrayOptions | None = TrayOptions(tooltip=resolved_title)
         elif tray is False:

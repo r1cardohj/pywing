@@ -61,6 +61,7 @@ refuses to overwrite existing files). To create a subdirectory instead:
 - [CLI reference](/cli) — `init`, `new`, `dev`, `build`, `plugin`, `doctor`
 - [Window API](/window)
 - [Commands, events, and errors](/ipc)
+- [Security](/security)
 - [Plugin API](/plugin-api)
 - [0.1 API stability](/api-stability)
 - [Writing plugins](/plugins)

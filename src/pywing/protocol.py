@@ -10,6 +10,8 @@ PYWING_SCHEME = "pywing"
 PYWING_HOST = "localhost"
 PYWING_ORIGIN = f"{PYWING_SCHEME}://{PYWING_HOST}"
 PYWING_INDEX_URL = f"{PYWING_ORIGIN}/"
+# Packaged pages are served from this origin; do not widen CORS to "*".
+PYWING_CORS_ORIGIN = PYWING_ORIGIN
 
 _EXTRA_MIME = {
     ".js": "text/javascript",

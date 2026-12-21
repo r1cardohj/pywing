@@ -20,6 +20,9 @@ def test_native_dll_loads() -> None:
     assert native.dll.pn_env_create is not None
     assert native.dll.pn_webview_create is not None
     assert native.dll.pn_respond_file is not None
+    assert native.dll.pn_on_navigation_starting is not None
+    assert native.dll.pn_on_new_window is not None
+    assert native.dll.pn_document_uri is not None
 
 
 def test_native_error_on_bad_hresult() -> None:

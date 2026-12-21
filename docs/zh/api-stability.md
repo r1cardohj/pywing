@@ -194,7 +194,8 @@ class InvokeError extends Error {
 
 稳定错误码为 `bridge_unavailable`、`command_not_found`、`invalid_arguments`、
 `not_supported`、`version_mismatch`、`timeout` 和 `internal_error`。Python
-traceback 是诊断信息，不是生产 API 契约。`version_mismatch` 的 `details` 包含
+traceback 是诊断信息，不是生产 API 契约，且除非 `App(debug=True)`，否则不会
+出现在 IPC 回复中。`version_mismatch` 的 `details` 包含
 实际和期望的包/协议版本；`timeout` 表示 bridge 未就绪，而不是版本不兼容。
 
 ### 前端 Mock

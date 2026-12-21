@@ -143,8 +143,9 @@ class InvokeError extends Error {
 
 0.1 契约还列出了 `command_not_found`、`invalid_arguments`、`not_supported`
 和 `internal_error`。在当前 `0.0.x` 运行时中，Python 命令失败时 `invoke()`
-仍会以普通 `Error` 拒绝，消息为后端异常文本。不要解析这段文本。IPC 回复中的
-Python traceback 属于诊断数据，不是生产 API。
+仍会以普通 `Error` 拒绝，消息为后端异常文本。不要解析这段文本。生产环境的
+IPC 回复不包含 Python traceback；仅当 `App(debug=True)` 时才会附带该字段。
+WebView 信任边界见 [安全](/zh/security)。
 
 `NotSupportedError` 是 Python 侧表示缺少平台能力的异常。命令抛出它时，前端
 目前会看到带有该消息的拒绝 Promise。

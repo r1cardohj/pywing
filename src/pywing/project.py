@@ -105,6 +105,7 @@ class PywingProject:
     plugins: dict[str, Any] = field(default_factory=dict)
     fast_options: FastBuildOptions = field(default_factory=FastBuildOptions)
     bundle_id: str | None = None
+    remote_origins: tuple[str, ...] = ()
 
     @property
     def uses_dev_server(self) -> bool:
@@ -124,6 +125,11 @@ title = "{title}"
 width = 960
 height = 640
 url = "pywing://localhost/"
+
+# Remote pages are denied unless listed. A listed origin is trusted like the
+# app frontend and can call every registered Python command.
+# [security]
+# remote_origins = ["https://app.example.com"]
 
 [build]
 output = "dist"
@@ -647,21 +653,50 @@ def _parse_fast_options(
 
 
 def _parse_dev_url(raw: str, path: Path, key: str) -> tuple[str, int]:
+    from urllib.parse import urlparse
+
+    from pywing.security import is_loopback_host
+
     text = raw.strip()
-    if "://" in text:
-        text = text.split("://", 1)[1]
-    host, _, port_s = text.partition(":")
-    host = host or "127.0.0.1"
-    port_text = port_s or "5173"
-    try:
-        port = int(port_text)
-    except ValueError as exc:
+    parsed = urlparse(text if "://" in text else f"http://{text}")
+    if parsed.scheme and parsed.scheme not in {"http", "https"}:
         raise ConfigError(
             path,
             key,
-            f"port must be an integer, got {port_text!r}",
+            f"must be an http(s) URL, got {raw!r}",
             hint='Use a URL such as "http://127.0.0.1:5173".',
-        ) from exc
+        )
+    host = (parsed.hostname or "127.0.0.1").lower()
+    if not is_loopback_host(host):
+        raise ConfigError(
+            path,
+            key,
+            f"must be a loopback host, got {host!r}",
+            hint=(
+                "Use 127.0.0.1, localhost, or ::1. Remote pages belong in "
+                "[security] remote_origins, not dev_url."
+            ),
+        )
+    port_text = ""
+    netloc = parsed.netloc.rsplit("@", 1)[-1]
+    if netloc.startswith("["):
+        _, _, rest = netloc.partition("]")
+        if rest.startswith(":"):
+            port_text = rest[1:]
+    elif ":" in netloc:
+        port_text = netloc.rsplit(":", 1)[-1]
+    if port_text:
+        try:
+            port = int(port_text)
+        except ValueError as exc:
+            raise ConfigError(
+                path,
+                key,
+                f"port must be an integer, got {port_text!r}",
+                hint='Use a URL such as "http://127.0.0.1:5173".',
+            ) from exc
+    else:
+        port = 5173
     if not 1 <= port <= 65535:
         raise ConfigError(
             path,
@@ -716,6 +751,9 @@ _BUILD_FIELDS = {
     "notarize",
     "notarize_keychain_profile",
 }
+_SECURITY_FIELDS = {
+    "remote_origins",
+}
 
 
 def load_project(root: Path | None = None, *, require_entry: bool = True) -> PywingProject:
@@ -745,6 +783,7 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
     app = data.get("app") or {}
     build = data.get("build") or {}
     plugins = data.get("plugins") or {}
+    security = data.get("security") or {}
     if not isinstance(app, dict):
         raise ConfigError(
             toml_path,
@@ -766,9 +805,30 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
             f"must be a table, got {_type_name(plugins)}",
             hint="Use [plugins] to start the plugins section.",
         )
+    if not isinstance(security, dict):
+        raise ConfigError(
+            toml_path,
+            "security",
+            f"must be a table, got {_type_name(security)}",
+            hint="Use [security] to start the security section.",
+        )
 
     _warn_unknown_fields(app, _APP_FIELDS, "app", toml_path)
     _warn_unknown_fields(build, _BUILD_FIELDS, "build", toml_path)
+    _warn_unknown_fields(security, _SECURITY_FIELDS, "security", toml_path)
+
+    from pywing.security import SecurityPolicy, UntrustedUrlError, parse_remote_origins
+
+    try:
+        remote_origins = parse_remote_origins(security.get("remote_origins"))
+    except ValueError as exc:
+        raise ConfigError(
+            toml_path,
+            "security.remote_origins",
+            str(exc),
+            hint='Use origins such as remote_origins = ["https://app.example.com"].',
+        ) from exc
+    security_policy = SecurityPolicy.from_origins(remote_origins)
 
     name = _require_str(
         app.get("name"), toml_path, "app.name", default=project_root.name
@@ -846,6 +906,29 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
         if raw_bundle_id is None
         else _require_str(raw_bundle_id, toml_path, "app.bundle_id")
     )
+    app_url = _require_str(
+        app.get("url"),
+        toml_path,
+        "app.url",
+        default="pywing://localhost/",
+    )
+    from pywing.security import has_url_scheme
+
+    if has_url_scheme(app_url):
+        try:
+            security_policy.require_trusted_url(
+                app_url, what="[app].url", dev=False
+            )
+        except UntrustedUrlError as exc:
+            raise ConfigError(
+                toml_path,
+                "app.url",
+                str(exc),
+                hint=(
+                    "Use pywing://localhost/ for packaged assets, or list the "
+                    "origin under [security] remote_origins."
+                ),
+            ) from exc
 
     return PywingProject(
         root=project_root,
@@ -870,12 +953,7 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
             minimum=100,
             maximum=10000,
         ),
-        url=_require_str(
-            app.get("url"),
-            toml_path,
-            "app.url",
-            default="pywing://localhost/",
-        ),
+        url=app_url,
         frontend_dir=frontend_dir,
         frontend_dist=frontend_dist,
         dev_url=dev_url,
@@ -892,6 +970,7 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
         plugins=dict(plugins),
         fast_options=_parse_fast_options(project_root, build, toml_path),
         bundle_id=bundle_id,
+        remote_origins=remote_origins,
     )
 
 
@@ -916,6 +995,8 @@ def try_load_project(start: Path | None = None) -> PywingProject | None:
         seen.add(cand)
         try:
             return load_project(cand, require_entry=False)
+        except ConfigError:
+            raise
         except (FileNotFoundError, ValueError, OSError, TypeError):
             continue
     return None

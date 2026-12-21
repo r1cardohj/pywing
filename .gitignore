@@ -16,6 +16,7 @@ build/
 .vscode/
 .smoke-webview2/
 .smoke-*.html
+.smoke-*/
 .pywing-dev/
 scripts/bench/native/sdk/
 scripts/bench/native/build/
