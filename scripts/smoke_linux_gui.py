@@ -16,8 +16,9 @@ MEDIA = Path(
 )
 MEDIA.mkdir(parents=True, exist_ok=True)
 
-HTML = ROOT / ".smoke-linux-ui.html"
-HTML.write_text(
+FRONTEND = ROOT / ".smoke-linux"
+FRONTEND.mkdir(exist_ok=True)
+(FRONTEND / "index.html").write_text(
     """<!doctype html>
 <html>
 <head>
@@ -172,12 +173,13 @@ def main() -> int:
         title="pywing linux smoke",
         width=720,
         height=480,
-        url=str(HTML),
+        url="pywing://localhost/",
         base_dir=ROOT,
         debug=True,
         splash=False,
         tray=False,
     )
+    app.frontend_dist = FRONTEND
     app.run()
     print(json.dumps({"result": RESULT, "screenshots": SHOTS}))
     return 0 if RESULT.get("ok") and RESULT.get("value") == "echo:linux" else 1

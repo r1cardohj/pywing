@@ -78,9 +78,19 @@ def origin_of(url: str | None) -> str | None:
         if port is None or port == default:
             return f"{scheme}://{host_display}"
         return f"{scheme}://{host_display}:{port}"
-    if scheme:
+    # urlparse("D:\\app\\index.html") reports scheme "d"; that is a drive
+    # letter, not a document origin.
+    if scheme and len(scheme) > 1:
         return f"{scheme}:"
     return None
+
+
+def has_url_scheme(url: str | None) -> bool:
+    """True when ``url`` uses a real URL scheme rather than a local path."""
+    if url is None:
+        return False
+    scheme = (urlparse(str(url).strip()).scheme or "").lower()
+    return bool(scheme) and len(scheme) > 1
 
 
 def normalize_remote_origin(raw: str) -> str:
@@ -272,6 +282,7 @@ __all__ = [
     "default_policy",
     "drop_untrusted_ipc",
     "handle_new_window",
+    "has_url_scheme",
     "is_dev_session",
     "is_http_url",
     "is_loopback_host",

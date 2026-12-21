@@ -14,6 +14,7 @@ from pywing.security import (
     UntrustedUrlError,
     drop_untrusted_ipc,
     handle_new_window,
+    has_url_scheme,
     origin_of,
     require_loopback_dev_url,
     resolve_trusted_url,
@@ -181,6 +182,43 @@ def test_load_project_rejects_non_loopback_dev_url(tmp_path: Path) -> None:
     )
     with pytest.raises(ConfigError, match="loopback"):
         load_project(tmp_path)
+
+
+def test_windows_drive_paths_are_not_url_schemes() -> None:
+    path = r"D:\a\pywing\pywing\.smoke-ui.html"
+    assert not has_url_scheme(path)
+    assert origin_of(path) is None
+    assert has_url_scheme("file:///tmp/index.html")
+    assert has_url_scheme("https://example.com")
+
+
+def test_app_accepts_windows_drive_path(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("PYWING_DEV_URL", raising=False)
+    monkeypatch.delenv("PYWING_DEV", raising=False)
+    app = App(base_dir=tmp_path, url=r"D:\a\pywing\pywing\.smoke-ui.html")
+    assert app.options.url.endswith(".smoke-ui.html")
+
+
+def test_app_rejects_file_url_by_default(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("PYWING_DEV_URL", raising=False)
+    monkeypatch.delenv("PYWING_DEV", raising=False)
+    html = tmp_path / "index.html"
+    html.write_text("<h1>hi</h1>", encoding="utf-8")
+    with pytest.raises(UntrustedUrlError, match="not trusted"):
+        App(base_dir=tmp_path, url=html.as_uri())
+
+
+def test_resolve_trusted_url_maps_local_html_under_asset_root(tmp_path: Path) -> None:
+    dist = tmp_path / "ui"
+    dist.mkdir()
+    html = dist / "index.html"
+    html.write_text("<h1>ok</h1>", encoding="utf-8")
+    assert (
+        resolve_trusted_url(str(html), tmp_path, asset_root=dist)
+        == "pywing://localhost/index.html"
+    )
+    with pytest.raises(UntrustedUrlError, match="file:"):
+        resolve_trusted_url(str(html), tmp_path)
 
 
 def test_app_rejects_remote_url_by_default(tmp_path: Path, monkeypatch) -> None:

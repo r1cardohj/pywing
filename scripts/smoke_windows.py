@@ -12,8 +12,9 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HTML = ROOT / ".smoke-windows-ui.html"
-HTML.write_text(
+FRONTEND = ROOT / ".smoke-windows"
+FRONTEND.mkdir(exist_ok=True)
+(FRONTEND / "index.html").write_text(
     """<!doctype html>
 <html><body>
 <script>
@@ -78,10 +79,11 @@ def main() -> int:
         title="pywing windows smoke",
         width=640,
         height=400,
-        url=str(HTML),
+        url="pywing://localhost/",
         base_dir=ROOT,
         debug=True,
     )
+    app.frontend_dist = FRONTEND
     app.run()
     print(json.dumps(RESULT))
     return 0 if RESULT.get("ok") else 1

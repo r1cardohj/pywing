@@ -446,8 +446,6 @@ def test_mac_create_window_attaches_and_stops_the_splash_animator(tmp_path: Path
         / "public"
         / "splash.gif"
     )
-    html = tmp_path / "index.html"
-    html.write_text("<h1>hi</h1>", encoding="utf-8")
     NSApplication.sharedApplication()
     app = SimpleNamespace(
         splash=SplashOptions(animation=gif_path),
@@ -457,7 +455,7 @@ def test_mac_create_window_attaches_and_stops_the_splash_animator(tmp_path: Path
     )
     host = MacHost(app)
     host._bridge_js = ""
-    options = WindowOptions(title="pywing hello", url=html.as_uri())
+    options = WindowOptions(title="pywing hello", url="about:blank")
     window_id = host.create_window(options, primary=True)
 
     state = host.windows[window_id]

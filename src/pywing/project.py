@@ -817,8 +817,6 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
     _warn_unknown_fields(build, _BUILD_FIELDS, "build", toml_path)
     _warn_unknown_fields(security, _SECURITY_FIELDS, "security", toml_path)
 
-    from urllib.parse import urlparse
-
     from pywing.security import SecurityPolicy, UntrustedUrlError, parse_remote_origins
 
     try:
@@ -914,7 +912,9 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
         "app.url",
         default="pywing://localhost/",
     )
-    if urlparse(app_url).scheme:
+    from pywing.security import has_url_scheme
+
+    if has_url_scheme(app_url):
         try:
             security_policy.require_trusted_url(
                 app_url, what="[app].url", dev=False

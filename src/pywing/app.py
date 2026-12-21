@@ -9,7 +9,7 @@ from pywing.commands import CommandRegistry, get_global_registry
 from pywing.ipc import IpcRouter
 from pywing.menu import Menu
 from pywing.plugins.base import Plugin, PluginManager
-from pywing.security import SecurityPolicy, require_loopback_dev_url
+from pywing.security import SecurityPolicy, has_url_scheme, require_loopback_dev_url
 from pywing.splash import SplashOptions
 from pywing.tray import TrayOptions
 from pywing.window import WindowOptions, parse_hex_color
@@ -84,9 +84,7 @@ class App:
 
             resolved_url = frontend_url(base_dir=self.base_dir)
 
-        from urllib.parse import urlparse
-
-        if urlparse(resolved_url.strip()).scheme:
+        if has_url_scheme(resolved_url):
             self.security.require_trusted_url(resolved_url, what="app URL")
 
         self.options = WindowOptions(
