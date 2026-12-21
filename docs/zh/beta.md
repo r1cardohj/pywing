@@ -141,6 +141,7 @@ pyw dev
 当前可用的指南：
 
 - [CLI 参考](/zh/cli)
+- [可复现基准测试](/zh/benchmarks)
 - [Windows 干净机器安装与发布清单](/zh/windows-release)
 - [窗口 API](/zh/window)
 - [命令、事件与错误](/zh/ipc)

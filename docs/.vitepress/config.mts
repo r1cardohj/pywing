@@ -35,6 +35,7 @@ export default defineConfig({
             text: "Guide",
             items: [
               { text: "Beta status & stability", link: "/beta" },
+              { text: "Benchmarks", link: "/benchmarks" },
               { text: "0.1 API stability", link: "/api-stability" },
               { text: "CLI", link: "/cli" },
               { text: "Windows release checklist", link: "/windows-release" },
@@ -82,6 +83,7 @@ export default defineConfig({
             text: "指南",
             items: [
               { text: "Beta 状态与稳定性", link: "/zh/beta" },
+              { text: "基准测试", link: "/zh/benchmarks" },
               { text: "0.1 API 稳定性", link: "/zh/api-stability" },
               { text: "CLI", link: "/zh/cli" },
               { text: "Windows 发布清单", link: "/zh/windows-release" },

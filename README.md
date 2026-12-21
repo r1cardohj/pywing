@@ -34,4 +34,6 @@ Plugin guide: [Writing plugins](docs/plugins.md)
 
 Frontend tests without the desktop shell: [Frontend mocks](docs/frontend-mocks.md) (`mockInvoke` from `@pywing/api/mocks`)
 
+Measured build, startup, memory, and IPC baseline: [Reproducible benchmarks](docs/benchmarks.md)
+
 Docs site (VitePress, beta): source lives in [`docs/`](docs/). Preview locally with `cd docs && npm install && npm run dev`.

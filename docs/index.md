@@ -64,6 +64,7 @@ refuses to overwrite existing files). To create a subdirectory instead:
 - [Security](/security)
 - [Plugin API](/plugin-api)
 - [0.1 API stability](/api-stability)
+- [Reproducible benchmarks](/benchmarks)
 - [Writing plugins](/plugins)
 - [Frontend mocks](/frontend-mocks)
 

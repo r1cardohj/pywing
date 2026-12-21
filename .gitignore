@@ -25,6 +25,7 @@ dist-frontend/
 examples/**/node_modules/
 examples/**/dist-frontend/
 examples/**/dist/
+examples/.benchmark-*/
 
 # benchmark outputs
 scripts/bench/results-*.json
