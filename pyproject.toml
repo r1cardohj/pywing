@@ -23,7 +23,7 @@ dependencies = [
 pyw = "pywing.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.17", "ty>=1.5"]
+dev = ["pytest>=8", "psutil>=7", "ruff>=0.17", "ty>=1.5"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pywing"]
@@ -51,6 +51,7 @@ package = true
 [dependency-groups]
 dev = [
   "pytest>=8",
+  "psutil>=7",
   "ruff>=0.17",
   "ty>=1.5",
 ]

@@ -1,0 +1,3479 @@
+{
+  "configuration": {
+    "application_runs_per_variant": 5,
+    "build_cache": "one full warm-up build seeds fastbuild caches; paired builds reuse its frontend with --skip-frontend",
+    "build_runs_per_variant": 3,
+    "cold_start_definition": "first launch of the final newly built artifact; OS caches and the shared WebView profile are not flushed",
+    "command": "uv run python scripts/bench/measure.py --build-runs 3 --runs 5 --ipc-rounds 100 --output <new-results.json>",
+    "idle_settle_seconds": 1.5,
+    "ipc_command": "add(a=2, b=3)",
+    "ipc_measured_rounds_per_run": 100,
+    "ipc_warmup_rounds_per_run": 5,
+    "memory_sample_interval_seconds": 1.0,
+    "memory_samples_per_run": 3,
+    "pruning_comparison": "prune_stdlib/prune_pywin32=false versus true; always-on runtime and framework cleanup remain enabled"
+  },
+  "environment": {
+    "build_python": "3.14.0",
+    "logical_cpus": 8,
+    "machine": "AMD64",
+    "memory_total_mib": 28552.8,
+    "os": "Windows-11-10.0.26100-SP0",
+    "physical_cpus": 4,
+    "processor": "Intel64 Family 6 Model 94 Stepping 3, GenuineIntel",
+    "psutil_version": "7.2.2",
+    "pywing_version": "0.0.6",
+    "webview2_version": "159.0.4402.72"
+  },
+  "error": null,
+  "finished_at": "2026-12-21T02:56:05+00:00",
+  "full_build": {
+    "artifact": {
+      "bundle_directory": "pywing-hello-fast",
+      "bytes": 32543751,
+      "files": 579,
+      "mib": 31.036
+    },
+    "command": "pyw build",
+    "duration_ms": 19972.182
+  },
+  "pruning_comparison": {
+    "pruned_build_duration_ms": {
+      "count": 3,
+      "max": 17224.145,
+      "mean": 16737.706,
+      "median": 16872.235,
+      "min": 16116.738,
+      "p95": 17224.145
+    },
+    "pruned_bytes": 32543751,
+    "saved_bytes": 20207624,
+    "saved_percent": 38.307,
+    "setting": "prune_stdlib + prune_pywin32",
+    "unpruned_build_duration_ms": {
+      "count": 3,
+      "max": 16825.357,
+      "mean": 15707.413,
+      "median": 15568.93,
+      "min": 14727.951,
+      "p95": 16825.357
+    },
+    "unpruned_bytes": 52751375
+  },
+  "run_id": "8d9593e8-0277-414f-94fc-6d2df0a58f6e",
+  "schema_version": 1,
+  "source": {
+    "commit": "20c4ac54714db293c79e1fa4d2b57aa7cdf92323",
+    "fixture": "examples/hello",
+    "repository": "r1cardohj/pywing",
+    "tracked_files_dirty": true
+  },
+  "started_at": "2026-12-21T02:53:12+00:00",
+  "status": "completed",
+  "variants": [
+    {
+      "artifact": {
+        "bundle_directory": "pywing-hello-fast",
+        "bytes": 52751375,
+        "files": 1334,
+        "mib": 50.308
+      },
+      "builds": [
+        {
+          "artifact": {
+            "bundle_directory": "pywing-hello-fast",
+            "bytes": 52751375,
+            "files": 1334,
+            "mib": 50.308
+          },
+          "command": "pyw build --skip-frontend",
+          "duration_ms": 16825.357,
+          "run": 1
+        },
+        {
+          "artifact": {
+            "bundle_directory": "pywing-hello-fast",
+            "bytes": 52751375,
+            "files": 1334,
+            "mib": 50.308
+          },
+          "command": "pyw build --skip-frontend",
+          "duration_ms": 15568.93,
+          "run": 2
+        },
+        {
+          "artifact": {
+            "bundle_directory": "pywing-hello-fast",
+            "bytes": 52751375,
+            "files": 1334,
+            "mib": 50.308
+          },
+          "command": "pyw build --skip-frontend",
+          "duration_ms": 14727.951,
+          "run": 3
+        }
+      ],
+      "name": "unpruned",
+      "prune_pywin32": false,
+      "prune_stdlib": false,
+      "runs": [
+        {
+          "cold": true,
+          "first_visible_ms": 739.571,
+          "ipc_roundtrip_ms": {
+            "count": 100,
+            "max": 1.5,
+            "mean": 0.899,
+            "median": 0.9,
+            "min": 0.5,
+            "p95": 1.3
+          },
+          "ipc_samples_ms": [
+            1.200000001117587,
+            1.299999998882413,
+            0.900000000372529,
+            0.900000000372529,
+            1,
+            0.8000000007450581,
+            0.6999999992549419,
+            0.6999999992549419,
+            0.900000000372529,
+            1.400000000372529,
+            1,
+            0.8000000007450581,
+            0.7999999988824129,
+            0.900000000372529,
+            1.099999999627471,
+            1.300000000745058,
+            1.199999999254942,
+            0.7000000011175871,
+            0.8999999985098839,
+            0.900000000372529,
+            0.8000000007450581,
+            1,
+            0.900000000372529,
+            1.099999999627471,
+            1.299999998882413,
+            1.400000000372529,
+            1.200000001117587,
+            1.199999999254942,
+            0.900000000372529,
+            0.7999999988824129,
+            0.8000000007450581,
+            1,
+            1.199999999254942,
+            1,
+            0.6000000014901161,
+            0.6999999992549419,
+            0.599999999627471,
+            0.599999999627471,
+            0.599999999627471,
+            0.6999999992549419,
+            1,
+            0.8000000007450581,
+            0.7999999988824129,
+            0.8000000007450581,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.7999999988824129,
+            0.6000000014901161,
+            0.7999999988824129,
+            0.599999999627471,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.8000000007450581,
+            0.900000000372529,
+            1.5,
+            1.099999999627471,
+            0.900000000372529,
+            0.5,
+            0.6999999992549419,
+            0.599999999627471,
+            0.7000000011175871,
+            0.900000000372529,
+            0.599999999627471,
+            0.6999999992549419,
+            0.599999999627471,
+            0.8000000007450581,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.7000000011175871,
+            1,
+            0.7999999988824129,
+            0.8000000007450581,
+            0.900000000372529,
+            1.199999999254942,
+            0.8000000007450581,
+            1,
+            0.8999999985098839,
+            0.900000000372529,
+            1.200000001117587,
+            1.299999998882413,
+            0.7000000011175871,
+            0.8999999985098839,
+            1,
+            0.900000000372529,
+            0.8000000007450581,
+            0.900000000372529,
+            0.8999999985098839,
+            0.900000000372529,
+            0.7000000011175871,
+            0.8999999985098839,
+            1.300000000745058,
+            1.300000000745058,
+            1.3999999985098839,
+            1.5,
+            0.900000000372529,
+            0.900000000372529,
+            0.6999999992549419,
+            0.8000000007450581,
+            0.8000000007450581
+          ],
+          "memory": {
+            "idle_tree_private_mib": 162.8,
+            "idle_tree_rss_mib": 396.301,
+            "peak_tree_private_mib": 163.761,
+            "samples": [
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 12840,
+                    "private_mib": 1.164,
+                    "rss_mib": 6.492
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 26836,
+                    "private_mib": 31.363,
+                    "rss_mib": 58.438
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 24820,
+                    "private_mib": 1.191,
+                    "rss_mib": 7.316
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 26464,
+                    "private_mib": 31.059,
+                    "rss_mib": 101.5
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 26244,
+                    "private_mib": 2.527,
+                    "rss_mib": 9.188
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 16836,
+                    "private_mib": 49.211,
+                    "rss_mib": 81.602
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 28860,
+                    "private_mib": 10.711,
+                    "rss_mib": 36.902
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 9420,
+                    "private_mib": 6.891,
+                    "rss_mib": 19.008
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 31324,
+                    "private_mib": 24.336,
+                    "rss_mib": 58.945
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 158.453,
+                "tree_rss_mib": 379.391
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 12840,
+                    "private_mib": 1.164,
+                    "rss_mib": 6.492
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 26836,
+                    "private_mib": 31.363,
+                    "rss_mib": 58.438
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 24820,
+                    "private_mib": 1.191,
+                    "rss_mib": 7.316
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 26464,
+                    "private_mib": 36.953,
+                    "rss_mib": 119.547
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 26244,
+                    "private_mib": 2.527,
+                    "rss_mib": 9.188
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 16836,
+                    "private_mib": 48.609,
+                    "rss_mib": 81.309
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 28860,
+                    "private_mib": 10.727,
+                    "rss_mib": 36.965
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 9420,
+                    "private_mib": 6.891,
+                    "rss_mib": 19.008
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 31324,
+                    "private_mib": 24.336,
+                    "rss_mib": 58.902
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 163.761,
+                "tree_rss_mib": 397.165
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 12840,
+                    "private_mib": 1.164,
+                    "rss_mib": 6.492
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 26836,
+                    "private_mib": 31.363,
+                    "rss_mib": 58.438
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 24820,
+                    "private_mib": 1.191,
+                    "rss_mib": 7.316
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 26464,
+                    "private_mib": 36.664,
+                    "rss_mib": 119.297
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 26244,
+                    "private_mib": 2.527,
+                    "rss_mib": 9.188
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 16836,
+                    "private_mib": 47.852,
+                    "rss_mib": 80.551
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 28860,
+                    "private_mib": 10.812,
+                    "rss_mib": 37.109
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 9420,
+                    "private_mib": 6.891,
+                    "rss_mib": 19.008
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 31324,
+                    "private_mib": 24.336,
+                    "rss_mib": 58.902
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 162.8,
+                "tree_rss_mib": 396.301
+              }
+            ]
+          },
+          "phases_ms": {
+            "controller-ready": 1245.106,
+            "environment-create-begin": 751.202,
+            "environment-ready": 759.729,
+            "first-visible": 739.571,
+            "navigation-completed": 1448.414,
+            "webview-visible": 1247.688,
+            "window-shown": 749.036
+          },
+          "run": 1,
+          "runtime_python": "3.14.11",
+          "startup_ms": {
+            "frontend_dom": 197.1,
+            "host_and_webview": 1031.616,
+            "pre_python": 206.531,
+            "python_init": 213.888,
+            "total": 1452.034
+          }
+        },
+        {
+          "cold": false,
+          "first_visible_ms": 646.947,
+          "ipc_roundtrip_ms": {
+            "count": 100,
+            "max": 2.0,
+            "mean": 0.861,
+            "median": 0.8,
+            "min": 0.5,
+            "p95": 1.3
+          },
+          "ipc_samples_ms": [
+            0.8000000007450581,
+            0.6999999992549419,
+            0.6999999992549419,
+            0.8000000007450581,
+            1,
+            1.199999999254942,
+            2,
+            1.200000001117587,
+            0.7999999988824129,
+            0.6000000014901161,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.599999999627471,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.599999999627471,
+            0.6999999992549419,
+            0.599999999627471,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.599999999627471,
+            0.8000000007450581,
+            0.5,
+            0.6999999992549419,
+            0.8000000007450581,
+            1.300000000745058,
+            1.299999998882413,
+            1.099999999627471,
+            1,
+            0.900000000372529,
+            0.8000000007450581,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.8999999985098839,
+            0.900000000372529,
+            0.7000000011175871,
+            0.8999999985098839,
+            0.8000000007450581,
+            0.900000000372529,
+            0.900000000372529,
+            0.7999999988824129,
+            1.300000000745058,
+            0.900000000372529,
+            1,
+            1.3999999985098839,
+            1,
+            1.200000001117587,
+            0.7999999988824129,
+            0.900000000372529,
+            0.8000000007450581,
+            0.900000000372529,
+            0.7999999988824129,
+            0.8000000007450581,
+            0.7999999988824129,
+            0.6000000014901161,
+            0.6999999992549419,
+            0.8000000007450581,
+            1.699999999254942,
+            1.300000000745058,
+            0.8999999985098839,
+            0.900000000372529,
+            1,
+            0.900000000372529,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.5,
+            0.7000000011175871,
+            0.5,
+            0.7999999988824129,
+            0.599999999627471,
+            0.6000000014901161,
+            0.599999999627471,
+            0.6999999992549419,
+            0.599999999627471,
+            0.6000000014901161,
+            0.6999999992549419,
+            1.099999999627471,
+            0.900000000372529,
+            0.8000000007450581,
+            0.8999999985098839,
+            0.8000000007450581,
+            1.099999999627471,
+            1.099999999627471,
+            1.1000000014901161,
+            0.8999999985098839,
+            0.900000000372529,
+            0.900000000372529,
+            0.8000000007450581,
+            0.7999999988824129,
+            0.8000000007450581,
+            0.900000000372529,
+            0.6999999992549419,
+            0.599999999627471,
+            0.5,
+            1.099999999627471,
+            1.400000000372529,
+            1.300000000745058,
+            0.7999999988824129,
+            1
+          ],
+          "memory": {
+            "idle_tree_private_mib": 164.504,
+            "idle_tree_rss_mib": 393.461,
+            "peak_tree_private_mib": 165.445,
+            "samples": [
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 29584,
+                    "private_mib": 1.129,
+                    "rss_mib": 5.852
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 5744,
+                    "private_mib": 32.582,
+                    "rss_mib": 58.207
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 21400,
+                    "private_mib": 1.18,
+                    "rss_mib": 7.32
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 18224,
+                    "private_mib": 31.762,
+                    "rss_mib": 101.289
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29352,
+                    "private_mib": 2.539,
+                    "rss_mib": 9.18
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 10832,
+                    "private_mib": 49.516,
+                    "rss_mib": 81.617
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 27988,
+                    "private_mib": 10.773,
+                    "rss_mib": 36.242
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 4080,
+                    "private_mib": 6.914,
+                    "rss_mib": 18.863
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 26484,
+                    "private_mib": 24.125,
+                    "rss_mib": 58.445
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 160.52,
+                "tree_rss_mib": 377.015
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 29584,
+                    "private_mib": 1.129,
+                    "rss_mib": 5.852
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 5744,
+                    "private_mib": 32.582,
+                    "rss_mib": 58.207
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 21400,
+                    "private_mib": 1.18,
+                    "rss_mib": 7.32
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 18224,
+                    "private_mib": 37.289,
+                    "rss_mib": 118.977
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29352,
+                    "private_mib": 2.539,
+                    "rss_mib": 9.18
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 10832,
+                    "private_mib": 48.984,
+                    "rss_mib": 81.383
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 27988,
+                    "private_mib": 10.707,
+                    "rss_mib": 36.223
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 4080,
+                    "private_mib": 6.914,
+                    "rss_mib": 18.863
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 26484,
+                    "private_mib": 24.121,
+                    "rss_mib": 58.398
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 165.445,
+                "tree_rss_mib": 394.403
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 29584,
+                    "private_mib": 1.129,
+                    "rss_mib": 5.852
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 5744,
+                    "private_mib": 32.582,
+                    "rss_mib": 58.207
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 21400,
+                    "private_mib": 1.18,
+                    "rss_mib": 7.32
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 18224,
+                    "private_mib": 37.258,
+                    "rss_mib": 118.945
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29352,
+                    "private_mib": 2.539,
+                    "rss_mib": 9.18
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 10832,
+                    "private_mib": 48.074,
+                    "rss_mib": 80.473
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 27988,
+                    "private_mib": 10.707,
+                    "rss_mib": 36.223
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 4080,
+                    "private_mib": 6.914,
+                    "rss_mib": 18.863
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 26484,
+                    "private_mib": 24.121,
+                    "rss_mib": 58.398
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 164.504,
+                "tree_rss_mib": 393.461
+              }
+            ]
+          },
+          "phases_ms": {
+            "controller-ready": 1131.018,
+            "environment-create-begin": 659.138,
+            "environment-ready": 666.081,
+            "first-visible": 646.947,
+            "navigation-completed": 1307.556,
+            "webview-visible": 1133.439,
+            "window-shown": 652.411
+          },
+          "run": 2,
+          "runtime_python": "3.14.11",
+          "startup_ms": {
+            "frontend_dom": 154.9,
+            "host_and_webview": 940.386,
+            "pre_python": 154.904,
+            "python_init": 200.668,
+            "total": 1295.957
+          }
+        },
+        {
+          "cold": false,
+          "first_visible_ms": 734.743,
+          "ipc_roundtrip_ms": {
+            "count": 100,
+            "max": 3.8,
+            "mean": 1.221,
+            "median": 1.1,
+            "min": 0.8,
+            "p95": 2.1
+          },
+          "ipc_samples_ms": [
+            0.900000000372529,
+            1,
+            1.099999999627471,
+            1.599999999627471,
+            1.200000001117587,
+            0.8999999985098839,
+            1,
+            1,
+            1,
+            1.300000000745058,
+            1.699999999254942,
+            2.100000001490116,
+            1.099999999627471,
+            1,
+            0.7999999988824129,
+            1,
+            0.900000000372529,
+            0.8000000007450581,
+            1,
+            0.900000000372529,
+            1.299999998882413,
+            1.099999999627471,
+            0.900000000372529,
+            1.599999999627471,
+            1.900000000372529,
+            2,
+            1.300000000745058,
+            0.900000000372529,
+            1.099999999627471,
+            2.099999999627471,
+            1.099999999627471,
+            0.900000000372529,
+            1,
+            1,
+            1.199999999254942,
+            1.400000000372529,
+            1.700000001117587,
+            3.799999998882413,
+            2.400000000372529,
+            1.199999999254942,
+            1.300000000745058,
+            1.099999999627471,
+            1.099999999627471,
+            1.300000000745058,
+            1.199999999254942,
+            2.400000000372529,
+            1.400000000372529,
+            2.599999999627471,
+            1.099999999627471,
+            0.900000000372529,
+            0.900000000372529,
+            0.8000000007450581,
+            1,
+            0.7999999988824129,
+            1.200000001117587,
+            0.7999999988824129,
+            0.8000000007450581,
+            0.900000000372529,
+            1.5,
+            1.3999999985098839,
+            1.700000001117587,
+            2.599999999627471,
+            1,
+            1.099999999627471,
+            1.200000001117587,
+            1.5,
+            0.8999999985098839,
+            0.8000000007450581,
+            0.900000000372529,
+            1.099999999627471,
+            0.900000000372529,
+            0.900000000372529,
+            0.8999999985098839,
+            1.1000000014901161,
+            1,
+            1.5,
+            1,
+            1,
+            0.7999999988824129,
+            1.5,
+            1.800000000745058,
+            1.099999999627471,
+            0.8000000007450581,
+            1,
+            0.8999999985098839,
+            0.8000000007450581,
+            0.8000000007450581,
+            0.7999999988824129,
+            1.5,
+            1.200000001117587,
+            1.099999999627471,
+            0.900000000372529,
+            0.8999999985098839,
+            1,
+            1.1000000014901161,
+            1.3999999985098839,
+            0.900000000372529,
+            1.300000000745058,
+            1.699999999254942,
+            1
+          ],
+          "memory": {
+            "idle_tree_private_mib": 169.325,
+            "idle_tree_rss_mib": 400.219,
+            "peak_tree_private_mib": 170.453,
+            "samples": [
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 15612,
+                    "private_mib": 1.121,
+                    "rss_mib": 5.848
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 30836,
+                    "private_mib": 31.289,
+                    "rss_mib": 58.289
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 30148,
+                    "private_mib": 1.184,
+                    "rss_mib": 7.32
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24420,
+                    "private_mib": 31.551,
+                    "rss_mib": 100.953
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24388,
+                    "private_mib": 2.516,
+                    "rss_mib": 9.18
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 11980,
+                    "private_mib": 53.738,
+                    "rss_mib": 85.836
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29396,
+                    "private_mib": 10.676,
+                    "rss_mib": 35.965
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24600,
+                    "private_mib": 6.879,
+                    "rss_mib": 18.844
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 5072,
+                    "private_mib": 26.152,
+                    "rss_mib": 61.383
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 165.106,
+                "tree_rss_mib": 383.618
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 15612,
+                    "private_mib": 1.121,
+                    "rss_mib": 5.848
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 30836,
+                    "private_mib": 31.289,
+                    "rss_mib": 58.289
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 30148,
+                    "private_mib": 1.184,
+                    "rss_mib": 7.32
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24420,
+                    "private_mib": 36.766,
+                    "rss_mib": 118.496
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24388,
+                    "private_mib": 2.516,
+                    "rss_mib": 9.18
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 11980,
+                    "private_mib": 53.738,
+                    "rss_mib": 85.781
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29396,
+                    "private_mib": 10.812,
+                    "rss_mib": 36.227
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24600,
+                    "private_mib": 6.879,
+                    "rss_mib": 18.844
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 5072,
+                    "private_mib": 26.148,
+                    "rss_mib": 61.328
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 170.453,
+                "tree_rss_mib": 401.313
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 15612,
+                    "private_mib": 1.121,
+                    "rss_mib": 5.848
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 30836,
+                    "private_mib": 31.289,
+                    "rss_mib": 58.289
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 30148,
+                    "private_mib": 1.184,
+                    "rss_mib": 7.32
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24420,
+                    "private_mib": 36.766,
+                    "rss_mib": 118.496
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24388,
+                    "private_mib": 2.516,
+                    "rss_mib": 9.18
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 11980,
+                    "private_mib": 52.703,
+                    "rss_mib": 84.781
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29396,
+                    "private_mib": 10.719,
+                    "rss_mib": 36.133
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24600,
+                    "private_mib": 6.879,
+                    "rss_mib": 18.844
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 5072,
+                    "private_mib": 26.148,
+                    "rss_mib": 61.328
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 169.325,
+                "tree_rss_mib": 400.219
+              }
+            ]
+          },
+          "phases_ms": {
+            "controller-ready": 1280.692,
+            "environment-create-begin": 746.396,
+            "environment-ready": 752.435,
+            "first-visible": 734.743,
+            "navigation-completed": 1503.159,
+            "webview-visible": 1283.962,
+            "window-shown": 741.487
+          },
+          "run": 3,
+          "runtime_python": "3.14.11",
+          "startup_ms": {
+            "frontend_dom": 192.6,
+            "host_and_webview": 1053.895,
+            "pre_python": 276.102,
+            "python_init": 153.406,
+            "total": 1483.403
+          }
+        },
+        {
+          "cold": false,
+          "first_visible_ms": 514.683,
+          "ipc_roundtrip_ms": {
+            "count": 100,
+            "max": 2.2,
+            "mean": 0.94,
+            "median": 0.8,
+            "min": 0.5,
+            "p95": 1.6
+          },
+          "ipc_samples_ms": [
+            0.900000000372529,
+            0.900000000372529,
+            1.099999999627471,
+            1.099999999627471,
+            1.200000001117587,
+            2.199999999254942,
+            1.599999999627471,
+            0.7000000011175871,
+            0.7999999988824129,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.8000000007450581,
+            0.8999999985098839,
+            0.900000000372529,
+            0.8000000007450581,
+            0.6999999992549419,
+            0.8000000007450581,
+            1.099999999627471,
+            0.8000000007450581,
+            0.6999999992549419,
+            0.8000000007450581,
+            1.199999999254942,
+            1.5,
+            1,
+            0.8000000007450581,
+            0.6999999992549419,
+            0.599999999627471,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.599999999627471,
+            0.8000000007450581,
+            0.900000000372529,
+            0.7999999988824129,
+            0.7000000011175871,
+            0.900000000372529,
+            0.599999999627471,
+            0.900000000372529,
+            1.799999998882413,
+            1.099999999627471,
+            1.300000000745058,
+            0.8000000007450581,
+            0.7999999988824129,
+            0.7000000011175871,
+            0.5,
+            0.7999999988824129,
+            0.8000000007450581,
+            0.7999999988824129,
+            0.900000000372529,
+            0.8000000007450581,
+            1.099999999627471,
+            0.8000000007450581,
+            0.7999999988824129,
+            0.7000000011175871,
+            0.8999999985098839,
+            1.800000000745058,
+            1.599999999627471,
+            1.400000000372529,
+            1.5,
+            1,
+            0.900000000372529,
+            1,
+            1,
+            1.099999999627471,
+            0.8000000007450581,
+            0.8999999985098839,
+            0.900000000372529,
+            1,
+            0.900000000372529,
+            1.400000000372529,
+            1,
+            1,
+            1,
+            1.199999999254942,
+            0.900000000372529,
+            0.6999999992549419,
+            0.8000000007450581,
+            0.8000000007450581,
+            0.7999999988824129,
+            0.900000000372529,
+            0.900000000372529,
+            0.7999999988824129,
+            0.7000000011175871,
+            0.7999999988824129,
+            0.8000000007450581,
+            0.8000000007450581,
+            1.5,
+            0.7999999988824129,
+            0.8000000007450581,
+            0.6999999992549419,
+            0.7000000011175871,
+            1,
+            1.799999998882413,
+            1.400000000372529,
+            0.900000000372529,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.7999999988824129
+          ],
+          "memory": {
+            "idle_tree_private_mib": 162.742,
+            "idle_tree_rss_mib": 394.191,
+            "peak_tree_private_mib": 163.715,
+            "samples": [
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 11068,
+                    "private_mib": 1.121,
+                    "rss_mib": 5.844
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 31408,
+                    "private_mib": 31.547,
+                    "rss_mib": 58.672
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 12824,
+                    "private_mib": 1.184,
+                    "rss_mib": 7.324
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24020,
+                    "private_mib": 31.648,
+                    "rss_mib": 101.078
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 26144,
+                    "private_mib": 2.539,
+                    "rss_mib": 9.191
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 19380,
+                    "private_mib": 50.121,
+                    "rss_mib": 82.223
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 7336,
+                    "private_mib": 10.691,
+                    "rss_mib": 36.055
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 23180,
+                    "private_mib": 6.898,
+                    "rss_mib": 18.875
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 14368,
+                    "private_mib": 23.23,
+                    "rss_mib": 58.488
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 158.979,
+                "tree_rss_mib": 377.75
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 11068,
+                    "private_mib": 1.121,
+                    "rss_mib": 5.844
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 31408,
+                    "private_mib": 31.547,
+                    "rss_mib": 58.672
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 12824,
+                    "private_mib": 1.184,
+                    "rss_mib": 7.324
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24020,
+                    "private_mib": 36.848,
+                    "rss_mib": 118.625
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 26144,
+                    "private_mib": 2.539,
+                    "rss_mib": 9.191
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 19380,
+                    "private_mib": 49.648,
+                    "rss_mib": 82.035
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 7336,
+                    "private_mib": 10.703,
+                    "rss_mib": 36.113
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 23180,
+                    "private_mib": 6.898,
+                    "rss_mib": 18.875
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 14368,
+                    "private_mib": 23.227,
+                    "rss_mib": 58.445
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 163.715,
+                "tree_rss_mib": 395.124
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 11068,
+                    "private_mib": 1.121,
+                    "rss_mib": 5.844
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 31408,
+                    "private_mib": 31.547,
+                    "rss_mib": 58.672
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 12824,
+                    "private_mib": 1.184,
+                    "rss_mib": 7.324
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24020,
+                    "private_mib": 36.941,
+                    "rss_mib": 118.719
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 26144,
+                    "private_mib": 2.539,
+                    "rss_mib": 9.191
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 19380,
+                    "private_mib": 48.551,
+                    "rss_mib": 80.973
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 7336,
+                    "private_mib": 10.734,
+                    "rss_mib": 36.148
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 23180,
+                    "private_mib": 6.898,
+                    "rss_mib": 18.875
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 14368,
+                    "private_mib": 23.227,
+                    "rss_mib": 58.445
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 162.742,
+                "tree_rss_mib": 394.191
+              }
+            ]
+          },
+          "phases_ms": {
+            "controller-ready": 1064.117,
+            "environment-create-begin": 529.211,
+            "environment-ready": 537.229,
+            "first-visible": 514.683,
+            "navigation-completed": 1275.862,
+            "webview-visible": 1067.54,
+            "window-shown": 521.376
+          },
+          "run": 4,
+          "runtime_python": "3.14.11",
+          "startup_ms": {
+            "frontend_dom": 190.8,
+            "host_and_webview": 992.997,
+            "pre_python": 102.023,
+            "python_init": 170.144,
+            "total": 1265.164
+          }
+        },
+        {
+          "cold": false,
+          "first_visible_ms": 551.363,
+          "ipc_roundtrip_ms": {
+            "count": 100,
+            "max": 1.7,
+            "mean": 0.946,
+            "median": 0.9,
+            "min": 0.6,
+            "p95": 1.6
+          },
+          "ipc_samples_ms": [
+            1.300000000745058,
+            1,
+            1,
+            1.199999999254942,
+            1,
+            1.300000000745058,
+            1.099999999627471,
+            1.699999999254942,
+            1,
+            1.1000000014901161,
+            0.8999999985098839,
+            0.900000000372529,
+            0.7000000011175871,
+            0.7999999988824129,
+            0.7000000011175871,
+            0.599999999627471,
+            0.6999999992549419,
+            0.8000000007450581,
+            0.7999999988824129,
+            1.300000000745058,
+            1.400000000372529,
+            1.199999999254942,
+            1.099999999627471,
+            1.5,
+            1,
+            0.8000000007450581,
+            1.300000000745058,
+            1.099999999627471,
+            1.299999998882413,
+            0.8000000007450581,
+            1.099999999627471,
+            0.8000000007450581,
+            0.7999999988824129,
+            1.1000000014901161,
+            0.7999999988824129,
+            0.7000000011175871,
+            0.8999999985098839,
+            0.7000000011175871,
+            1.400000000372529,
+            1.099999999627471,
+            1.5,
+            1.599999999627471,
+            1.199999999254942,
+            0.900000000372529,
+            0.8000000007450581,
+            0.7999999988824129,
+            0.7000000011175871,
+            0.900000000372529,
+            1,
+            0.7999999988824129,
+            0.8000000007450581,
+            0.900000000372529,
+            1,
+            1.299999998882413,
+            1.6000000014901161,
+            1.299999998882413,
+            1,
+            1.599999999627471,
+            1,
+            0.900000000372529,
+            0.8000000007450581,
+            0.7999999988824129,
+            0.8000000007450581,
+            0.8000000007450581,
+            0.599999999627471,
+            0.7999999988824129,
+            0.6000000014901161,
+            0.599999999627471,
+            0.599999999627471,
+            0.599999999627471,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.8999999985098839,
+            1,
+            1.700000001117587,
+            0.900000000372529,
+            0.6999999992549419,
+            0.8000000007450581,
+            0.7999999988824129,
+            0.900000000372529,
+            0.8000000007450581,
+            1,
+            0.8999999985098839,
+            0.8000000007450581,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.599999999627471,
+            0.7000000011175871,
+            0.599999999627471,
+            0.599999999627471,
+            0.599999999627471,
+            1.200000001117587,
+            1.599999999627471,
+            1,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.8000000007450581
+          ],
+          "memory": {
+            "idle_tree_private_mib": 163.13,
+            "idle_tree_rss_mib": 396.523,
+            "peak_tree_private_mib": 164.356,
+            "samples": [
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 28732,
+                    "private_mib": 1.129,
+                    "rss_mib": 5.848
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 9424,
+                    "private_mib": 31.23,
+                    "rss_mib": 58.449
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 28712,
+                    "private_mib": 1.188,
+                    "rss_mib": 7.312
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29652,
+                    "private_mib": 31.711,
+                    "rss_mib": 101.77
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 15752,
+                    "private_mib": 2.535,
+                    "rss_mib": 9.188
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30784,
+                    "private_mib": 48.805,
+                    "rss_mib": 81.105
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 23336,
+                    "private_mib": 10.801,
+                    "rss_mib": 36.332
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 28836,
+                    "private_mib": 6.93,
+                    "rss_mib": 19.488
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 22688,
+                    "private_mib": 25.227,
+                    "rss_mib": 60.758
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 159.556,
+                "tree_rss_mib": 380.25
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 28732,
+                    "private_mib": 1.129,
+                    "rss_mib": 5.848
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 9424,
+                    "private_mib": 31.23,
+                    "rss_mib": 58.449
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 28712,
+                    "private_mib": 1.188,
+                    "rss_mib": 7.312
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29652,
+                    "private_mib": 37.207,
+                    "rss_mib": 119.578
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 15752,
+                    "private_mib": 2.535,
+                    "rss_mib": 9.188
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30784,
+                    "private_mib": 48.203,
+                    "rss_mib": 80.836
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 23336,
+                    "private_mib": 10.711,
+                    "rss_mib": 36.289
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 28836,
+                    "private_mib": 6.93,
+                    "rss_mib": 19.488
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 22688,
+                    "private_mib": 25.223,
+                    "rss_mib": 60.738
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 164.356,
+                "tree_rss_mib": 397.726
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 28732,
+                    "private_mib": 1.129,
+                    "rss_mib": 5.848
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 9424,
+                    "private_mib": 31.23,
+                    "rss_mib": 58.449
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 28712,
+                    "private_mib": 1.188,
+                    "rss_mib": 7.312
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29652,
+                    "private_mib": 36.797,
+                    "rss_mib": 119.168
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 15752,
+                    "private_mib": 2.535,
+                    "rss_mib": 9.188
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30784,
+                    "private_mib": 47.391,
+                    "rss_mib": 80.047
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 23336,
+                    "private_mib": 10.707,
+                    "rss_mib": 36.285
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 28836,
+                    "private_mib": 6.93,
+                    "rss_mib": 19.488
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 22688,
+                    "private_mib": 25.223,
+                    "rss_mib": 60.738
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 163.13,
+                "tree_rss_mib": 396.523
+              }
+            ]
+          },
+          "phases_ms": {
+            "controller-ready": 1021.165,
+            "environment-create-begin": 563.485,
+            "environment-ready": 570.947,
+            "first-visible": 551.363,
+            "navigation-completed": 1186.503,
+            "webview-visible": 1023.856,
+            "window-shown": 558.286
+          },
+          "run": 5,
+          "runtime_python": "3.14.11",
+          "startup_ms": {
+            "frontend_dom": 133.9,
+            "host_and_webview": 858.352,
+            "pre_python": 118.753,
+            "python_init": 188.973,
+            "total": 1166.078
+          }
+        }
+      ],
+      "summary": {
+        "build_duration_ms": {
+          "count": 3,
+          "max": 16825.357,
+          "mean": 15707.413,
+          "median": 15568.93,
+          "min": 14727.951,
+          "p95": 16825.357
+        },
+        "cold_first_visible_ms": 739.571,
+        "cold_startup_ms": 1452.034,
+        "idle_tree_private_mib": {
+          "count": 5,
+          "max": 169.325,
+          "mean": 164.5,
+          "median": 163.13,
+          "min": 162.742,
+          "p95": 169.325
+        },
+        "idle_tree_rss_mib": {
+          "count": 5,
+          "max": 400.219,
+          "mean": 396.139,
+          "median": 396.301,
+          "min": 393.461,
+          "p95": 400.219
+        },
+        "ipc_roundtrip_ms": {
+          "count": 500,
+          "max": 3.8,
+          "mean": 0.973,
+          "median": 0.9,
+          "min": 0.5,
+          "p95": 1.6
+        },
+        "warm_startup_ms": {
+          "count": 4,
+          "max": 1483.403,
+          "mean": 1302.65,
+          "median": 1280.561,
+          "min": 1166.078,
+          "p95": 1483.403
+        }
+      }
+    },
+    {
+      "artifact": {
+        "bundle_directory": "pywing-hello-fast",
+        "bytes": 32543751,
+        "files": 579,
+        "mib": 31.036
+      },
+      "builds": [
+        {
+          "artifact": {
+            "bundle_directory": "pywing-hello-fast",
+            "bytes": 32543751,
+            "files": 579,
+            "mib": 31.036
+          },
+          "command": "pyw build --skip-frontend",
+          "duration_ms": 16872.235,
+          "run": 1
+        },
+        {
+          "artifact": {
+            "bundle_directory": "pywing-hello-fast",
+            "bytes": 32543751,
+            "files": 579,
+            "mib": 31.036
+          },
+          "command": "pyw build --skip-frontend",
+          "duration_ms": 16116.738,
+          "run": 2
+        },
+        {
+          "artifact": {
+            "bundle_directory": "pywing-hello-fast",
+            "bytes": 32543751,
+            "files": 579,
+            "mib": 31.036
+          },
+          "command": "pyw build --skip-frontend",
+          "duration_ms": 17224.145,
+          "run": 3
+        }
+      ],
+      "name": "pruned",
+      "prune_pywin32": true,
+      "prune_stdlib": true,
+      "runs": [
+        {
+          "cold": true,
+          "first_visible_ms": 652.32,
+          "ipc_roundtrip_ms": {
+            "count": 100,
+            "max": 1.9,
+            "mean": 0.97,
+            "median": 0.9,
+            "min": 0.6,
+            "p95": 1.6
+          },
+          "ipc_samples_ms": [
+            1.799999998882413,
+            1.900000000372529,
+            1.599999999627471,
+            1.200000001117587,
+            1.099999999627471,
+            1.099999999627471,
+            0.8000000007450581,
+            1,
+            0.8999999985098839,
+            0.8000000007450581,
+            1.199999999254942,
+            1.700000001117587,
+            1.099999999627471,
+            1.300000000745058,
+            1.8999999985098839,
+            1.400000000372529,
+            1.099999999627471,
+            0.900000000372529,
+            0.900000000372529,
+            0.6999999992549419,
+            0.900000000372529,
+            0.7000000011175871,
+            0.8999999985098839,
+            1,
+            0.6000000014901161,
+            1.5,
+            1.299999998882413,
+            0.900000000372529,
+            1.099999999627471,
+            1.300000000745058,
+            1.599999999627471,
+            1.199999999254942,
+            1.1000000014901161,
+            0.7999999988824129,
+            0.8000000007450581,
+            0.7999999988824129,
+            0.900000000372529,
+            0.900000000372529,
+            0.6999999992549419,
+            1.300000000745058,
+            1.099999999627471,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.599999999627471,
+            0.8000000007450581,
+            1,
+            1.299999998882413,
+            1.400000000372529,
+            1.1000000014901161,
+            0.7999999988824129,
+            0.7000000011175871,
+            0.7999999988824129,
+            1,
+            1.5,
+            1.099999999627471,
+            1.300000000745058,
+            1,
+            0.900000000372529,
+            0.900000000372529,
+            0.8999999985098839,
+            0.8000000007450581,
+            0.900000000372529,
+            1.299999998882413,
+            1.1000000014901161,
+            1.099999999627471,
+            1.299999998882413,
+            0.6999999992549419,
+            0.8000000007450581,
+            0.599999999627471,
+            0.599999999627471,
+            0.599999999627471,
+            0.599999999627471,
+            1.5,
+            1,
+            0.900000000372529,
+            1,
+            0.8000000007450581,
+            0.599999999627471,
+            0.6999999992549419,
+            0.6000000014901161,
+            0.6999999992549419,
+            0.900000000372529,
+            0.900000000372529,
+            1.199999999254942,
+            0.6999999992549419,
+            0.8000000007450581,
+            0.599999999627471,
+            0.7000000011175871,
+            0.599999999627471,
+            0.6999999992549419,
+            0.599999999627471,
+            0.7000000011175871,
+            1.299999998882413,
+            0.8000000007450581,
+            0.599999999627471,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.599999999627471,
+            0.7000000011175871,
+            0.6999999992549419
+          ],
+          "memory": {
+            "idle_tree_private_mib": 162.807,
+            "idle_tree_rss_mib": 393.968,
+            "peak_tree_private_mib": 163.991,
+            "samples": [
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 28060,
+                    "private_mib": 1.164,
+                    "rss_mib": 6.492
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 25668,
+                    "private_mib": 32.266,
+                    "rss_mib": 58.445
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 14368,
+                    "private_mib": 1.191,
+                    "rss_mib": 7.312
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29600,
+                    "private_mib": 31.477,
+                    "rss_mib": 100.957
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30864,
+                    "private_mib": 2.523,
+                    "rss_mib": 9.172
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29364,
+                    "private_mib": 50.008,
+                    "rss_mib": 82.074
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 25588,
+                    "private_mib": 10.578,
+                    "rss_mib": 35.902
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 25832,
+                    "private_mib": 6.902,
+                    "rss_mib": 18.859
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24736,
+                    "private_mib": 23.207,
+                    "rss_mib": 58.473
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 159.316,
+                "tree_rss_mib": 377.686
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 28060,
+                    "private_mib": 1.164,
+                    "rss_mib": 6.492
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 25668,
+                    "private_mib": 32.266,
+                    "rss_mib": 58.445
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 14368,
+                    "private_mib": 1.191,
+                    "rss_mib": 7.312
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29600,
+                    "private_mib": 36.574,
+                    "rss_mib": 118.371
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30864,
+                    "private_mib": 2.523,
+                    "rss_mib": 9.172
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29364,
+                    "private_mib": 49.445,
+                    "rss_mib": 81.797
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 25588,
+                    "private_mib": 10.719,
+                    "rss_mib": 36.16
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 25832,
+                    "private_mib": 6.902,
+                    "rss_mib": 18.859
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24736,
+                    "private_mib": 23.207,
+                    "rss_mib": 58.426
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 163.991,
+                "tree_rss_mib": 395.034
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 28060,
+                    "private_mib": 1.164,
+                    "rss_mib": 6.492
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 25668,
+                    "private_mib": 32.266,
+                    "rss_mib": 58.445
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 14368,
+                    "private_mib": 1.191,
+                    "rss_mib": 7.312
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29600,
+                    "private_mib": 36.523,
+                    "rss_mib": 118.379
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30864,
+                    "private_mib": 2.523,
+                    "rss_mib": 9.172
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29364,
+                    "private_mib": 48.402,
+                    "rss_mib": 80.754
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 25588,
+                    "private_mib": 10.629,
+                    "rss_mib": 36.129
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 25832,
+                    "private_mib": 6.902,
+                    "rss_mib": 18.859
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24736,
+                    "private_mib": 23.207,
+                    "rss_mib": 58.426
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 162.807,
+                "tree_rss_mib": 393.968
+              }
+            ]
+          },
+          "phases_ms": {
+            "controller-ready": 1185.177,
+            "environment-create-begin": 689.427,
+            "environment-ready": 698.499,
+            "first-visible": 652.32,
+            "navigation-completed": 1377.507,
+            "webview-visible": 1190.873,
+            "window-shown": 683.991
+          },
+          "run": 1,
+          "runtime_python": "3.14.11",
+          "startup_ms": {
+            "frontend_dom": 166.8,
+            "host_and_webview": 993.715,
+            "pre_python": 167.118,
+            "python_init": 203.76,
+            "total": 1364.593
+          }
+        },
+        {
+          "cold": false,
+          "first_visible_ms": 587.667,
+          "ipc_roundtrip_ms": {
+            "count": 100,
+            "max": 2.8,
+            "mean": 1.003,
+            "median": 0.9,
+            "min": 0.6,
+            "p95": 1.8
+          },
+          "ipc_samples_ms": [
+            0.900000000372529,
+            1.099999999627471,
+            0.7999999988824129,
+            0.900000000372529,
+            1,
+            0.8000000007450581,
+            1.099999999627471,
+            0.8000000007450581,
+            2.799999998882413,
+            2.300000000745058,
+            1.199999999254942,
+            2.300000000745058,
+            1.099999999627471,
+            0.900000000372529,
+            0.6999999992549419,
+            0.6000000014901161,
+            0.7999999988824129,
+            1,
+            0.8000000007450581,
+            0.7999999988824129,
+            0.900000000372529,
+            0.7000000011175871,
+            1,
+            1.799999998882413,
+            1.599999999627471,
+            2.100000001490116,
+            1.199999999254942,
+            1.300000000745058,
+            1.099999999627471,
+            0.900000000372529,
+            0.900000000372529,
+            1,
+            1,
+            1,
+            1,
+            1.099999999627471,
+            1.299999998882413,
+            1.300000000745058,
+            1.099999999627471,
+            2.200000001117587,
+            1,
+            0.7999999988824129,
+            1,
+            1,
+            0.900000000372529,
+            0.8000000007450581,
+            0.8999999985098839,
+            0.8000000007450581,
+            0.900000000372529,
+            0.6999999992549419,
+            0.7000000011175871,
+            1.3999999985098839,
+            0.8000000007450581,
+            0.6999999992549419,
+            1,
+            1.1000000014901161,
+            1.199999999254942,
+            0.900000000372529,
+            0.599999999627471,
+            0.599999999627471,
+            0.8000000007450581,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.599999999627471,
+            0.6999999992549419,
+            0.6000000014901161,
+            0.7999999988824129,
+            1,
+            0.900000000372529,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.6999999992549419,
+            1,
+            0.900000000372529,
+            1,
+            1.5,
+            1.300000000745058,
+            0.8999999985098839,
+            0.8000000007450581,
+            0.8000000007450581,
+            0.8999999985098839,
+            1,
+            1.1000000014901161,
+            1,
+            0.7999999988824129,
+            1,
+            0.900000000372529,
+            0.900000000372529,
+            0.6999999992549419,
+            1.099999999627471,
+            1.400000000372529,
+            1.200000001117587,
+            0.8999999985098839,
+            0.900000000372529,
+            0.8000000007450581,
+            0.7999999988824129,
+            0.7000000011175871
+          ],
+          "memory": {
+            "idle_tree_private_mib": 161.91,
+            "idle_tree_rss_mib": 392.927,
+            "peak_tree_private_mib": 162.61,
+            "samples": [
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 28740,
+                    "private_mib": 1.125,
+                    "rss_mib": 5.844
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 28732,
+                    "private_mib": 31.453,
+                    "rss_mib": 58.395
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 6432,
+                    "private_mib": 1.188,
+                    "rss_mib": 7.309
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 176,
+                    "private_mib": 31.586,
+                    "rss_mib": 101.016
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 12896,
+                    "private_mib": 2.52,
+                    "rss_mib": 9.18
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 21068,
+                    "private_mib": 49.289,
+                    "rss_mib": 81.316
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 17816,
+                    "private_mib": 10.699,
+                    "rss_mib": 36.082
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 28428,
+                    "private_mib": 6.898,
+                    "rss_mib": 18.871
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30516,
+                    "private_mib": 23.234,
+                    "rss_mib": 58.375
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 157.992,
+                "tree_rss_mib": 376.388
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 28740,
+                    "private_mib": 1.125,
+                    "rss_mib": 5.844
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 28732,
+                    "private_mib": 31.453,
+                    "rss_mib": 58.395
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 6432,
+                    "private_mib": 1.188,
+                    "rss_mib": 7.309
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 176,
+                    "private_mib": 36.762,
+                    "rss_mib": 118.484
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 12896,
+                    "private_mib": 2.52,
+                    "rss_mib": 9.18
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 21068,
+                    "private_mib": 48.719,
+                    "rss_mib": 81.051
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 17816,
+                    "private_mib": 10.711,
+                    "rss_mib": 36.141
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 28428,
+                    "private_mib": 6.898,
+                    "rss_mib": 18.871
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30516,
+                    "private_mib": 23.234,
+                    "rss_mib": 58.332
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 162.61,
+                "tree_rss_mib": 393.607
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 28740,
+                    "private_mib": 1.125,
+                    "rss_mib": 5.844
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 28732,
+                    "private_mib": 31.453,
+                    "rss_mib": 58.395
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 6432,
+                    "private_mib": 1.188,
+                    "rss_mib": 7.309
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 176,
+                    "private_mib": 36.875,
+                    "rss_mib": 118.617
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 12896,
+                    "private_mib": 2.52,
+                    "rss_mib": 9.18
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 21068,
+                    "private_mib": 47.82,
+                    "rss_mib": 80.152
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 17816,
+                    "private_mib": 10.797,
+                    "rss_mib": 36.227
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 28428,
+                    "private_mib": 6.898,
+                    "rss_mib": 18.871
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30516,
+                    "private_mib": 23.234,
+                    "rss_mib": 58.332
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 161.91,
+                "tree_rss_mib": 392.927
+              }
+            ]
+          },
+          "phases_ms": {
+            "controller-ready": 1094.968,
+            "environment-create-begin": 596.651,
+            "environment-ready": 607.253,
+            "first-visible": 587.667,
+            "navigation-completed": 1276.782,
+            "webview-visible": 1098.239,
+            "window-shown": 594.252
+          },
+          "run": 2,
+          "runtime_python": "3.14.11",
+          "startup_ms": {
+            "frontend_dom": 173.8,
+            "host_and_webview": 945.405,
+            "pre_python": 152.207,
+            "python_init": 182.511,
+            "total": 1280.123
+          }
+        },
+        {
+          "cold": false,
+          "first_visible_ms": 563.867,
+          "ipc_roundtrip_ms": {
+            "count": 100,
+            "max": 2.2,
+            "mean": 1.116,
+            "median": 1.0,
+            "min": 0.7,
+            "p95": 1.6
+          },
+          "ipc_samples_ms": [
+            2.100000001490116,
+            1.400000000372529,
+            1.299999998882413,
+            1.5,
+            1.599999999627471,
+            2,
+            1.6000000014901161,
+            1.199999999254942,
+            1.199999999254942,
+            1.5,
+            1.400000000372529,
+            1.200000001117587,
+            1.199999999254942,
+            0.8000000007450581,
+            1,
+            0.8999999985098839,
+            0.900000000372529,
+            1.200000001117587,
+            1.299999998882413,
+            1.400000000372529,
+            0.8000000007450581,
+            0.8999999985098839,
+            0.8000000007450581,
+            0.6999999992549419,
+            1.5,
+            1.200000001117587,
+            1,
+            0.7999999988824129,
+            0.900000000372529,
+            1.099999999627471,
+            1.1000000014901161,
+            1.199999999254942,
+            1,
+            1.300000000745058,
+            1.199999999254942,
+            1.300000000745058,
+            0.8999999985098839,
+            0.900000000372529,
+            1.400000000372529,
+            1.199999999254942,
+            1.1000000014901161,
+            1,
+            1,
+            0.8999999985098839,
+            0.8000000007450581,
+            0.900000000372529,
+            1.599999999627471,
+            1.599999999627471,
+            1.5,
+            1.099999999627471,
+            1.400000000372529,
+            1.700000001117587,
+            1.599999999627471,
+            1.199999999254942,
+            1.099999999627471,
+            1.1000000014901161,
+            1.199999999254942,
+            1,
+            0.900000000372529,
+            0.6999999992549419,
+            0.900000000372529,
+            0.8000000007450581,
+            0.8999999985098839,
+            1.1000000014901161,
+            1,
+            1.5,
+            1.199999999254942,
+            1.099999999627471,
+            0.900000000372529,
+            0.900000000372529,
+            1,
+            1,
+            0.900000000372529,
+            0.8999999985098839,
+            0.8000000007450581,
+            0.8000000007450581,
+            0.6999999992549419,
+            0.8000000007450581,
+            1,
+            0.8999999985098839,
+            1.5,
+            2.200000001117587,
+            1.299999998882413,
+            1,
+            0.900000000372529,
+            0.8000000007450581,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.7999999988824129,
+            0.8000000007450581,
+            1,
+            0.900000000372529,
+            0.7999999988824129,
+            0.8000000007450581,
+            0.7999999988824129,
+            1,
+            2.100000001490116,
+            1.199999999254942,
+            1.099999999627471,
+            0.8000000007450581
+          ],
+          "memory": {
+            "idle_tree_private_mib": 162.793,
+            "idle_tree_rss_mib": 395.77,
+            "peak_tree_private_mib": 163.915,
+            "samples": [
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 31664,
+                    "private_mib": 1.125,
+                    "rss_mib": 5.848
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 19340,
+                    "private_mib": 31.387,
+                    "rss_mib": 58.254
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 30832,
+                    "private_mib": 1.184,
+                    "rss_mib": 7.312
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 11284,
+                    "private_mib": 32.125,
+                    "rss_mib": 103.539
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30632,
+                    "private_mib": 2.516,
+                    "rss_mib": 9.164
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 26224,
+                    "private_mib": 49.969,
+                    "rss_mib": 82.0
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 16392,
+                    "private_mib": 10.789,
+                    "rss_mib": 36.109
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 25084,
+                    "private_mib": 6.898,
+                    "rss_mib": 18.863
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24648,
+                    "private_mib": 23.23,
+                    "rss_mib": 58.48
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 159.223,
+                "tree_rss_mib": 379.569
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 31664,
+                    "private_mib": 1.125,
+                    "rss_mib": 5.848
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 19340,
+                    "private_mib": 31.387,
+                    "rss_mib": 58.254
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 30832,
+                    "private_mib": 1.184,
+                    "rss_mib": 7.312
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 11284,
+                    "private_mib": 37.387,
+                    "rss_mib": 121.09
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30632,
+                    "private_mib": 2.516,
+                    "rss_mib": 9.164
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 26224,
+                    "private_mib": 49.469,
+                    "rss_mib": 81.801
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 16392,
+                    "private_mib": 10.719,
+                    "rss_mib": 36.086
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 25084,
+                    "private_mib": 6.898,
+                    "rss_mib": 18.863
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24648,
+                    "private_mib": 23.23,
+                    "rss_mib": 58.434
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 163.915,
+                "tree_rss_mib": 396.852
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 31664,
+                    "private_mib": 1.125,
+                    "rss_mib": 5.848
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 19340,
+                    "private_mib": 31.387,
+                    "rss_mib": 58.254
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 30832,
+                    "private_mib": 1.184,
+                    "rss_mib": 7.312
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 11284,
+                    "private_mib": 37.254,
+                    "rss_mib": 120.957
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30632,
+                    "private_mib": 2.516,
+                    "rss_mib": 9.164
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 26224,
+                    "private_mib": 48.48,
+                    "rss_mib": 80.852
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 16392,
+                    "private_mib": 10.719,
+                    "rss_mib": 36.086
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 25084,
+                    "private_mib": 6.898,
+                    "rss_mib": 18.863
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24648,
+                    "private_mib": 23.23,
+                    "rss_mib": 58.434
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 162.793,
+                "tree_rss_mib": 395.77
+              }
+            ]
+          },
+          "phases_ms": {
+            "controller-ready": 1050.656,
+            "environment-create-begin": 572.608,
+            "environment-ready": 581.617,
+            "first-visible": 563.867,
+            "navigation-completed": 1252.986,
+            "webview-visible": 1054.473,
+            "window-shown": 569.613
+          },
+          "run": 3,
+          "runtime_python": "3.14.11",
+          "startup_ms": {
+            "frontend_dom": 174.6,
+            "host_and_webview": 924.554,
+            "pre_python": 139.725,
+            "python_init": 173.618,
+            "total": 1237.897
+          }
+        },
+        {
+          "cold": false,
+          "first_visible_ms": 582.378,
+          "ipc_roundtrip_ms": {
+            "count": 100,
+            "max": 2.9,
+            "mean": 0.929,
+            "median": 0.8,
+            "min": 0.5,
+            "p95": 1.5
+          },
+          "ipc_samples_ms": [
+            1.5,
+            1,
+            1,
+            1.199999999254942,
+            1.099999999627471,
+            1.300000000745058,
+            1.300000000745058,
+            2.899999998509884,
+            1,
+            1,
+            0.8000000007450581,
+            0.6999999992549419,
+            0.6000000014901161,
+            0.6999999992549419,
+            0.6999999992549419,
+            0.6000000014901161,
+            0.7999999988824129,
+            0.900000000372529,
+            1.099999999627471,
+            0.900000000372529,
+            1,
+            1.199999999254942,
+            1.300000000745058,
+            1.699999999254942,
+            1,
+            0.8000000007450581,
+            0.900000000372529,
+            0.900000000372529,
+            1,
+            0.7999999988824129,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.599999999627471,
+            0.6999999992549419,
+            0.900000000372529,
+            1.099999999627471,
+            1.300000000745058,
+            1.900000000372529,
+            1.199999999254942,
+            1.199999999254942,
+            1,
+            0.8000000007450581,
+            0.8000000007450581,
+            0.599999999627471,
+            0.6999999992549419,
+            0.599999999627471,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.900000000372529,
+            0.900000000372529,
+            1,
+            1.199999999254942,
+            1.200000001117587,
+            1,
+            1.5,
+            1.299999998882413,
+            1.5,
+            1,
+            0.7000000011175871,
+            0.7999999988824129,
+            0.599999999627471,
+            0.7000000011175871,
+            1,
+            0.7999999988824129,
+            1,
+            0.8000000007450581,
+            0.6999999992549419,
+            0.8000000007450581,
+            0.900000000372529,
+            0.900000000372529,
+            1.299999998882413,
+            1.099999999627471,
+            1.400000000372529,
+            0.8000000007450581,
+            0.6999999992549419,
+            0.8000000007450581,
+            0.5,
+            0.7999999988824129,
+            0.6000000014901161,
+            0.6999999992549419,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.599999999627471,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.599999999627471,
+            0.6999999992549419,
+            0.900000000372529,
+            0.8000000007450581,
+            0.8999999985098839,
+            1.1000000014901161,
+            1,
+            0.7999999988824129,
+            0.7000000011175871
+          ],
+          "memory": {
+            "idle_tree_private_mib": 163.044,
+            "idle_tree_rss_mib": 394.054,
+            "peak_tree_private_mib": 164.29,
+            "samples": [
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 23720,
+                    "private_mib": 1.125,
+                    "rss_mib": 5.844
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 28652,
+                    "private_mib": 31.883,
+                    "rss_mib": 58.641
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 16220,
+                    "private_mib": 1.176,
+                    "rss_mib": 7.316
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 23024,
+                    "private_mib": 31.605,
+                    "rss_mib": 101.043
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 1376,
+                    "private_mib": 2.527,
+                    "rss_mib": 9.18
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29260,
+                    "private_mib": 50.129,
+                    "rss_mib": 82.203
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 23992,
+                    "private_mib": 10.684,
+                    "rss_mib": 35.965
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 23648,
+                    "private_mib": 6.887,
+                    "rss_mib": 18.855
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 3080,
+                    "private_mib": 23.391,
+                    "rss_mib": 58.66
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 159.407,
+                "tree_rss_mib": 377.707
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 23720,
+                    "private_mib": 1.125,
+                    "rss_mib": 5.844
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 28652,
+                    "private_mib": 31.883,
+                    "rss_mib": 58.641
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 16220,
+                    "private_mib": 1.176,
+                    "rss_mib": 7.316
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 23024,
+                    "private_mib": 36.824,
+                    "rss_mib": 118.57
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 1376,
+                    "private_mib": 2.527,
+                    "rss_mib": 9.18
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29260,
+                    "private_mib": 49.68,
+                    "rss_mib": 82.039
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 23992,
+                    "private_mib": 10.801,
+                    "rss_mib": 36.207
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 23648,
+                    "private_mib": 6.887,
+                    "rss_mib": 18.855
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 3080,
+                    "private_mib": 23.387,
+                    "rss_mib": 58.613
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 164.29,
+                "tree_rss_mib": 395.265
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 23720,
+                    "private_mib": 1.125,
+                    "rss_mib": 5.844
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 28652,
+                    "private_mib": 31.883,
+                    "rss_mib": 58.641
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 16220,
+                    "private_mib": 1.176,
+                    "rss_mib": 7.316
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 23024,
+                    "private_mib": 36.789,
+                    "rss_mib": 118.535
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 1376,
+                    "private_mib": 2.527,
+                    "rss_mib": 9.18
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 29260,
+                    "private_mib": 48.551,
+                    "rss_mib": 80.945
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 23992,
+                    "private_mib": 10.719,
+                    "rss_mib": 36.125
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 23648,
+                    "private_mib": 6.887,
+                    "rss_mib": 18.855
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 3080,
+                    "private_mib": 23.387,
+                    "rss_mib": 58.613
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 163.044,
+                "tree_rss_mib": 394.054
+              }
+            ]
+          },
+          "phases_ms": {
+            "controller-ready": 1082.864,
+            "environment-create-begin": 590.093,
+            "environment-ready": 598.979,
+            "first-visible": 582.378,
+            "navigation-completed": 1289.499,
+            "webview-visible": 1089.47,
+            "window-shown": 587.764
+          },
+          "run": 4,
+          "runtime_python": "3.14.11",
+          "startup_ms": {
+            "frontend_dom": 176.8,
+            "host_and_webview": 953.098,
+            "pre_python": 127.048,
+            "python_init": 201.616,
+            "total": 1281.763
+          }
+        },
+        {
+          "cold": false,
+          "first_visible_ms": 534.262,
+          "ipc_roundtrip_ms": {
+            "count": 100,
+            "max": 2.8,
+            "mean": 1.078,
+            "median": 0.95,
+            "min": 0.5,
+            "p95": 2.1
+          },
+          "ipc_samples_ms": [
+            1.200000001117587,
+            1,
+            0.900000000372529,
+            1,
+            0.7999999988824129,
+            1,
+            1.300000000745058,
+            0.900000000372529,
+            1.099999999627471,
+            1.5,
+            1.400000000372529,
+            2.099999999627471,
+            1.099999999627471,
+            0.900000000372529,
+            1.199999999254942,
+            0.900000000372529,
+            0.900000000372529,
+            0.6999999992549419,
+            0.7000000011175871,
+            0.599999999627471,
+            0.7999999988824129,
+            0.7000000011175871,
+            0.599999999627471,
+            0.8000000007450581,
+            1,
+            1.3999999985098839,
+            1.1000000014901161,
+            2.799999998882413,
+            1.5,
+            1.5,
+            1.300000000745058,
+            1.199999999254942,
+            1,
+            0.8000000007450581,
+            0.7999999988824129,
+            0.7000000011175871,
+            0.900000000372529,
+            0.8999999985098839,
+            1,
+            1.800000000745058,
+            2.400000000372529,
+            1.199999999254942,
+            1.099999999627471,
+            1,
+            1.700000001117587,
+            1.5,
+            1,
+            0.6999999992549419,
+            0.900000000372529,
+            0.900000000372529,
+            1,
+            1.199999999254942,
+            2.300000000745058,
+            1.799999998882413,
+            2.099999999627471,
+            0.900000000372529,
+            0.8999999985098839,
+            1.1000000014901161,
+            1.099999999627471,
+            0.7999999988824129,
+            0.900000000372529,
+            0.8000000007450581,
+            0.7999999988824129,
+            0.7000000011175871,
+            1,
+            1.699999999254942,
+            1.5,
+            1.900000000372529,
+            1.099999999627471,
+            0.900000000372529,
+            0.599999999627471,
+            0.7000000011175871,
+            0.7999999988824129,
+            0.7000000011175871,
+            0.6999999992549419,
+            0.5,
+            0.6999999992549419,
+            0.6000000014901161,
+            0.599999999627471,
+            0.6999999992549419,
+            1.099999999627471,
+            0.8000000007450581,
+            0.900000000372529,
+            0.900000000372529,
+            0.6999999992549419,
+            1,
+            1.099999999627471,
+            2.100000001490116,
+            0.8999999985098839,
+            0.900000000372529,
+            0.8000000007450581,
+            0.900000000372529,
+            1,
+            0.8999999985098839,
+            1.1000000014901161,
+            0.7999999988824129,
+            0.900000000372529,
+            1,
+            1.699999999254942,
+            1
+          ],
+          "memory": {
+            "idle_tree_private_mib": 164.326,
+            "idle_tree_rss_mib": 395.543,
+            "peak_tree_private_mib": 165.17,
+            "samples": [
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 13508,
+                    "private_mib": 1.129,
+                    "rss_mib": 5.848
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 5308,
+                    "private_mib": 31.18,
+                    "rss_mib": 58.109
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 28696,
+                    "private_mib": 1.188,
+                    "rss_mib": 7.32
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 20676,
+                    "private_mib": 31.516,
+                    "rss_mib": 101.094
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 28312,
+                    "private_mib": 2.508,
+                    "rss_mib": 9.172
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30940,
+                    "private_mib": 49.078,
+                    "rss_mib": 81.176
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24424,
+                    "private_mib": 10.727,
+                    "rss_mib": 36.125
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30848,
+                    "private_mib": 6.883,
+                    "rss_mib": 18.844
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30776,
+                    "private_mib": 25.926,
+                    "rss_mib": 61.23
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 160.135,
+                "tree_rss_mib": 378.918
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 13508,
+                    "private_mib": 1.129,
+                    "rss_mib": 5.848
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 5308,
+                    "private_mib": 31.18,
+                    "rss_mib": 58.109
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 28696,
+                    "private_mib": 1.188,
+                    "rss_mib": 7.32
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 20676,
+                    "private_mib": 37.051,
+                    "rss_mib": 118.723
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 28312,
+                    "private_mib": 2.508,
+                    "rss_mib": 9.172
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30940,
+                    "private_mib": 48.578,
+                    "rss_mib": 80.988
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24424,
+                    "private_mib": 10.727,
+                    "rss_mib": 36.172
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30848,
+                    "private_mib": 6.883,
+                    "rss_mib": 18.844
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30776,
+                    "private_mib": 25.926,
+                    "rss_mib": 61.188
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 165.17,
+                "tree_rss_mib": 396.364
+              },
+              {
+                "detail": [
+                  {
+                    "name": "pywing-hello.exe",
+                    "pid": 13508,
+                    "private_mib": 1.129,
+                    "rss_mib": 5.848
+                  },
+                  {
+                    "name": "python.exe",
+                    "pid": 5308,
+                    "private_mib": 31.18,
+                    "rss_mib": 58.109
+                  },
+                  {
+                    "name": "conhost.exe",
+                    "pid": 28696,
+                    "private_mib": 1.188,
+                    "rss_mib": 7.32
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 20676,
+                    "private_mib": 37.02,
+                    "rss_mib": 118.715
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 28312,
+                    "private_mib": 2.508,
+                    "rss_mib": 9.172
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30940,
+                    "private_mib": 47.656,
+                    "rss_mib": 80.066
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 24424,
+                    "private_mib": 10.836,
+                    "rss_mib": 36.281
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30848,
+                    "private_mib": 6.883,
+                    "rss_mib": 18.844
+                  },
+                  {
+                    "name": "msedgewebview2.exe",
+                    "pid": 30776,
+                    "private_mib": 25.926,
+                    "rss_mib": 61.188
+                  }
+                ],
+                "processes": 9,
+                "tree_private_mib": 164.326,
+                "tree_rss_mib": 395.543
+              }
+            ]
+          },
+          "phases_ms": {
+            "controller-ready": 1030.421,
+            "environment-create-begin": 543.5,
+            "environment-ready": 552.007,
+            "first-visible": 534.262,
+            "navigation-completed": 1251.932,
+            "webview-visible": 1041.498,
+            "window-shown": 540.48
+          },
+          "run": 5,
+          "runtime_python": "3.14.11",
+          "startup_ms": {
+            "frontend_dom": 191.1,
+            "host_and_webview": 958.67,
+            "pre_python": 113.013,
+            "python_init": 169.525,
+            "total": 1241.208
+          }
+        }
+      ],
+      "summary": {
+        "build_duration_ms": {
+          "count": 3,
+          "max": 17224.145,
+          "mean": 16737.706,
+          "median": 16872.235,
+          "min": 16116.738,
+          "p95": 17224.145
+        },
+        "cold_first_visible_ms": 652.32,
+        "cold_startup_ms": 1364.593,
+        "idle_tree_private_mib": {
+          "count": 5,
+          "max": 164.326,
+          "mean": 162.976,
+          "median": 162.807,
+          "min": 161.91,
+          "p95": 164.326
+        },
+        "idle_tree_rss_mib": {
+          "count": 5,
+          "max": 395.77,
+          "mean": 394.452,
+          "median": 394.054,
+          "min": 392.927,
+          "p95": 395.77
+        },
+        "ipc_roundtrip_ms": {
+          "count": 500,
+          "max": 2.9,
+          "mean": 1.019,
+          "median": 0.9,
+          "min": 0.5,
+          "p95": 1.7
+        },
+        "warm_startup_ms": {
+          "count": 4,
+          "max": 1281.763,
+          "mean": 1260.248,
+          "median": 1260.666,
+          "min": 1237.897,
+          "p95": 1281.763
+        }
+      }
+    }
+  ]
+}

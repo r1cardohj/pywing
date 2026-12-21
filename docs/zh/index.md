@@ -62,6 +62,7 @@ pyw dev
 - [安全](/zh/security)
 - [插件 API](/zh/plugin-api)
 - [0.1 API 稳定性](/zh/api-stability)
+- [可复现基准测试](/zh/benchmarks)
 - [编写插件](/zh/plugins)
 - [前端 Mock](/zh/frontend-mocks)
 

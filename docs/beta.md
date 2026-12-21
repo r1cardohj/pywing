@@ -160,6 +160,7 @@ subdirectory instead. uv remains optional.
 Available guides:
 
 - [CLI reference](/cli)
+- [Reproducible benchmarks](/benchmarks)
 - [Windows clean-machine install and release checklist](/windows-release)
 - [Window API](/window)
 - [Commands, events, and errors](/ipc)
