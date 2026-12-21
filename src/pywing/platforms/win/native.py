@@ -33,7 +33,19 @@ class Native:
                 "Build it with scripts/build_native.bat (MSVC + WebView2 SDK)."
             )
         os.add_dll_directory(str(BIN_DIR))
-        self.dll = ctypes.CDLL(str(DLL_PATH))
+        try:
+            self.dll = ctypes.CDLL(str(DLL_PATH))
+        except OSError as exc:
+            raise NativeError(
+                f"Failed to load native shim: {DLL_PATH}\n"
+                "The shim needs the Microsoft Visual C++ runtime "
+                "(MSVCP140.dll / VCRUNTIME140.dll). Packaged apps ship "
+                "those files next to the shim; for development, install "
+                "the Visual C++ Redistributable (x64):\n"
+                "https://learn.microsoft.com/en-us/cpp/windows/"
+                "latest-supported-vc-redist\n"
+                f"Details: {exc}"
+            ) from exc
         self._declare()
         # view handle -> callback objects, so the GC cannot free them
         self._callbacks: dict[int, list[object]] = {}
