@@ -167,6 +167,14 @@ def _fake_runtime(tmp_path: Path, *, python_series: str | None = None) -> Path:
         python_series = f"{sys.version_info.major}.{sys.version_info.minor}"
     if python_series:
         (runtime_dir / "lib" / f"python{python_series}").mkdir(parents=True)
+    if sys.platform == "win32":
+        # Real Windows bundles ship python.exe plus python3XX.dll. The
+        # in-process launcher requires the versioned DLL.
+        (runtime_dir / "python.exe").write_bytes(b"python")
+        minor = "12"
+        if python_series and "." in python_series:
+            minor = python_series.split(".", 1)[1]
+        (runtime_dir / f"python3{minor}.dll").write_bytes(b"python-dll")
     (runtime_dir / "marker.txt").write_text("runtime", encoding="utf-8")
     return runtime_dir
 
