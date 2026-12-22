@@ -17,6 +17,15 @@ pywing is a lightweight, cross-platform desktop app framework built in Python in
 
 > **Warn:** pywing is under rapid development — the API may change at any time.
 
+## 0.1 support and framework choices
+
+The 0.1 target is **Windows production-trial readiness, macOS Beta, and Linux Preview**. These tiers have different verification boundaries; a green CI job is not a clean-machine release certification.
+
+- [Platform support matrix and CI coverage](docs/beta.md#platform-support)
+- [Known limitations and release gates](docs/beta.md#known-limitations-and-release-gates)
+- [0.1 API stability and compatibility policy](docs/api-stability.md)
+- [Objective comparison with pywebview, PyTauri, and Electron](docs/framework-comparison.md)
+
 ## QuickStart
 
 ```bash
