@@ -44,15 +44,21 @@ python -m pip install "pywing==0.0.6"
 - **能用，但在变。** 现在就可以用 pywing 构建并发布真实应用，尤其适合原型和内部工具。
 - **API 未冻结。** 名称、签名、默认值、事件名和配置项都可能在没有弃用期的情况下变化。
 - **平台支持不均衡。** Windows 是首要目标；macOS 为 beta，Linux 只有范围明确且有限的 Preview 矩阵。
-- **文档尚不完整。** 已提供打包和 Linux Preview 指南；平台对比与迁移说明仍在完善。
+- **文档尚不完整。** 已提供平台矩阵、框架对比、打包和 Linux Preview 指南；
+  迁移说明仍在完善。
+
+<a id="platform-support"></a>
 
 ## 平台支持
 
-| 平台 | WebView | 后端 | 打包产物 | CI 覆盖 |
+以下是 **0.1 目标层级**，不代表当前 `0.0.x` API 已稳定。CI 覆盖和干净机器
+验证是不同的证据，不能由其中一项推断另一项。
+
+| 平台 / 0.1 层级 | WebView | 打包产物 | 自动化 CI 覆盖 | 发布验证边界 |
 | --- | --- | --- | --- | --- |
-| Windows | WebView2 | Win32 + `pywing_native.dll` | `.zip` / 安装包 | 单元测试、按路径触发的 fastbuild 冒烟、阻塞的 GUI 与打包应用 E2E |
-| macOS | WKWebView | AppKit（`pyobjc`） | `.app` / `.dmg` / `.zip` | 单元测试、按路径触发的 fastbuild 冒烟、阻塞的打包应用 E2E；GUI 发布前人工检查 |
-| Linux Preview | WebKitGTK 4.1 | GTK 3 + WebKitGTK | 目录包 | 单元测试、按路径触发的 fastbuild 冒烟和已声明的 Ubuntu 24.04 X11 GUI 冒烟；见[矩阵](/zh/linux-preview) |
+| Windows — 生产试用就绪 | WebView2 | `.zip` / 安装包 | 单元测试、按路径触发的 fastbuild 冒烟、阻塞的 GUI 与打包应用 E2E | 使用[干净机器安装、升级与签名清单](/zh/windows-release)；产物目前未签名 |
+| macOS — **Beta** | WKWebView | `.app` / `.dmg` / `.zip` | 单元测试、按路径触发的 fastbuild 冒烟、阻塞的打包应用 E2E；GUI 发布前人工检查 | 需要凭据的签名、公证和干净机器验证尚未在 [issue #26](https://github.com/r1cardohj/pywing/issues/26) 完成 |
+| Linux — **Preview** | WebKitGTK 4.1 | 目录包 | 单元测试、按路径触发的 fastbuild 冒烟和已声明的 Ubuntu 24.04 X11 GUI 冒烟 | 仅声明 [Linux Preview 矩阵](/zh/linux-preview) 中列出的组合 |
 
 - PR 阶段的 CI 在 **Windows、macOS 和 Ubuntu** 上运行 Python 测试套件，并在
   Ubuntu 上运行 JavaScript 包测试和 Ruff。
@@ -61,6 +67,24 @@ python -m pip install "pywing==0.0.6"
 - 构建相关的 PR 以及每次 master 推送或手动触发都会在三个平台运行 fastbuild
   冒烟。原生 shim 和 launcher 构建仍仅在 master 推送或手动触发时运行。
 - 新功能优先在 Windows 上开发。Linux 是验证最少的平台，遇到问题请反馈。
+
+<a id="known-limitations-and-release-gates"></a>
+
+## 已知限制与发布门槛
+
+以下摘要指向权威流程和政策，不替代这些页面：
+
+- **Windows：** launcher、原生 DLL、ZIP 内容和安装包均未做 Authenticode
+  签名；SmartScreen 可能发出警告。干净机器验证和签名检查见
+  [Windows 发布清单](/zh/windows-release)。
+- **macOS：** 仍为 **Beta**。未签名或 CI 构建的产物不代表已通过公证发布。
+  签名、公证和干净机器验证仍在 [issue #26](https://github.com/r1cardohj/pywing/issues/26)
+  中跟踪。
+- **Linux：** 支持仅限已声明的 [Preview 矩阵](/zh/linux-preview)。其他发行版/
+  架构和原生 Wayland 行为未验证；纯 Wayland 全局快捷键不受支持。
+- **API 兼容性：** 当前 `0.0.x` 发布**没有弃用周期**。
+  [0.1 API 稳定性契约](/zh/api-stability) 定义 stable、experimental、internal
+  边界，以及从 `0.1.0` 开始生效的兼容政策。
 
 ## CI 合并门槛
 
@@ -141,6 +165,7 @@ pyw dev
 当前可用的指南：
 
 - [CLI 参考](/zh/cli)
+- [框架对比](/zh/framework-comparison)
 - [可复现基准测试](/zh/benchmarks)
 - [打包与故障排查](/zh/packaging)
 - [Linux Preview 支持矩阵](/zh/linux-preview)
@@ -151,12 +176,9 @@ pyw dev
 - [编写插件](/zh/plugins)
 - [前端 Mock](/zh/frontend-mocks)
 
-## 已知缺口与文档路线图
+## 文档路线图
 
-以下章节仍在计划中：
-
-- Windows Authenticode 签名（产物目前未签名；见 [Windows 发布清单](/zh/windows-release)）
-- 客观框架对比和不兼容版本之间的迁移说明
+不兼容版本之间的迁移说明仍在计划中。
 
 ## 反馈
 

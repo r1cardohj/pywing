@@ -24,7 +24,8 @@ export default defineConfig({
       lang: "en",
       themeConfig: {
         nav: [
-          { text: "Beta status", link: "/beta" },
+          { text: "0.1 support", link: "/beta#platform-support" },
+          { text: "Compare", link: "/framework-comparison" },
           { text: "CLI", link: "/cli" },
           { text: "API", link: "/ipc" },
           { text: "Plugins", link: "/plugins" },
@@ -34,7 +35,10 @@ export default defineConfig({
           {
             text: "Guide",
             items: [
+              { text: "0.1 support matrix", link: "/beta#platform-support" },
               { text: "Beta status & stability", link: "/beta" },
+              { text: "Known limitations", link: "/beta#known-limitations-and-release-gates" },
+              { text: "Framework comparison", link: "/framework-comparison" },
               { text: "Benchmarks", link: "/benchmarks" },
               { text: "Packaging & troubleshooting", link: "/packaging" },
               { text: "Linux Preview matrix", link: "/linux-preview" },
@@ -74,7 +78,8 @@ export default defineConfig({
       link: "/zh/",
       themeConfig: {
         nav: [
-          { text: "Beta 状态", link: "/zh/beta" },
+          { text: "0.1 支持", link: "/zh/beta#platform-support" },
+          { text: "框架对比", link: "/zh/framework-comparison" },
           { text: "CLI", link: "/zh/cli" },
           { text: "API", link: "/zh/ipc" },
           { text: "插件", link: "/zh/plugins" },
@@ -84,7 +89,10 @@ export default defineConfig({
           {
             text: "指南",
             items: [
+              { text: "0.1 支持矩阵", link: "/zh/beta#platform-support" },
               { text: "Beta 状态与稳定性", link: "/zh/beta" },
+              { text: "已知限制", link: "/zh/beta#known-limitations-and-release-gates" },
+              { text: "框架对比", link: "/zh/framework-comparison" },
               { text: "基准测试", link: "/zh/benchmarks" },
               { text: "打包与故障排查", link: "/zh/packaging" },
               { text: "Linux Preview 矩阵", link: "/zh/linux-preview" },

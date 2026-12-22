@@ -17,6 +17,15 @@ pywing 是一个使用 Python（而不是 Rust）构建的轻量级跨平台桌�
 
 > **注意：** 项目正在快速迭代，API 随时可能变更。
 
+## 0.1 支持与框架选型
+
+0.1 的目标是 **Windows 生产试用就绪、macOS Beta、Linux Preview**。各层级的验证边界不同；CI 通过不等于干净机器发布认证。
+
+- [平台支持矩阵与 CI 覆盖](docs/zh/beta.md#platform-support)
+- [已知限制与发布门槛](docs/zh/beta.md#known-limitations-and-release-gates)
+- [0.1 API 稳定性与兼容政策](docs/zh/api-stability.md)
+- [与 pywebview、PyTauri、Electron 的客观对比](docs/zh/framework-comparison.md)
+
 ## QuickStart
 
 ```bash

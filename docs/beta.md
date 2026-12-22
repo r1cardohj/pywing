@@ -51,16 +51,21 @@ python -m pip install "pywing==0.0.6"
   configuration keys can change without a deprecation period.
 - **Platform coverage is uneven.** Windows is the primary target; macOS is beta
   and Linux has a narrowly declared Preview matrix.
-- **Documentation is incomplete.** Packaging and Linux Preview guides are
-  available; platform comparisons and migration notes remain in progress.
+- **Documentation is incomplete.** The platform matrix, framework comparison,
+  packaging, and Linux Preview guides are available; migration notes remain in
+  progress.
 
 ## Platform support
 
-| Platform | WebView | Backend | Packaging | CI coverage |
+These are the **0.1 target tiers**, not a claim that the current `0.0.x` API is
+stable. CI coverage and clean-machine verification are separate columns of
+evidence; neither should be inferred from the other.
+
+| Platform / 0.1 tier | WebView | Packaging | Automated CI coverage | Release verification boundary |
 | --- | --- | --- | --- | --- |
-| Windows | WebView2 | Win32 + `pywing_native.dll` | `.zip` / installer | Unit tests, filtered fastbuild smoke, blocking GUI and packaged-app E2E |
-| macOS | WKWebView | AppKit (`pyobjc`) | `.app` / `.dmg` / `.zip` | Unit tests, filtered fastbuild smoke, blocking packaged-app E2E; manual GUI release gate |
-| Linux Preview | WebKitGTK 4.1 | GTK 3 + WebKitGTK | Directory bundle | Unit tests, filtered fastbuild smoke, and declared Ubuntu 24.04 X11 GUI smoke; see [matrix](/linux-preview) |
+| Windows — production-trial readiness | WebView2 | `.zip` / installer | Unit tests, filtered fastbuild smoke, blocking GUI and packaged-app E2E | Use the [clean-machine install, upgrade, and signature checklist](/windows-release); artifacts are currently unsigned |
+| macOS — **Beta** | WKWebView | `.app` / `.dmg` / `.zip` | Unit tests, filtered fastbuild smoke, blocking packaged-app E2E; manual GUI release gate | Credentialed signing, notarization, and clean-machine validation are incomplete in [issue #26](https://github.com/r1cardohj/pywing/issues/26) |
+| Linux — **Preview** | WebKitGTK 4.1 | Directory bundle | Unit tests, filtered fastbuild smoke, and declared Ubuntu 24.04 X11 GUI smoke | Only the combinations in the [Linux Preview matrix](/linux-preview) are claimed |
 
 - Pull-request CI runs the Python test suite on **Windows, macOS, and Ubuntu**,
   plus JavaScript package tests and Ruff on Ubuntu.
@@ -72,6 +77,26 @@ python -m pip install "pywing==0.0.6"
   still run on master pushes and manual dispatches.
 - Windows is where features are developed first. Linux is the least verified
   platform — expect rough edges and report issues.
+
+## Known limitations and release gates
+
+These summaries link to the authoritative procedures and policies rather than
+replacing them:
+
+- **Windows:** launcher, native DLL, ZIP contents, and installer are not
+  Authenticode-signed; SmartScreen may warn. Follow the [Windows release
+  checklist](/windows-release) for clean-machine verification and signature
+  inspection.
+- **macOS:** remains **Beta**. Unsigned/CI-built artifacts do not establish a
+  notarized release. Signing, notarization, and clean-machine validation remain
+  open in [issue #26](https://github.com/r1cardohj/pywing/issues/26).
+- **Linux:** support is limited to the declared [Preview matrix](/linux-preview).
+  Other distributions/architectures and native Wayland behavior are unverified;
+  pure Wayland global shortcuts are unsupported.
+- **API compatibility:** current `0.0.x` releases have **no deprecation cycle**.
+  The [0.1 API stability contract](/api-stability) defines the stable,
+  experimental, and internal boundaries and the compatibility policy that starts
+  at `0.1.0`.
 
 ## CI merge gates
 
@@ -160,6 +185,7 @@ subdirectory instead. uv remains optional.
 Available guides:
 
 - [CLI reference](/cli)
+- [Framework comparison](/framework-comparison)
 - [Reproducible benchmarks](/benchmarks)
 - [Packaging and troubleshooting](/packaging)
 - [Linux Preview support matrix](/linux-preview)
@@ -170,12 +196,9 @@ Available guides:
 - [Writing plugins](/plugins)
 - [Frontend mocks](/frontend-mocks)
 
-## Known gaps & documentation roadmap
+## Documentation roadmap
 
-The following sections are still planned:
-
-- Windows Authenticode signing (artifacts are currently unsigned; see the [Windows release checklist](/windows-release))
-- Objective framework comparisons and migration notes between breaking releases
+Migration notes between breaking releases remain planned.
 
 ## Feedback
 

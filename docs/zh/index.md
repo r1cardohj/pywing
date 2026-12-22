@@ -56,14 +56,23 @@ pyw dev
 
 ## 文档
 
+### 支持与项目政策
+
+- [0.1 平台支持矩阵](/zh/beta#platform-support) — Windows 生产试用就绪、macOS Beta、Linux Preview，以及 CI 边界
+- [已知限制与发布门槛](/zh/beta#known-limitations-and-release-gates)
+- [0.1 API 稳定性与兼容政策](/zh/api-stability)
+- [框架对比](/zh/framework-comparison) — pywing、pywebview、PyTauri 和 Electron，不含未实测的性能声明
+
+### 指南与 API 参考
+
 - [CLI 参考](/zh/cli) — `init`、`new`、`dev`、`build`、`plugin`、`doctor`
 - [打包与故障排查](/zh/packaging)
 - [Linux Preview 支持矩阵](/zh/linux-preview)
+- [Windows 干净机器与发布清单](/zh/windows-release)
 - [窗口 API](/zh/window)
 - [命令、事件与错误](/zh/ipc)
 - [安全](/zh/security)
 - [插件 API](/zh/plugin-api)
-- [0.1 API 稳定性](/zh/api-stability)
 - [可复现基准测试](/zh/benchmarks)
 - [编写插件](/zh/plugins)
 - [前端 Mock](/zh/frontend-mocks)

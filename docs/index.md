@@ -58,14 +58,23 @@ refuses to overwrite existing files). To create a subdirectory instead:
 
 ## Documentation
 
+### Support and project policies
+
+- [0.1 platform support matrix](/beta#platform-support) — Windows production-trial readiness, macOS Beta, and Linux Preview, with CI boundaries
+- [Known limitations and release gates](/beta#known-limitations-and-release-gates)
+- [0.1 API stability and compatibility policy](/api-stability)
+- [Framework comparison](/framework-comparison) — pywing, pywebview, PyTauri, and Electron, without unmeasured performance claims
+
+### Guides and API reference
+
 - [CLI reference](/cli) — `init`, `new`, `dev`, `build`, `plugin`, `doctor`
 - [Packaging and troubleshooting](/packaging)
 - [Linux Preview support matrix](/linux-preview)
+- [Windows clean-machine and release checklist](/windows-release)
 - [Window API](/window)
 - [Commands, events, and errors](/ipc)
 - [Security](/security)
 - [Plugin API](/plugin-api)
-- [0.1 API stability](/api-stability)
 - [Reproducible benchmarks](/benchmarks)
 - [Writing plugins](/plugins)
 - [Frontend mocks](/frontend-mocks)
