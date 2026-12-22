@@ -15,12 +15,13 @@ English | [中文](README.zh-CN.md)
 
 pywing is a lightweight, cross-platform desktop app framework built in Python instead of Rust: a Vite frontend with a Python backend using native OS APIs and the system WebView (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux). `pyw build` packages apps with fastbuild into a pruned standalone Python runtime (directory, macOS `.app`/`.dmg`/`.zip`, or Windows `.zip`/installer) and stays lightweight at runtime. Wheels ship CI-built native launchers, so packaging does not need a local C++ toolchain by default (compile-from-source remains a fallback).
 
-> **Warn:** pywing is under rapid development — the API may change at any time.
+> **RC1:** `0.1.0rc1` is a release candidate. Pin matching Python and npm package versions; only release-blocking fixes are planned before `0.1.0`.
 
 ## 0.1 support and framework choices
 
 The 0.1 target is **Windows production-trial readiness, macOS Beta, and Linux Preview**. These tiers have different verification boundaries; a green CI job is not a clean-machine release certification.
 
+- [0.1.0rc1 release notes](CHANGELOG.md)
 - [Platform support matrix and CI coverage](docs/beta.md#platform-support)
 - [Known limitations and release gates](docs/beta.md#known-limitations-and-release-gates)
 - [0.1 API stability and compatibility policy](docs/api-stability.md)
@@ -30,7 +31,7 @@ The 0.1 target is **Windows production-trial readiness, macOS Beta, and Linux Pr
 
 ```bash
 uv init my-app && cd my-app
-uv add pywing
+uv add "pywing==0.1.0rc1"
 uv run pyw init
 uv run pyw dev
 ```
@@ -47,4 +48,4 @@ Frontend tests without the desktop shell: [Frontend mocks](docs/frontend-mocks.m
 
 Measured build, startup, memory, and IPC baseline: [Reproducible benchmarks](docs/benchmarks.md)
 
-Docs site (VitePress, beta): source lives in [`docs/`](docs/). Preview locally with `cd docs && npm install && npm run dev`.
+Docs site (VitePress, 0.1 RC): source lives in [`docs/`](docs/). Preview locally with `cd docs && npm install && npm run dev`.

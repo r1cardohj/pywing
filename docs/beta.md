@@ -1,65 +1,69 @@
-# Beta status & stability
+# 0.1 RC status & stability
 
 English | [中文](/zh/beta)
 
-::: danger pywing is Beta software
-The current release line is **Beta (pre-1.0, `0.0.x`)**. Nothing in the public
-API is frozen yet: Python APIs, `@pywing/api` JavaScript/TypeScript APIs, CLI
-flags, configuration keys, and plugin contracts **may change at any time**,
-including breaking changes in patch releases. There is no deprecation cycle
-yet.
+::: warning 0.1.0 release candidate
+The current package is **`0.1.0rc1`**, a prerelease candidate for `0.1.0`.
+It is not the final stable release. Pin exact, matching versions of `pywing`
+and `@pywing/api`, and read the [release notes](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)
+before upgrading.
 
-- Treat every upgrade as potentially breaking.
-- Pin exact versions of `pywing` and `@pywing/api` in real projects.
-- Read the release notes / commit history before bumping.
+- After RC1, only release-blocking fixes are planned before `0.1.0`.
+- The compatibility promise begins at final `0.1.0`, not at the RC.
+- CI success, manual release gates, and external testing are separate checks.
 :::
 
-This page is the home for release and stability information. It will be
-expanded as the beta progresses and before a stable release.
+This page is the home for release and stability information.
 
 ## Current version
 
 | Package | Version | Registry |
 | --- | --- | --- |
-| `pywing` (Python) | `0.0.6` | [PyPI](https://pypi.org/project/pywing/) |
-| `@pywing/api` (JS/TS) | `0.0.6` | [npm](https://www.npmjs.com/package/@pywing/api) |
+| `pywing` (Python) | `0.1.0rc1` | [PyPI](https://pypi.org/project/pywing/) |
+| `@pywing/api` (JS/TS) | `0.1.0-rc.1` | [npm](https://www.npmjs.com/package/@pywing/api) |
 
-The Python package and the frontend API package share a version number and are
-released together. Keep them in sync.
+The packages use equivalent PEP 440 and npm prerelease spellings and are
+released together. The npm package is published under the `rc` dist-tag, not
+`latest`.
 
 ### Pinning versions
 
 ```bash
 # Python
-python -m pip install "pywing==0.0.6"
-# optional: uv add "pywing==0.0.6"
+python -m pip install "pywing==0.1.0rc1"
+# optional: uv add "pywing==0.1.0rc1"
 ```
 
 ```json
 {
   "dependencies": {
-    "@pywing/api": "0.0.6"
+    "@pywing/api": "0.1.0-rc.1"
   }
 }
 ```
 
-## What Beta means
+For an existing frontend, run
+`npm install --save-exact @pywing/api@0.1.0-rc.1`.
 
-- **It works, but it moves.** You can build and ship real apps with pywing
-  today, especially prototypes and internal tools.
-- **APIs are not frozen.** Names, signatures, defaults, event names, and
-  configuration keys can change without a deprecation period.
-- **Platform coverage is uneven.** Windows is the primary target; macOS is beta
-  and Linux has a narrowly declared Preview matrix.
-- **Documentation is incomplete.** The platform matrix, framework comparison,
-  packaging, and Linux Preview guides are available; migration notes remain in
-  progress.
+## What RC1 means
+
+- **Feature freeze candidate:** new feature work should wait; only
+  release-blocking fixes are accepted for the RC cycle.
+- **Compatibility starts at final:** the accepted 0.1 API boundary is
+  documented, but its compatibility promise starts at `0.1.0`.
+- **Platform coverage is uneven:** Windows is the primary target; macOS remains
+  Beta and Linux has a narrowly declared Preview matrix.
+- **Validation remains visible:** manual gates and external-tester results are
+  tracked in [issue #35](https://github.com/r1cardohj/pywing/issues/35).
+- **Documentation:** platform, comparison, packaging, and Linux Preview guides
+  are available; migration notes remain in progress.
 
 ## Platform support
 
-These are the **0.1 target tiers**, not a claim that the current `0.0.x` API is
-stable. CI coverage and clean-machine verification are separate columns of
-evidence; neither should be inferred from the other.
+These are the **0.1 target tiers** for the RC, not a claim that the `0.1.0`
+compatibility promise has already started. CI coverage and clean-machine
+verification are separate columns of evidence; neither should be inferred from
+the other.
 
 | Platform / 0.1 tier | WebView | Packaging | Automated CI coverage | Release verification boundary |
 | --- | --- | --- | --- | --- |
@@ -93,10 +97,10 @@ replacing them:
 - **Linux:** support is limited to the declared [Preview matrix](/linux-preview).
   Other distributions/architectures and native Wayland behavior are unverified;
   pure Wayland global shortcuts are unsupported.
-- **API compatibility:** current `0.0.x` releases have **no deprecation cycle**.
-  The [0.1 API stability contract](/api-stability) defines the stable,
+- **API compatibility:** `0.1.0rc1` is still a prerelease. The
+  [0.1 API stability contract](/api-stability) defines the stable,
   experimental, and internal boundaries and the compatibility policy that starts
-  at `0.1.0`.
+  at final `0.1.0`.
 
 ## CI merge gates
 
@@ -154,25 +158,17 @@ commit, macOS version, and results with the release. Do not tag while any of
 these checks fails. This manual gate complements rather than replaces the
 blocking macOS packaged-app E2E check.
 
-## Stability by area
+## 0.1 API stability
 
-| Area | Status | Notes |
-| --- | --- | --- |
-| `pyw` CLI (`init`, `new`, `dev`) | Changing | Commands exist, flags and output may change |
-| Python API (`App`, windows, commands, events) | Changing | Signatures and defaults may change |
-| `@pywing/api` (npm) | Changing | Mirrors Python-facing commands; versioned together |
-| Plugin contract (`Plugin`, entry points) | Changing | `Plugin` base class, hooks, and `pywing.toml` keys may change |
-| Built-in plugins | Partial | Clipboard, dialogs, notifications, single instance, global shortcuts, config |
-| Packaging (`pyw build` / fastbuild) | Beta | Bundle layout, supported targets, and config keys may change |
-| Python test host (`pywing.testing.MockRuntime`) | Beta | Stable enough to use, but not frozen |
-| Frontend mocks (`@pywing/api/mocks`) | Beta | `mockInvoke` API may still change |
-| Documentation | Work in progress | CLI, window, IPC, and plugin references are published |
+The [API stability contract](/api-stability) is the authoritative inventory of
+stable, experimental, and internal interfaces. RC1 validates that boundary;
+the no-breaking-changes promise for stable APIs begins at final `0.1.0`.
 
 ## Quick start
 
 ```bash
 mkdir my-app && cd my-app
-python -m pip install pywing
+python -m pip install "pywing==0.1.0rc1"
 pyw init
 npm install
 pyw dev
@@ -184,6 +180,7 @@ subdirectory instead. uv remains optional.
 
 Available guides:
 
+- [0.1.0rc1 release notes](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)
 - [CLI reference](/cli)
 - [Framework comparison](/framework-comparison)
 - [Reproducible benchmarks](/benchmarks)
@@ -203,7 +200,7 @@ Migration notes between breaking releases remain planned.
 ## Feedback
 
 pywing is developed in the open at
-[github.com/r1cardohj/pywing](https://github.com/r1cardohj/pywing). During beta,
+[github.com/r1cardohj/pywing](https://github.com/r1cardohj/pywing). During the RC cycle,
 the most useful feedback is:
 
 - Bug reports with platform, `pywing` version, and a minimal reproduction

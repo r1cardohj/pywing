@@ -1,58 +1,65 @@
-# Beta 状态与稳定性
+# 0.1 RC 状态与稳定性
 
 [English](/beta) | 中文
 
-::: danger pywing 目前是 Beta 软件
-当前发布线处于 **Beta 阶段（pre-1.0，`0.0.x`）**。公开 API 都尚未冻结：Python
-API、`@pywing/api` 的 JavaScript/TypeScript API、CLI 参数、配置项以及插件契约
-**随时可能发生变更**，补丁版本中也可能出现不兼容修改。目前还没有弃用周期。
+::: warning 0.1.0 候选发布版本
+当前包是 **`0.1.0rc1`**，即 `0.1.0` 的预发布候选版本，不是最终稳定版。
+请锁定相互匹配的 `pywing` 与 `@pywing/api` 精确版本，升级前阅读
+[发布说明](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)。
 
-- 请把每次升级都当作可能不兼容的升级来对待。
-- 在实际项目中锁定 `pywing` 和 `@pywing/api` 的精确版本。
-- 升级前先查看 release notes / 提交历史。
+- RC1 之后，`0.1.0` 前计划只接受阻塞发布的修复。
+- 兼容承诺从最终 `0.1.0` 开始，不从 RC 开始。
+- CI、人工发布门槛和外部测试是不同的验证环节。
 :::
 
-本页汇总发布与稳定性信息，会随着 beta 推进以及在稳定版发布前不断补充。
+本页汇总发布与稳定性信息。
 
 ## 当前版本
 
 | 包 | 版本 | 仓库 |
 | --- | --- | --- |
-| `pywing`（Python） | `0.0.6` | [PyPI](https://pypi.org/project/pywing/) |
-| `@pywing/api`（JS/TS） | `0.0.6` | [npm](https://www.npmjs.com/package/@pywing/api) |
+| `pywing`（Python） | `0.1.0rc1` | [PyPI](https://pypi.org/project/pywing/) |
+| `@pywing/api`（JS/TS） | `0.1.0-rc.1` | [npm](https://www.npmjs.com/package/@pywing/api) |
 
-Python 包与前端 API 包共用版本号并一起发布，请保持两者一致。
+两个包使用等价的 PEP 440 与 npm 预发布版本写法并一起发布。npm 包使用
+`rc` dist-tag，不使用 `latest`。
 
 ### 锁定版本
 
 ```bash
 # Python
-python -m pip install "pywing==0.0.6"
-# 可选：uv add "pywing==0.0.6"
+python -m pip install "pywing==0.1.0rc1"
+# 可选：uv add "pywing==0.1.0rc1"
 ```
 
 ```json
 {
   "dependencies": {
-    "@pywing/api": "0.0.6"
+    "@pywing/api": "0.1.0-rc.1"
   }
 }
 ```
 
-## Beta 意味着什么
+已有前端项目可运行 `npm install --save-exact @pywing/api@0.1.0-rc.1`。
 
-- **能用，但在变。** 现在就可以用 pywing 构建并发布真实应用，尤其适合原型和内部工具。
-- **API 未冻结。** 名称、签名、默认值、事件名和配置项都可能在没有弃用期的情况下变化。
-- **平台支持不均衡。** Windows 是首要目标；macOS 为 beta，Linux 只有范围明确且有限的 Preview 矩阵。
-- **文档尚不完整。** 已提供平台矩阵、框架对比、打包和 Linux Preview 指南；
-  迁移说明仍在完善。
+## RC1 意味着什么
+
+- **功能冻结候选：** 新功能应等待后续版本；RC 周期只接受阻塞发布的修复。
+- **兼容承诺从最终版开始：** 0.1 API 边界已经确定，但兼容承诺从 `0.1.0`
+  正式版开始生效。
+- **平台支持不均衡：** Windows 是首要目标；macOS 仍为 Beta，Linux 只有范围
+  明确且有限的 Preview 矩阵。
+- **验证状态公开：** 人工门槛和外部测试结果在
+  [issue #35](https://github.com/r1cardohj/pywing/issues/35) 中跟踪。
+- **文档：** 已提供平台矩阵、框架对比、打包和 Linux Preview 指南；迁移说明
+  仍在完善。
 
 <a id="platform-support"></a>
 
 ## 平台支持
 
-以下是 **0.1 目标层级**，不代表当前 `0.0.x` API 已稳定。CI 覆盖和干净机器
-验证是不同的证据，不能由其中一项推断另一项。
+以下是 RC 的 **0.1 目标层级**，不表示 `0.1.0` 兼容承诺已经开始生效。
+CI 覆盖和干净机器验证是不同的证据，不能由其中一项推断另一项。
 
 | 平台 / 0.1 层级 | WebView | 打包产物 | 自动化 CI 覆盖 | 发布验证边界 |
 | --- | --- | --- | --- | --- |
@@ -82,9 +89,9 @@ python -m pip install "pywing==0.0.6"
   中跟踪。
 - **Linux：** 支持仅限已声明的 [Preview 矩阵](/zh/linux-preview)。其他发行版/
   架构和原生 Wayland 行为未验证；纯 Wayland 全局快捷键不受支持。
-- **API 兼容性：** 当前 `0.0.x` 发布**没有弃用周期**。
+- **API 兼容性：** `0.1.0rc1` 仍是预发布版本。
   [0.1 API 稳定性契约](/zh/api-stability) 定义 stable、experimental、internal
-  边界，以及从 `0.1.0` 开始生效的兼容政策。
+  边界，以及从最终 `0.1.0` 开始生效的兼容政策。
 
 ## CI 合并门槛
 
@@ -135,25 +142,17 @@ uv run python scripts/smoke_windows.py
 干净退出。在发布记录中写明提交、macOS 版本和检查结果。任何一项失败都不得打
 标签。此人工门槛是对阻塞的 macOS 打包应用 E2E 的补充，而不是替代。
 
-## 各模块稳定程度
+## 0.1 API 稳定性
 
-| 模块 | 状态 | 说明 |
-| --- | --- | --- |
-| `pyw` CLI（`init`、`new`、`dev`） | 变化中 | 命令已可用，参数与输出可能调整 |
-| Python API（`App`、窗口、命令、事件） | 变化中 | 签名与默认值可能变化 |
-| `@pywing/api`（npm） | 变化中 | 与 Python 侧命令对应，随版本一起发布 |
-| 插件契约（`Plugin`、entry point） | 变化中 | `Plugin` 基类、生命周期钩子及 `pywing.toml` 配置项可能变化 |
-| 内置插件 | 部分可用 | 剪贴板、文件对话框、通知、单实例、全局快捷键、配置 |
-| 打包（`pyw build` / fastbuild） | Beta | 包结构、支持的目标格式及配置项可能变化 |
-| Python 测试宿主（`pywing.testing.MockRuntime`） | Beta | 可以使用，但未冻结 |
-| 前端 Mock（`@pywing/api/mocks`） | Beta | `mockInvoke` API 仍可能变化 |
-| 文档 | 建设中 | 已发布 CLI、窗口、IPC 和插件参考 |
+[API 稳定性契约](/zh/api-stability) 是 stable、experimental、internal 接口的
+权威清单。RC1 用于验证这一边界；稳定 API 的不破坏变更承诺从最终 `0.1.0`
+开始生效。
 
 ## 快速开始
 
 ```bash
 mkdir my-app && cd my-app
-python -m pip install pywing
+python -m pip install "pywing==0.1.0rc1"
 pyw init
 npm install
 pyw dev
@@ -164,6 +163,7 @@ pyw dev
 
 当前可用的指南：
 
+- [0.1.0rc1 发布说明](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)
 - [CLI 参考](/zh/cli)
 - [框架对比](/zh/framework-comparison)
 - [可复现基准测试](/zh/benchmarks)
@@ -183,7 +183,7 @@ pyw dev
 ## 反馈
 
 pywing 在 GitHub 上公开开发：
-[github.com/r1cardohj/pywing](https://github.com/r1cardohj/pywing)。在 beta 阶段，最有价值的反馈是：
+[github.com/r1cardohj/pywing](https://github.com/r1cardohj/pywing)。在 RC 阶段，最有价值的反馈是：
 
 - 附带平台、`pywing` 版本和最小复现步骤的 bug 报告
 - 说明你依赖了哪些 API，方便评估不兼容变更的影响

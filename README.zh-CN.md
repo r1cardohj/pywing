@@ -15,12 +15,13 @@
 
 pywing 是一个使用 Python（而不是 Rust）构建的轻量级跨平台桌面应用框架：采用 Vite 前端 + Python 后端，直接调用系统原生 API 和系统 WebView（Windows 上为 WebView2，macOS 上为 WKWebView，Linux 上为 WebKitGTK）。`pyw build` 通过 fastbuild 打包为精简的独立 Python 运行时（目录包、macOS `.app`/`.dmg`/`.zip`，或 Windows `.zip`/安装包），运行时同样保持轻量。Wheel 会附带 CI 预编译的原生 launcher，因此默认打包不需要本机 C++ 工具链（缺少预编译文件时仍可回退到本地编译）。
 
-> **注意：** 项目正在快速迭代，API 随时可能变更。
+> **RC1：** `0.1.0rc1` 是候选发布版本。请锁定相互匹配的 Python 与 npm 包版本；`0.1.0` 前计划只接受阻塞发布的修复。
 
 ## 0.1 支持与框架选型
 
 0.1 的目标是 **Windows 生产试用就绪、macOS Beta、Linux Preview**。各层级的验证边界不同；CI 通过不等于干净机器发布认证。
 
+- [0.1.0rc1 发布说明](CHANGELOG.md)
 - [平台支持矩阵与 CI 覆盖](docs/zh/beta.md#platform-support)
 - [已知限制与发布门槛](docs/zh/beta.md#known-limitations-and-release-gates)
 - [0.1 API 稳定性与兼容政策](docs/zh/api-stability.md)
@@ -30,7 +31,7 @@ pywing 是一个使用 Python（而不是 Rust）构建的轻量级跨平台桌�
 
 ```bash
 uv init my-app && cd my-app
-uv add pywing
+uv add "pywing==0.1.0rc1"
 uv run pyw init
 uv run pyw dev
 ```
@@ -47,4 +48,4 @@ CLI、窗口、IPC 与插件参考：[`docs/zh/cli.md`](docs/zh/cli.md)、[`docs
 
 构建、启动、内存与 IPC 实测基线：[可复现基准测试](docs/zh/benchmarks.md)
 
-文档站（VitePress，beta）：源码位于 [`docs/`](docs/)，本地预览：`cd docs && npm install && npm run dev`。
+文档站（VitePress，0.1 RC）：源码位于 [`docs/`](docs/)，本地预览：`cd docs && npm install && npm run dev`。

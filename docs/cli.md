@@ -10,8 +10,8 @@ failure exits nonzero. Documented `--json` schemas may gain fields.
 Install with pip (uv is optional):
 
 ```bash
-python -m pip install pywing
-# optional: uv add pywing
+python -m pip install "pywing==0.1.0rc1"
+# optional: uv add "pywing==0.1.0rc1"
 ```
 
 `pyw --help` and `pyw --version` are available after install.
@@ -41,7 +41,7 @@ overwritten; `.gitignore` is merged.
 
 ```bash
 mkdir my-app && cd my-app
-python -m pip install pywing
+python -m pip install "pywing==0.1.0rc1"
 pyw init
 npm install
 pyw dev

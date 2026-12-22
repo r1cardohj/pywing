@@ -76,6 +76,8 @@ jobs:
           ls -la src/pywing/platforms/mac/bin/
           ls -la src/pywing/platforms/win/bin/
       - uses: astral-sh/setup-uv@v5
+      - name: Check lockstep release versions
+        run: python3 scripts/check_release_versions.py
       - name: Check tag matches package version
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
@@ -154,6 +156,7 @@ jobs:
         run: npm install -g npm@latest
       - name: Install and verify
         run: |
+          python3 ../../scripts/check_release_versions.py
           npm ci
           npm test
           npm run typecheck
@@ -161,9 +164,13 @@ jobs:
         run: |
           set -euo pipefail
           version="$(node -p "require('./package.json').version")"
+          release_tag="latest"
+          if [[ "$version" == *-* ]]; then
+            release_tag="rc"
+          fi
           if npm view "@pywing/api@${version}" version >/dev/null 2>&1; then
             echo "Already published @pywing/api@${version} — skipping"
             exit 0
           fi
-          echo "Publishing @pywing/api@${version}"
-          npm publish --access public
+          echo "Publishing @pywing/api@${version} with dist-tag ${release_tag}"
+          npm publish --access public --tag "$release_tag"
