@@ -77,8 +77,9 @@ pyw dev [--path DIRECTORY] [--reload/--no-reload]
 入口。默认 `--reload` 会在后端文件变化时重启 Python；前端修改由 Vite HMR
 处理。`--no-reload` 只在当前进程中运行一次入口。
 
-支持 Windows、macOS 和 Linux。Linux 需要 GTK 3 与 WebKitGTK。找不到
-`pywing.toml`，或 `dev_url` 端口已被占用时，命令会失败。
+支持 Windows、macOS 和 Linux。Linux 需要 GTK 3 与 WebKitGTK 4.1，已声明环境见
+[Linux Preview 矩阵](/zh/linux-preview)。找不到 `pywing.toml`，或 `dev_url`
+端口已被占用时，命令会失败。
 
 ## `pyw build`
 
@@ -99,12 +100,12 @@ pyw build [--path DIRECTORY] [--console/--no-console]
 | `installer` | 仅 Windows |
 
 `--console` 会在 Windows 以及 macOS `.app` 包上附加控制台。`--no-sign` 跳过
-macOS 签名与公证。Linux 目录包在运行时仍需要系统 GTK 3 与 WebKitGTK。
+macOS 签名与公证。Linux 目录包在运行时仍需要系统 GTK 3 与 WebKitGTK 4.1。
 
-Windows ZIP 与安装包验证、升级检查和签名检查见
-[Windows 发布清单](/zh/windows-release)。完整打包指南（额外资源、裁剪）
-仍在编写。稳定的 `[app]` / `[build]` 键见
-[稳定性契约](/zh/api-stability)。
+完整的维护示例流程、额外资源、裁剪与故障修复见
+[打包与故障排查指南](/zh/packaging)。Windows ZIP 与安装包验证、升级检查和
+签名检查见 [Windows 发布清单](/zh/windows-release)。稳定的 `[app]` /
+`[build]` 键见[稳定性契约](/zh/api-stability)。
 
 ## `pyw plugin new`
 

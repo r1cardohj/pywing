@@ -32,6 +32,8 @@ CLI、窗口、IPC 与插件参考：[`docs/zh/cli.md`](docs/zh/cli.md)、[`docs
 
 插件开发指南：[编写 pywing 插件](docs/zh/plugins.md)
 
+构建、安装与故障排查：[打包指南](docs/zh/packaging.md)。Linux 仅支持经过有限验证的 [Preview](docs/zh/linux-preview.md)。
+
 不启动桌面壳的前端测试：[前端 Mock](docs/zh/frontend-mocks.md)（`@pywing/api/mocks` 的 `mockInvoke`）
 
 构建、启动、内存与 IPC 实测基线：[可复现基准测试](docs/zh/benchmarks.md)

@@ -17,8 +17,14 @@ class PywingSchemeHandler:
 
     def __init__(self, asset_root: Path) -> None:
         self.asset_root = asset_root
+        self._context: WebKit2.WebContext | None = None
 
     def register(self, context: WebKit2.WebContext) -> None:
+        # Keep the WebContext wrapper alive until interpreter shutdown. If it
+        # is collected early, WebKitGTK releases the default context in C exit
+        # handlers after Python finalization and calls back into the freed
+        # interpreter while tearing down the scheme callback (segfault).
+        self._context = context
         context.register_uri_scheme("pywing", self.handle_request)
 
     def handle_request(self, request: WebKit2.URISchemeRequest) -> None:

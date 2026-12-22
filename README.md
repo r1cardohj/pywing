@@ -32,6 +32,8 @@ CLI, window, IPC, and plugin references: [`docs/cli.md`](docs/cli.md), [`docs/wi
 
 Plugin guide: [Writing plugins](docs/plugins.md)
 
+Build, install, and troubleshoot an app: [Packaging guide](docs/packaging.md). Linux is a narrowly verified [Preview](docs/linux-preview.md).
+
 Frontend tests without the desktop shell: [Frontend mocks](docs/frontend-mocks.md) (`mockInvoke` from `@pywing/api/mocks`)
 
 Measured build, startup, memory, and IPC baseline: [Reproducible benchmarks](docs/benchmarks.md)

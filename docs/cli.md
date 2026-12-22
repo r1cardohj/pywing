@@ -81,7 +81,8 @@ entry. Default `--reload` restarts Python when backend files change; Vite HMR
 covers frontend edits. `--no-reload` runs the entry once in the current
 process.
 
-Supported hosts: Windows, macOS, and Linux. Linux needs GTK 3 and WebKitGTK.
+Supported hosts: Windows, macOS, and Linux. Linux needs GTK 3 and WebKitGTK
+4.1; its declared environments are listed in the [Linux Preview matrix](/linux-preview).
 The command fails if `pywing.toml` is missing or the `dev_url` port is already
 taken.
 
@@ -105,14 +106,13 @@ Runs `[build].before_build_command` (template: `npm run build`) unless
 
 `--console` attaches a console on Windows, and on macOS `.app` bundles.
 `--no-sign` skips macOS signing and notarization. Linux directory bundles still
-need system GTK 3 and WebKitGTK at runtime.
+need system GTK 3 and WebKitGTK 4.1 at runtime.
 
-Windows ZIP and installer verification, upgrade checks, and signature
-inspection are in the
-[Windows release checklist](/windows-release). A full packaging guide
-(extra resources, pruning) is still being written. Stable `[app]` /
-`[build]` keys are listed in the
-[stability contract](/api-stability#cli-and-configuration).
+See the [packaging and troubleshooting guide](/packaging) for a complete
+maintained-example workflow, extra resources, pruning, and remediation. Windows
+ZIP and installer verification, upgrade checks, and signature inspection are in
+the [Windows release checklist](/windows-release). Stable `[app]` / `[build]`
+keys are listed in the [stability contract](/api-stability#cli-and-configuration).
 
 ## `pyw plugin new`
 

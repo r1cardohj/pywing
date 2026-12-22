@@ -362,7 +362,9 @@ handler 只接收对应注册项的 `Pressed`/`Released` 事件。底层 `global
 快捷键支持 `Ctrl`/`Control`、`Alt`/`Option`、`Shift`、
 `Command`/`Cmd`/`Super`/`Win`/`Meta`、`CommandOrControl`/`CmdOrCtrl`，以及字母、数字、
 `F1`–`F24` 和常见命名按键（`Space`、`Enter`、`Tab`、`Escape`、方向键、`PageUp`、
-`PageDown` 等）。没有 X11 的 Wayland 环境会返回 `NotSupportedError`。
+`PageDown` 等）。Linux 全局快捷键需要 X11；纯 Wayland 会返回
+`NotSupportedError`。X11/XWayland 路径只是尽力兼容，不代表原生 Wayland 支持。
+详见 [Linux Preview 矩阵](/zh/linux-preview)。
 
 ## 测试与发布
 

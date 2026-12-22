@@ -59,6 +59,8 @@ refuses to overwrite existing files). To create a subdirectory instead:
 ## Documentation
 
 - [CLI reference](/cli) — `init`, `new`, `dev`, `build`, `plugin`, `doctor`
+- [Packaging and troubleshooting](/packaging)
+- [Linux Preview support matrix](/linux-preview)
 - [Window API](/window)
 - [Commands, events, and errors](/ipc)
 - [Security](/security)
@@ -67,5 +69,3 @@ refuses to overwrite existing files). To create a subdirectory instead:
 - [Reproducible benchmarks](/benchmarks)
 - [Writing plugins](/plugins)
 - [Frontend mocks](/frontend-mocks)
-
-A dedicated packaging guide is still planned.
