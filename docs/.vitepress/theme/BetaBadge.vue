@@ -1,5 +1,5 @@
 <template>
-  <span class="beta-badge" title="Beta software — APIs may change at any time">
-    BETA
+  <span class="beta-badge" title="0.1 release candidate — pin exact package versions">
+    RC
   </span>
 </template>

@@ -142,7 +142,7 @@ class InvokeError extends Error {
 | `timeout` | 桥接未在时限内就绪。这不是版本不匹配 |
 
 0.1 契约还列出了 `command_not_found`、`invalid_arguments`、`not_supported`
-和 `internal_error`。在当前 `0.0.x` 运行时中，Python 命令失败时 `invoke()`
+和 `internal_error`。在 `0.1.0rc1` 中，Python 命令失败时 `invoke()`
 仍会以普通 `Error` 拒绝，消息为后端异常文本。不要解析这段文本。生产环境的
 IPC 回复不包含 Python traceback；仅当 `App(debug=True)` 时才会附带该字段。
 WebView 信任边界见 [安全](/zh/security)。

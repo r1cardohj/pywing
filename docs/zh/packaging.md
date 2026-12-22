@@ -9,7 +9,7 @@
 ## 支持等级与机器角色
 
 0.1 的目标是 Windows 生产试用就绪、macOS beta 和 Linux Preview。发布级
-门槛见 [Beta 状态](/zh/beta)，Linux 的限定范围见
+门槛见 [RC 状态](/zh/beta)，Linux 的限定范围见
 [Linux Preview 矩阵](/zh/linux-preview)。macOS 公证和干净机器签名验证仍是
 独立发布门槛；未签名的本地构建不能称为已公证发布版本。
 

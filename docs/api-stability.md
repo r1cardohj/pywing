@@ -5,8 +5,8 @@
 ::: warning 0.1 target contract
 This page defines the accepted API boundary for `0.1.0`, tracked in
 [issue #19](https://github.com/r1cardohj/pywing/issues/19). The compatibility
-promise starts at `0.1.0`; current `0.0.x` releases and implementation details
-may not conform yet.
+promise starts at final `0.1.0`; `0.0.x` releases, `0.1.0rc1`, and
+implementation details may not conform yet.
 :::
 
 pywing intentionally freezes a **small, useful core**. Advanced window,

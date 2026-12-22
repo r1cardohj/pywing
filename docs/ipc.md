@@ -149,7 +149,7 @@ Codes that `@pywing/api` already raises:
 | `timeout` | The bridge did not become ready in time. This is not a version mismatch |
 
 The 0.1 contract also names `command_not_found`, `invalid_arguments`,
-`not_supported`, and `internal_error`. On the current `0.0.x` runtime, a
+`not_supported`, and `internal_error`. In `0.1.0rc1`, a
 failed Python command still rejects `invoke()` with a generic `Error` whose
 message is the backend exception text. Do not parse that text. Production
 IPC replies omit Python tracebacks; `traceback` is included only when

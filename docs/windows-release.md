@@ -49,7 +49,7 @@ load the native shim on a PC that lacks `MSVCP140.dll`.
 On the build machine, from a clean app directory:
 
 ```bat
-python -m pip install pywing
+python -m pip install "pywing==0.1.0rc1"
 pyw init
 npm install
 pyw doctor
@@ -194,7 +194,7 @@ macOS signing and notarization credentials are a separate release gate.
 
 Copy this list into the release notes and fill in the blanks.
 
-- [ ] Build machine: `python -m pip install pywing` (uv optional)
+- [ ] Build machine: `python -m pip install "pywing==0.1.0rc1"` (uv optional)
 - [ ] `pyw doctor` exits 0 (WebView2 present)
 - [ ] `pyw build --bundle zip` succeeds with no `cl.exe` on `PATH`
 - [ ] `pyw build --bundle installer` succeeds (Inno Setup 6 on the build machine)

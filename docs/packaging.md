@@ -9,7 +9,7 @@ You do not need to read the framework source or create another demo app.
 ## Support tiers and machine roles
 
 0.1 targets Windows production-trial readiness, macOS beta, and Linux Preview.
-See [Beta status](/beta) for the release-wide gates and the
+See [RC status](/beta) for the release-wide gates and the
 [Linux Preview matrix](/linux-preview) for Linux's intentionally narrow scope.
 macOS notarization and clean-machine signing remain a separate release gate;
 unsigned local builds must not be described as notarized releases.

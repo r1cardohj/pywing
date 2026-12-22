@@ -8,8 +8,8 @@ documentation or official source repositories, checked on **2026-12-22**. It
 compares architecture, packaging, and documented support—not maturity rankings.
 Other projects' support policies are not equivalent to pywing's release tiers.
 
-The pywing entries describe the **0.1 target**. Current `0.0.x` packages remain
-Beta; see [Beta status & stability](/beta).
+The pywing entries describe the **0.1 target**. The current `0.1.0rc1` packages
+are prereleases; see [RC status & stability](/beta).
 :::
 
 ## At a glance
@@ -108,7 +108,7 @@ tracks that external credential-dependent gate.
 
 ### pywing
 
-- [Beta status, support matrix, and stability](/beta)
+- [RC status, support matrix, and stability](/beta)
 - [Packaging and troubleshooting](/packaging)
 - [Windows release procedure](/windows-release)
 - [Linux Preview matrix](/linux-preview)

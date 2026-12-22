@@ -9,8 +9,8 @@
 使用 pip 安装（uv 可选）：
 
 ```bash
-python -m pip install pywing
-# 可选：uv add pywing
+python -m pip install "pywing==0.1.0rc1"
+# 可选：uv add "pywing==0.1.0rc1"
 ```
 
 安装后可使用 `pyw --help` 和 `pyw --version`。
@@ -38,7 +38,7 @@ pyw init [--name TEXT]
 
 ```bash
 mkdir my-app && cd my-app
-python -m pip install pywing
+python -m pip install "pywing==0.1.0rc1"
 pyw init
 npm install
 pyw dev

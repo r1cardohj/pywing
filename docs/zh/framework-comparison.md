@@ -7,8 +7,8 @@
 Electron，资料核对日期为 **2026-12-22**。对比内容是架构、打包方式和公开的支持政策，
 不是成熟度排名。其他项目的支持政策与 pywing 的发布层级并不等价。
 
-pywing 一栏描述的是 **0.1 目标**。当前 `0.0.x` 包仍处于 Beta 阶段；
-见 [Beta 状态与稳定性](/zh/beta)。
+pywing 一栏描述的是 **0.1 目标**。当前 `0.1.0rc1` 包是预发布版本；
+见 [RC 状态与稳定性](/zh/beta)。
 :::
 
 ## 概览
@@ -97,7 +97,7 @@ macOS 仍保持 **Beta**，因为签名、公证和干净机器发布验证尚�
 
 ### pywing
 
-- [Beta 状态、支持矩阵与稳定性](/zh/beta)
+- [RC 状态、支持矩阵与稳定性](/zh/beta)
 - [打包与故障排查](/zh/packaging)
 - [Windows 发布流程](/zh/windows-release)
 - [Linux Preview 矩阵](/zh/linux-preview)

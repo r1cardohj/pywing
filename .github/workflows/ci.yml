@@ -39,6 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check lockstep release versions
+        run: python3 scripts/check_release_versions.py
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true

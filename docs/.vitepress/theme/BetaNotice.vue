@@ -7,8 +7,8 @@ const isZh = computed(() => lang.value.toLowerCase().startsWith("zh"));
 const link = computed(() => (isZh.value ? "/zh/beta" : "/beta"));
 const text = computed(() =>
   isZh.value
-    ? "pywing 目前处于 Beta 阶段，API 随时可能发生不兼容变更。"
-    : "pywing is in Beta — APIs may change at any time without notice."
+    ? "pywing 0.1.0rc1 是候选发布版本，请锁定相互匹配的精确包版本。"
+    : "pywing 0.1.0rc1 is a release candidate — pin exact, matching package versions."
 );
 const linkLabel = computed(() =>
   isZh.value ? "了解详情" : "Learn more"
