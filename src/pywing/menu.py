@@ -15,6 +15,9 @@ class MenuItem:
 
     - Leaf: set ``action`` (``show`` / ``hide`` / ``quit`` or a zero-arg callable).
     - Parent: set ``submenu`` to nest another ``Menu`` (``action`` is ignored).
+    - ``accelerator``: optional display-only hint text (e.g. ``"Ctrl+S"``) shown
+      next to leaf labels on Windows and Linux. It does not register or route
+      keyboard shortcuts; handle key events in your frontend.
     """
 
     id: str
@@ -22,6 +25,22 @@ class MenuItem:
     action: MenuAction | None = None
     enabled: bool = True
     submenu: Menu | None = None
+    accelerator: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.accelerator is None:
+            return
+        clean = str(self.accelerator).strip()
+        if any(ord(ch) < 32 for ch in clean):
+            raise ValueError("MenuItem.accelerator must not contain control characters")
+        object.__setattr__(self, "accelerator", clean or None)
+
+
+def menu_display_label(item: MenuItem, separator: str = "\t") -> str:
+    """Native label with optional display-only accelerator hint (leaves only)."""
+    if item.submenu is not None or not item.accelerator:
+        return item.label
+    return f"{item.label}{separator}{item.accelerator}"
 
 
 @dataclass(frozen=True)

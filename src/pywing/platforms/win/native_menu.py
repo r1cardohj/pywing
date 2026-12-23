@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import win32con
 import win32gui
 
-from pywing.menu import Menu, MenuItem
+from pywing.menu import Menu, MenuItem, menu_display_label
 
 _ID_BASE = 5000
 
@@ -57,7 +57,9 @@ def _append_items(
         flags = win32con.MF_STRING
         if not item.enabled:
             flags |= win32con.MF_GRAYED
-        win32gui.AppendMenu(handle, flags, next_id, item.label)
+        win32gui.AppendMenu(
+            handle, flags, next_id, menu_display_label(item)
+        )
         id_map[next_id] = item
         next_id += 1
     return next_id
