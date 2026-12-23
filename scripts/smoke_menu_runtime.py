@@ -1,20 +1,23 @@
-"""Windows GUI smoke for runtime menu updates (set_checked / set_enabled).
+"""Windows GUI smoke for runtime menu updates (set_checked / set_enabled / popup).
 
-Exercises real Win32 HMENU state transitions via three caller paths:
-1. Frontend IPC ``menu_set_checked`` / ``menu_set_enabled`` commands.
-2. Python ``pywing.menu.set_checked`` / ``set_enabled`` from a native menu action
-   callback running on the UI thread (must run inline, never deadlock).
-3. Python calls from a background worker thread (marshalled to the UI thread).
+Runs on a real App window with a native menu bar and verifies:
+1. Frontend IPC ``menu_set_checked`` / ``menu_set_enabled`` updates HMENU state.
+2. Python ``set_checked`` / ``set_enabled`` from a UI-thread menu action callback
+   (inline execution, never deadlocks) and from a worker thread (marshalled).
+3. ``menu.popup`` (via ``menu_popup`` IPC) returns the selected item id when keys
+   pick a menu item, and returns null when Esc dismisses the popup.
 """
 
 from __future__ import annotations
 
+import ctypes
 import json
 import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import win32con
 import win32gui
@@ -23,20 +26,29 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from pywing import App, Menu, MenuItem, command, get_window  # noqa: E402
+from pywing import App, Menu, MenuItem, command, emit, get_window  # noqa: E402
 from pywing.menu import set_checked, set_enabled  # noqa: E402
+from pywing.platforms.win.native_menu import client_css_to_screen  # noqa: E402
 
-RESULT: dict[str, object] = {
+RESULT: dict[str, Any] = {
     "js": None,
     "toggle_called": 0,
+    "popup": {},
     "passed": False,
     "error": "timeout",
 }
+_USER32 = ctypes.windll.user32
 
 
 @command(name="_smoke_menu_js_done")
 def _js_done(r1: bool = False, r2: bool = False, r3: bool = True) -> str:
     RESULT["js"] = [r1, r2, r3]
+    return "ok"
+
+
+@command(name="_smoke_popup_result")
+def _popup_result(stage: str = "", picked: Any = None) -> str:
+    RESULT["popup"][stage] = picked
     return "ok"
 
 
@@ -52,6 +64,48 @@ def _menu_states(sub: int, count: int = 3) -> list[tuple[bool, bool]]:
         st = win32gui.GetMenuState(sub, i, win32con.MF_BYPOSITION)
         out.append((bool(st & win32con.MF_CHECKED), bool(st & win32con.MF_GRAYED)))
     return out
+
+
+def _popup_windows() -> list[int]:
+    found: list[int] = []
+
+    def cb(hwnd: int, _lparam) -> bool:
+        if win32gui.IsWindowVisible(hwnd) and win32gui.GetClassName(hwnd) == "#32768":
+            found.append(hwnd)
+        return True
+
+    win32gui.EnumWindows(cb, None)
+    return found
+
+
+def _wait_popup_window(timeout: float, exclude: set[int] | None = None) -> int | None:
+    exclude = exclude or set()
+    deadline = time.perf_counter() + timeout
+    while time.perf_counter() < deadline:
+        for hwnd in _popup_windows():
+            if hwnd not in exclude and win32gui.IsWindow(hwnd):
+                return hwnd
+        time.sleep(0.05)
+    return None
+
+
+def _post_menu_key(hwnd: int, vk: int) -> None:
+    scan = _USER32.MapVirtualKeyW(vk, 0)
+    try:
+        win32gui.PostMessage(hwnd, win32con.WM_KEYDOWN, vk, 1 | (scan << 16))
+    except win32gui.error:
+        return
+    time.sleep(0.04)
+    try:
+        # Menu may already be closed/destroyed by the keydown above — ignore.
+        win32gui.PostMessage(hwnd, win32con.WM_KEYUP, vk, 1 | (scan << 16) | (3 << 30))
+    except win32gui.error:
+        pass
+
+
+def _dismiss_any_popup() -> None:
+    for hwnd in _popup_windows():
+        _post_menu_key(hwnd, 0x1B)
 
 
 def main() -> int:
@@ -109,10 +163,45 @@ def main() -> int:
             states3 = _menu_states(sub)
             assert states3 == [(False, True), (False, False), (False, False)], f"after worker thread got {states3}"
 
+            # Context popup 1: CSS x/y position + select 2nd enabled item ("rename").
+            emit("popup-go", {"stage": "select"})
+            popup_hwnd = _wait_popup_window(10.0)
+            assert popup_hwnd is not None, "select popup #32768 did not appear"
+            left, top = win32gui.GetWindowRect(popup_hwnd)[:2]
+            exp_x, exp_y = client_css_to_screen(hwnd, 140, 90)
+            assert abs(left - exp_x) < 45 and abs(top - exp_y) < 45, (
+                f"popup position ({left},{top}) far from expected ({exp_x},{exp_y})"
+            )
+            for vk in (0x28, 0x28, 0x0D):  # Down, Down (skips separator), Return
+                _post_menu_key(popup_hwnd, vk)
+                time.sleep(0.2)
+            deadline = time.perf_counter() + 10.0
+            while time.perf_counter() < deadline and "select" not in RESULT["popup"]:
+                time.sleep(0.05)
+            assert RESULT["popup"].get("select") == "rename", f"unexpected select result: {RESULT['popup']}"
+
+            # Context popup 2: default cursor position + Esc dismissal -> null.
+            emit("popup-go", {"stage": "cancel"})
+            cancel_hwnd = _wait_popup_window(10.0, exclude={popup_hwnd})
+            assert cancel_hwnd is not None, "cancel popup #32768 did not appear"
+            for _attempt in range(3):
+                if "cancel" in RESULT["popup"]:
+                    break
+                _post_menu_key(cancel_hwnd, 0x1B)  # VK_ESCAPE
+                time.sleep(0.3)
+            deadline = time.perf_counter() + 10.0
+            while time.perf_counter() < deadline and "cancel" not in RESULT["popup"]:
+                time.sleep(0.05)
+            assert "cancel" in RESULT["popup"] and RESULT["popup"]["cancel"] is None, (
+                f"unexpected cancel result: {RESULT['popup']}"
+            )
+
             RESULT["passed"] = True
             RESULT["error"] = ""
         except Exception as exc:  # noqa: BLE001 - reported in JSON summary
             RESULT["error"] = str(exc)
+            _dismiss_any_popup()
+            time.sleep(0.3)
         finally:
             get_window().quit()
 
@@ -128,6 +217,22 @@ function run() {
     pywing.menu_set_checked({ item_id: "nope", checked: true })
   ]).then(([r1, r2, r3]) => pywing._smoke_menu_js_done({ r1, r2, r3 }))
     .catch(() => pywing._smoke_menu_js_done({ r1: false, r2: false, r3: true }));
+  if (window.pywing.listen) {
+    window.pywing.listen("popup-go", (ev) => {
+      const p = ev && ev.payload !== undefined ? ev.payload : ev;
+      const stage = p.stage;
+      const opts = stage === "select" ? { x: 140, y: 90 } : {};
+      const items = [
+        { id: "copy", label: "Copy", accelerator: "Ctrl+C" },
+        null,
+        { id: "rename", label: "Rename", checked: true },
+        { id: "disabled", label: "Disabled", enabled: false }
+      ];
+      pywing.menu_popup({ items, ...opts }).then((picked) => {
+        pywing._smoke_popup_result({ stage, picked: picked });
+      });
+    });
+  }
 }
 run();
 </script></body></html>""",
@@ -144,7 +249,7 @@ run();
         )
         app.frontend_dist = p
         threading.Thread(target=controller, daemon=True).start()
-        watchdog = threading.Timer(30.0, lambda: get_window().quit())
+        watchdog = threading.Timer(45.0, lambda: get_window().quit())
         watchdog.daemon = True
         watchdog.start()
         app.run()

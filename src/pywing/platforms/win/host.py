@@ -31,6 +31,8 @@ from pywing.platforms.win.native import Native
 from pywing.platforms.win.native_menu import (
     build_menu_bar,
     build_popup_menu,
+    client_css_to_screen,
+    popup_at,
     popup_at_cursor,
 )
 from pywing.platforms.win.tray_icon import (
@@ -484,11 +486,27 @@ def _run_ui_on_current_thread(app: App) -> None:
             win32gui.DrawMenuBar(primary_hwnd)
         return True
 
+    def _apply_popup(model: Any, x: float | None, y: float | None) -> str | None:
+        # Runs on the UI thread via win_ctrl; TrackPopupMenu is modal on that thread.
+        if not primary_hwnd or not win32gui.IsWindow(primary_hwnd):
+            raise RuntimeError("window is not available (App not running?)")
+        screen_x = screen_y = None
+        if x is not None and y is not None:
+            screen_x, screen_y = client_css_to_screen(primary_hwnd, x, y)
+        native = build_popup_menu(model, start_id=7000)
+        try:
+            cmd = popup_at(primary_hwnd, native, x=screen_x, y=screen_y)
+            picked = native.id_map.get(cmd) if cmd else None
+            return picked.id if picked is not None else None
+        finally:
+            native.destroy()
+
     install_menu_controller(
         RuntimeMenuController(
             run_on_ui=lambda fn: win_ctrl._call("ui_call", fn=fn),
             apply_checked=_apply_menu_checked,
             apply_enabled=_apply_menu_enabled,
+            apply_popup=_apply_popup,
         )
     )
 

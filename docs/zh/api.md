@@ -121,6 +121,46 @@ await menu.setEnabled("save", true);
 - 返回值：找到该 `id` 并更新返回 `True`，未找到返回 `False`（不抛异常）。`id` 为空或非字符串抛 `ValueError`；应用未运行时从 Python 调用抛 `RuntimeError`。
 - 作用范围：当前作用于主窗口的菜单栏（暂不含托盘右键菜单）。Linux GTK 下 `set_checked` 对原生勾选框控件生效，初始为普通 `Gtk.MenuItem`（初始 `checked=False`）的项在 Linux 上返回 `False`；Windows 与 macOS 支持任意叶子项更新勾选状态。
 
+#### 右键上下文弹出菜单（`popup` / `popup_menu`）
+
+弹出原生右键菜单并返回选中项的 `id`（用户按 Esc 或点外部取消则返回 `null` / `None`）。**当前版本支持 Windows**；macOS 和 Linux 暂抛 `NotSupportedError`（Python）或 Promise reject（JS），接口契约已按跨平台设计，后续补齐。
+
+```js
+import { menu } from "@pywing/api";
+
+// 在 contextmenu 事件里：可以传 e.clientX / e.clientY，也可以都不传（默认鼠标光标处）。
+window.addEventListener("contextmenu", async (e) => {
+  e.preventDefault();
+  const picked = await menu.popup(
+    [
+      { id: "rename", label: "重命名", accelerator: "F2" },
+      null, // 分隔线
+      { id: "enabled", label: "启用开关", checked: true },
+      { id: "more", label: "更多", submenu: [{ id: "export", label: "导出" }] },
+    ],
+    { x: e.clientX, y: e.clientY } // 不传 options（或不传 x/y）则弹在鼠标光标处
+  );
+  if (picked === "rename") {
+    // 在这里处理选中动作
+  }
+});
+```
+
+```python
+from pywing.menu import popup_menu
+
+picked = popup_menu(
+    [{"id": "ok", "label": "确定"}, None, {"id": "del", "label": "删除"}],
+    # x=120, y=80  # 可选 CSS 客户区坐标；不传则使用鼠标光标位置
+)
+```
+
+规则与行为说明：
+- 菜单项为 `{ id, label, enabled?, checked?, accelerator?, submenu? }`（`null` / `None` 表示分隔线），Python 端也可以直接传 `pywing.Menu` 对象。所有 `id` 必须是非空字符串且**整棵树内唯一**（含子菜单内的 id）；空列表或空子菜单会抛 `ValueError`。
+- **弹出菜单绝不自动执行 `MenuItem.action`**——底层会强制清空 `action`，避免选中后 Python 回调和前端逻辑执行两遍。由调用方根据返回的 `id`（或取消时的 `None` / `null`）处理。
+- 坐标：不传 `x`/`y`（或两者都省略）时弹在当前鼠标光标处；成对传入时为 `event.clientX` / `event.clientY`（相对 WebView 客户区的 CSS 像素，host 会自动加上客户区屏幕原点并按 DPI 缩放换算成物理屏幕坐标）。只传一个抛 `ValueError`。
+- 右键菜单项内同样支持原生 `checked` 勾选、`enabled` 置灰和 `accelerator` 提示文字。模态菜单在 UI 线程原生消息循环里运行，JS `await menu.popup(...)` 通过 IPC 正常异步返回，WebView 页面不会卡死。
+
 ### Python 侧窗口控制
 
 `from pywing import get_window` 获取主窗口控制器（`show`、`hide`、`close`、`set_title`、`set_size` 等）。多窗口或前端界面按钮控制窗口时，更推荐用前端 `getCurrentWindow()`。

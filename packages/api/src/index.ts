@@ -1,5 +1,5 @@
 export { invoke, isBridgeAvailable, whenBridgeReady } from "./core.js";
-export { menu, type MenuApi } from "./menu.js";
+export { menu, type MenuApi, type PopupMenuItem, type PopupMenuOptions } from "./menu.js";
 export { InvokeError } from "./errors.js";
 export { listen } from "./event.js";
 export {
