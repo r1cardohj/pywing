@@ -7,10 +7,9 @@ packages use version `0.1.0` and are published together. Unlike `0.1.0rc1`
 (which used npm dist-tag `rc`), `@pywing/api@0.1.0` is published to npm's
 **`latest`** dist-tag, so `npm install @pywing/api` now installs `0.1.0`.
 
-From this release, the compatibility policy in the
-[0.1 API stability contract](docs/api-stability.md) applies to Stable
-interfaces: no removal, renaming, required-parameter, return-shape, or
-incompatible default changes within `0.1.x`. Additive APIs and new optional
+From this release, stable APIs follow a compatibility policy: no removal,
+renaming, required-parameter, return-shape, or incompatible default changes
+within `0.1.x`. Additive APIs and new optional
 parameters are allowed.
 
 ### Install from an empty directory
@@ -37,8 +36,9 @@ npm install --save-exact @pywing/api@0.1.0
   frontend `frontend_dir` are skipped. Previously `import pytest` in `tests/`
   pulled `pytest` and `pygments` into production `site-packages` (observed as
   ~41 MB vs ~34 MB in a real editor bundle).
-- All `0.1.0rc1` capabilities, documentation, and CI gates are carried forward
-  unchanged. Feature additions (`fs` plugin #55, native menu enhancements #57,
+- Documentation consolidated into a single Quickstart and a single API
+  reference per language (Windows/macOS/Linux platform notes included).
+- All `0.1.0rc1` framework capabilities and CI gates are carried forward. Feature additions (`fs` plugin #55, native menu enhancements #57,
   close-request interception #58) and the Windows browser-accelerator default
   change (#56) are intentionally deferred to `0.1.x` releases.
 
@@ -60,7 +60,9 @@ npm install --save-exact @pywing/api@0.1.0
 - **macOS — Beta:** relies on CI `test (macos-latest)`, `fastbuild-smoke
   (macos-latest)`, and blocking `packaged-e2e (macos-latest)`.
 - **Linux — Preview:** only the combinations in the
-  [Linux Preview matrix](docs/linux-preview.md) are claimed.
+  the declared Linux Preview matrix (Ubuntu 24.04 x86_64 on X11 with
+  WebKitGTK 4.1, directory bundles; Wayland global shortcuts unsupported)
+  are claimed.
 
 ### Deferred and waived release gates (explicit maintainer decision for 0.1.0)
 

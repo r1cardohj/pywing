@@ -488,7 +488,7 @@ def _plugin_row_label(row: dict) -> str:
     return status + (f" ({', '.join(extra)})" if extra else "")
 
 
-_PLUGIN_GUIDE_URL = "https://github.com/r1cardohj/pywing/blob/master/docs/plugins.md"
+_PLUGIN_GUIDE_URL = "https://github.com/r1cardohj/pywing/blob/master/docs/api.md"
 
 _PLUGIN_TEMPLATE = '''"""Local pywing plugin: __NAME__.
 

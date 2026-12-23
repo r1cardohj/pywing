@@ -7,8 +7,7 @@ const base = process.env.VITEPRESS_BASE || "/";
 export default defineConfig({
   base,
   title: "pywing",
-  description:
-    "Lightweight cross-platform desktop app framework in Python (0.1).",
+  description: "Lightweight desktop apps with a Python backend and web frontend.",
   cleanUrls: true,
   lastUpdated: true,
   head: [
@@ -24,41 +23,13 @@ export default defineConfig({
       lang: "en",
       themeConfig: {
         nav: [
-          { text: "0.1 support", link: "/beta#platform-support" },
-          { text: "Compare", link: "/framework-comparison" },
-          { text: "CLI", link: "/cli" },
-          { text: "API", link: "/ipc" },
-          { text: "Plugins", link: "/plugins" },
+          { text: "Quickstart", link: "/" },
+          { text: "API", link: "/api" },
           { text: "GitHub", link: REPO },
         ],
         sidebar: [
-          {
-            text: "Guide",
-            items: [
-              { text: "0.1.0 release notes", link: `${REPO}/blob/master/CHANGELOG.md` },
-              { text: "0.1 support matrix", link: "/beta#platform-support" },
-              { text: "0.1 status & stability", link: "/beta" },
-              { text: "Known limitations", link: "/beta#known-limitations-and-release-gates" },
-              { text: "Framework comparison", link: "/framework-comparison" },
-              { text: "Benchmarks", link: "/benchmarks" },
-              { text: "Packaging & troubleshooting", link: "/packaging" },
-              { text: "Linux Preview matrix", link: "/linux-preview" },
-              { text: "0.1 API stability", link: "/api-stability" },
-              { text: "CLI", link: "/cli" },
-              { text: "Windows release checklist", link: "/windows-release" },
-              { text: "Writing plugins", link: "/plugins" },
-              { text: "Frontend mocks", link: "/frontend-mocks" },
-            ],
-          },
-          {
-            text: "API reference",
-            items: [
-              { text: "Window API", link: "/window" },
-              { text: "Commands, events, errors", link: "/ipc" },
-              { text: "Security", link: "/security" },
-              { text: "Plugin API", link: "/plugin-api" },
-            ],
-          },
+          { text: "Quickstart", link: "/" },
+          { text: "API", link: "/api" },
         ],
         outline: { label: "On this page" },
         docFooter: { prev: "Previous page", next: "Next page" },
@@ -67,8 +38,6 @@ export default defineConfig({
         sidebarMenuLabel: "Menu",
         darkModeSwitchLabel: "Appearance",
         footer: {
-          message:
-            "0.1.0 stable — compatibility promise for Stable APIs now in effect.",
           copyright: "Released under the MIT License",
         },
       },
@@ -79,41 +48,13 @@ export default defineConfig({
       link: "/zh/",
       themeConfig: {
         nav: [
-          { text: "0.1 支持", link: "/zh/beta#platform-support" },
-          { text: "框架对比", link: "/zh/framework-comparison" },
-          { text: "CLI", link: "/zh/cli" },
-          { text: "API", link: "/zh/ipc" },
-          { text: "插件", link: "/zh/plugins" },
+          { text: "快速开始", link: "/zh/" },
+          { text: "API", link: "/zh/api" },
           { text: "GitHub", link: REPO },
         ],
         sidebar: [
-          {
-            text: "指南",
-            items: [
-              { text: "0.1.0 发布说明", link: `${REPO}/blob/master/CHANGELOG.md` },
-              { text: "0.1 支持矩阵", link: "/zh/beta#platform-support" },
-              { text: "0.1 状态与稳定性", link: "/zh/beta" },
-              { text: "已知限制", link: "/zh/beta#known-limitations-and-release-gates" },
-              { text: "框架对比", link: "/zh/framework-comparison" },
-              { text: "基准测试", link: "/zh/benchmarks" },
-              { text: "打包与故障排查", link: "/zh/packaging" },
-              { text: "Linux Preview 矩阵", link: "/zh/linux-preview" },
-              { text: "0.1 API 稳定性", link: "/zh/api-stability" },
-              { text: "CLI", link: "/zh/cli" },
-              { text: "Windows 发布清单", link: "/zh/windows-release" },
-              { text: "编写插件", link: "/zh/plugins" },
-              { text: "前端 Mock", link: "/zh/frontend-mocks" },
-            ],
-          },
-          {
-            text: "API 参考",
-            items: [
-              { text: "窗口 API", link: "/zh/window" },
-              { text: "命令、事件与错误", link: "/zh/ipc" },
-              { text: "安全", link: "/zh/security" },
-              { text: "插件 API", link: "/zh/plugin-api" },
-            ],
-          },
+          { text: "快速开始", link: "/zh/" },
+          { text: "API", link: "/zh/api" },
         ],
         outline: { label: "本页目录" },
         docFooter: { prev: "上一页", next: "下一页" },
@@ -122,7 +63,6 @@ export default defineConfig({
         sidebarMenuLabel: "菜单",
         darkModeSwitchLabel: "外观",
         footer: {
-          message: "0.1.0 正式版 — Stable API 兼容承诺已生效。",
           copyright: "基于 MIT 许可证发布",
         },
       },

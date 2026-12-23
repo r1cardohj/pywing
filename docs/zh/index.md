@@ -1,80 +1,177 @@
----
-layout: home
+# 快速开始
 
-hero:
-  name: pywing
-  text: 用 Python 和系统 WebView 构建桌面应用
-  tagline: 0.1.0 正式版 — Python 后端、Vite 前端、系统 WebView。
-  image:
-    src: /mascot.png
-    alt: pywing 吉祥物
-  actions:
-    - theme: brand
-      text: RC 状态与稳定性
-      link: /zh/beta
-    - theme: alt
-      text: CLI 参考
-      link: /zh/cli
-    - theme: alt
-      text: 编写插件
-      link: /zh/plugins
-    - theme: alt
-      text: GitHub
-      link: https://github.com/r1cardohj/pywing
+[English](/) | [中文](/zh/)
 
-features:
-  - title: 系统 WebView
-    details: Windows 上使用 WebView2，macOS 上使用 WKWebView，Linux 上使用 WebKitGTK，不打包浏览器内核。
-  - title: Python 后端
-    details: 在 Python 3.12+ 中定义异步命令、发送事件，并直接调用系统原生 API。
-  - title: Vite 前端
-    details: 类型化的 @pywing/api 绑定，以及无需桌面壳即可测试前端的 mockInvoke。
-  - title: 轻量打包
-    details: pyw build 通过 fastbuild 打包精简的独立 Python 运行时。
----
+pywing 用 **Python 后端 + Web 前端** 构建桌面应用，界面由**系统自带 WebView** 渲染（Windows 为 WebView2，macOS 为 WKWebView，Linux 为 WebKitGTK），不打包 Chromium。后端用 `@command` 暴露 Python 函数，前端用 `invoke()` 调用。
 
-::: tip 0.1.0 正式版
-**`pywing==0.1.0` 与 `@pywing/api@0.1.0`** 是首个 0.1 正式版：Stable 接口的
-[兼容承诺](/zh/api-stability)现已生效。各平台层级不同（Windows 生产试用就绪、
-macOS Beta、Linux Preview）；未签名产物与豁免门槛请阅读发布说明。
+## 环境要求
 
-支持层级与发布门槛见 [0.1 状态与稳定性](/zh/beta)。
-:::
+- **Python 3.12+**、**Node.js 20+**。
+- **Windows 10/11**（WebView2，一般系统已预装）—— 首要支持平台。
+- **macOS**（WKWebView）—— Beta。没有 Apple Developer 证书时可用 `pyw build --no-sign` 打包未签名应用。
+- **Linux（Preview）** —— 仅支持 Ubuntu 24.04 x86_64、X11、WebKitGTK 4.1，打包格式为目录包。先装系统库；若 venv 里 `import gi` 失败，加上 `--system-site-packages` 重建虚拟环境：
 
-## 快速开始
+  ```bash
+  sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1
+  python3 -m venv --system-site-packages .venv
+  ```
+
+## 1. 创建并运行应用
 
 ```bash
+python -m pip install pywing
 mkdir my-app && cd my-app
-python -m pip install "pywing==0.1.0"
 pyw init
 npm install
 pyw dev
 ```
 
-`pyw init` 会把 Vite + `src-pywing` 脚手架写入**当前目录**（若目标文件已存在则拒绝覆盖）。
-若要新建子目录，可用：`pyw new my-app`。uv 是可选的（`uv add "pywing==0.1.0"` /
-`uv run pyw init`）。
+也可以直接新建子目录：`pyw new my-app`（首次 `pyw dev` 若缺少 `node_modules` 会自动执行 `npm install`）。
 
-## 文档
+- `pyw dev` 会启动 Vite 开发服务器并以调试模式打开原生窗口。前端修改热更新；修改 `src-pywing/` 下的 Python 文件会自动重启后端（加 `--no-reload` 可关闭）。
 
-### 支持与项目政策
+常用命令：
 
-- [0.1.0 发布说明](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)
-- [0.1 平台支持矩阵](/zh/beta#platform-support) — Windows 生产试用就绪、macOS Beta、Linux Preview，以及 CI 边界
-- [已知限制与发布门槛](/zh/beta#known-limitations-and-release-gates)
-- [0.1 API 稳定性与兼容政策](/zh/api-stability)
-- [框架对比](/zh/framework-comparison) — pywing、pywebview、PyTauri 和 Electron，不含未实测的性能声明
+| 命令 | 作用 |
+| --- | --- |
+| `pyw init` | 在当前目录生成脚手架（已有同名文件时拒绝覆盖）。 |
+| `pyw new my-app` | 在 `./my-app` 子目录生成脚手架。 |
+| `pyw dev` | 启动 Vite + 桌面窗口，后端代码改动自动重载。 |
+| `pyw build` | 执行前端构建并用 fastbuild 打包到 `dist/`。 |
+| `pyw build --bundle zip` | 打包为 `.zip`（Windows 支持 `dir`/`zip`/`installer`；macOS 支持 `app`/`dmg`/`zip`）。 |
+| `pyw build --bundle installer` | Windows Inno Setup 安装包（需安装 Inno Setup 6）。 |
+| `pyw doctor` | 检查 WebView、GTK、工具链和配置（`--json` 输出 JSON）。 |
 
-### 指南与 API 参考
+## 2. 目录结构
 
-- [CLI 参考](/zh/cli) — `init`、`new`、`dev`、`build`、`plugin`、`doctor`
-- [打包与故障排查](/zh/packaging)
-- [Linux Preview 支持矩阵](/zh/linux-preview)
-- [Windows 干净机器与发布清单](/zh/windows-release)
-- [窗口 API](/zh/window)
-- [命令、事件与错误](/zh/ipc)
-- [安全](/zh/security)
-- [插件 API](/zh/plugin-api)
-- [可复现基准测试](/zh/benchmarks)
-- [编写插件](/zh/plugins)
-- [前端 Mock](/zh/frontend-mocks)
+```text
+my-app/
+├── pywing.toml          # 应用、插件和打包配置
+├── src-pywing/
+│   └── main.py          # Python 入口（由 [app] entry 指定）
+├── src/                 # 前端源码（Vite 入口）
+│   └── main.js
+├── index.html
+└── package.json
+```
+
+`pyw build` 把前端构建到 `dist-frontend/`，运行时通过 `pywing://localhost/` 加载。
+
+## 3. 编写 Python 命令并推送事件
+
+编辑 `src-pywing/main.py`：
+
+```python
+import asyncio
+from pathlib import Path
+from pywing import App, command, emit
+from pywing.project import resolve_app_root
+
+ROOT = resolve_app_root(Path(__file__).resolve())
+
+@command
+def add(a: int, b: int) -> int:
+    return a + b
+
+@command
+async def count_to(n: int = 5) -> str:
+    for i in range(1, n + 1):
+        await asyncio.sleep(0.2)
+        emit("progress", {"current": i, "total": n})
+    return "done"
+
+if __name__ == "__main__":
+    App(base_dir=ROOT).run()
+```
+
+- 前端调用 `invoke("add", { a: 2, b: 3 })`，参数**按参数名匹配**；未传的参数使用函数默认值。
+- 普通 `def` 和 `async def` 都支持。普通 `def` 会在工作线程执行，阻塞式文件/网络 IO 不会卡住窗口；`emit()` 可跨线程调用。
+- 返回值需可 JSON 序列化（dict、list、字符串、数字、布尔、`None`）。
+
+## 4. 前端调用后端与监听事件
+
+在 `src/main.js`（或 `.ts`）中：
+
+```js
+import { invoke, listen } from "@pywing/api";
+
+const sum = await invoke("add", { a: 2, b: 3 }); // 5
+
+const stop = listen("progress", (event) => {
+  console.log(event.payload.current, "/", event.payload.total);
+});
+
+// 取消监听：stop();
+```
+
+## 5. 配置文件 `pywing.toml`
+
+`pyw init` 生成的默认配置即可直接用。常用字段：
+
+```toml
+[app]
+name = "my-app"
+entry = "src-pywing/main.py"
+title = "My App"
+width = 960
+height = 640
+url = "pywing://localhost/"
+
+# 按名称启用内置插件（完整列表见 API 文档）
+[plugins]
+dialogs = true
+clipboard = true
+notifications = true
+
+# 仅当需要加载远程 https 页面时配置。列入的 origin 能调用所有 Python 命令，
+# 只加入完全信任的来源。
+# [security]
+# remote_origins = ["https://app.example.com"]
+
+[build]
+frontend_dir = "src"
+frontend_dist = "dist-frontend"
+bundle = "dir"              # "dir", "zip", "app", "dmg", "installer"
+# files = ["pywing.toml", "src-pywing/**", "dist-frontend/**"]
+# include_packages = []     # 动态 import 额外需要打入的包
+# extra_resources = ["assets"]
+# publisher = "Your Company"
+```
+
+- **依赖收集：** fastbuild 会扫描随包发布的 Python 文件中的 `import`。设置了 `[build].files` 时只扫描匹配文件；未设置时跳过 `tests/` 和前端目录。动态导入的包写进 `include_packages`。
+- **附带资源：** `extra_resources` 里的文件会复制到资源目录，Python 中用 `from pywing import resources_path`，然后 `resources_path() / "assets" / "logo.png"` 读取。
+
+## 6. 原生菜单示例
+
+菜单项可以直接执行 Python 回调，也可以用 `emit()` 通知前端：
+
+```python
+from pywing import App, Menu, MenuItem, emit
+
+menu = Menu(items=(
+    MenuItem("file", "File", submenu=Menu(items=(
+        MenuItem("save", "Save", action=lambda: emit("menu", {"action": "save"})),
+        None,  # 分隔线
+        MenuItem("quit", "Quit", action="quit"),
+    ))),
+))
+App(menu=menu).run()
+```
+
+## 已知限制与小提示
+
+- **Windows 浏览器快捷键：** WebView2 默认仍会响应 `Ctrl+P`（打印）、`Ctrl+F`（查找）、`Ctrl+R`/`F5`（刷新）。在捕获阶段拦截即可交给自己的应用逻辑：
+
+  ```js
+  window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && ["p", "f", "s"].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  ```
+- **命令报错：** Python 命令抛异常时，`invoke()` 会以普通 `Error` 拒绝，message 是异常文本。直接 `try/catch` 展示给用户即可，不要去解析字符串内容。
+- **未签名提示：** Windows 安装包/exe 默认未签名（SmartScreen 可能提示）；没有 Apple 证书时 macOS 产物也未签名、未公证。
+- **关闭窗口确认：** 目前关闭窗口会直接退出，没有“未保存修改”拦截回调。
+
+下一步：完整接口见 [API 参考](/zh/api)。

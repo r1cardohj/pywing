@@ -242,7 +242,3 @@ def test_published_windows_report_is_complete() -> None:
         assert all(len(run["ipc_samples_ms"]) == 100 for run in variant["runs"])
     assert report["pruning_comparison"]["saved_bytes"] > 0
 
-    for relative in ("docs/benchmarks.md", "docs/zh/benchmarks.md"):
-        documentation = (measure.REPO_ROOT / relative).read_text(encoding="utf-8")
-        assert "FORMAL_RESULTS" not in documentation
-        assert "/benchmarks/windows-2026-12-21.json" in documentation

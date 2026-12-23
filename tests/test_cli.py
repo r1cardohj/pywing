@@ -443,18 +443,18 @@ def test_plugin_new_scaffolds_and_registers(tmp_path: Path) -> None:
     plugins_readme = app_dir / "src-pywing" / "plugins" / "README.md"
     assert plugins_readme.is_file()
     readme_text = plugins_readme.read_text(encoding="utf-8")
-    assert "docs/plugins.md" in readme_text
+    assert "docs/api.md" in readme_text
     assert "[plugins.my_tool]" in readme_text
     text = module_path.read_text(encoding="utf-8")
     assert 'name = "my_tool"' in text
     assert "def create() -> Plugin" in text
-    assert "docs/plugins.md" in text
+    assert "docs/api.md" in text
     js_path = app_dir / "src" / "plugins" / "my_tool.js"
     assert js_path.is_file()
     js_text = js_path.read_text(encoding="utf-8")
     assert 'plugin:my_tool|ping' in js_text
     assert "export async function ping" in js_text
-    assert "docs/plugins.md" in js_text
+    assert "docs/api.md" in js_text
 
     project = load_project(app_dir)
     assert project.plugins == {
@@ -494,7 +494,7 @@ def test_plugin_new_typescript_wrapper(tmp_path: Path) -> None:
     assert 'from "@pywing/api"' in text
     assert "Promise<string>" in text
     assert 'invoke<string>("plugin:my_tool|ping"' in text
-    assert "docs/plugins.md" in text
+    assert "docs/api.md" in text
     assert not (app_dir / "src" / "pywing.d.ts").exists()
 
     # --js overrides the tsconfig auto-detection.

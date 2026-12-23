@@ -48,7 +48,7 @@ A distributable [pywing](https://github.com/r1cardohj/pywing) plugin package
 exposing the `{plugin_name}` plugin.
 
 Plugin development guide:
-https://github.com/r1cardohj/pywing/blob/master/docs/plugins.md
+https://github.com/r1cardohj/pywing/blob/master/docs/api.md
 
 ## Layout
 
