@@ -46,7 +46,7 @@ Windows 上的 `pyw doctor` 会报告 WebView2。
 在构建机的空应用目录中：
 
 ```bat
-python -m pip install "pywing==0.1.0rc1"
+python -m pip install "pywing==0.1.0"
 pyw init
 npm install
 pyw doctor
@@ -180,7 +180,7 @@ macOS 签名与公证凭据是另一项发布门槛。
 
 将下列清单复制到发布说明并填写空白项。
 
-- [ ] 构建机：`python -m pip install "pywing==0.1.0rc1"`（uv 可选）
+- [ ] 构建机：`python -m pip install "pywing==0.1.0"`（uv 可选）
 - [ ] `pyw doctor` 退出码为 0（WebView2 可用）
 - [ ] 在 `PATH` 中没有 `cl.exe` 时，`pyw build --bundle zip` 成功
 - [ ] `pyw build --bundle installer` 成功（构建机已安装 Inno Setup 6）

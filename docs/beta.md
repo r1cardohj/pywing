@@ -1,15 +1,18 @@
-# 0.1 RC status & stability
+# 0.1 status & stability
 
 English | [中文](/zh/beta)
 
-::: warning 0.1.0 release candidate
-The current package is **`0.1.0rc1`**, a prerelease candidate for `0.1.0`.
-It is not the final stable release. Pin exact, matching versions of `pywing`
-and `@pywing/api`, and read the [release notes](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)
-before upgrading.
+::: tip 0.1.0 stable release
+The current release is **`0.1.0`** — the first stable pywing 0.1 release.
+Stable API compatibility now follows the
+[API stability contract](/api-stability). Platform tiers still differ and
+artifacts are unsigned; read the [0.1.0 release notes](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)
+for verified checks, deferred gates, and known limitations.
 
-- After RC1, only release-blocking fixes are planned before `0.1.0`.
-- The compatibility promise begins at final `0.1.0`, not at the RC.
+- No breaking changes to Stable interfaces in `0.1.x`; additive APIs and
+  optional parameters are allowed.
+- `0.1.x` patch releases will address bugs and release blockers found after
+  `0.1.0`.
 - CI success, manual release gates, and external testing are separate checks.
 :::
 
@@ -19,56 +22,56 @@ This page is the home for release and stability information.
 
 | Package | Version | Registry |
 | --- | --- | --- |
-| `pywing` (Python) | `0.1.0rc1` | [PyPI](https://pypi.org/project/pywing/) |
-| `@pywing/api` (JS/TS) | `0.1.0-rc.1` | [npm](https://www.npmjs.com/package/@pywing/api) |
+| `pywing` (Python) | `0.1.0` | [PyPI](https://pypi.org/project/pywing/) |
+| `@pywing/api` (JS/TS) | `0.1.0` | [npm](https://www.npmjs.com/package/@pywing/api) |
 
-The packages use equivalent PEP 440 and npm prerelease spellings and are
-released together. The npm package is published under the `rc` dist-tag, not
-`latest`.
+Both packages carry version `0.1.0` and are released together. Unlike RC1
+(which used the `rc` tag), the npm package is published under the **`latest`**
+dist-tag, so `npm install @pywing/api` installs `0.1.0`.
 
 ### Pinning versions
 
 ```bash
 # Python
-python -m pip install "pywing==0.1.0rc1"
-# optional: uv add "pywing==0.1.0rc1"
+python -m pip install "pywing==0.1.0"
+# optional: uv add "pywing==0.1.0"
 ```
 
 ```json
 {
   "dependencies": {
-    "@pywing/api": "0.1.0-rc.1"
+    "@pywing/api": "0.1.0"
   }
 }
 ```
 
 For an existing frontend, run
-`npm install --save-exact @pywing/api@0.1.0-rc.1`.
+`npm install --save-exact @pywing/api@0.1.0`.
 
-## What RC1 means
+## What 0.1.0 means
 
-- **Feature freeze candidate:** new feature work should wait; only
-  release-blocking fixes are accepted for the RC cycle.
-- **Compatibility starts at final:** the accepted 0.1 API boundary is
-  documented, but its compatibility promise starts at `0.1.0`.
+- **Compatibility promise active:** Stable interfaces listed in the
+  [API stability contract](/api-stability) will not break in `0.1.x`.
 - **Platform coverage is uneven:** Windows is the primary target; macOS remains
   Beta and Linux has a narrowly declared Preview matrix.
-- **Validation remains visible:** manual gates and external-tester results are
-  tracked in [issue #35](https://github.com/r1cardohj/pywing/issues/35).
-- **Documentation:** platform, comparison, packaging, and Linux Preview guides
-  are available; migration notes remain in progress.
+- **Honest release-gate record:** two pre-tag gates were waived by maintainer
+  decision for `0.1.0` — independent external-tester runs (#35) and manual
+  macOS desktop GUI smoke. Both are documented, not marked complete, in the
+  [0.1.0 release notes](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md).
+- **Post-0.1 roadmap:** opt-in `fs` (#55), Windows browser accelerator defaults
+  (#56), richer native menus (#57), and close-request interception (#58) are
+  tracked for `0.1.x`/`0.2` releases.
 
 ## Platform support
 
-These are the **0.1 target tiers** for the RC, not a claim that the `0.1.0`
-compatibility promise has already started. CI coverage and clean-machine
-verification are separate columns of evidence; neither should be inferred from
-the other.
+These are the **0.1 platform tiers** in effect for `0.1.0`. CI coverage,
+interactive desktop smoke, and clean-machine verification are separate
+columns of evidence; none should be inferred from another.
 
 | Platform / 0.1 tier | WebView | Packaging | Automated CI coverage | Release verification boundary |
 | --- | --- | --- | --- | --- |
 | Windows — production-trial readiness | WebView2 | `.zip` / installer | Unit tests, filtered fastbuild smoke, blocking GUI and packaged-app E2E | Use the [clean-machine install, upgrade, and signature checklist](/windows-release); artifacts are currently unsigned |
-| macOS — **Beta** | WKWebView | `.app` / `.dmg` / `.zip` | Unit tests, filtered fastbuild smoke, blocking packaged-app E2E; manual GUI release gate | Credentialed signing, notarization, and clean-machine validation are incomplete in [issue #26](https://github.com/r1cardohj/pywing/issues/26) |
+| macOS — **Beta** | WKWebView | `.app` / `.dmg` / `.zip` | Unit tests, filtered fastbuild smoke, blocking packaged-app E2E (manual desktop GUI smoke deferred for `0.1.0`) | Unsigned and unnotarized in `0.1.0`; credentialed signing, notarization, and clean-machine validation remain unverified |
 | Linux — **Preview** | WebKitGTK 4.1 | Directory bundle | Unit tests, filtered fastbuild smoke, and declared Ubuntu 24.04 X11 GUI smoke | Only the combinations in the [Linux Preview matrix](/linux-preview) are claimed |
 
 - Pull-request CI runs the Python test suite on **Windows, macOS, and Ubuntu**,
@@ -91,16 +94,20 @@ replacing them:
   Authenticode-signed; SmartScreen may warn. Follow the [Windows release
   checklist](/windows-release) for clean-machine verification and signature
   inspection.
-- **macOS:** remains **Beta**. Unsigned/CI-built artifacts do not establish a
-  notarized release. Signing, notarization, and clean-machine validation remain
-  open in [issue #26](https://github.com/r1cardohj/pywing/issues/26).
+- **macOS:** remains **Beta**. Artifacts are unsigned and unnotarized;
+  signing, notarization, and clean-machine validation (#26) were explicitly
+  moved out of the `0.1.0` gate. Manual desktop GUI smoke was deferred for
+  `0.1.0`; macOS relies on blocking packaged-app E2E in CI.
 - **Linux:** support is limited to the declared [Preview matrix](/linux-preview).
   Other distributions/architectures and native Wayland behavior are unverified;
   pure Wayland global shortcuts are unsupported.
-- **API compatibility:** `0.1.0rc1` is still a prerelease. The
-  [0.1 API stability contract](/api-stability) defines the stable,
-  experimental, and internal boundaries and the compatibility policy that starts
-  at final `0.1.0`.
+- **Windows browser shortcuts:** WebView2's default browser accelerator keys
+  are still enabled in `0.1.0` (#56), so `Ctrl+P`/`Ctrl+F`/`Ctrl+R` can trigger
+  browser print/find/reload unless the page intercepts `keydown` in the capture
+  phase and calls `preventDefault()`. Changing the native default is planned
+  for a `0.1.x` fix.
+- **API compatibility:** the compatibility policy in the
+  [0.1 API stability contract](/api-stability) is active from `0.1.0`.
 
 ## CI merge gates
 
@@ -142,8 +149,10 @@ pending and documentation-only changes remain lightweight.
 ### Manual macOS GUI release gate
 
 Hosted macOS GUI automation is not yet reliable enough to be a merge gate.
-Before tagging a release, run these commands on a macOS machine with an active
-desktop session and confirm that every command exits successfully:
+For `0.1.0`, this interactive desktop gate was **deferred by explicit
+maintainer decision** (recorded in the release notes). For future releases that
+enforce it, run these commands on a macOS machine with an active desktop
+session and confirm that every command exits successfully:
 
 ```bash
 uv sync --group dev
@@ -161,14 +170,14 @@ blocking macOS packaged-app E2E check.
 ## 0.1 API stability
 
 The [API stability contract](/api-stability) is the authoritative inventory of
-stable, experimental, and internal interfaces. RC1 validates that boundary;
-the no-breaking-changes promise for stable APIs begins at final `0.1.0`.
+stable, experimental, and internal interfaces. Final `0.1.0` freezes that
+boundary and starts the no-breaking-changes promise for stable APIs.
 
 ## Quick start
 
 ```bash
 mkdir my-app && cd my-app
-python -m pip install "pywing==0.1.0rc1"
+python -m pip install "pywing==0.1.0"
 pyw init
 npm install
 pyw dev
@@ -180,7 +189,7 @@ subdirectory instead. uv remains optional.
 
 Available guides:
 
-- [0.1.0rc1 release notes](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)
+- [0.1.0 release notes](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)
 - [CLI reference](/cli)
 - [Framework comparison](/framework-comparison)
 - [Reproducible benchmarks](/benchmarks)

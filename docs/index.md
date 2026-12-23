@@ -4,7 +4,7 @@ layout: home
 hero:
   name: pywing
   text: Desktop apps in Python with the system WebView
-  tagline: 0.1 release candidate — pin matching Python and frontend package versions.
+  tagline: 0.1.0 stable — Python backend, Vite frontend, system WebView.
   image:
     src: /mascot.png
     alt: pywing mascot
@@ -33,19 +33,20 @@ features:
     details: pyw build bundles a pruned standalone Python runtime via fastbuild.
 ---
 
-::: warning 0.1 release candidate
-**`0.1.0rc1` is a prerelease candidate, not final `0.1.0`.** Pin exact,
-matching Python and `@pywing/api` versions. Only release-blocking fixes are
-planned before the final release; the compatibility promise starts at `0.1.0`.
+::: tip 0.1.0 stable release
+**`pywing==0.1.0` and `@pywing/api@0.1.0`** are the first stable 0.1 release:
+the [API compatibility promise](/api-stability) for Stable interfaces now
+applies. Platform tiers differ (Windows production-trial, macOS Beta, Linux
+Preview); read the release notes for unsigned artifacts and deferred gates.
 
-See [RC status & stability](/beta) for support tiers and release gates.
+See [0.1 status & stability](/beta) for support tiers and release gates.
 :::
 
 ## Quick start
 
 ```bash
 mkdir my-app && cd my-app
-python -m pip install "pywing==0.1.0rc1"
+python -m pip install "pywing==0.1.0"
 pyw init
 npm install
 pyw dev
@@ -53,13 +54,13 @@ pyw dev
 
 `pyw init` scaffolds Vite + `src-pywing` into the **current directory** (and
 refuses to overwrite existing files). To create a subdirectory instead:
-`pyw new my-app`. uv is optional (`uv add "pywing==0.1.0rc1"` / `uv run pyw init`).
+`pyw new my-app`. uv is optional (`uv add "pywing==0.1.0"` / `uv run pyw init`).
 
 ## Documentation
 
 ### Support and project policies
 
-- [0.1.0rc1 release notes](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)
+- [0.1.0 release notes](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)
 - [0.1 platform support matrix](/beta#platform-support) — Windows production-trial readiness, macOS Beta, and Linux Preview, with CI boundaries
 - [Known limitations and release gates](/beta#known-limitations-and-release-gates)
 - [0.1 API stability and compatibility policy](/api-stability)

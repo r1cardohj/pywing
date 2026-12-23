@@ -8,7 +8,7 @@ export default defineConfig({
   base,
   title: "pywing",
   description:
-    "Lightweight cross-platform desktop app framework in Python (0.1 RC).",
+    "Lightweight cross-platform desktop app framework in Python (0.1).",
   cleanUrls: true,
   lastUpdated: true,
   head: [
@@ -35,9 +35,9 @@ export default defineConfig({
           {
             text: "Guide",
             items: [
-              { text: "0.1.0rc1 release notes", link: `${REPO}/blob/master/CHANGELOG.md` },
+              { text: "0.1.0 release notes", link: `${REPO}/blob/master/CHANGELOG.md` },
               { text: "0.1 support matrix", link: "/beta#platform-support" },
-              { text: "RC status & stability", link: "/beta" },
+              { text: "0.1 status & stability", link: "/beta" },
               { text: "Known limitations", link: "/beta#known-limitations-and-release-gates" },
               { text: "Framework comparison", link: "/framework-comparison" },
               { text: "Benchmarks", link: "/benchmarks" },
@@ -68,7 +68,7 @@ export default defineConfig({
         darkModeSwitchLabel: "Appearance",
         footer: {
           message:
-            "0.1 release candidate — pin exact, matching package versions.",
+            "0.1.0 stable — compatibility promise for Stable APIs now in effect.",
           copyright: "Released under the MIT License",
         },
       },
@@ -90,9 +90,9 @@ export default defineConfig({
           {
             text: "指南",
             items: [
-              { text: "0.1.0rc1 发布说明", link: `${REPO}/blob/master/CHANGELOG.md` },
+              { text: "0.1.0 发布说明", link: `${REPO}/blob/master/CHANGELOG.md` },
               { text: "0.1 支持矩阵", link: "/zh/beta#platform-support" },
-              { text: "RC 状态与稳定性", link: "/zh/beta" },
+              { text: "0.1 状态与稳定性", link: "/zh/beta" },
               { text: "已知限制", link: "/zh/beta#known-limitations-and-release-gates" },
               { text: "框架对比", link: "/zh/framework-comparison" },
               { text: "基准测试", link: "/zh/benchmarks" },
@@ -122,7 +122,7 @@ export default defineConfig({
         sidebarMenuLabel: "菜单",
         darkModeSwitchLabel: "外观",
         footer: {
-          message: "0.1 候选发布版本 — 请锁定相互匹配的精确包版本。",
+          message: "0.1.0 正式版 — Stable API 兼容承诺已生效。",
           copyright: "基于 MIT 许可证发布",
         },
       },

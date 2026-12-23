@@ -1,5 +1,3 @@
 <template>
-  <span class="beta-badge" title="0.1 release candidate — pin exact package versions">
-    RC
-  </span>
+  <span class="beta-badge" title="pywing 0.1 — check platform support tiers">0.1</span>
 </template>

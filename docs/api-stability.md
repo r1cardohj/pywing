@@ -2,11 +2,11 @@
 
 [中文](/zh/api-stability)
 
-::: warning 0.1 target contract
-This page defines the accepted API boundary for `0.1.0`, tracked in
-[issue #19](https://github.com/r1cardohj/pywing/issues/19). The compatibility
-promise starts at final `0.1.0`; `0.0.x` releases, `0.1.0rc1`, and
-implementation details may not conform yet.
+::: tip 0.1 stability contract
+This page defines the API boundary frozen at `0.1.0` (originally tracked in
+[issue #19](https://github.com/r1cardohj/pywing/issues/19)). The compatibility
+promise for Stable interfaces is in effect from final `0.1.0`; `0.0.x` releases
+and `0.1.0rc1` were prereleases.
 :::
 
 pywing intentionally freezes a **small, useful core**. Advanced window,

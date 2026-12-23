@@ -2,10 +2,10 @@
 
 [English](/api-stability)
 
-::: warning 0.1 目标契约
-本页定义已经确认的 `0.1.0` API 边界，由
-[issue #19](https://github.com/r1cardohj/pywing/issues/19) 跟踪。兼容承诺从
-`0.1.0` 正式版开始生效；`0.0.x`、`0.1.0rc1` 和实现细节可能尚未符合本契约。
+::: tip 0.1 稳定性契约
+本页定义 `0.1.0` 冻结的 API 边界（最初由
+[issue #19](https://github.com/r1cardohj/pywing/issues/19) 跟踪）。从正式版
+`0.1.0` 起，Stable 接口的兼容承诺正式生效；`0.0.x` 和 `0.1.0rc1` 均为预发布版本。
 :::
 
 pywing 有意只冻结一个**小而实用的核心**。高级窗口、多窗口和平台差异较大的

@@ -8,8 +8,8 @@ documentation or official source repositories, checked on **2026-12-22**. It
 compares architecture, packaging, and documented support—not maturity rankings.
 Other projects' support policies are not equivalent to pywing's release tiers.
 
-The pywing entries describe the **0.1 target**. The current `0.1.0rc1` packages
-are prereleases; see [RC status & stability](/beta).
+The pywing entries describe the **0.1** release (starting at `0.1.0`); see
+[0.1 status & stability](/beta) for platform tiers and known limitations.
 :::
 
 ## At a glance

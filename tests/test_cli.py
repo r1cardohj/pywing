@@ -58,7 +58,7 @@ def test_pywing_new_and_load(tmp_path: Path) -> None:
     pkg = (app_dir / "package.json").read_text(encoding="utf-8")
     assert "demo-app" in pkg
     assert "vite" in pkg
-    assert '"@pywing/api": "0.1.0-rc.1"' in pkg
+    assert '"@pywing/api": "0.1.0"' in pkg
     main_js = (app_dir / "src" / "main.js").read_text(encoding="utf-8")
     assert 'from "@pywing/api"' in main_js
     assert 'invoke("greet"' in main_js
@@ -553,7 +553,7 @@ def test_plugin_new_package_scaffolds_distributable(tmp_path: Path) -> None:
 
     metadata = tomllib.loads((package / "pyproject.toml").read_text(encoding="utf-8"))
     assert metadata["project"]["name"] == "pywing-plugin-my-tool"
-    assert metadata["project"]["dependencies"] == ["pywing>=0.1.0rc1,<0.2"]
+    assert metadata["project"]["dependencies"] == ["pywing>=0.1.0,<0.2"]
     assert metadata["project"]["entry-points"]["pywing.plugins"] == {
         "my_tool": "pywing_plugin_my_tool:create"
     }
@@ -567,7 +567,7 @@ def test_plugin_new_package_scaffolds_distributable(tmp_path: Path) -> None:
     js_meta = json.loads((js_package / "package.json").read_text(encoding="utf-8"))
     assert js_meta["name"] == "pywing-plugin-my-tool"
     assert js_meta["types"] == "./dist/index.d.ts"
-    assert js_meta["peerDependencies"]["@pywing/api"] == ">=0.1.0-rc.1"
+    assert js_meta["peerDependencies"]["@pywing/api"] == ">=0.1.0"
     assert js_meta["devDependencies"]["typescript"]
     assert js_meta["scripts"]["build"] == "tsc -p tsconfig.json"
 

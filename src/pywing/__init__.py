@@ -24,4 +24,4 @@ __all__ = [
     "resources_path",
     "__version__",
 ]
-__version__ = "0.1.0rc1"
+__version__ = "0.1.0"

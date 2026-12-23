@@ -1,14 +1,15 @@
-# 0.1 RC 状态与稳定性
+# 0.1 状态与稳定性
 
 [English](/beta) | 中文
 
-::: warning 0.1.0 候选发布版本
-当前包是 **`0.1.0rc1`**，即 `0.1.0` 的预发布候选版本，不是最终稳定版。
-请锁定相互匹配的 `pywing` 与 `@pywing/api` 精确版本，升级前阅读
-[发布说明](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)。
+::: tip 0.1.0 正式版
+当前版本是 **`0.1.0`**——首个 0.1 正式版。Stable API 的兼容承诺自现在起
+遵循 [API 稳定性契约](/zh/api-stability)。各平台支持层级仍有差异，产物未做
+代码签名；已验证与豁免的门槛、已知限制请阅读
+[0.1.0 发布说明](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)。
 
-- RC1 之后，`0.1.0` 前计划只接受阻塞发布的修复。
-- 兼容承诺从最终 `0.1.0` 开始，不从 RC 开始。
+- `0.1.x` 内不破坏 Stable 接口；允许新增可选参数和增量 API。
+- `0.1.x` 补丁版本将修复 `0.1.0` 后发现的缺陷与发布阻塞问题。
 - CI、人工发布门槛和外部测试是不同的验证环节。
 :::
 
@@ -18,53 +19,54 @@
 
 | 包 | 版本 | 仓库 |
 | --- | --- | --- |
-| `pywing`（Python） | `0.1.0rc1` | [PyPI](https://pypi.org/project/pywing/) |
-| `@pywing/api`（JS/TS） | `0.1.0-rc.1` | [npm](https://www.npmjs.com/package/@pywing/api) |
+| `pywing`（Python） | `0.1.0` | [PyPI](https://pypi.org/project/pywing/) |
+| `@pywing/api`（JS/TS） | `0.1.0` | [npm](https://www.npmjs.com/package/@pywing/api) |
 
-两个包使用等价的 PEP 440 与 npm 预发布版本写法并一起发布。npm 包使用
-`rc` dist-tag，不使用 `latest`。
+两个包版本号同为 `0.1.0` 并同步发布。与 RC1（使用 `rc` 标签）不同，正式版
+npm 包发布在 **`latest`** dist-tag 下，直接 `npm install @pywing/api` 即会安装 `0.1.0`。
 
 ### 锁定版本
 
 ```bash
 # Python
-python -m pip install "pywing==0.1.0rc1"
-# 可选：uv add "pywing==0.1.0rc1"
+python -m pip install "pywing==0.1.0"
+# 可选：uv add "pywing==0.1.0"
 ```
 
 ```json
 {
   "dependencies": {
-    "@pywing/api": "0.1.0-rc.1"
+    "@pywing/api": "0.1.0"
   }
 }
 ```
 
-已有前端项目可运行 `npm install --save-exact @pywing/api@0.1.0-rc.1`。
+已有前端项目可运行 `npm install --save-exact @pywing/api@0.1.0`。
 
-## RC1 意味着什么
+## 0.1.0 意味着什么
 
-- **功能冻结候选：** 新功能应等待后续版本；RC 周期只接受阻塞发布的修复。
-- **兼容承诺从最终版开始：** 0.1 API 边界已经确定，但兼容承诺从 `0.1.0`
-  正式版开始生效。
+- **兼容承诺生效：** [API 稳定性契约](/zh/api-stability) 中列出的 Stable
+  接口在 `0.1.x` 内不会破坏兼容。
 - **平台支持不均衡：** Windows 是首要目标；macOS 仍为 Beta，Linux 只有范围
   明确且有限的 Preview 矩阵。
-- **验证状态公开：** 人工门槛和外部测试结果在
-  [issue #35](https://github.com/r1cardohj/pywing/issues/35) 中跟踪。
-- **文档：** 已提供平台矩阵、框架对比、打包和 Linux Preview 指南；迁移说明
-  仍在完善。
+- **发布门槛记录公开：** `0.1.0` 有两项预发布前门槛经维护者决定豁免——独立
+  外部测试者实测（#35）和 macOS 桌面交互 GUI 冒烟。两者均在
+  [0.1.0 发布说明](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)
+  中如实记录，未标记为已完成。
+- **后续路线：** 可选 `fs` 插件（#55）、Windows 浏览器加速键默认值（#56）、
+  原生菜单增强（#57）和关闭拦截（#58）计划在 `0.1.x`/`0.2` 版本中提供。
 
 <a id="platform-support"></a>
 
 ## 平台支持
 
-以下是 RC 的 **0.1 目标层级**，不表示 `0.1.0` 兼容承诺已经开始生效。
-CI 覆盖和干净机器验证是不同的证据，不能由其中一项推断另一项。
+以下是 `0.1.0` 生效的 **0.1 平台层级**。CI 覆盖、桌面交互冒烟和干净机器
+验证是不同的证据，不能互相推断。
 
 | 平台 / 0.1 层级 | WebView | 打包产物 | 自动化 CI 覆盖 | 发布验证边界 |
 | --- | --- | --- | --- | --- |
 | Windows — 生产试用就绪 | WebView2 | `.zip` / 安装包 | 单元测试、按路径触发的 fastbuild 冒烟、阻塞的 GUI 与打包应用 E2E | 使用[干净机器安装、升级与签名清单](/zh/windows-release)；产物目前未签名 |
-| macOS — **Beta** | WKWebView | `.app` / `.dmg` / `.zip` | 单元测试、按路径触发的 fastbuild 冒烟、阻塞的打包应用 E2E；GUI 发布前人工检查 | 需要凭据的签名、公证和干净机器验证尚未在 [issue #26](https://github.com/r1cardohj/pywing/issues/26) 完成 |
+| macOS — **Beta** | WKWebView | `.app` / `.dmg` / `.zip` | 单元测试、按路径触发的 fastbuild 冒烟、阻塞的打包应用 E2E（`0.1.0` 豁免桌面交互冒烟） | `0.1.0` 未签名也未公证；签名、公证与干净机器验证仍未验证 |
 | Linux — **Preview** | WebKitGTK 4.1 | 目录包 | 单元测试、按路径触发的 fastbuild 冒烟和已声明的 Ubuntu 24.04 X11 GUI 冒烟 | 仅声明 [Linux Preview 矩阵](/zh/linux-preview) 中列出的组合 |
 
 - PR 阶段的 CI 在 **Windows、macOS 和 Ubuntu** 上运行 Python 测试套件，并在
@@ -84,14 +86,17 @@ CI 覆盖和干净机器验证是不同的证据，不能由其中一项推断�
 - **Windows：** launcher、原生 DLL、ZIP 内容和安装包均未做 Authenticode
   签名；SmartScreen 可能发出警告。干净机器验证和签名检查见
   [Windows 发布清单](/zh/windows-release)。
-- **macOS：** 仍为 **Beta**。未签名或 CI 构建的产物不代表已通过公证发布。
-  签名、公证和干净机器验证仍在 [issue #26](https://github.com/r1cardohj/pywing/issues/26)
-  中跟踪。
+- **macOS：** 仍为 **Beta**。产物未签名、未公证；签名、公证与干净机器验证
+  （#26）已明确移出 `0.1.0` 门槛。桌面交互冒烟在 `0.1.0` 中豁免，macOS 依赖
+  CI 中阻塞的打包应用 E2E。
 - **Linux：** 支持仅限已声明的 [Preview 矩阵](/zh/linux-preview)。其他发行版/
   架构和原生 Wayland 行为未验证；纯 Wayland 全局快捷键不受支持。
-- **API 兼容性：** `0.1.0rc1` 仍是预发布版本。
-  [0.1 API 稳定性契约](/zh/api-stability) 定义 stable、experimental、internal
-  边界，以及从最终 `0.1.0` 开始生效的兼容政策。
+- **Windows 浏览器快捷键：** `0.1.0` 中 WebView2 默认浏览器加速键仍开启
+  （#56），页面若未在 `keydown` 捕获阶段调用 `preventDefault()`，`Ctrl+P`、
+  `Ctrl+F`、`Ctrl+R` 可能触发浏览器打印/查找/刷新。原生默认值修复计划在
+  `0.1.x` 补丁中提供。
+- **API 兼容性：** [0.1 API 稳定性契约](/zh/api-stability) 定义的兼容政策自
+  `0.1.0` 正式生效。
 
 ## CI 合并门槛
 
@@ -128,8 +133,10 @@ fastbuild 路径过滤覆盖 CI workflow、依赖清单、原生 launcher 源码
 
 ### macOS GUI 发布前人工门槛
 
-托管 macOS GUI 自动化尚不足以稳定地作为合并门槛。给发布打标签前，必须在具有
-活动桌面会话的 macOS 机器上运行以下命令，并确认每条命令都成功退出：
+托管 macOS GUI 自动化尚不足以稳定地作为合并门槛。`0.1.0` 的这项桌面交互
+门槛经维护者决定**显式豁免**（已在发布说明中记录）。对于后续执行该门槛的
+版本，必须在具有活动桌面会话的 macOS 机器上运行以下命令，并确认每条命令都
+成功退出：
 
 ```bash
 uv sync --group dev
@@ -145,14 +152,13 @@ uv run python scripts/smoke_windows.py
 ## 0.1 API 稳定性
 
 [API 稳定性契约](/zh/api-stability) 是 stable、experimental、internal 接口的
-权威清单。RC1 用于验证这一边界；稳定 API 的不破坏变更承诺从最终 `0.1.0`
-开始生效。
+权威清单。`0.1.0` 正式版冻结这一边界，稳定 API 的不破坏变更承诺同步生效。
 
 ## 快速开始
 
 ```bash
 mkdir my-app && cd my-app
-python -m pip install "pywing==0.1.0rc1"
+python -m pip install "pywing==0.1.0"
 pyw init
 npm install
 pyw dev
@@ -163,7 +169,7 @@ pyw dev
 
 当前可用的指南：
 
-- [0.1.0rc1 发布说明](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)
+- [0.1.0 发布说明](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)
 - [CLI 参考](/zh/cli)
 - [框架对比](/zh/framework-comparison)
 - [可复现基准测试](/zh/benchmarks)
