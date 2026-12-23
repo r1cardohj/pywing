@@ -26,6 +26,7 @@ from pywing.events import EMITTER
 from pywing.menu import Menu, MenuItem, menu_display_label
 from pywing.menu_api import (
     RuntimeMenuController,
+    gtk_root_position,
     install_menu_controller,
     reset_menu_controller,
 )
@@ -183,6 +184,7 @@ class LinuxHost:
         self._running = False
         self._bridge_js = ""
         self._gtk_ready = False
+        self._gtk_main_thread_ident: int | None = None
 
     def run(self) -> None:
         if not Gtk.init_check(None)[0]:
@@ -251,11 +253,15 @@ class LinuxHost:
             return True
 
         window_ctrl = self._controller
+        main_thread_ident = threading.get_ident()
+        self._gtk_main_thread_ident = main_thread_ident
         install_menu_controller(
             RuntimeMenuController(
                 run_on_ui=lambda fn: window_ctrl._submit(lambda _host: fn()),
                 apply_checked=_apply_checked,
                 apply_enabled=_apply_enabled,
+                apply_popup=self._popup_show_and_wait,
+                run_popup=lambda fn: fn(),
             )
         )
         EMITTER.set_transport(self.queue_message)
@@ -535,6 +541,93 @@ class LinuxHost:
             )
             box.pack_start(subtitle, False, False, 0)
         return box
+
+    def _build_gtk_popup_menu(self, model: Menu, state: dict[str, Any]) -> Gtk.Menu:
+        """Build a standalone Gtk.Menu recording selected leaf ids into state['picked']."""
+        menu = Gtk.Menu()
+        for entry in model.items:
+            if entry is None:
+                menu.append(Gtk.SeparatorMenuItem())
+                continue
+            label = menu_display_label(entry, separator="    ")
+            if entry.submenu is not None:
+                item = Gtk.MenuItem(label=label)
+                item.set_submenu(self._build_gtk_popup_menu(entry.submenu, state))
+            elif entry.checked:
+                item = Gtk.CheckMenuItem(label=label)
+                item.set_active(True)
+            else:
+                item = Gtk.MenuItem(label=label)
+            item.set_sensitive(bool(entry.enabled))
+            if entry.submenu is None:
+                state["items"][entry.id] = item
+                item.connect(
+                    "activate",
+                    lambda _widget, iid=entry.id: state.__setitem__("picked", iid),
+                )
+            menu.append(item)
+        return menu
+
+    def _popup_show_and_wait(
+        self,
+        model: Menu,
+        x: float | None,
+        y: float | None,
+        on_show: Any = None,
+    ) -> str | None:
+        """Show a GTK popup and block the caller (not necessarily the main loop).
+
+        GTK ``menu.popup`` is asynchronous; completion arrives via ``selection-done``.
+        Worker-thread callers wait on an Event while the GTK main loop runs normally.
+        Main-thread callers run a bounded nested GTK loop (like ``Gtk.Dialog.run``).
+        """
+        main_ident = self._gtk_main_thread_ident or threading.get_ident()
+        done = threading.Event()
+        state: dict[str, Any] = {"picked": None, "items": {}, "menu": None}
+
+        def _finish() -> bool:
+            done.set()
+            return False
+
+        def _on_selection_done(_menu_widget) -> bool:
+            # Defer so item "activate" handlers finish recording picked id first.
+            GLib.idle_add(_finish)
+            return False
+
+        def _show_on_main() -> bool:
+            state["menu"] = self._build_gtk_popup_menu(model, state)
+            menu_widget = state["menu"]
+            menu_widget.connect("selection-done", _on_selection_done)
+            if x is not None and y is not None and self.primary_id in self.windows:
+                gtk_win = self.windows[self.primary_id].window
+                gdk_win = gtk_win.get_window()
+                ox, oy = gdk_win.get_origin() if gdk_win is not None else (0, 0)
+                scale = gtk_win.get_scale_factor()
+                pos = gtk_root_position(x, y, ox, oy, scale)
+                menu_widget.popup(
+                    None, None, lambda _m: pos, None, 3, Gtk.get_current_event_time()
+                )
+            else:
+                menu_widget.popup(
+                    None, None, None, None, 3, Gtk.get_current_event_time()
+                )
+            if on_show is not None:
+                on_show(menu_widget, state)
+            return False
+
+        deadline = time.monotonic() + 60.0
+        if threading.get_ident() == main_ident:
+            _show_on_main()
+            while not done.is_set() and time.monotonic() < deadline:
+                Gtk.main_iteration_do(False)
+                time.sleep(0.01)
+        else:
+            GLib.idle_add(_show_on_main)
+            done.wait(timeout=60.0)
+        if not done.is_set() and state["menu"] is not None:
+            menu_widget = state["menu"]
+            GLib.idle_add(lambda: (menu_widget.popdown(), False)[1])
+        return state["picked"] if isinstance(state["picked"], str) else None
 
     def build_menu_bar(self, model: Menu) -> Gtk.MenuBar:
         bar = Gtk.MenuBar()

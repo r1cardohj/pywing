@@ -211,3 +211,26 @@ def test_popup_unsupported_platform_raises_notsupported_and_ipc() -> None:
         RuntimeMenuController(lambda fn: fn(), lambda *_: True, lambda *_: True, apply_fn)
     )
     assert call_command(reg, "menu_popup", {"items": [{"id": "a", "label": "A"}]}) is None
+
+
+def test_popup_platform_coordinate_helpers_and_run_popup_dispatch() -> None:
+    from pywing.menu_api import gtk_root_position, ns_view_location
+
+    assert ns_view_location(10, 20, 100, is_flipped=True) == (10.0, 20.0)
+    assert ns_view_location(10, 20, 100, is_flipped=False) == (10.0, 80.0)
+    assert gtk_root_position(10, 20, 100, 200, scale=2) == (120, 240, True)
+    assert gtk_root_position(10.25, 20, 100, 200, scale=1) == (110, 220, True)
+
+    from pywing.menu_api import popup_menu
+
+    calls: list[str] = []
+    ctrl = RuntimeMenuController(
+        lambda fn: (_ for _ in ()).throw(AssertionError("run_on_ui must not run popup")),
+        lambda *_: True,
+        lambda *_: True,
+        apply_popup=lambda _m, _x, _y: "ok",
+        run_popup=lambda fn: (calls.append("run_popup") or fn()),
+    )
+    install_menu_controller(ctrl)
+    assert popup_menu([{"id": "ok", "label": "OK"}]) == "ok"
+    assert calls == ["run_popup"]

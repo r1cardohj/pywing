@@ -17,10 +17,10 @@
   macOS hint rendering is deferred to a separate slice).
 - Native menus: add `MenuItem.checked` initial checkmark state on Windows,
   macOS, and Linux leaf items (Refs #57).
-- Context popup menus on Windows: `menu.popup(items, { x, y })` (JS) and
-  `pywing.menu.popup_menu(items, x=..., y=...)` (Python) show a native popup and
-  return the selected item `id` or `None`/`null` without running `action`
-  (Refs #57; macOS/Linux raise `NotSupportedError` pending follow-up slices).
+- Context popup menus (`menu.popup` in JS / `pywing.menu.popup_menu` in Python)
+  return the selected item `id` or `None`/`null` without running `action`, with
+  optional CSS `x`/`y` (defaulting to cursor position). Supported on Windows,
+  macOS, and Linux (Refs #57).
 - Runtime menu updates: `pywing.menu.set_checked` / `set_enabled` and the
   experimental JS `menu` namespace (`menu.setChecked` / `menu.setEnabled` over
   `menu_set_checked` / `menu_set_enabled`) update window menu bar items by id

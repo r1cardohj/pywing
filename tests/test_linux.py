@@ -305,7 +305,7 @@ def test_linux_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
 
         GLib.timeout_add(int(seconds * 1000), stop)
         while deadline[0]:
-            Gtk.main_iteration_do(True)
+            Gtk.main_iteration_do(False)
 
     def wait_size(width: int, height: int, *, timeout: float = 1.0) -> dict[str, int]:
         import time
@@ -449,3 +449,106 @@ def test_linux_global_shortcut_register_does_not_timeout_on_wake_pipe() -> None:
             service.unregister_all()
         except Exception:
             pass
+
+
+def _gtk_popup_host():
+    from pywing.platforms.linux.host import LinuxHost
+
+    host = object.__new__(LinuxHost)
+    host.primary_id = 0
+    host.windows = {}
+    host._gtk_main_thread_ident = __import__("threading").get_ident()
+    return host
+
+
+def _popup_model():
+    from pywing.menu import Menu, MenuItem
+
+    return Menu(
+        (
+            MenuItem("a", "Alpha"),
+            None,
+            MenuItem("b", "Beta", checked=True),
+            MenuItem("off", "Off", enabled=False),
+        )
+    )
+
+
+def test_gtk_popup_from_worker_thread_selects_id_without_blocking_gtk_loop() -> None:
+    import os
+    import time
+
+    if not os.environ.get("DISPLAY"):
+        pytest.skip("DISPLAY required for GTK popup")
+
+    from gi.repository import GLib, Gtk
+
+    host = _gtk_popup_host()
+    win = Gtk.Window(title="gtk-popup-worker-test")
+    win.set_default_size(200, 150)
+    win.show_all()
+    results: list = []
+
+    def on_show(_menu_widget, state):
+        def choose():
+            state["items"]["b"].emit("activate")
+            state["menu"].popdown()
+            return False
+
+        GLib.timeout_add(150, choose)
+
+    def worker():
+        results.append(host._popup_show_and_wait(_popup_model(), None, None, on_show=on_show))
+
+    t = __import__("threading").Thread(target=worker, daemon=True)
+    t.start()
+    deadline = time.monotonic() + 8.0
+    try:
+        while t.is_alive() and time.monotonic() < deadline:
+            Gtk.main_iteration_do(False)
+            time.sleep(0.01)
+    finally:
+        win.destroy()
+        while Gtk.events_pending():
+            Gtk.main_iteration_do(False)
+    assert not t.is_alive(), "GTK main loop stalled while popup was open"
+    assert results == ["b"]
+
+
+def test_gtk_popup_dismiss_returns_none_and_main_thread_caller_nested_loop() -> None:
+    import os
+    import time
+
+    if not os.environ.get("DISPLAY"):
+        pytest.skip("DISPLAY required for GTK popup")
+
+    from gi.repository import GLib, Gtk
+
+    host = _gtk_popup_host()
+    win = Gtk.Window(title="gtk-popup-cancel-test")
+    win.show_all()
+
+    def on_cancel(menu_widget, _state):
+        GLib.timeout_add(120, lambda: (menu_widget.popdown(), False)[1])
+
+    try:
+        # Main-thread caller uses bounded nested loop and must not deadlock.
+        assert host._popup_show_and_wait(_popup_model(), None, None, on_show=on_cancel) is None
+
+        # Worker-thread caller on cancel returns None too.
+        results: list = []
+        t = __import__("threading").Thread(
+            target=lambda: results.append(host._popup_show_and_wait(_popup_model(), 30, 40, on_show=on_cancel)),
+            daemon=True,
+        )
+        t.start()
+        deadline = time.monotonic() + 8.0
+        while t.is_alive() and time.monotonic() < deadline:
+            Gtk.main_iteration_do(False)
+            time.sleep(0.01)
+        assert not t.is_alive()
+        assert results == [None]
+    finally:
+        win.destroy()
+        while Gtk.events_pending():
+            Gtk.main_iteration_do(False)

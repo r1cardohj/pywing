@@ -79,6 +79,7 @@ from pywing.menu import Menu, MenuItem
 from pywing.menu_api import (
     RuntimeMenuController,
     install_menu_controller,
+    ns_view_location,
     reset_menu_controller,
 )
 from pywing.platforms.mac.dev import ReloadServer
@@ -632,6 +633,7 @@ class MacHost:
                 run_on_ui=lambda fn: window_ctrl._submit(lambda _host: fn()),
                 apply_checked=_apply_checked,
                 apply_enabled=_apply_enabled,
+                apply_popup=self._show_context_popup,
             )
         )
         EMITTER.set_transport(self.queue_message)
@@ -1060,6 +1062,52 @@ class MacHost:
                 continue
             edit.addItem_(self._responder_item(label, selector, key))
         return edit
+
+    def _build_popup_ns_menu(self, model: Menu):
+        """Build a standalone NSMenu for popup: no action selectors, tagged ids."""
+        ns_menu = NSMenu.alloc().initWithTitle_("")
+        ns_menu.setAutoenablesItems_(False)
+        for entry in model.items:
+            if entry is None:
+                ns_menu.addItem_(NSMenuItem.separatorItem())
+                continue
+            item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                entry.label, None, ""
+            )
+            item.setEnabled_(bool(entry.enabled))
+            if entry.checked:
+                item.setState_(1)
+            if entry.submenu is not None:
+                item.setSubmenu_(self._build_popup_ns_menu(entry.submenu))
+            else:
+                item.setRepresentedObject_(entry.id)
+            ns_menu.addItem_(item)
+        return ns_menu
+
+    def _show_context_popup(self, model: Menu, x: float | None, y: float | None) -> str | None:
+        # Runs on the AppKit main thread via _controller._submit. popUpMenuPositioningItem
+        # is modal and returns the selected NSMenuItem (or None) without sending its action.
+        state = self.windows.get(self.primary_id)
+        if state is None or state.webview is None:
+            raise RuntimeError("primary window is not available")
+        ns_menu = self._build_popup_ns_menu(model)
+        if x is not None and y is not None:
+            view = state.webview
+            lx, ly = ns_view_location(
+                x, y, float(view.bounds().size.height), bool(view.isFlipped())
+            )
+            point = NSMakePoint(lx, ly)
+            anchor_view = view
+        else:
+            point = NSEvent.mouseLocation()
+            anchor_view = None
+        selected = ns_menu.popUpMenuPositioningItem_atLocation_inView_(
+            None, point, anchor_view
+        )
+        if selected is None:
+            return None
+        rep = selected.representedObject()
+        return str(rep) if rep is not None else None
 
     def build_menu(self, model: Menu, *, title: str):
         native = NSMenu.alloc().initWithTitle_(title)
