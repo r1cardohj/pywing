@@ -160,7 +160,7 @@ App(menu=menu).run()
 
 ## Tips and known limitations
 
-- **Windows browser shortcuts:** WebView2 still handles `Ctrl+P` (print), `Ctrl+F` (find), and `Ctrl+R`/`F5` (reload) unless you intercept them in the capture phase:
+- **Windows browser shortcuts:** outside debug mode, browser accelerator keys (`Ctrl+P` print, `Ctrl+F` find, `Ctrl+R`/`F5` reload) are disabled by default in the native host and DOM `keydown` events reach your app. Debug mode keeps them enabled so F12 / `Ctrl+Shift+I` open DevTools. On very old WebView2 runtimes that cannot apply this setting, or if you opt back in with `browser_accelerator_keys=True`, capture `keydown` in your page to own those shortcuts:
 
   ```js
   window.addEventListener("keydown", (e) => {

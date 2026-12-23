@@ -33,6 +33,21 @@ App(*, title=None, width=None, height=None, url=None, debug=False,
 - `app.run()`：创建原生窗口并阻塞运行直到退出。
 - `app.register_plugin(plugin)`：在 `run()` 前注册插件。
 
+`app.options` 是 `WindowOptions` 实例（experimental，frozen dataclass）。
+在 Windows 上，`WindowOptions.browser_accelerator_keys` 在非调试模式下默认是
+`False`：不会触发浏览器式的打印/查找/原生刷新等快捷键行为，同时页面仍能收到
+DOM `keydown`。当 `App(debug=True)` 时会保持开启，以便 F12 / `Ctrl+Shift+I` 能
+正常打开 DevTools。如需为非调试窗口恢复浏览器默认行为，在 `app.run()` 前替换：
+
+```python
+from dataclasses import replace
+
+app.options = replace(app.options, browser_accelerator_keys=True)
+```
+
+该原生设置依赖 WebView2 的 `ICoreWebView2Settings3`；非常旧的 Runtime 或旧版
+native shim 不支持时按非致命回退处理。macOS 和 Linux 后端会忽略此字段。
+
 ### `@command`
 
 ```python

@@ -157,6 +157,20 @@ __declspec(dllexport) HRESULT pn_settings(PnWebView* view, int devtools,
   return settings->put_AreDefaultContextMenusEnabled(context_menus ? TRUE : FALSE);
 }
 
+__declspec(dllexport) HRESULT pn_set_browser_accelerator_keys(PnWebView* view,
+                                                              int enabled) {
+  if (!view) return E_POINTER;
+  ComPtr<ICoreWebView2Settings> settings;
+  HRESULT hr = view->core->get_Settings(&settings);
+  if (FAILED(hr)) return hr;
+  ComPtr<ICoreWebView2Settings3> settings3;
+  hr = settings->QueryInterface(IID_PPV_ARGS(&settings3));
+  // ICoreWebView2Settings3 is missing on very old WebView2 runtimes. Treat it
+  // as an unsupported optional setting rather than failing window creation.
+  if (FAILED(hr)) return S_OK;
+  return settings3->put_AreBrowserAcceleratorKeysEnabled(enabled ? TRUE : FALSE);
+}
+
 __declspec(dllexport) void pn_on_web_message(PnWebView* view, PnMessageHandler handler,
                                              void* user) {
   if (!view) return;

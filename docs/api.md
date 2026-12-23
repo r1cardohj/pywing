@@ -33,6 +33,24 @@ Methods:
 - `app.run()` — create the native window and block until the app exits.
 - `app.register_plugin(plugin)` — add a `Plugin` before `run()`.
 
+`app.options` is a `WindowOptions` instance (experimental, frozen dataclass).
+On Windows, `WindowOptions.browser_accelerator_keys` defaults to `False` outside
+debug mode: browser-chrome shortcuts (`Ctrl+P`, `Ctrl+F`, `F5`, etc.) do not
+trigger native print/find/reload while DOM `keydown` still reaches JavaScript.
+When `App(debug=True)` is used, accelerators remain enabled so F12 /
+`Ctrl+Shift+I` can still open DevTools. To opt back in for a non-debug window,
+replace options before `app.run()`:
+
+```python
+from dataclasses import replace
+
+app.options = replace(app.options, browser_accelerator_keys=True)
+```
+
+The native setting requires WebView2's `ICoreWebView2Settings3`; older runtimes
+or older native shims that lack it fall back non-fatally. It is ignored by
+macOS and Linux hosts.
+
 ### `@command`
 
 ```python

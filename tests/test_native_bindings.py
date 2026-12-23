@@ -23,6 +23,7 @@ def test_native_dll_loads() -> None:
     assert native.dll.pn_on_navigation_starting is not None
     assert native.dll.pn_on_new_window is not None
     assert native.dll.pn_document_uri is not None
+    assert native._pn_browser_accelerator_keys is not None
 
 
 def test_native_error_on_bad_hresult() -> None:

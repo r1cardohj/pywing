@@ -218,9 +218,12 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --group dev
+      - name: Compile pywing_native.dll
+        run: scripts\build_native.bat
       - run: uv run python scripts/smoke_gui.py
       - run: uv run python scripts/smoke_events.py
       - run: uv run python scripts/smoke_windows.py
+      - run: uv run python scripts/smoke_browser_accelerators.py
 
   linux-gui-smoke:
     name: gui-smoke (ubuntu-24.04)

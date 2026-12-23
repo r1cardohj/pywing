@@ -160,7 +160,7 @@ App(menu=menu).run()
 
 ## 已知限制与小提示
 
-- **Windows 浏览器快捷键：** WebView2 默认仍会响应 `Ctrl+P`（打印）、`Ctrl+F`（查找）、`Ctrl+R`/`F5`（刷新）。在捕获阶段拦截即可交给自己的应用逻辑：
+- **Windows 浏览器快捷键：** 非调试模式下，原生后端默认已关闭 WebView2 的浏览器加速键（`Ctrl+P` 打印、`Ctrl+F` 查找、`Ctrl+R`/`F5` 刷新），页面 `keydown` 正常收到这些键。调试模式保持开启以便 F12 / `Ctrl+Shift+I` 打开 DevTools。如果运行在非常旧的不支持该设置的 WebView2 Runtime 上，或你用 `browser_accelerator_keys=True` 主动恢复，可在捕获阶段自行拦截：
 
   ```js
   window.addEventListener("keydown", (e) => {
