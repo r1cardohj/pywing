@@ -8,6 +8,9 @@
   (off by default, never deletes roots), with separate `read` / `write` /
   `create_dirs` / `delete` flags. Typed `fs` helpers exported from
   `@pywing/api` under Experimental (#55).
+- Native menus: add optional `MenuItem.accelerator` display-only hint on Windows
+  and Linux GTK (Refs #57; first slice only — does not register shortcuts, and
+  macOS hint rendering is deferred to a separate slice).
 - Windows WebView2 browser accelerator keys (print, browser find, native page
   reload, etc.) are now disabled by default (`WindowOptions.browser_accelerator_keys=False`)
   while `keydown` events still reach the page (#56). Debug mode keeps them

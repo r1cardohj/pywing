@@ -36,3 +36,38 @@ def test_build_menu_bar_with_submenu() -> None:
         assert all(item.submenu is None for item in native.id_map.values())
     finally:
         native.destroy()
+
+
+def test_win32_menu_label_shows_hint_but_item_label_stays_clean(monkeypatch) -> None:
+    import pywing.platforms.win.native_menu as nm
+
+    appended: list[str] = []
+    handles = iter(range(50000, 50050))
+    monkeypatch.setattr(nm.win32gui, "CreateMenu", lambda: next(handles))
+    monkeypatch.setattr(nm.win32gui, "CreatePopupMenu", lambda: next(handles))
+    monkeypatch.setattr(
+        nm.win32gui,
+        "AppendMenu",
+        lambda _h, _flags, _cmd, text: appended.append(text),
+    )
+    monkeypatch.setattr(nm.win32gui, "DestroyMenu", lambda _h: True)
+
+    save = MenuItem("save", "Save", action="quit", accelerator="Ctrl+S")
+    model = Menu(
+        (
+            MenuItem(
+                "file",
+                "File",
+                submenu=Menu((save, None, MenuItem("open", "Open", action="show"))),
+            ),
+        )
+    )
+    native = nm.build_menu_bar(model)
+    try:
+        assert "Save\tCtrl+S" in appended
+        assert "Open" in appended
+        saved = next(item for item in native.id_map.values() if item.id == "save")
+        assert saved.label == "Save"
+        assert saved.accelerator == "Ctrl+S"
+    finally:
+        native.destroy()
