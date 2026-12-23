@@ -21,6 +21,7 @@ const stableExports = [
 ].sort();
 
 const experimentalExports = [
+  "fs",
   "globalShortcut",
   "listWindows",
   "openWindow",

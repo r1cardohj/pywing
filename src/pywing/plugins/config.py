@@ -35,6 +35,7 @@ BUILTIN_PLUGINS: dict[str, tuple[str, str]] = {
         "pywing.plugins.global_shortcut",
         "global_shortcut",
     ),
+    "fs": ("pywing.plugins.fs", "fs"),
 }
 
 BUILTIN_DESCRIPTIONS: dict[str, str] = {
@@ -43,6 +44,7 @@ BUILTIN_DESCRIPTIONS: dict[str, str] = {
     "notifications": "System notifications",
     "single_instance": "Single-instance lock and activation",
     "global_shortcut": "Global keyboard shortcut registration and events",
+    "fs": "Opt-in sandboxed text file access within configured roots (experimental)",
 }
 
 

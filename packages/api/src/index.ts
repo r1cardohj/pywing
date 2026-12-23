@@ -10,6 +10,7 @@ export {
 export {
   clipboard,
   dialogs,
+  fs,
   globalShortcut,
   isPluginAvailable,
   listPlugins,
@@ -18,6 +19,7 @@ export {
   plugins,
   type ClipboardApi,
   type DialogsApi,
+  type FsApi,
   type GlobalShortcutApi,
   type NotificationsApi,
   type PluginsApi,

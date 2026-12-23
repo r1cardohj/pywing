@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add experimental, opt-in sandboxed `fs` plugin (default off, requires
+  configured `roots`, no roots means no access): `read_dir`, `exists`, `stat`,
+  `read_text`, atomic `write_text` with `expected_mtime`, `mkdir`, and `delete`
+  (off by default, never deletes roots), with separate `read` / `write` /
+  `create_dirs` / `delete` flags. Typed `fs` helpers exported from
+  `@pywing/api` under Experimental (#55).
 - Windows WebView2 browser accelerator keys (print, browser find, native page
   reload, etc.) are now disabled by default (`WindowOptions.browser_accelerator_keys=False`)
   while `keydown` events still reach the page (#56). Debug mode keeps them

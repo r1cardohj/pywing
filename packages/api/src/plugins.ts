@@ -1,4 +1,8 @@
 import { requireBridge } from "./internal.js";
+import { fs } from "./fs.js";
+import type { FsApi } from "./fs.js";
+export { fs } from "./fs.js";
+export type { FsApi } from "./fs.js";
 import type {
   DialogOptions,
   DirectoryOptions,
@@ -41,6 +45,7 @@ export interface PluginsApi {
   clipboard: ClipboardApi;
   notifications: NotificationsApi;
   globalShortcut: GlobalShortcutApi;
+  fs: FsApi;
 }
 
 export function listPlugins(): Promise<string[]> {
@@ -94,4 +99,5 @@ export const plugins: PluginsApi = {
   clipboard,
   notifications,
   globalShortcut,
+  fs,
 };

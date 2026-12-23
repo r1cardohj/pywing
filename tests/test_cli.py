@@ -386,6 +386,7 @@ def test_plugin_list_without_project(tmp_path: Path, monkeypatch) -> None:
     assert {item["name"] for item in data["builtins"]} == {
         "clipboard",
         "dialogs",
+        "fs",
         "global_shortcut",
         "notifications",
         "single_instance",
