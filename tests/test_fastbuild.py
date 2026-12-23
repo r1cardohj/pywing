@@ -789,6 +789,67 @@ def test_ast_scan_plugins_local_modules_and_editable_skip(
     ).read_text(encoding="utf-8")
 
 
+def _import_scan_project(
+    tmp_path: Path, build_extra: str = ""
+) -> tuple[Path, Path]:
+    site = tmp_path / "site"
+    for dist_name, top_level in (
+        ("pywing", "pywing"),
+        ("pytest", "pytest"),
+        ("backdep", "backdep"),
+        ("scriptdep", "scriptdep"),
+        ("frontenddep", "frontenddep"),
+        ("secretdep", "secretdep"),
+    ):
+        _write_dist(site, dist_name, files={f"{top_level}.py": ""})
+    project_dir = _demo_project(
+        tmp_path,
+        build_extra=build_extra,
+        source_files={
+            "src-pywing/main.py": "import backdep\n",
+            "src-pywing/secret.py": "import secretdep\n",
+            "tests/test_app.py": "import pytest\n",
+            "src-pywing/tests/test_inner.py": "import pytest\n",
+            "scripts/release.py": "import scriptdep\n",
+            "src/tool.py": "import frontenddep\n",
+        },
+    )
+    return site, project_dir
+
+
+def test_import_scan_skips_tests_and_frontend_dir_by_default(
+    tmp_path: Path,
+) -> None:
+    site, project_dir = _import_scan_project(tmp_path)
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    names = {package.name for package in plan.packages}
+    assert "backdep" in names
+    assert "scriptdep" in names
+    assert not {"pytest", "frontenddep"} & names
+
+
+def test_import_scan_honors_build_files_whitelist_and_exclusions(
+    tmp_path: Path,
+) -> None:
+    site, project_dir = _import_scan_project(
+        tmp_path,
+        build_extra=(
+            'files = ["pywing.toml", "src-pywing/**", "dist-frontend/**", '
+            '"!src-pywing/secret.py", "!src-pywing/tests/**"]\n'
+        ),
+    )
+    project = load_project(project_dir)
+    plan = deps.resolve_dependencies(
+        project, distributions=_site_distributions(site)
+    )
+    names = {package.name for package in plan.packages}
+    assert "backdep" in names
+    assert not {"pytest", "scriptdep", "frontenddep", "secretdep"} & names
+
+
 def test_explicit_exclude_path_traversal_and_hooks(tmp_path: Path) -> None:
     site = tmp_path / "site"
     _write_dist(site, "pywing", files={"pywing/__init__.py": ""})

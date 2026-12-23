@@ -165,6 +165,12 @@ include_stdlib = ["sqlite3", "email.parser"]
 仅在诊断时，可通过 `prune_stdlib = false` 或 `prune_pywin32 = false`
 确认是否由裁剪导致。发布前应尽量恢复裁剪并添加精确依赖。
 
+第三方 Python 依赖来自项目/插件声明的依赖，以及对 Python 文件静态扫描
+import 的结果：设置 `[build].files` 时只扫描匹配这些模式的文件；未设置时扫描
+项目目录，但排除 `tests/`/`test/` 目录和前端 `frontend_dir`（因此 `tests/`
+里的 `import pytest` 不会把 pytest 打进 `site-packages`）。动态导入的包可用
+`include_packages` 补充，或用 `exclude_packages` 排除。
+
 ## 6. 常见故障与修复
 
 | 现象 | 修复方法 |

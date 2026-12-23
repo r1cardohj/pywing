@@ -109,16 +109,58 @@ def project_ignore(
     return _ignore
 
 
+_NON_BACKEND_SCAN_DIRS = frozenset({"tests", "test"})
+
+
 def iter_project_python_files(project: PywingProject):
+    """Yield Python files whose third-party imports should be bundled.
+
+    When ``[build].files`` is set, scan only files selected for the bundle so
+    tests and helper scripts outside the whitelist do not pull their tooling
+    (for example ``pytest``) into ``site-packages``. Without a whitelist, scan
+    the project tree except ``tests/``/``test/`` directories and the frontend
+    source directory (unless it contains the backend entry).
+    """
+    root = project.root.resolve()
+    patterns = project.fast_options.files
     ignore = project_ignore(project.root, project.output_dir, project.frontend_dist)
+    entry_dir = project.entry.parent.resolve()
+    frontend_dir = project.frontend_dir.resolve()
+    skip_frontend = (
+        frontend_dir != root
+        and frontend_dir != entry_dir
+        and entry_dir not in frontend_dir.parents
+    )
     for dirpath, dirnames, filenames in os.walk(project.root):
         ignored = ignore(dirpath, list(dirnames) + list(filenames))
-        dirnames[:] = sorted(name for name in dirnames if name not in ignored)
-        for filename in sorted(filenames):
-            if filename in ignored:
+        kept_dirs: list[str] = []
+        for name in sorted(dirnames):
+            if name in ignored:
                 continue
-            if filename.endswith(".py"):
-                yield Path(dirpath) / filename
+            child = (Path(dirpath) / name).resolve()
+            if patterns:
+                # With a files whitelist, file_selected() below decides
+                # whether each Python file is shipped and therefore scanned.
+                kept_dirs.append(name)
+                continue
+            if name in _NON_BACKEND_SCAN_DIRS and child != entry_dir:
+                continue
+            if skip_frontend and child == frontend_dir:
+                continue
+            kept_dirs.append(name)
+        dirnames[:] = kept_dirs
+        for filename in sorted(filenames):
+            if filename in ignored or not filename.endswith(".py"):
+                continue
+            path = Path(dirpath) / filename
+            if patterns:
+                try:
+                    relative = path.resolve().relative_to(root).as_posix()
+                except ValueError:
+                    continue
+                if not file_selected(relative, patterns):
+                    continue
+            yield path
 
 
 def _contains_python(directory: Path, output_resolved: Path) -> bool:
