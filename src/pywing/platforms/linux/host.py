@@ -574,59 +574,93 @@ class LinuxHost:
         x: float | None,
         y: float | None,
         on_show: Any = None,
+        timeout: float = 60.0,
     ) -> str | None:
-        """Show a GTK popup and block the caller (not necessarily the main loop).
+        """Show a GTK popup and block the caller (not the GTK main loop).
 
-        GTK ``menu.popup`` is asynchronous; completion arrives via ``selection-done``.
-        Worker-thread callers wait on an Event while the GTK main loop runs normally.
-        Main-thread callers run a bounded nested GTK loop (like ``Gtk.Dialog.run``).
+        GTK ``menu.popup`` is asynchronous; completion is signalled via
+        ``selection-done``/``deactivate``/``destroy``. Setup errors are captured
+        and re-raised immediately on the caller thread (never swallowed into a
+        timeout wait). Worker callers wait on an Event while GTK's loop runs;
+        main-thread callers run a bounded nested loop like ``Gtk.Dialog.run``.
         """
         main_ident = self._gtk_main_thread_ident or threading.get_ident()
         done = threading.Event()
-        state: dict[str, Any] = {"picked": None, "items": {}, "menu": None}
+        state: dict[str, Any] = {
+            "picked": None,
+            "items": {},
+            "menu": None,
+            "error": None,
+        }
 
         def _finish() -> bool:
             done.set()
             return False
 
-        def _on_selection_done(_menu_widget) -> bool:
+        def _on_done_signal(_menu_widget) -> bool:
             # Defer so item "activate" handlers finish recording picked id first.
             GLib.idle_add(_finish)
             return False
 
+        def _on_destroy(_menu_widget) -> None:
+            done.set()
+
         def _show_on_main() -> bool:
-            state["menu"] = self._build_gtk_popup_menu(model, state)
-            menu_widget = state["menu"]
-            menu_widget.connect("selection-done", _on_selection_done)
-            if x is not None and y is not None and self.primary_id in self.windows:
-                gtk_win = self.windows[self.primary_id].window
-                gdk_win = gtk_win.get_window()
-                ox, oy = gdk_win.get_origin() if gdk_win is not None else (0, 0)
-                scale = gtk_win.get_scale_factor()
-                pos = gtk_root_position(x, y, ox, oy, scale)
-                menu_widget.popup(
-                    None, None, lambda _m: pos, None, 3, Gtk.get_current_event_time()
-                )
-            else:
-                menu_widget.popup(
-                    None, None, None, None, 3, Gtk.get_current_event_time()
-                )
-            if on_show is not None:
-                on_show(menu_widget, state)
+            try:
+                menu_widget = self._build_gtk_popup_menu(model, state)
+                state["menu"] = menu_widget
+                menu_widget.connect("selection-done", _on_done_signal)
+                menu_widget.connect("deactivate", _on_done_signal)
+                menu_widget.connect("destroy", _on_destroy)
+                menu_widget.show_all()  # show all menu items before popping up
+                if x is not None and y is not None and self.primary_id in self.windows:
+                    gtk_win = self.windows[self.primary_id].window
+                    gdk_win = gtk_win.get_window()
+                    ox, oy = 0, 0
+                    if gdk_win is not None:
+                        origin = gdk_win.get_origin()  # (x, y, ok) on PyGObject
+                        ox, oy = int(origin[0]), int(origin[1])
+                    scale = gtk_win.get_scale_factor()
+                    pos = gtk_root_position(x, y, ox, oy, scale)
+                    menu_widget.popup(
+                        None, None, lambda _m: pos, None, 3, Gtk.get_current_event_time()
+                    )
+                else:
+                    menu_widget.popup(
+                        None, None, None, None, 3, Gtk.get_current_event_time()
+                    )
+                if on_show is not None:
+                    on_show(menu_widget, state)
+            except BaseException as exc:  # noqa: BLE001 — surface immediately below
+                state["error"] = exc
+                done.set()
             return False
 
-        deadline = time.monotonic() + 60.0
         if threading.get_ident() == main_ident:
             _show_on_main()
+            deadline = time.monotonic() + timeout
             while not done.is_set() and time.monotonic() < deadline:
                 Gtk.main_iteration_do(False)
                 time.sleep(0.01)
         else:
             GLib.idle_add(_show_on_main)
-            done.wait(timeout=60.0)
+            done.wait(timeout=timeout)
         if not done.is_set() and state["menu"] is not None:
             menu_widget = state["menu"]
-            GLib.idle_add(lambda: (menu_widget.popdown(), False)[1])
+
+            def _cleanup() -> bool:
+                try:
+                    menu_widget.popdown()
+                    menu_widget.destroy()
+                except Exception:
+                    pass
+                done.set()
+                return False
+
+            GLib.idle_add(_cleanup)
+            done.set()
+        if state["error"] is not None:
+            raise state["error"]
         return state["picked"] if isinstance(state["picked"], str) else None
 
     def build_menu_bar(self, model: Menu) -> Gtk.MenuBar:

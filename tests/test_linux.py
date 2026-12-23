@@ -474,9 +474,31 @@ def _popup_model():
     )
 
 
+def _run_gtk_loop_until(thread_obj, timeout: float = 8.0) -> None:
+    import time
+
+    from gi.repository import Gtk
+
+    deadline = time.monotonic() + timeout
+    while thread_obj.is_alive() and time.monotonic() < deadline:
+        Gtk.main_iteration_do(False)
+        time.sleep(0.01)
+
+
+def _cleanup_gtk_window(win) -> None:
+    from gi.repository import Gtk
+
+    try:
+        win.destroy()
+    except Exception:
+        pass
+    while Gtk.events_pending():
+        Gtk.main_iteration_do(False)
+
+
 def test_gtk_popup_from_worker_thread_selects_id_without_blocking_gtk_loop() -> None:
     import os
-    import time
+    import threading
 
     if not os.environ.get("DISPLAY"):
         pytest.skip("DISPLAY required for GTK popup")
@@ -488,36 +510,46 @@ def test_gtk_popup_from_worker_thread_selects_id_without_blocking_gtk_loop() -> 
     win.set_default_size(200, 150)
     win.show_all()
     results: list = []
+    errors: list = []
 
     def on_show(_menu_widget, state):
         def choose():
             state["items"]["b"].emit("activate")
-            state["menu"].popdown()
+            if state["menu"] is not None:
+                state["menu"].popdown()
+            return False
+
+        # Fallback popdown in case the item was not yet mapped under Xvfb.
+        def fallback():
+            if state["menu"] is not None and not state.get("done_fallback"):
+                state["menu"].popdown()
             return False
 
         GLib.timeout_add(150, choose)
+        GLib.timeout_add(400, fallback)
 
     def worker():
-        results.append(host._popup_show_and_wait(_popup_model(), None, None, on_show=on_show))
+        try:
+            results.append(
+                host._popup_show_and_wait(_popup_model(), None, None, on_show=on_show, timeout=6.0)
+            )
+        except BaseException as exc:
+            errors.append(exc)
 
-    t = __import__("threading").Thread(target=worker, daemon=True)
+    t = threading.Thread(target=worker, daemon=True)
     t.start()
-    deadline = time.monotonic() + 8.0
     try:
-        while t.is_alive() and time.monotonic() < deadline:
-            Gtk.main_iteration_do(False)
-            time.sleep(0.01)
+        _run_gtk_loop_until(t, timeout=8.0)
     finally:
-        win.destroy()
-        while Gtk.events_pending():
-            Gtk.main_iteration_do(False)
-    assert not t.is_alive(), "GTK main loop stalled while popup was open"
-    assert results == ["b"]
+        _cleanup_gtk_window(win)
+    assert not errors, f"popup raised: {errors!r}"
+    assert not t.is_alive(), "worker thread did not finish (timeout wait leaked?)"
+    assert results == ["b"], f"unexpected results: {results!r}"
 
 
-def test_gtk_popup_dismiss_returns_none_and_main_thread_caller_nested_loop() -> None:
+def test_gtk_popup_with_css_coords_dismiss_returns_none_and_main_thread_nested_loop() -> None:
     import os
-    import time
+    import threading
 
     if not os.environ.get("DISPLAY"):
         pytest.skip("DISPLAY required for GTK popup")
@@ -525,30 +557,60 @@ def test_gtk_popup_dismiss_returns_none_and_main_thread_caller_nested_loop() -> 
     from gi.repository import GLib, Gtk
 
     host = _gtk_popup_host()
-    win = Gtk.Window(title="gtk-popup-cancel-test")
+    win = Gtk.Window(title="gtk-popup-css-test")
+    win.set_default_size(300, 200)
     win.show_all()
+    host.windows[1] = __import__("types").SimpleNamespace(window=win)
+    host.primary_id = 1
 
     def on_cancel(menu_widget, _state):
-        GLib.timeout_add(120, lambda: (menu_widget.popdown(), False)[1])
+        GLib.timeout_add(150, lambda: (menu_widget.popdown(), False)[1])
 
     try:
-        # Main-thread caller uses bounded nested loop and must not deadlock.
-        assert host._popup_show_and_wait(_popup_model(), None, None, on_show=on_cancel) is None
+        # Main-thread caller with cursor position uses nested loop.
+        assert host._popup_show_and_wait(_popup_model(), None, None, on_show=on_cancel, timeout=6.0) is None
 
-        # Worker-thread caller on cancel returns None too.
+        # Worker-thread caller with explicit CSS x/y exercises get_origin unpacking.
         results: list = []
-        t = __import__("threading").Thread(
-            target=lambda: results.append(host._popup_show_and_wait(_popup_model(), 30, 40, on_show=on_cancel)),
-            daemon=True,
-        )
+        errors: list = []
+
+        def worker():
+            try:
+                results.append(
+                    host._popup_show_and_wait(_popup_model(), 30, 40, on_show=on_cancel, timeout=6.0)
+                )
+            except BaseException as exc:
+                errors.append(exc)
+
+        t = threading.Thread(target=worker, daemon=True)
         t.start()
-        deadline = time.monotonic() + 8.0
-        while t.is_alive() and time.monotonic() < deadline:
-            Gtk.main_iteration_do(False)
-            time.sleep(0.01)
-        assert not t.is_alive()
+        _run_gtk_loop_until(t, timeout=8.0)
+        assert not errors, f"CSS-coordinate popup raised: {errors!r}"
+        assert not t.is_alive(), "worker thread did not finish on cancel"
         assert results == [None]
     finally:
-        win.destroy()
-        while Gtk.events_pending():
-            Gtk.main_iteration_do(False)
+        _cleanup_gtk_window(win)
+        host.windows.clear()
+
+
+def test_gtk_popup_setup_error_raises_immediately_without_timeout_wait() -> None:
+    import os
+
+    if not os.environ.get("DISPLAY"):
+        pytest.skip("DISPLAY required for GTK popup")
+
+    from gi.repository import Gtk
+
+    host = _gtk_popup_host()
+    win = Gtk.Window(title="gtk-popup-error-test")
+    win.show_all()
+
+    def broken_build(_model, _state):
+        raise ValueError("boom in menu builder")
+
+    host._build_gtk_popup_menu = broken_build
+    try:
+        with pytest.raises(ValueError, match="boom in menu builder"):
+            host._popup_show_and_wait(_popup_model(), None, None, timeout=5.0)
+    finally:
+        _cleanup_gtk_window(win)

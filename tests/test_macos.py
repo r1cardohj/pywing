@@ -774,7 +774,7 @@ def test_mac_popup_ns_menu_structure_has_no_action_selectors() -> None:
     assert open_item.representedObject() == "open"
     assert ns_menu.itemAtIndex_(1).isSeparatorItem()
     on_item = ns_menu.itemAtIndex_(2)
-    assert on_item.state() == 1 and on_item.enabled() is False
+    assert on_item.state() == 1 and on_item.isEnabled() is False
     more_item = ns_menu.itemAtIndex_(3)
     assert more_item.submenu() is not None
     child = more_item.submenu().itemAtIndex_(0)
