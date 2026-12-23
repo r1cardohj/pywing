@@ -8,6 +8,7 @@ from pathlib import Path
 from pywing.commands import CommandRegistry, get_global_registry
 from pywing.ipc import IpcRouter
 from pywing.menu import Menu
+from pywing.menu_api import install_menu_commands
 from pywing.plugins.base import Plugin, PluginManager
 from pywing.security import SecurityPolicy, has_url_scheme, require_loopback_dev_url
 from pywing.splash import SplashOptions
@@ -130,6 +131,7 @@ class App:
     def prepare(self) -> None:
         """Register built-in and plugin commands (shared by real and mock hosts)."""
         install_window_commands(self.registry)
+        install_menu_commands(self.registry)
         self.plugins.install_commands(self.registry)
 
     def run(self, *, host_factory=None) -> None:

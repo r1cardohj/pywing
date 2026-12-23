@@ -76,6 +76,11 @@ from pywing.bridge import bridge_source as _bridge_source
 from pywing.devprotocol import clear_dev_state, is_dev_mode
 from pywing.events import EMITTER
 from pywing.menu import Menu, MenuItem
+from pywing.menu_api import (
+    RuntimeMenuController,
+    install_menu_controller,
+    reset_menu_controller,
+)
 from pywing.platforms.mac.dev import ReloadServer
 from pywing.platforms.mac.gif import GifError, decode_gif
 from pywing.platforms.mac.resources import PywingSchemeHandler
@@ -551,6 +556,7 @@ class MacHost:
         self._menu_handler: Any | None = None
         self._app_delegate: Any | None = None
         self._menu_items: dict[int, MenuItem] = {}
+        self._menu_items_by_id: dict[str, Any] = {}
         self._status_item: Any | None = None
         self._reload_server: ReloadServer | None = None
         self._quitting = False
@@ -605,6 +611,29 @@ class MacHost:
             default_debug=self.app.options.debug,
         )
         install_window_controller(self._controller)
+
+        def _apply_checked(item_id: str, checked: bool) -> bool:
+            item = self._menu_items_by_id.get(item_id)
+            if item is None:
+                return False
+            item.setState_(1 if checked else 0)
+            return True
+
+        def _apply_enabled(item_id: str, enabled: bool) -> bool:
+            item = self._menu_items_by_id.get(item_id)
+            if item is None:
+                return False
+            item.setEnabled_(enabled)
+            return True
+
+        window_ctrl = self._controller
+        install_menu_controller(
+            RuntimeMenuController(
+                run_on_ui=lambda fn: window_ctrl._submit(lambda _host: fn()),
+                apply_checked=_apply_checked,
+                apply_enabled=_apply_enabled,
+            )
+        )
         EMITTER.set_transport(self.queue_message)
         self._bridge_js = _bridge_source()
 
@@ -922,6 +951,7 @@ class MacHost:
         token = id(entry)
         self._menu_items[token] = entry
         item.setRepresentedObject_(str(token))
+        self._menu_items_by_id[entry.id] = item
         item.setTarget_(self._menu_handler)
         item.setAction_("runMenuItem:")
         if entry.action == "quit":
@@ -1553,6 +1583,7 @@ class MacHost:
         NSApplication.sharedApplication().setDelegate_(None)
         self._app_delegate = None
         reset_window_controller()
+        reset_menu_controller()
         self.runtime.stop()
         if is_dev_mode():
             root = Path(os.environ.get("PYWING_PROJECT_ROOT") or Path.cwd())

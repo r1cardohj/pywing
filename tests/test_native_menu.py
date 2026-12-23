@@ -108,3 +108,25 @@ def test_real_win32_menu_checked_and_unchecked_flags() -> None:
         assert s_locked & win32con.MF_GRAYED
     finally:
         native.destroy()
+
+
+def test_item_locations_point_to_owning_submenu_and_command_id() -> None:
+    import win32con
+    import win32gui
+
+    from pywing.platforms.win.native_menu import build_menu_bar
+
+    leaf = MenuItem("wrap", "Word Wrap", action="show")
+    model = Menu(
+        (MenuItem("view", "View", submenu=Menu((leaf, None, MenuItem("open", "Open", action="show")))),)
+    )
+    native = build_menu_bar(model)
+    try:
+        hmenu, cmd = native.item_locations["wrap"]
+        assert hmenu != native.handle  # points to the nested submenu HMENU
+        assert hmenu == win32gui.GetSubMenu(native.handle, 0)
+        assert native.id_map[cmd] is leaf
+        state = win32gui.GetMenuState(hmenu, cmd, win32con.MF_BYCOMMAND)
+        assert state != -1
+    finally:
+        native.destroy()

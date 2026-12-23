@@ -6,6 +6,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
+from pywing.menu_api import set_checked, set_enabled
+
 MenuAction = Literal["show", "hide", "quit"] | Callable[[], None]
 
 
@@ -18,8 +20,9 @@ class MenuItem:
     - ``accelerator``: optional display-only hint text (e.g. ``"Ctrl+S"``) shown
       next to leaf labels on Windows and Linux. It does not register or route
       keyboard shortcuts; handle key events in your frontend.
-    - ``checked``: optional initial checkmark shown on leaf menu items. Static
-      at creation time; runtime toggling APIs are not provided yet.
+    - ``checked``: optional initial checkmark shown on leaf menu items. Use
+      ``set_checked(id, value)`` / ``set_enabled(id, value)`` (or frontend
+      ``menu.setChecked`` / ``menu.setEnabled``) for runtime updates.
     """
 
     id: str
@@ -62,3 +65,6 @@ class Menu:
                 MenuItem("quit", "Quit", action="quit"),
             )
         )
+
+
+__all__ = ["Menu", "MenuItem", "menu_display_label", "set_checked", "set_enabled"]

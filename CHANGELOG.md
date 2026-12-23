@@ -16,8 +16,11 @@
   and Linux GTK (Refs #57; first slice only — does not register shortcuts, and
   macOS hint rendering is deferred to a separate slice).
 - Native menus: add `MenuItem.checked` initial checkmark state on Windows,
-  macOS, and Linux leaf items (Refs #57; static at menu creation only, runtime
-  toggle/update APIs remain a follow-up).
+  macOS, and Linux leaf items (Refs #57).
+- Runtime menu updates: `pywing.menu.set_checked` / `set_enabled` and the
+  experimental JS `menu` namespace (`menu.setChecked` / `menu.setEnabled` over
+  `menu_set_checked` / `menu_set_enabled`) update window menu bar items by id
+  on the UI thread (Refs #57).
 - Windows WebView2 browser accelerator keys (print, browser find, native page
   reload, etc.) are now disabled by default (`WindowOptions.browser_accelerator_keys=False`)
   while `keydown` events still reach the page (#56). Debug mode keeps them

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +20,11 @@ from pywing.bridge import bridge_source as _bridge_source
 from pywing.devprotocol import clear_dev_state, is_dev_mode, write_hwnd
 from pywing.events import EMITTER
 from pywing.menu import Menu, MenuItem
+from pywing.menu_api import (
+    RuntimeMenuController,
+    install_menu_controller,
+    reset_menu_controller,
+)
 from pywing.platforms.win import monitors as win32_monitors
 from pywing.platforms.win.dev import WM_PYWING_IPC_REPLY, WM_PYWING_RELOAD_UI
 from pywing.platforms.win.native import Native
@@ -166,6 +172,7 @@ def _run_ui_on_current_thread(app: App) -> None:
     env_ready = False
     quitting = False
     menu_id_map: dict[int, MenuItem] = {}
+    menu_bar_box: dict[str, Any] = {}
     tray_menu_model: Menu | None = (
         app.tray.menu if app.tray is not None else None
     )
@@ -441,6 +448,49 @@ def _run_ui_on_current_thread(app: App) -> None:
                 action()
             except Exception:  # noqa: BLE001
                 logger.exception("menu action failed: %s", item.id)
+
+    def _menu_item_location(item_id: str) -> tuple[int, int] | None:
+        bar = menu_bar_box.get("bar")
+        if bar is None:
+            return None
+        return bar.item_locations.get(item_id)
+
+    def _apply_menu_checked(item_id: str, checked: bool) -> bool:
+        # Runs on the UI thread via win_ctrl.
+        loc = _menu_item_location(item_id)
+        if loc is None:
+            return False
+        hmenu, cmd = loc
+        flag = win32con.MF_CHECKED if checked else win32con.MF_UNCHECKED
+        win32gui.CheckMenuItem(hmenu, cmd, win32con.MF_BYCOMMAND | flag)
+        item = menu_id_map.get(cmd)
+        if item is not None:
+            menu_id_map[cmd] = replace(item, checked=checked)
+        if primary_hwnd and win32gui.IsWindow(primary_hwnd):
+            win32gui.DrawMenuBar(primary_hwnd)
+        return True
+
+    def _apply_menu_enabled(item_id: str, enabled: bool) -> bool:
+        loc = _menu_item_location(item_id)
+        if loc is None:
+            return False
+        hmenu, cmd = loc
+        flag = win32con.MF_ENABLED if enabled else win32con.MF_GRAYED
+        win32gui.EnableMenuItem(hmenu, cmd, win32con.MF_BYCOMMAND | flag)
+        item = menu_id_map.get(cmd)
+        if item is not None:
+            menu_id_map[cmd] = replace(item, enabled=enabled)
+        if primary_hwnd and win32gui.IsWindow(primary_hwnd):
+            win32gui.DrawMenuBar(primary_hwnd)
+        return True
+
+    install_menu_controller(
+        RuntimeMenuController(
+            run_on_ui=lambda fn: win_ctrl._call("ui_call", fn=fn),
+            apply_checked=_apply_menu_checked,
+            apply_enabled=_apply_menu_enabled,
+        )
+    )
 
     def resolve_window(ref=None) -> int:
         if ref is None:
@@ -883,6 +933,7 @@ def _run_ui_on_current_thread(app: App) -> None:
             win_ctrl.bind(hwnd, run_window_op)
             if app.menu is not None:
                 bar = build_menu_bar(app.menu, start_id=5000)
+                menu_bar_box["bar"] = bar
                 menu_id_map.update(bar.id_map)
                 win32gui.SetMenu(hwnd, bar.handle)
                 win32gui.DrawMenuBar(hwnd)
@@ -935,6 +986,7 @@ def _run_ui_on_current_thread(app: App) -> None:
             remove_tray_icon(primary_hwnd)
         win_ctrl.unbind()
         reset_window_controller()
+        reset_menu_controller()
         EMITTER.set_transport(None)
         runtime.stop()
         gdiplus.shutdown(gdi_token)

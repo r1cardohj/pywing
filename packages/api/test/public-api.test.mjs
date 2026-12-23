@@ -24,6 +24,7 @@ const experimentalExports = [
   "fs",
   "globalShortcut",
   "listWindows",
+  "menu",
   "openWindow",
 ].sort();
 
