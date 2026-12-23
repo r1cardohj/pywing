@@ -174,8 +174,10 @@ class MockRuntime:
         if self.app is not None and self._plugins_started:
             self.app.plugins.shutdown()
             self._plugins_started = False
+            from pywing.menu_api import reset_menu_controller
             from pywing.window_api import reset_window_controller
 
+            reset_menu_controller()
             reset_window_controller()
         self._started = False
 

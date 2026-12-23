@@ -86,7 +86,7 @@ Sends a JSON-serializable `payload` to frontend `listen(event, ...)` handlers. B
 | `enabled` | Whether the item can be clicked. |
 | `submenu` | Nested `Menu` to make this item a parent. |
 | `accelerator` | Optional display-only shortcut hint on leaf items (e.g. `"Ctrl+S"`). Right-aligned on Windows (`\t`), appended as a suffix on Linux GTK; does not register or trigger any shortcut. |
-| `checked` | Initial checkmark on leaf items (`bool`, default `False`), shown on Windows, macOS, and Linux. Static at menu creation. |
+| `checked` | Initial checkmark on leaf items (`bool`, default `False`), shown on Windows, macOS, and Linux. Update at runtime with `set_checked` / `menu.setChecked`. |
 
 `TrayOptions(tooltip="", icon=None, menu=None)` — `icon` is a path to an image; `menu` defaults to `Menu.tray_default()`.
 
@@ -99,7 +99,30 @@ App(
 ).run()
 ```
 
-Note: `checked` is applied only when the menu is first built; there is no runtime `set_checked` API or automatic toggle sync yet, so update app state via your own Python state (or rebuild the menu) and handle clicks in `action`. On Linux, `checked=True` items render as GTK check items. `accelerator` is a pure hint on Windows and Linux (control characters are rejected, and submenu labels ignore it); macOS hints are deferred because native `keyEquivalent` also intercepts and fires the menu action. Shortcut handling still belongs in your JS (see capture-phase handling in Quickstart). Runtime label/enabled updates are also not exposed yet.
+`accelerator` is a pure hint on Windows and Linux (control characters are rejected, and submenu labels ignore it); macOS hints are deferred because native `keyEquivalent` also intercepts and fires the menu action. Shortcut handling still belongs in your JS (see capture-phase handling in Quickstart). Runtime label text changes are not exposed yet.
+
+#### Runtime menu updates (`set_checked` / `set_enabled`)
+
+Update **window menu bar** items by `MenuItem.id` from Python or from JS (experimental `menu` namespace in `@pywing/api`):
+
+```python
+from pywing.menu import set_checked, set_enabled
+
+set_checked("wrap", False)     # -> True if item found and updated, False if id not found
+set_enabled("save", False)
+```
+
+```js
+import { menu } from "@pywing/api";
+
+await menu.setChecked("wrap", true);   // -> boolean (true if found)
+await menu.setEnabled("save", true);
+// Equivalent IPC: await invoke("menu_set_checked", { item_id: "wrap", checked: true });
+```
+
+- Both Python functions and JS calls are **thread-safe**: native calls are marshalled onto the UI thread (safe both inside menu `action` callbacks on the UI thread and from background Python threads).
+- Return `True` when the item id exists and was updated, `False` for an unknown id (rather than raising). Empty/non-string ids raise `ValueError`; calling Python `set_checked`/`set_enabled` when no app is running raises `RuntimeError`.
+- Scope: applies to the primary window's menu bar items (tray context menus are not targeted). On Linux GTK, `set_checked` updates items rendered as native check items and returns `False` for items created as plain `Gtk.MenuItem` (initial `checked=False`); Windows and macOS update any leaf item.
 
 ### Window handle (Python)
 

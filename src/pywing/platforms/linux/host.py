@@ -24,6 +24,11 @@ from pywing.bridge import bridge_source as _bridge_source
 from pywing.devprotocol import clear_dev_state, is_dev_mode
 from pywing.events import EMITTER
 from pywing.menu import Menu, MenuItem, menu_display_label
+from pywing.menu_api import (
+    RuntimeMenuController,
+    install_menu_controller,
+    reset_menu_controller,
+)
 from pywing.platforms.linux.dev import ReloadServer
 from pywing.platforms.linux.resources import PywingSchemeHandler
 from pywing.platforms.linux.window_controller import LinuxWindowController
@@ -170,6 +175,7 @@ class LinuxHost:
         self._dispatcher: MainThreadDispatcher | None = None
         self._controller: LinuxWindowController | None = None
         self._menu_items: dict[int, MenuItem] = {}
+        self._menu_items_by_id: dict[str, Any] = {}
         self._status_icon: Gtk.StatusIcon | None = None
         self._tray_menu: Gtk.Menu | None = None
         self._reload_server: ReloadServer | None = None
@@ -229,6 +235,29 @@ class LinuxHost:
             default_debug=self.app.options.debug,
         )
         install_window_controller(self._controller)
+
+        def _apply_checked(item_id: str, checked: bool) -> bool:
+            item = self._menu_items_by_id.get(item_id)
+            if item is None or not isinstance(item, Gtk.CheckMenuItem):
+                return False
+            item.set_active(checked)
+            return True
+
+        def _apply_enabled(item_id: str, enabled: bool) -> bool:
+            item = self._menu_items_by_id.get(item_id)
+            if item is None:
+                return False
+            item.set_sensitive(enabled)
+            return True
+
+        window_ctrl = self._controller
+        install_menu_controller(
+            RuntimeMenuController(
+                run_on_ui=lambda fn: window_ctrl._submit(lambda _host: fn()),
+                apply_checked=_apply_checked,
+                apply_enabled=_apply_enabled,
+            )
+        )
         EMITTER.set_transport(self.queue_message)
         self._bridge_js = _bridge_source()
 
@@ -539,6 +568,7 @@ class LinuxHost:
         item.set_sensitive(bool(entry.enabled))
         token = id(entry)
         self._menu_items[token] = entry
+        self._menu_items_by_id[entry.id] = item
         item.connect("activate", lambda _i, t=token: self.run_menu_action(t))
         return item
 
@@ -1229,6 +1259,7 @@ class LinuxHost:
             self._controller.unbind()
         self._dispatcher = None
         reset_window_controller()
+        reset_menu_controller()
         self.runtime.stop()
         if is_dev_mode():
             root = Path(os.environ.get("PYWING_PROJECT_ROOT") or Path.cwd())

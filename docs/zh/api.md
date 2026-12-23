@@ -83,7 +83,7 @@ async def fetch_data(url: str): ...
 | `enabled` | 是否可点击。 |
 | `submenu` | 嵌套 `Menu`，作为下级菜单。 |
 | `accelerator` | 叶子菜单项上的快捷键提示文字（如 `"Ctrl+S"`），仅显示、不绑定任何快捷键：Windows 上右对齐显示，Linux GTK 追加在文字后面。 |
-| `checked` | 叶子菜单项初始勾选标记（`bool`，默认 `False`），Windows / macOS / Linux 都会显示。仅创建菜单时生效。 |
+| `checked` | 叶子菜单项初始勾选标记（`bool`，默认 `False`），Windows / macOS / Linux 都会显示。运行时可用 `set_checked` / `menu.setChecked` 更新。 |
 
 `TrayOptions(tooltip="", icon=None, menu=None)`：`icon` 为图标文件路径；`menu` 默认是 `Menu.tray_default()`。
 
@@ -96,7 +96,30 @@ App(
 ).run()
 ```
 
-提示：`checked` 只在菜单首次构建时设置初始勾选状态，暂时没有运行时的 `set_checked` 接口或点击后自动翻转同步，切换逻辑请在自己的 Python/JS 状态中维护（或重建菜单），点击回调写进 `action`。Linux 上 `checked=True` 的项使用 GTK 勾选控件。`accelerator` 是纯显示提示（拒绝控制字符，父菜单忽略），目前支持 Windows 和 Linux；macOS 暂未启用（原生 `keyEquivalent` 会同时绑定并触发菜单动作，留待后续单独设计）。快捷键处理仍需前端自行实现（见快速开始的捕获阶段示例）。运行时也暂不支持动态修改文字/启用态。
+`accelerator` 是纯显示提示（拒绝控制字符，父菜单忽略），目前支持 Windows 和 Linux；macOS 暂未启用（原生 `keyEquivalent` 会同时绑定并触发菜单动作，留待后续单独设计）。快捷键处理仍需前端自行实现（见快速开始的捕获阶段示例）。运行时动态修改菜单文字 label 暂不支持。
+
+#### 运行时菜单更新（`set_checked` / `set_enabled`）
+
+通过 `MenuItem.id` 在 Python 或前端 JS（`@pywing/api` 的 experimental `menu` 命名空间）更新**窗口菜单栏**项的勾选与启用态：
+
+```python
+from pywing.menu import set_checked, set_enabled
+
+set_checked("wrap", False)     # 找到并更新返回 True；找不到该 id 返回 False
+set_enabled("save", False)
+```
+
+```js
+import { menu } from "@pywing/api";
+
+await menu.setChecked("wrap", true);   // 返回 boolean（找到为 true）
+await menu.setEnabled("save", true);
+// 等价 IPC：await invoke("menu_set_checked", { item_id: "wrap", checked: true });
+```
+
+- Python 与 JS 调用都**线程安全**：底层原生修改会投递到 UI 线程执行——无论你在 UI 线程的菜单 `action` 回调里直接调，还是在后台 Python 线程里调，都不会死锁或跨线程操作原生对象。
+- 返回值：找到该 `id` 并更新返回 `True`，未找到返回 `False`（不抛异常）。`id` 为空或非字符串抛 `ValueError`；应用未运行时从 Python 调用抛 `RuntimeError`。
+- 作用范围：当前作用于主窗口的菜单栏（暂不含托盘右键菜单）。Linux GTK 下 `set_checked` 对原生勾选框控件生效，初始为普通 `Gtk.MenuItem`（初始 `checked=False`）的项在 Linux 上返回 `False`；Windows 与 macOS 支持任意叶子项更新勾选状态。
 
 ### Python 侧窗口控制
 
