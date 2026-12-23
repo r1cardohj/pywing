@@ -205,3 +205,57 @@ export interface PywingBridge {
   plugin<T extends object = PluginCommands>(name: string): Plugin<T>;
   runtime: PywingRuntimeInfo;
 }
+
+/** Result entry for the experimental opt-in fs plugin. */
+export interface FsEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  mtime: number;
+}
+
+export interface FsStat {
+  path: string;
+  is_file: boolean;
+  is_dir: boolean;
+  size: number;
+  mtime: number;
+}
+
+export interface FsTextFile {
+  path: string;
+  name: string;
+  content: string;
+  size: number;
+  mtime: number;
+}
+
+export interface FsWriteResult {
+  path: string;
+  size: number;
+  mtime: number;
+}
+
+export interface FsDeleteResult {
+  path: string;
+  deleted: boolean;
+}
+
+export interface FsReadDirOptions {
+  recursive?: boolean;
+  maxEntries?: number;
+}
+
+export interface FsWriteOptions {
+  expectedMtime?: number;
+  createParents?: boolean;
+}
+
+export interface FsMkdirOptions {
+  parents?: boolean;
+}
+
+export interface FsDeleteOptions {
+  recursive?: boolean;
+}

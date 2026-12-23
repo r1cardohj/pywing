@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add experimental, opt-in sandboxed `fs` plugin (default off, requires
+  configured `roots`, no roots means no access): `read_dir`, `exists`, `stat`,
+  `read_text`, atomic `write_text` with `expected_mtime`, `mkdir`, and `delete`
+  (off by default, never deletes roots), with separate `read` / `write` /
+  `create_dirs` / `delete` flags. Typed `fs` helpers exported from
+  `@pywing/api` under Experimental (#55).
 - CI: macOS checks are non-blocking on ordinary pull requests and run when a
   PR has the `macos` label, on master pushes, or via `workflow_dispatch` (job
   skipped without allocating a runner otherwise), matching the macOS Beta tier.

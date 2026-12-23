@@ -157,8 +157,57 @@ global_shortcut = true
 | `notifications` | `notifications` | `send("标题")` 或 `send({ title: "标题", body: "正文" })` |
 | `global_shortcut` | `globalShortcut`（注意驼峰） | `register("Ctrl+Shift+K", (e) => ...)`（或传数组）、`unregister(...)`、`unregisterAll()`、`isRegistered(key)`。`e` 为 `{ shortcut, id, state: "Pressed" \| "Released" }`，一次性操作建议只在 `state === "Pressed"` 时触发。Linux 下仅支持 X11。 |
 | `single_instance` | 用 `listen` 监听 | 二次启动时聚焦已有窗口并触发 `"second-instance"` 事件，payload 为 `{ args: string[], cwd: string }`。自定义 Python 回调：`App(plugins=[single_instance(on_second_instance=cb)])`。 |
+| `fs`（Experimental） | `fs`（也可 `plugins.fs`） | 可选启用的沙箱文件读写，默认关闭且必须配置 `roots`，见下节。 |
 
 辅助函数：`plugins.list()` / `listPlugins()` 返回已启用插件名列表，`plugins.isAvailable(name)` / `isPluginAvailable(name)` 判断插件是否可用；`plugins.dialogs` 等属性与单独导入的 `dialogs` 是同一个对象。
+
+### 沙箱 fs 文件插件（Experimental）
+
+`fs` 默认不启用，且**默认全拒绝**：启用时如果没配 `roots`，任何文件都访问不了。后端只用 Python 标准库。
+
+```toml
+[plugins.fs]
+roots = ["/path/to/notes"]   # 允许访问的根目录（绝对路径），必须已存在
+read = true                  # 默认 true
+write = true                 # 默认 true
+create_dirs = true           # 默认 true（writeText 的 createParents 也要求它为 true）
+delete = false               # 默认 false
+max_file_bytes = 8388608     # 默认 8 MiB，readText / writeText 都受此限制
+max_entries = 2000           # readDir 默认最大返回条数
+```
+
+也可以在 Python 里显式注册：`from pywing.plugins.fs import fs` → `App(plugins=[fs(roots=[...])])`。
+
+前端方法（从 `@pywing/api` 导入 `fs`；参数选项用驼峰，返回 dict 的字段用下划线如 `is_dir`、`is_file`、`mtime`）：
+
+| 方法 | 返回 | 说明 |
+| --- | --- | --- |
+| `fs.readDir(path, { recursive?, maxEntries? })` | `FsEntry[]` | 排序后的 `{ name, path, is_dir, size, mtime }`。不按名字过滤目录，但跳过指向根目录外的符号链接。 |
+| `fs.exists(path)` / `fs.stat(path)` | `boolean` / `FsStat` | 同样做根目录校验（根外路径抛权限错误，不会用 `false` 泄露信息）。 |
+| `fs.readText(path)` | `FsTextFile` `{ path, name, content, size, mtime }` | 严格 UTF-8；拒绝二进制（含 NUL）和超过大小限制的文件。 |
+| `fs.writeText(path, content, { expectedMtime?, createParents? })` | `FsWriteResult` | 原子写入（同目录临时文件 + `os.replace`）；传入 `expectedMtime` 且磁盘 mtime 不一致时拒绝覆盖；`createParents` 需要 `create_dirs` 权限。 |
+| `fs.mkdir(path, { parents? })` | `FsStat` | 需要 `create_dirs` 权限。 |
+| `fs.delete(path, { recursive? })` | `{ path, deleted }` | 需要 `delete = true`（默认关闭）；**永远禁止删除配置的根目录本身**；非空目录必须传 `recursive: true`。 |
+
+安全要点：
+- 所有路径（`..`、绝对路径、符号链接及父目录）都会先解析真实路径，必须在 `roots` 内。根外访问一律拒绝。
+- **前端不能在运行时自己扩大 `roots`。** 如果根目录来自用户设置，请在 Python 端创建插件时读入配置；不要写一个把前端任意输入路径直接加进 `roots` 的无校验命令。
+- 测试可用 Python `MockRuntime`（`App(plugins=[fs(roots=[...])])`）或前端 `mockInvoke`。
+- 如果用通用动态代理 `plugin("fs")`，方法名原样拼接命令名，必须写下划线形式 `plugin("fs").read_text({ path })`（不能写 `.readText`）。日常推荐用上面的 `fs` 类型化接口。
+
+与 `dialogs` 组合的安全示例（用户选中的路径必须仍落在配置的 `roots` 内）：
+
+```js
+import { dialogs, fs } from "@pywing/api";
+
+const path = await dialogs.openFile({
+  filters: [{ name: "Markdown / 文本", extensions: ["md", "txt"] }],
+});
+if (path) {
+  const file = await fs.readText(path); // 若不在配置的 roots 内会被拒绝
+  await fs.writeText(path, file.content + "\n", { expectedMtime: file.mtime });
+}
+```
 
 ### 自定义与本地插件
 
@@ -234,7 +283,7 @@ mockInvoke(async (cmd, args) => {
 | --- | --- |
 | `[app]` | `name`、`entry`（默认 `src-pywing/main.py`）、`title`、`width`、`height`、`url`、`frontend_dir` |
 | `[security]` | `remote_origins`：允许加载并调用 IPC 的 https 来源列表（默认空，最严格） |
-| `[plugins]` | `dialogs` / `clipboard` / `notifications` / `single_instance` / `global_shortcut` 设为 `true`；或 `[plugins.<name>]` 指定 `factory = "模块:工厂函数"` 及自定义参数 |
+| `[plugins]` | `dialogs` / `clipboard` / `notifications` / `single_instance` / `global_shortcut` 设为 `true`；或 `[plugins.fs]` 配 `roots = [...]` 和权限项；或 `[plugins.<name>]` 指定 `factory = "模块:工厂函数"` 及自定义参数 |
 | `[build]` | `output`（默认 `dist`）、`frontend_dir`（`src`）、`frontend_dist`（`dist-frontend`）、`dev_url`、`before_dev_command`、`before_build_command`、`bundle`（`dir`/`zip`/`app`/`dmg`/`installer`）、`files`（支持 `!` 排除的 glob）、`extra_resources`（路径字符串或 `{ source, destination }`）、`include_packages`、`exclude_packages`、`icon`、`publisher` |
 
 配置或环境有疑问时先运行 `pyw doctor`（加 `--json` 输出结构化结果）。

@@ -161,8 +161,57 @@ Or in Python: `App(plugins=[dialogs(), clipboard(), ...])` using factories from 
 | `notifications` | `notifications` | `send(titleOrOpts)` — `send("Hello")` or `send({ title: "Hi", body: "Body" })` |
 | `global_shortcut` | `globalShortcut` | `register("Ctrl+Shift+K", (e) => ...)` (or array of accelerators), `unregister(...)`, `unregisterAll()`, `isRegistered(key)`. `e` is `{ shortcut, id, state: "Pressed" \| "Released" }` — handle only `"Pressed"` for one-shot actions. OS-wide shortcuts; on Linux requires X11 (`XGrabKey`). |
 | `single_instance` | via `listen` / Python options | Focuses the existing window on second launch and emits `"second-instance"` with `{ args: string[], cwd: string }`. Custom Python callback: `App(plugins=[single_instance(on_second_instance=cb)])` (`from pywing.plugins.single_instance import single_instance`). |
+| `fs` (Experimental) | `fs` (also `plugins.fs`) | Opt-in sandboxed UTF-8 file access; disabled by default and requires configured `roots`. See below. |
 
 Namespace helpers: `plugins.list()` → enabled plugin names; `plugins.isAvailable(name)` (also exported standalone as `listPlugins()`, `isPluginAvailable()`, and `plugins.dialogs` etc. are the same objects).
+
+### Sandboxed fs plugin (Experimental)
+
+`fs` is off by default and **default-deny**: enabling it without `roots` grants access to nothing. It uses only Python's standard library.
+
+```toml
+[plugins.fs]
+roots = ["/path/to/notes"]   # absolute paths (or paths resolved from cwd); must exist
+read = true                  # default true
+write = true                 # default true
+create_dirs = true           # default true (also required for writeText createParents)
+delete = false               # default false
+max_file_bytes = 8388608     # default 8 MiB; enforced on readText and writeText
+max_entries = 2000           # default cap for readDir results
+```
+
+Or in Python: `from pywing.plugins.fs import fs` → `App(plugins=[fs(roots=[...])])`.
+
+TypeScript methods (`fs` from `@pywing/api`; options use camelCase, returned dict fields use snake_case like `is_dir`, `is_file`, `mtime`):
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `fs.readDir(path, { recursive?, maxEntries? })` | `FsEntry[]` | Sorted entries `{ name, path, is_dir, size, mtime }`. No name-based folders are filtered out, but symlinks resolving outside `roots` are omitted. |
+| `fs.exists(path)` / `fs.stat(path)` | `boolean` / `FsStat` | Both still check root containment (out-of-root paths throw `PermissionError`, not `false`). |
+| `fs.readText(path)` | `FsTextFile` `{ path, name, content, size, mtime }` | Strict UTF-8; rejects NUL/binary files and files over `max_file_bytes`. |
+| `fs.writeText(path, content, { expectedMtime?, createParents? })` | `FsWriteResult` | Atomic via temp file + `os.replace` in the same directory. If `expectedMtime` is given and differs on disk, rejects without overwriting. `createParents` requires `create_dirs` permission. |
+| `fs.mkdir(path, { parents? })` | `FsStat` | Requires `create_dirs` permission. |
+| `fs.delete(path, { recursive? })` | `{ path, deleted }` | Requires `delete = true` (off by default). Never deletes a configured root; non-empty directories require `recursive: true`. |
+
+Safety rules:
+- All paths (`..`, absolute paths, symlink targets and parent directories) are resolved and must stay inside `roots`. Out-of-root access is rejected cleanly.
+- **The frontend cannot expand `roots` at runtime.** If roots must come from user settings, load them in Python before creating the app (or construct `fs(roots=[...])` yourself) — never expose an unchecked Python command that adds roots from untrusted input.
+- `fs` works with `MockRuntime` (`App(plugins=[fs(roots=[...])])`) and `@pywing/api/mocks` `mockInvoke` in tests.
+- Calling via the generic dynamic proxy requires verbatim snake_case command names: `plugin("fs").read_text({ path })` (not `.readText`). Prefer the typed `fs` namespace above.
+
+Minimal safe example composed with `dialogs` (the chosen path must still lie inside a configured `roots` entry):
+
+```js
+import { dialogs, fs } from "@pywing/api";
+
+const path = await dialogs.openFile({
+  filters: [{ name: "Markdown / Text", extensions: ["md", "txt"] }],
+});
+if (path) {
+  const file = await fs.readText(path); // rejects if outside configured roots
+  await fs.writeText(path, file.content + "\n", { expectedMtime: file.mtime });
+}
+```
 
 ### Custom and local plugins
 
@@ -238,7 +287,7 @@ mockInvoke(async (cmd, args) => {
 | --- | --- |
 | `[app]` | `name`, `entry` (`src-pywing/main.py`), `title`, `width`, `height`, `url`, `frontend_dir` |
 | `[security]` | `remote_origins` — list of https origins allowed to load and call IPC (empty by default) |
-| `[plugins]` | `dialogs = true`, `clipboard = true`, `notifications = true`, `single_instance = true`, `global_shortcut = true`, or `[plugins.<name>]` with `factory = "module:attr"` plus factory options |
+| `[plugins]` | `dialogs = true`, `clipboard = true`, `notifications = true`, `single_instance = true`, `global_shortcut = true`; or `[plugins.fs]` with `roots = [...]` and permission options; or `[plugins.<name>]` with `factory = "module:attr"` plus factory options |
 | `[build]` | `output` (`dist`), `frontend_dir` (`src`), `frontend_dist` (`dist-frontend`), `dev_url`, `before_dev_command`, `before_build_command`, `bundle` (`dir`/`zip`/`app`/`dmg`/`installer`), `files` (glob patterns, `!` excludes), `extra_resources` (string path or `{ source, destination }`), `include_packages`, `exclude_packages`, `icon`, `publisher` |
 
 Packaging options beyond these (hooks, signing identities, pruning toggles, bytecode settings) are available for advanced builds; run `pyw doctor` to validate your environment and config first.
