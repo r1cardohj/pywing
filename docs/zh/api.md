@@ -83,6 +83,7 @@ async def fetch_data(url: str): ...
 | `enabled` | 是否可点击。 |
 | `submenu` | 嵌套 `Menu`，作为下级菜单。 |
 | `accelerator` | 叶子菜单项上的快捷键提示文字（如 `"Ctrl+S"`），仅显示、不绑定任何快捷键：Windows 上右对齐显示，Linux GTK 追加在文字后面。 |
+| `checked` | 叶子菜单项初始勾选标记（`bool`，默认 `False`），Windows / macOS / Linux 都会显示。仅创建菜单时生效。 |
 
 `TrayOptions(tooltip="", icon=None, menu=None)`：`icon` 为图标文件路径；`menu` 默认是 `Menu.tray_default()`。
 
@@ -95,7 +96,7 @@ App(
 ).run()
 ```
 
-提示：`accelerator` 是纯显示提示（拒绝控制字符，父菜单忽略），目前支持 Windows 和 Linux；macOS 暂未启用（原生 `keyEquivalent` 会同时绑定并触发菜单动作，留待后续单独设计）。快捷键处理仍需前端自行实现（见快速开始的捕获阶段示例）。也暂不支持 `checked` 勾选字段和运行时动态修改文字/启用态。
+提示：`checked` 只在菜单首次构建时设置初始勾选状态，暂时没有运行时的 `set_checked` 接口或点击后自动翻转同步，切换逻辑请在自己的 Python/JS 状态中维护（或重建菜单），点击回调写进 `action`。Linux 上 `checked=True` 的项使用 GTK 勾选控件。`accelerator` 是纯显示提示（拒绝控制字符，父菜单忽略），目前支持 Windows 和 Linux；macOS 暂未启用（原生 `keyEquivalent` 会同时绑定并触发菜单动作，留待后续单独设计）。快捷键处理仍需前端自行实现（见快速开始的捕获阶段示例）。运行时也暂不支持动态修改文字/启用态。
 
 ### Python 侧窗口控制
 

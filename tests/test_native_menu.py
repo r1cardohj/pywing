@@ -71,3 +71,40 @@ def test_win32_menu_label_shows_hint_but_item_label_stays_clean(monkeypatch) -> 
         assert saved.accelerator == "Ctrl+S"
     finally:
         native.destroy()
+
+
+def test_real_win32_menu_checked_and_unchecked_flags() -> None:
+    import win32con
+    import win32gui
+
+    from pywing.platforms.win.native_menu import build_menu_bar
+
+    model = Menu(
+        (
+            MenuItem(
+                "view",
+                "View",
+                submenu=Menu(
+                    (
+                        MenuItem("minimap", "Minimap", action="show", checked=True),
+                        MenuItem("wrap", "Word Wrap", action="show"),
+                        MenuItem(
+                            "locked", "Locked", action="show", checked=True, enabled=False
+                        ),
+                    )
+                ),
+            ),
+        )
+    )
+    native = build_menu_bar(model)
+    try:
+        sub = win32gui.GetSubMenu(native.handle, 0)
+        s_minimap = win32gui.GetMenuState(sub, 0, win32con.MF_BYPOSITION)
+        s_wrap = win32gui.GetMenuState(sub, 1, win32con.MF_BYPOSITION)
+        s_locked = win32gui.GetMenuState(sub, 2, win32con.MF_BYPOSITION)
+        assert s_minimap & win32con.MF_CHECKED
+        assert not (s_wrap & win32con.MF_CHECKED)
+        assert s_locked & win32con.MF_CHECKED
+        assert s_locked & win32con.MF_GRAYED
+    finally:
+        native.destroy()

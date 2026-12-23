@@ -86,6 +86,7 @@ Sends a JSON-serializable `payload` to frontend `listen(event, ...)` handlers. B
 | `enabled` | Whether the item can be clicked. |
 | `submenu` | Nested `Menu` to make this item a parent. |
 | `accelerator` | Optional display-only shortcut hint on leaf items (e.g. `"Ctrl+S"`). Right-aligned on Windows (`\t`), appended as a suffix on Linux GTK; does not register or trigger any shortcut. |
+| `checked` | Initial checkmark on leaf items (`bool`, default `False`), shown on Windows, macOS, and Linux. Static at menu creation. |
 
 `TrayOptions(tooltip="", icon=None, menu=None)` — `icon` is a path to an image; `menu` defaults to `Menu.tray_default()`.
 
@@ -98,7 +99,7 @@ App(
 ).run()
 ```
 
-Note: `accelerator` is a pure hint on Windows and Linux (control characters are rejected, and submenu labels ignore it); macOS hints are deferred because native `keyEquivalent` also intercepts and fires the menu action. Shortcut handling still belongs in your JS (see capture-phase handling in Quickstart). There is still no `checked` field or runtime label/enabled updates.
+Note: `checked` is applied only when the menu is first built; there is no runtime `set_checked` API or automatic toggle sync yet, so update app state via your own Python state (or rebuild the menu) and handle clicks in `action`. On Linux, `checked=True` items render as GTK check items. `accelerator` is a pure hint on Windows and Linux (control characters are rejected, and submenu labels ignore it); macOS hints are deferred because native `keyEquivalent` also intercepts and fires the menu action. Shortcut handling still belongs in your JS (see capture-phase handling in Quickstart). Runtime label/enabled updates are also not exposed yet.
 
 ### Window handle (Python)
 

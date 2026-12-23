@@ -55,6 +55,8 @@ def _append_items(
             continue
 
         flags = win32con.MF_STRING
+        if item.checked:
+            flags |= win32con.MF_CHECKED
         if not item.enabled:
             flags |= win32con.MF_GRAYED
         win32gui.AppendMenu(
