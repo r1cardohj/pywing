@@ -124,6 +124,46 @@ await menu.setEnabled("save", true);
 - Return `True` when the item id exists and was updated, `False` for an unknown id (rather than raising). Empty/non-string ids raise `ValueError`; calling Python `set_checked`/`set_enabled` when no app is running raises `RuntimeError`.
 - Scope: applies to the primary window's menu bar items (tray context menus are not targeted). On Linux GTK, `set_checked` updates items rendered as native check items and returns `False` for items created as plain `Gtk.MenuItem` (initial `checked=False`); Windows and macOS update any leaf item.
 
+#### Context popup menus (`popup` / `popup_menu`)
+
+Show a native context menu and get the selected `id` back (or `null` / `None` if the user presses Esc or clicks outside). **Supported on Windows in this release**; on macOS and Linux it raises `NotSupportedError` in Python (the JS Promise rejects with that error) — the API contract is cross-platform for follow-up support.
+
+```js
+import { menu } from "@pywing/api";
+
+// On a contextmenu handler: pass e.clientX / e.clientY (or omit both for cursor pos).
+window.addEventListener("contextmenu", async (e) => {
+  e.preventDefault();
+  const picked = await menu.popup(
+    [
+      { id: "rename", label: "Rename", accelerator: "F2" },
+      null, // separator
+      { id: "enabled", label: "Enabled toggle", checked: true },
+      { id: "more", label: "More", submenu: [{ id: "export", label: "Export" }] },
+    ],
+    { x: e.clientX, y: e.clientY } // omit options (or x/y) to pop at the mouse cursor
+  );
+  if (picked === "rename") {
+    // handle in JS
+  }
+});
+```
+
+```python
+from pywing.menu import popup_menu
+
+picked = popup_menu(
+    [{"id": "ok", "label": "OK"}, None, {"id": "del", "label": "Delete"}],
+    # x=120, y=80  # optional CSS client coords; omit both to use cursor position
+)
+```
+
+Rules and behavior:
+- Items are `{ id, label, enabled?, checked?, accelerator?, submenu? }` dicts (`null`/`None` is a separator); you can also pass a `pywing.Menu` from Python. `id` values must be non-empty strings and **unique across the whole tree** (submenus count too); empty item/submenu lists raise `ValueError`.
+- **Popup never runs `MenuItem.action`** — actions are stripped internally so picking an item never double-fires Python callbacks or built-in `"quit"`. The caller handles the returned `id` (or `None`/`null` when cancelled).
+- Coordinates: omit both `x` and `y` to use the current mouse cursor position; pass both for `event.clientX`/`event.clientY` CSS client coordinates (host converts client origin + DPI scale to physical screen pixels). Passing only one raises `ValueError`.
+- `checked`, `enabled`, and `accelerator` hints render natively inside popup items. Blocking inside the host happens on the UI thread's native modal loop while JS `await menu.popup(...)` resolves via IPC normally (the WebView page does not freeze).
+
 ### Window handle (Python)
 
 `from pywing import get_window` returns the primary `WindowController` for Python-side control (`show`, `hide`, `close`, `set_title`, `set_size`, etc.). For rich per-window control from JS, prefer `@pywing/api`'s `getCurrentWindow()`.

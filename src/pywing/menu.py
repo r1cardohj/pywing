@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
-from pywing.menu_api import set_checked, set_enabled
+from pywing.menu_api import popup_menu, set_checked, set_enabled
 
 MenuAction = Literal["show", "hide", "quit"] | Callable[[], None]
 
@@ -67,4 +67,4 @@ class Menu:
         )
 
 
-__all__ = ["Menu", "MenuItem", "menu_display_label", "set_checked", "set_enabled"]
+__all__ = ["Menu", "MenuItem", "menu_display_label", "popup_menu", "set_checked", "set_enabled"]

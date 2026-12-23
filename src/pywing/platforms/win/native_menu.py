@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 from dataclasses import dataclass, field
 
 import win32con
@@ -94,18 +95,27 @@ def build_menu_bar(menu: Menu, *, start_id: int = _ID_BASE) -> NativeMenu:
     )
 
 
-def popup_at_cursor(hwnd: int, native: NativeMenu) -> int | None:
-    """Show a popup menu at the cursor; return selected command id or None."""
+def popup_at(
+    hwnd: int,
+    native: NativeMenu,
+    *,
+    x: int | None = None,
+    y: int | None = None,
+) -> int | None:
+    """Show a modal popup at screen ``(x, y)`` (or cursor when omitted); return command id."""
+    if (x is None) != (y is None):
+        raise ValueError("x and y must be provided together")
     try:
         win32gui.SetForegroundWindow(hwnd)
     except Exception:  # noqa: BLE001 — focus steal often denied; menu still works
         pass
-    x, y = win32gui.GetCursorPos()
+    if x is None or y is None:
+        x, y = win32gui.GetCursorPos()
     cmd = win32gui.TrackPopupMenu(
         native.handle,
         win32con.TPM_RETURNCMD | win32con.TPM_RIGHTBUTTON,
-        x,
-        y,
+        int(x),
+        int(y),
         0,
         hwnd,
         None,
@@ -113,3 +123,34 @@ def popup_at_cursor(hwnd: int, native: NativeMenu) -> int | None:
     # Per MSDN: required after TrackPopupMenu so the menu dismisses correctly.
     win32gui.PostMessage(hwnd, win32con.WM_NULL, 0, 0)
     return int(cmd) if cmd else None
+
+
+def popup_at_cursor(hwnd: int, native: NativeMenu) -> int | None:
+    """Show a popup menu at the cursor; return selected command id or None."""
+    return popup_at(hwnd, native)
+
+
+def client_css_to_screen(hwnd: int, x_css: float, y_css: float) -> tuple[int, int]:
+    """Convert WebView CSS client coordinates to physical screen pixels.
+
+    Uses a temporary per-thread Per-Monitor-V2 DPI context so results are exact
+    regardless of how the host process manifest declared DPI awareness.
+    """
+    user32 = ctypes.windll.user32
+    setter = getattr(user32, "SetThreadDpiAwarenessContext", None)
+    get_dpi = getattr(user32, "GetDpiForWindow", None)
+    if setter is None or get_dpi is None:
+        ox, oy = win32gui.ClientToScreen(hwnd, (0, 0))
+        return ox + round(x_css), oy + round(y_css)
+    setter.argtypes = [ctypes.c_void_p]
+    setter.restype = ctypes.c_void_p
+    get_dpi.argtypes = [ctypes.c_void_p]
+    get_dpi.restype = ctypes.c_uint
+    old_ctx = setter(ctypes.c_void_p(-4))  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+    try:
+        dpi = get_dpi(ctypes.c_void_p(int(hwnd))) or 96
+        ox, oy = win32gui.ClientToScreen(int(hwnd), (0, 0))
+    finally:
+        setter(ctypes.c_void_p(old_ctx) if old_ctx else ctypes.c_void_p(0))
+    scale = dpi / 96.0
+    return ox + round(x_css * scale), oy + round(y_css * scale)
