@@ -13,39 +13,25 @@
 
 [English](README.md) | 中文
 
-pywing 是一个使用 Python（而不是 Rust）构建的轻量级跨平台桌面应用框架：采用 Vite 前端 + Python 后端，直接调用系统原生 API 和系统 WebView（Windows 上为 WebView2，macOS 上为 WKWebView，Linux 上为 WebKitGTK）。`pyw build` 通过 fastbuild 打包为精简的独立 Python 运行时（目录包、macOS `.app`/`.dmg`/`.zip`，或 Windows `.zip`/安装包），运行时同样保持轻量。Wheel 会附带 CI 预编译的原生 launcher，因此默认打包不需要本机 C++ 工具链（缺少预编译文件时仍可回退到本地编译）。
+pywing 是一个使用 Python（而不是 Rust）构建的轻量级桌面应用框架：Vite 前端 + Python 后端，直接调用系统 API 和系统自带 WebView（Windows 为 WebView2，macOS 为 WKWebView，Linux 为 WebKitGTK）。`pyw build` 通过 fastbuild 把应用打包成精简的独立 Python 运行时。Wheel 自带预编译 launcher，默认打包不需要本机 C++ 工具链。
 
-> **RC1：** `0.1.0rc1` 是候选发布版本。请锁定相互匹配的 Python 与 npm 包版本；`0.1.0` 前计划只接受阻塞发布的修复。
+- **平台说明：** Windows 为首要目标；macOS 为 Beta；Linux 仅支持有限 Preview（Ubuntu 24.04 X11 / WebKitGTK 4.1）。Windows 和 macOS 产物默认未签名。
 
-## 0.1 支持与框架选型
-
-0.1 的目标是 **Windows 生产试用就绪、macOS Beta、Linux Preview**。各层级的验证边界不同；CI 通过不等于干净机器发布认证。
-
-- [0.1.0rc1 发布说明](CHANGELOG.md)
-- [平台支持矩阵与 CI 覆盖](docs/zh/beta.md#platform-support)
-- [已知限制与发布门槛](docs/zh/beta.md#known-limitations-and-release-gates)
-- [0.1 API 稳定性与兼容政策](docs/zh/api-stability.md)
-- [与 pywebview、PyTauri、Electron 的客观对比](docs/zh/framework-comparison.md)
-
-## QuickStart
+## 快速开始
 
 ```bash
-uv init my-app && cd my-app
-uv add "pywing==0.1.0rc1"
-uv run pyw init
-uv run pyw dev
+python -m pip install pywing
+mkdir my-app && cd my-app
+pyw init
+npm install
+pyw dev
 ```
 
-`pyw init` 会把 Vite + `src-pywing` 脚手架写入**当前目录**（若目标文件已存在则拒绝覆盖）。若要新建子目录，可用：`uv run pyw new my-app`。
+直接新建子目录可用：`pyw new my-app`（然后 `cd my-app && pyw dev`）。
 
-CLI、窗口、IPC 与插件参考：[`docs/zh/cli.md`](docs/zh/cli.md)、[`docs/zh/window.md`](docs/zh/window.md)、[`docs/zh/ipc.md`](docs/zh/ipc.md)、[`docs/zh/plugin-api.md`](docs/zh/plugin-api.md)
+## 文档
 
-插件开发指南：[编写 pywing 插件](docs/zh/plugins.md)
-
-构建、安装与故障排查：[打包指南](docs/zh/packaging.md)。Linux 仅支持经过有限验证的 [Preview](docs/zh/linux-preview.md)。
-
-不启动桌面壳的前端测试：[前端 Mock](docs/zh/frontend-mocks.md)（`@pywing/api/mocks` 的 `mockInvoke`）
-
-构建、启动、内存与 IPC 实测基线：[可复现基准测试](docs/zh/benchmarks.md)
-
-文档站（VitePress，0.1 RC）：源码位于 [`docs/`](docs/)，本地预览：`cd docs && npm install && npm run dev`。
+- [快速开始](docs/zh/index.md) · [Quickstart (EN)](docs/index.md)
+- [API 参考](docs/zh/api.md) · [API reference (EN)](docs/api.md)
+- [发布说明与已知限制](CHANGELOG.md)
+- 文档站源码在 [`docs/`](docs/)，本地预览：`cd docs && npm install && npm run dev`。

@@ -1,80 +1,177 @@
----
-layout: home
+# Quickstart
 
-hero:
-  name: pywing
-  text: Desktop apps in Python with the system WebView
-  tagline: 0.1 release candidate — pin matching Python and frontend package versions.
-  image:
-    src: /mascot.png
-    alt: pywing mascot
-  actions:
-    - theme: brand
-      text: RC status & stability
-      link: /beta
-    - theme: alt
-      text: CLI reference
-      link: /cli
-    - theme: alt
-      text: Writing plugins
-      link: /plugins
-    - theme: alt
-      text: GitHub
-      link: https://github.com/r1cardohj/pywing
+[English](/) | [中文](/zh/)
 
-features:
-  - title: System WebView
-    details: WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux — no bundled browser.
-  - title: Python backend
-    details: Define async commands and emit events from Python 3.12+, with native OS APIs.
-  - title: Vite frontend
-    details: Typed @pywing/api bindings, plus mockInvoke for frontend tests without the desktop shell.
-  - title: Lightweight packaging
-    details: pyw build bundles a pruned standalone Python runtime via fastbuild.
----
+pywing builds desktop apps with a **Python backend** and a **web frontend**, rendered in the **system WebView** (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux) — no bundled Chromium. Python exposes functions with `@command`; the frontend calls them with `invoke()`.
 
-::: warning 0.1 release candidate
-**`0.1.0rc1` is a prerelease candidate, not final `0.1.0`.** Pin exact,
-matching Python and `@pywing/api` versions. Only release-blocking fixes are
-planned before the final release; the compatibility promise starts at `0.1.0`.
+## Prerequisites
 
-See [RC status & stability](/beta) for support tiers and release gates.
-:::
+- **Python 3.12+** and **Node.js 20+**.
+- **Windows 10/11** (WebView2; preinstalled on most systems) — primary platform.
+- **macOS** (WKWebView) — Beta. Packaging without an Apple Developer identity works with `pyw build --no-sign`.
+- **Linux (Preview)** — Ubuntu 24.04 x86_64, X11, WebKitGTK 4.1, directory bundle only. Install system libraries first, and use `--system-site-packages` if `import gi` is missing inside your venv:
 
-## Quick start
+  ```bash
+  sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1
+  python3 -m venv --system-site-packages .venv
+  ```
+
+## 1. Create and run an app
 
 ```bash
+python -m pip install pywing
 mkdir my-app && cd my-app
-python -m pip install "pywing==0.1.0rc1"
 pyw init
 npm install
 pyw dev
 ```
 
-`pyw init` scaffolds Vite + `src-pywing` into the **current directory** (and
-refuses to overwrite existing files). To create a subdirectory instead:
-`pyw new my-app`. uv is optional (`uv add "pywing==0.1.0rc1"` / `uv run pyw init`).
+Or create a subdirectory in one step: `pyw new my-app` (first run of `pyw dev` runs `npm install` automatically if `node_modules` is missing).
 
-## Documentation
+- `pyw dev` starts Vite and launches the native window in debug mode. Frontend changes hot-reload; saving a Python file in `src-pywing/` restarts the backend (pass `--no-reload` to disable).
 
-### Support and project policies
+Common CLI commands:
 
-- [0.1.0rc1 release notes](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md)
-- [0.1 platform support matrix](/beta#platform-support) — Windows production-trial readiness, macOS Beta, and Linux Preview, with CI boundaries
-- [Known limitations and release gates](/beta#known-limitations-and-release-gates)
-- [0.1 API stability and compatibility policy](/api-stability)
-- [Framework comparison](/framework-comparison) — pywing, pywebview, PyTauri, and Electron, without unmeasured performance claims
+| Command | What it does |
+| --- | --- |
+| `pyw init` | Scaffold into the current directory (refuses to overwrite existing files). |
+| `pyw new my-app` | Scaffold into `./my-app`. |
+| `pyw dev` | Run Vite dev server + desktop window with backend auto-reload. |
+| `pyw build` | Run `npm run build`, then package into `dist/` (format from `pywing.toml`). |
+| `pyw build --bundle zip` | Package as a `.zip` (`dir`/`zip` on Windows & Linux, `app`/`dmg`/`zip` on macOS). |
+| `pyw build --bundle installer` | Windows Inno Setup installer (requires Inno Setup 6). |
+| `pyw doctor` | Diagnose WebView, GTK, toolchain, and config issues (`--json` for JSON). |
 
-### Guides and API reference
+## 2. Project layout
 
-- [CLI reference](/cli) — `init`, `new`, `dev`, `build`, `plugin`, `doctor`
-- [Packaging and troubleshooting](/packaging)
-- [Linux Preview support matrix](/linux-preview)
-- [Windows clean-machine and release checklist](/windows-release)
-- [Window API](/window)
-- [Commands, events, and errors](/ipc)
-- [Security](/security)
-- [Plugin API](/plugin-api)
-- [Reproducible benchmarks](/benchmarks)
-- [Writing plugins](/plugins)
-- [Frontend mocks](/frontend-mocks)
+```text
+my-app/
+├── pywing.toml          # App, plugin, and build configuration
+├── src-pywing/
+│   └── main.py          # Python entry point ([app] entry)
+├── src/                 # Frontend source (Vite entry, HTML/CSS/JS/TS)
+│   └── main.js
+├── index.html
+└── package.json
+```
+
+`pyw build` compiles the frontend into `dist-frontend/` and serves it inside the app at `pywing://localhost/`.
+
+## 3. Expose Python functions and send events
+
+Edit `src-pywing/main.py`:
+
+```python
+import asyncio
+from pathlib import Path
+from pywing import App, command, emit
+from pywing.project import resolve_app_root
+
+ROOT = resolve_app_root(Path(__file__).resolve())
+
+@command
+def add(a: int, b: int) -> int:
+    return a + b
+
+@command
+async def count_to(n: int = 5) -> str:
+    for i in range(1, n + 1):
+        await asyncio.sleep(0.2)
+        emit("progress", {"current": i, "total": n})
+    return "done"
+
+if __name__ == "__main__":
+    App(base_dir=ROOT).run()
+```
+
+- `invoke("add", { a: 2, b: 3 })` matches **arguments by parameter name**. Omitted parameters use function defaults.
+- Both plain `def` and `async def` work. Plain `def` runs on a worker thread so blocking file/network IO won't freeze the window; `emit()` is thread-safe.
+- Return JSON-serializable values (dicts, lists, strings, numbers, booleans, `None`).
+
+## 4. Call from the frontend
+
+In `src/main.js` (or `.ts`):
+
+```js
+import { invoke, listen } from "@pywing/api";
+
+const sum = await invoke("add", { a: 2, b: 3 }); // 5
+
+const stop = listen("progress", (event) => {
+  console.log(event.payload.current, "/", event.payload.total);
+});
+
+// Later: stop();
+```
+
+## 5. Configuration (`pywing.toml`)
+
+Defaults generated by `pyw init` work out of the box. Common keys:
+
+```toml
+[app]
+name = "my-app"
+entry = "src-pywing/main.py"
+title = "My App"
+width = 960
+height = 640
+url = "pywing://localhost/"
+
+# Built-in plugins enabled by name (see API docs for the full list).
+[plugins]
+dialogs = true
+clipboard = true
+notifications = true
+
+# Only needed when embedding remote https pages. A listed origin can call ALL
+# registered Python commands — only add origins you fully trust.
+# [security]
+# remote_origins = ["https://app.example.com"]
+
+[build]
+frontend_dir = "src"
+frontend_dist = "dist-frontend"
+bundle = "dir"              # "dir", "zip", "app", "dmg", or "installer"
+# files = ["pywing.toml", "src-pywing/**", "dist-frontend/**"]
+# include_packages = []     # extra packages loaded via dynamic import
+# extra_resources = ["assets"]
+# publisher = "Your Company"
+```
+
+- **Dependencies:** fastbuild scans `import`s in shipped Python files. With `[build].files` set, only selected files are scanned; otherwise `tests/` and `frontend_dir` are skipped. Put dynamically imported packages in `include_packages`.
+- **Resources:** files listed in `extra_resources` are placed in the bundle's resource folder. Read them in Python via `from pywing import resources_path` → `resources_path() / "assets" / "logo.png"`.
+
+## 6. Native menu example
+
+Menu items run Python callbacks or built-in actions (`"quit"`, `"show"`, `"hide"`), and can push actions to the frontend via `emit()`:
+
+```python
+from pywing import App, Menu, MenuItem, emit
+
+menu = Menu(items=(
+    MenuItem("file", "File", submenu=Menu(items=(
+        MenuItem("save", "Save", action=lambda: emit("menu", {"action": "save"})),
+        None,  # separator
+        MenuItem("quit", "Quit", action="quit"),
+    ))),
+))
+App(menu=menu).run()
+```
+
+## Tips and known limitations
+
+- **Windows browser shortcuts:** WebView2 still handles `Ctrl+P` (print), `Ctrl+F` (find), and `Ctrl+R`/`F5` (reload) unless you intercept them in the capture phase:
+
+  ```js
+  window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && ["p", "f", "s"].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  ```
+- **Command errors:** if a Python command raises, `invoke()` rejects with a plain `Error` whose message is the exception text — show a friendly message to the user rather than parsing it.
+- **Unsigned artifacts:** Windows binaries are unsigned by default (SmartScreen may warn); macOS bundles are unsigned/unnotarized without an Apple Developer certificate.
+- **Close confirmation:** closing a window exits immediately; there is no built-in unsaved-changes confirmation callback yet.
+
+Next: see the [API reference](/api) for all Python, JavaScript, plugin, and window interfaces.

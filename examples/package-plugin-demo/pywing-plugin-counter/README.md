@@ -5,7 +5,7 @@ used by `examples/package-plugin-demo`. It keeps an in-memory counter, accepts
 `start` / `step` options, and emits `counter-changed` events.
 
 Plugin development guide:
-https://github.com/r1cardohj/pywing/blob/master/docs/plugins.md
+https://github.com/r1cardohj/pywing/blob/master/docs/api.md
 
 ## Backend
 

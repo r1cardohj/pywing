@@ -1,0 +1,224 @@
+# API
+
+[English](/api) | [中文](/zh/api)
+
+## Python（`import pywing`）
+
+### `App(...)`
+
+```python
+App(*, title=None, width=None, height=None, url=None, debug=False,
+    base_dir=None, registry=None, close_to_tray=False, tray=None,
+    menu=None, splash=True, background=None, plugins=None)
+```
+
+能找到项目 `pywing.toml` 时，多数参数默认取自 toml 配置。
+
+| 参数 | 类型 / 默认值 | 说明 |
+| --- | --- | --- |
+| `title` | `str` / toml `app.title` | 窗口标题。 |
+| `width`, `height` | `int` / `960`, `640` | 初始窗口宽高。 |
+| `url` | `str` / toml `app.url` | 默认 `pywing://localhost/`（加载 `frontend_dist`）；`pyw dev` 时自动换成 Vite 地址。 |
+| `debug` | `bool` / `False` | 允许打开 WebView DevTools，错误回复附带 traceback。 |
+| `base_dir` | `str \| Path` / 当前目录 | 包含 `pywing.toml` 的项目目录。 |
+| `plugins` | `Sequence[Plugin]` | 额外注册的插件实例（会与 toml `[plugins]` 合并）。 |
+| `menu` | `Menu` | 原生窗口菜单栏（Windows）。 |
+| `tray` | `bool \| TrayOptions` | 启用系统托盘图标；`True` 使用默认 Show/Hide/Quit 菜单。 |
+| `close_to_tray` | `bool` / `False` | 关闭窗口时隐藏到托盘而不是退出。 |
+| `splash` | `bool \| SplashOptions` / `True` | 前端加载完成前显示启动画面。 |
+| `background` | `str` | 窗口背景色十六进制（如 `"#ffffff"`），减少白屏闪烁。 |
+| `registry` | `CommandRegistry` | 自定义命令注册表（默认用全局注册表）。 |
+
+方法：
+- `app.run()`：创建原生窗口并阻塞运行直到退出。
+- `app.register_plugin(plugin)`：在 `run()` 前注册插件。
+
+### `@command`
+
+```python
+from pywing import command
+
+@command
+def greet(name: str = "world") -> str: ...
+
+@command(name="my.custom_name")
+async def fetch_data(url: str): ...
+```
+
+- 把 Python 函数注册为命令，默认命令名等于函数名，也可用 `@command(name="...")` 指定。
+- 前端 `invoke(cmd, args)` 传来的 `args`（dict）**按参数名绑定**给函数参数，未传的用默认值。若恰好只差一个参数且 `args` 非空，会把整个 `args` dict 传给该参数（适合 `def create(item: dict)`）。
+- `async def` 在 asyncio 事件循环执行；普通 `def` 在工作线程执行。
+- 函数抛异常时，前端 `invoke()` 会以普通 `Error` 拒绝，message 为 `str(exc)`（仅 `App(debug=True)` 时附带 `traceback` 字段）。注意不要在异常信息里泄露敏感内部细节。
+
+### `emit(event, payload=None, *, window=None, hwnd=None) -> bool`
+
+向前端 `listen(event, ...)` 推送可 JSON 序列化的 `payload`。默认广播到所有窗口，传 `window`（窗口 id）或 `hwnd` 可定向发送。可跨线程安全调用。
+
+### 菜单与托盘
+
+`Menu(items=(..., None, ...))` — 有序菜单项，元素为 `None` 时表示分隔线。`Menu.tray_default()` 返回默认 Show/Hide/Quit 菜单。
+
+`MenuItem(id, label, action=None, enabled=True, submenu=None)`（frozen dataclass）：
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 唯一标识字符串。 |
+| `label` | 显示文字。 |
+| `action` | `"quit"`、`"show"`、`"hide"`，或无参 Python 回调函数；父菜单可省略。 |
+| `enabled` | 是否可点击。 |
+| `submenu` | 嵌套 `Menu`，作为下级菜单。 |
+
+`TrayOptions(tooltip="", icon=None, menu=None)`：`icon` 为图标文件路径；`menu` 默认是 `Menu.tray_default()`。
+
+```python
+from pywing import App, TrayOptions
+
+App(
+    tray=TrayOptions(tooltip="My App"),
+    close_to_tray=True,
+).run()
+```
+
+提示：原生菜单项暂时没有 `accelerator` 快捷键提示和 `checked` 勾选字段，也不支持运行时改 label/启用态；快捷键请在 JS 里处理（见快速开始的捕获阶段示例）。
+
+### Python 侧窗口控制
+
+`from pywing import get_window` 获取主窗口控制器（`show`、`hide`、`close`、`set_title`、`set_size` 等）。多窗口或前端界面按钮控制窗口时，更推荐用前端 `getCurrentWindow()`。
+
+### 辅助函数
+
+- `resources_path() -> Path`：打包后返回资源目录（`extra_resources` 的目标根目录），开发环境返回项目根目录。
+- `from pywing.project import resolve_app_root`：用 `resolve_app_root(Path(__file__).resolve())` 计算 `base_dir`，开发和打包后都能正确定位 `pywing.toml`。
+
+## JavaScript（`@pywing/api`）
+
+从 `@pywing/api` 统一导入（子路径 `@pywing/api/core`、`/event`、`/window`、`/plugins`、`/mocks` 也可用）。
+
+### 命令与事件
+
+| 导出 | 签名 | 说明 |
+| --- | --- | --- |
+| `invoke` | `invoke<T>(cmd: string, args?: object): Promise<T>` | 调用 Python `@command` 或 `plugin:<name>\|<method>`。 |
+| `listen` | `listen<T>(event, cb): () => void` | `cb` 收到 `{ event, payload }`；返回取消监听函数。 |
+| `whenBridgeReady` | `whenBridgeReady(timeoutMs = 5000): Promise<void>` | 原生 bridge 注入后 resolve；失败抛 `InvokeError`（code 为 `"bridge_unavailable"` 或 `"timeout"`）。 |
+| `isBridgeAvailable` | `isBridgeAvailable(): boolean` | 同步判断是否在原生 WebView bridge 环境中。 |
+| `InvokeError` | `class InvokeError extends Error { code }` | 用于 bridge/版本检查错误；Python 命令执行失败时 reject 的是普通 `Error`。 |
+
+### 窗口 API
+
+`getCurrentWindow(): WindowHandle` — 控制当前页面所在窗口（方法均返回 `Promise`）：
+
+- **生命周期：** `show()`、`hide()`、`close()`、`focus()`
+- **标题与信息：** `setTitle(title)`、`getTitle()`、`getInfo()`、`getLabel()`、`isVisible()`、`isFocused()`
+- **位置尺寸：** `getBounds()` / `setBounds({x?, y?, width?, height?})`、`getPosition()` / `setPosition(x, y)`、`getSize()` / `setSize(w, h)`、`center()`、`getMinSize()` / `setMinSize(...)`、`getMaxSize()` / `setMaxSize(...)`
+- **窗口状态：** `minimize()`、`maximize()`、`restore()`、`isMinimized()`、`isMaximized()`、`setFullscreen(flag)` / `isFullscreen()`
+- **外观行为：** `setDecorations(flag)` / `hasDecorations()`、`setResizable(flag)` / `isResizable()`、`setAlwaysOnTop(flag)` / `isAlwaysOnTop()`、`setTheme("light" | "dark" | "system")` / `getTheme()`、`setIcon(pathOrNull)`
+- **显示器：** `currentMonitor()`、`primaryMonitor()`、`availableMonitors()`
+
+其他窗口函数：
+- `openWindow(options?): Promise<number>`：打开新窗口，resolve 为窗口数字 id。常用参数 `{ label?, title?, width?, height?, url?, x?, y?, debug?, resizable?, decorations? }`（其他参数如 `min_width`、`always_on_top` 是 snake_case）。多窗口目前验证较少，建议优先单窗口架构。
+- `listWindows(): Promise<WindowInfo[]>`
+
+### 内置插件
+
+推荐在 `pywing.toml` 中启用（无需写 Python 代码）：
+
+```toml
+[plugins]
+dialogs = true
+clipboard = true
+notifications = true
+single_instance = true
+global_shortcut = true
+```
+
+也可以用 Python 代码注册：`App(plugins=[dialogs(), clipboard(), ...])`（工厂函数在 `pywing.plugins.<name>` 下，例如 `from pywing.plugins.dialogs import dialogs`）。
+
+| toml 中的名字 | 前端导入 | 方法 / 事件 |
+| --- | --- | --- |
+| `dialogs` | `dialogs` | `openFile(opts?)`、`openFiles(opts?)`、`saveFile(opts?)`、`pickDirectory(opts?)`，返回选中的路径（用户取消返回 `null`）。`opts` 支持 `{ title?, defaultPath?, filters?: [{ name, extensions: ["py", "txt"] }] }`。**注意对话框只返回路径，不读写文件内容。** |
+| `clipboard` | `clipboard` | `readText(): Promise<string>`、`writeText(text): Promise<void>` |
+| `notifications` | `notifications` | `send("标题")` 或 `send({ title: "标题", body: "正文" })` |
+| `global_shortcut` | `globalShortcut`（注意驼峰） | `register("Ctrl+Shift+K", (e) => ...)`（或传数组）、`unregister(...)`、`unregisterAll()`、`isRegistered(key)`。`e` 为 `{ shortcut, id, state: "Pressed" \| "Released" }`，一次性操作建议只在 `state === "Pressed"` 时触发。Linux 下仅支持 X11。 |
+| `single_instance` | 用 `listen` 监听 | 二次启动时聚焦已有窗口并触发 `"second-instance"` 事件，payload 为 `{ args: string[], cwd: string }`。自定义 Python 回调：`App(plugins=[single_instance(on_second_instance=cb)])`。 |
+
+辅助函数：`plugins.list()` / `listPlugins()` 返回已启用插件名列表，`plugins.isAvailable(name)` / `isPluginAvailable(name)` 判断插件是否可用；`plugins.dialogs` 等属性与单独导入的 `dialogs` 是同一个对象。
+
+### 自定义与本地插件
+
+在现有项目中运行 `pyw plugin new my-tool`，会自动生成 `src-pywing/plugins/my_tool.py`、前端封装 `src/plugins/my_tool.js`（或 `.ts`），并在 `pywing.toml` 写入 `factory` 配置。
+
+手动写一个 `Plugin` 子类也很简单：
+
+```python
+# src-pywing/plugins/notes.py
+from pywing.plugins.base import Plugin
+
+class NotesPlugin(Plugin):
+    name = "notes"
+
+    def commands(self):
+        return {"ping": self.ping}
+
+    def on_startup(self, ctx) -> bool:
+        return True
+
+    def ping(self, value: str = "") -> str:
+        return f"pong: {value}"
+
+def create() -> Plugin:
+    return NotesPlugin()
+```
+
+在 `pywing.toml` 注册：
+
+```toml
+[plugins.notes]
+factory = "plugins.notes:create"
+# 这张表里的其他键会作为关键字参数传给 create(**options)
+```
+
+前端通过 `plugin("notes")` 或直接 `invoke` 调用：
+
+```js
+import { plugin, invoke } from "@pywing/api";
+
+const notes = plugin("notes");
+const reply = await notes.ping({ value: "hi" });   // 实际命令名 plugin:notes|ping
+// 等价写法：await invoke("plugin:notes|ping", { value: "hi" });
+```
+
+`Plugin` 生命周期：
+- `commands()` → `dict[str, callable]`：命令字典，统一挂载到 `plugin:<name>|<方法名>`。
+- `on_startup(ctx) -> bool | None`：主窗口创建前执行；`ctx` 含 `app`、`registry`、`base_dir`、`services`；返回 `False` 中止启动。
+- `on_window_ready(window_id)`：每个窗口 webview 挂载完成后执行。
+- `on_shutdown()`：退出时按注册反序执行清理。
+
+可安装到环境的第三方插件包只需在 `pyproject.toml` 声明 `pywing.plugins` entry point，然后在应用 `pywing.toml` 写 `[plugins] 插件名 = true` 即可。`pyw plugin list` 可查看解析结果，`pyw build` 会自动把插件打进安装包。
+
+### 前端单元测试（`@pywing/api/mocks`）
+
+不启动桌面壳也能测试前端逻辑：
+
+```js
+import { mockInvoke, uninstallMockInvoke } from "@pywing/api/mocks";
+
+mockInvoke(async (cmd, args) => {
+  if (cmd === "add") return Number(args?.a) + Number(args?.b);
+  throw new Error(`unexpected ${cmd}`);
+});
+// 测试结束后：uninstallMockInvoke();
+```
+
+`mockInvoke(handler, options?)` 安装 mock bridge（默认也支持模拟事件总线）；用 `uninstallMockInvoke()` 卸载、`clearMocks()` 清理状态。
+
+## `pywing.toml` 配置速查
+
+| 小节 | 常用键 |
+| --- | --- |
+| `[app]` | `name`、`entry`（默认 `src-pywing/main.py`）、`title`、`width`、`height`、`url`、`frontend_dir` |
+| `[security]` | `remote_origins`：允许加载并调用 IPC 的 https 来源列表（默认空，最严格） |
+| `[plugins]` | `dialogs` / `clipboard` / `notifications` / `single_instance` / `global_shortcut` 设为 `true`；或 `[plugins.<name>]` 指定 `factory = "模块:工厂函数"` 及自定义参数 |
+| `[build]` | `output`（默认 `dist`）、`frontend_dir`（`src`）、`frontend_dist`（`dist-frontend`）、`dev_url`、`before_dev_command`、`before_build_command`、`bundle`（`dir`/`zip`/`app`/`dmg`/`installer`）、`files`（支持 `!` 排除的 glob）、`extra_resources`（路径字符串或 `{ source, destination }`）、`include_packages`、`exclude_packages`、`icon`、`publisher` |
+
+配置或环境有疑问时先运行 `pyw doctor`（加 `--json` 输出结构化结果）。

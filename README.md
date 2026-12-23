@@ -13,39 +13,25 @@
 
 English | [中文](README.zh-CN.md)
 
-pywing is a lightweight, cross-platform desktop app framework built in Python instead of Rust: a Vite frontend with a Python backend using native OS APIs and the system WebView (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux). `pyw build` packages apps with fastbuild into a pruned standalone Python runtime (directory, macOS `.app`/`.dmg`/`.zip`, or Windows `.zip`/installer) and stays lightweight at runtime. Wheels ship CI-built native launchers, so packaging does not need a local C++ toolchain by default (compile-from-source remains a fallback).
+pywing is a lightweight desktop app framework in Python instead of Rust: a Vite frontend with a Python backend using native OS APIs and the system WebView (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux). `pyw build` packages apps with fastbuild into a pruned standalone Python runtime. Wheels ship prebuilt native launchers, so packaging does not need a local C++ toolchain.
 
-> **RC1:** `0.1.0rc1` is a release candidate. Pin matching Python and npm package versions; only release-blocking fixes are planned before `0.1.0`.
+- **Platform notes:** Windows is the primary target; macOS is Beta; Linux support is Preview (Ubuntu 24.04 X11 / WebKitGTK 4.1). Windows and macOS artifacts are unsigned by default.
 
-## 0.1 support and framework choices
-
-The 0.1 target is **Windows production-trial readiness, macOS Beta, and Linux Preview**. These tiers have different verification boundaries; a green CI job is not a clean-machine release certification.
-
-- [0.1.0rc1 release notes](CHANGELOG.md)
-- [Platform support matrix and CI coverage](docs/beta.md#platform-support)
-- [Known limitations and release gates](docs/beta.md#known-limitations-and-release-gates)
-- [0.1 API stability and compatibility policy](docs/api-stability.md)
-- [Objective comparison with pywebview, PyTauri, and Electron](docs/framework-comparison.md)
-
-## QuickStart
+## Quick start
 
 ```bash
-uv init my-app && cd my-app
-uv add "pywing==0.1.0rc1"
-uv run pyw init
-uv run pyw dev
+python -m pip install pywing
+mkdir my-app && cd my-app
+pyw init
+npm install
+pyw dev
 ```
 
-`pyw init` scaffolds Vite + `src-pywing` into the **current directory** (refuses if those files already exist). To create a subdirectory instead: `uv run pyw new my-app`.
+To create a subdirectory in one step: `pyw new my-app` (then `cd my-app && pyw dev`).
 
-CLI, window, IPC, and plugin references: [`docs/cli.md`](docs/cli.md), [`docs/window.md`](docs/window.md), [`docs/ipc.md`](docs/ipc.md), [`docs/plugin-api.md`](docs/plugin-api.md)
+## Documentation
 
-Plugin guide: [Writing plugins](docs/plugins.md)
-
-Build, install, and troubleshoot an app: [Packaging guide](docs/packaging.md). Linux is a narrowly verified [Preview](docs/linux-preview.md).
-
-Frontend tests without the desktop shell: [Frontend mocks](docs/frontend-mocks.md) (`mockInvoke` from `@pywing/api/mocks`)
-
-Measured build, startup, memory, and IPC baseline: [Reproducible benchmarks](docs/benchmarks.md)
-
-Docs site (VitePress, 0.1 RC): source lives in [`docs/`](docs/). Preview locally with `cd docs && npm install && npm run dev`.
+- [Quickstart](docs/index.md) (English) · [快速开始](docs/zh/index.md)（中文）
+- [API reference](docs/api.md) (English) · [API 参考](docs/zh/api.md)（中文）
+- [Release notes & known limitations](CHANGELOG.md)
+- Docs site source lives in [`docs/`](docs/) (`cd docs && npm install && npm run dev`).

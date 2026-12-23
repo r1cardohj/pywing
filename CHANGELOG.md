@@ -1,5 +1,116 @@
 # Changelog
 
+## 0.1.0
+
+`0.1.0` is the first stable release of pywing 0.1. Both Python and npm
+packages use version `0.1.0` and are published together. Unlike `0.1.0rc1`
+(which used npm dist-tag `rc`), `@pywing/api@0.1.0` is published to npm's
+**`latest`** dist-tag, so `npm install @pywing/api` now installs `0.1.0`.
+
+From this release, stable APIs follow a compatibility policy: no removal,
+renaming, required-parameter, return-shape, or incompatible default changes
+within `0.1.x`. Additive APIs and new optional
+parameters are allowed.
+
+### Install from an empty directory
+
+```bash
+mkdir my-app && cd my-app
+python -m pip install "pywing==0.1.0"
+pyw init
+npm install
+pyw dev
+```
+
+The scaffold pins `@pywing/api` to `0.1.0`. For an existing frontend, run:
+
+```bash
+npm install --save-exact @pywing/api@0.1.0
+```
+
+### Changes since `0.1.0rc1`
+
+- **Packaging dependency scan (#59):** fastbuild now limits AST import scanning
+  to shipped Python files. When `[build].files` is set, only files selected by
+  those patterns are scanned; without a whitelist, `tests/`/`test/` and the
+  frontend `frontend_dir` are skipped. Previously `import pytest` in `tests/`
+  pulled `pytest` and `pygments` into production `site-packages` (observed as
+  ~41 MB vs ~34 MB in a real editor bundle).
+- Documentation consolidated into a single Quickstart and a single API
+  reference per language (Windows/macOS/Linux platform notes included).
+- All `0.1.0rc1` framework capabilities and CI gates are carried forward. Feature additions (`fs` plugin #55, native menu enhancements #57,
+  close-request interception #58) and the Windows browser-accelerator default
+  change (#56) are intentionally deferred to `0.1.x` releases.
+
+### Platform tiers and verified evidence
+
+- **Windows — production-trial readiness:** unit tests, GUI smoke, and packaged
+  IPC/plugin E2E on `windows-latest`; on the maintainer's Windows 11 machine
+  (RC1 gate record, `84b8550`), `pyw doctor`, ZIP/Inno Setup builds with the
+  prebuilt launcher, ZIP launch with a system-only `PATH`, Inno Setup install,
+  in-place upgrade `1.0.0 → 1.1.0`, and uninstall were verified, with user data
+  in `%APPDATA%` surviving upgrade and uninstall.
+- **Real-world application validation:** the author built, iterated, and
+  packaged [mini-VS](https://github.com/r1cardohj/mini-vs) (a Monaco code
+  editor with a file tree, native menus, `dialogs`/`clipboard` plugins, Python
+  file-sandbox backend, file watching, and subprocess streaming) as a separate
+  project consuming only published PyPI `pywing==0.1.0rc1` and npm
+  `@pywing/api@0.1.0-rc.1` packages. This exercised complex Vite bundling,
+  native menus, plugin IPC, and `pyw build` end to end.
+- **macOS — Beta:** relies on CI `test (macos-latest)`, `fastbuild-smoke
+  (macos-latest)`, and blocking `packaged-e2e (macos-latest)`.
+- **Linux — Preview:** only the combinations in the
+  the declared Linux Preview matrix (Ubuntu 24.04 x86_64 on X11 with
+  WebKitGTK 4.1, directory bundles; Wayland global shortcuts unsupported)
+  are claimed.
+
+### Deferred and waived release gates (explicit maintainer decision for 0.1.0)
+
+These gates were **not** completed before tagging `0.1.0`; they are recorded
+here rather than marked complete:
+
+- **Independent external testers ([#35](https://github.com/r1cardohj/pywing/issues/35)) — waived for 0.1.0.**
+  The original gate required at least two external testers to complete
+  init/dev/build from an empty directory. Zero external testers had completed
+  this at tag time. To ship `0.1.0` early, the maintainer replaced it for this
+  release with maintainer verification plus the published-package mini-VS
+  project validation above, and chose to gather broader user feedback on the
+  released `0.1.0`. Post-release bug reports are welcome and tracked normally.
+- **Manual macOS desktop GUI smoke — deferred for 0.1.0.** The three
+  interactive scripts (`scripts/smoke_gui.py`, `smoke_events.py`,
+  `smoke_windows.py`) were not run on a macOS machine with an active desktop
+  session before tagging (no suitable Mac available to the maintainer; also
+  deferred for RC1). macOS desktop confidence for `0.1.0` relies on CI
+  packaged-app E2E, and macOS remains **Beta**.
+- **macOS signing, notarization, and clean-machine validation ([#26](https://github.com/r1cardohj/pywing/issues/26)) — moved out of 0.1.0.**
+  Requires Apple Developer credentials. Per #26's documented fallback, macOS
+  support stays **Beta** with unsigned, unnotarized artifacts; #26 is removed
+  from the `0.1.0` P0 gate.
+- **Windows clean-VM boundary:** Windows packaging/installer verification was
+  performed on the maintainer's Windows 11 machine (with dev tools installed),
+  not a clean no-tools VM.
+
+### Known limitations
+
+- **Windows browser accelerator keys ([#56](https://github.com/r1cardohj/pywing/issues/56)):**
+  WebView2's browser shortcuts are still enabled by default. Without page-side
+  interception, `Ctrl+P` / `Ctrl+F` open browser print/find and `Ctrl+R` / `F5`
+  trigger a native reload (which resets in-memory `invoke` pending promises).
+  **Workaround for `0.1.0`:** intercept shortcuts on `window`/`document` in the
+  capture phase with `preventDefault()` + `stopPropagation()`. Changing the
+  native default via `AreBrowserAcceleratorKeysEnabled` is planned for `0.1.x`.
+- **Windows signing:** launchers, native DLLs, ZIP contents, and installers are
+  `NotSigned`; SmartScreen may warn on first download.
+- **macOS:** Beta only — unsigned, unnotarized, and without pre-tag interactive
+  desktop smoke for `0.1.0`.
+- **Linux:** Preview matrix only; other distributions/architectures and native
+  Wayland behavior are unverified; pure Wayland global shortcuts are unsupported.
+- **IPC error shape:** as documented in the IPC reference, a failed Python
+  command still rejects `invoke()` with a plain `Error` whose message is the
+  backend exception text, rather than an `InvokeError` carrying every
+  structured code listed in the 0.1 contract (`bridge_unavailable` and
+  `timeout` do use `InvokeError`). Do not parse error message text.
+
 ## 0.1.0rc1
 
 `0.1.0rc1` is the first release candidate for pywing 0.1. The Python package
