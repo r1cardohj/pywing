@@ -23,7 +23,7 @@ from pywing.async_runtime import AsyncRuntime
 from pywing.bridge import bridge_source as _bridge_source
 from pywing.devprotocol import clear_dev_state, is_dev_mode
 from pywing.events import EMITTER
-from pywing.menu import Menu, MenuItem
+from pywing.menu import Menu, MenuItem, menu_display_label
 from pywing.platforms.linux.dev import ReloadServer
 from pywing.platforms.linux.resources import PywingSchemeHandler
 from pywing.platforms.linux.window_controller import LinuxWindowController
@@ -519,7 +519,7 @@ class LinuxHost:
 
     def _menu_item(self, entry: MenuItem) -> Gtk.MenuItem:
         if entry.submenu is not None:
-            item = Gtk.MenuItem(label=entry.label)
+            item = Gtk.MenuItem(label=menu_display_label(entry))
             submenu = Gtk.Menu()
             for child in entry.submenu.items:
                 if child is None:
@@ -530,7 +530,9 @@ class LinuxHost:
             item.set_sensitive(bool(entry.enabled))
             return item
 
-        item = Gtk.MenuItem(label=entry.label)
+        item = Gtk.MenuItem(
+            label=menu_display_label(entry, separator="    ")
+        )
         item.set_sensitive(bool(entry.enabled))
         token = id(entry)
         self._menu_items[token] = entry

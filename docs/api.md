@@ -85,6 +85,7 @@ Sends a JSON-serializable `payload` to frontend `listen(event, ...)` handlers. B
 | `action` | `"quit"`, `"show"`, `"hide"`, or a zero-argument Python callable. Omit on submenu parents. |
 | `enabled` | Whether the item can be clicked. |
 | `submenu` | Nested `Menu` to make this item a parent. |
+| `accelerator` | Optional display-only shortcut hint on leaf items (e.g. `"Ctrl+S"`). Right-aligned on Windows (`\t`), appended as a suffix on Linux GTK; does not register or trigger any shortcut. |
 
 `TrayOptions(tooltip="", icon=None, menu=None)` — `icon` is a path to an image; `menu` defaults to `Menu.tray_default()`.
 
@@ -97,7 +98,7 @@ App(
 ).run()
 ```
 
-Note: native menu items currently have no `accelerator` or `checked` field, and runtime label/enabled updates are not exposed. Keep menu shortcuts in JS (see capture-phase handling in Quickstart).
+Note: `accelerator` is a pure hint on Windows and Linux (control characters are rejected, and submenu labels ignore it); macOS hints are deferred because native `keyEquivalent` also intercepts and fires the menu action. Shortcut handling still belongs in your JS (see capture-phase handling in Quickstart). There is still no `checked` field or runtime label/enabled updates.
 
 ### Window handle (Python)
 
