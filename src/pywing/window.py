@@ -68,6 +68,10 @@ class WindowOptions:
     fullscreen: bool = False
     theme: str = "system"
     icon: str | Path | None = None
+    # Windows WebView2 browser-chrome accelerators (print/find/reload etc.).
+    # Default off outside debug mode; DOM keydown events still reach the page.
+    # Ignored by non-Windows hosts. WindowOptions is experimental.
+    browser_accelerator_keys: bool = False
 
 
 @dataclass(frozen=True)

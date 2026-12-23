@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Windows WebView2 browser accelerator keys (print, browser find, native page
+  reload, etc.) are now disabled by default (`WindowOptions.browser_accelerator_keys=False`)
+  while `keydown` events still reach the page (#56). Debug mode keeps them
+  enabled so F12 / `Ctrl+Shift+I` can still open DevTools. Set
+  `app.options = replace(app.options, browser_accelerator_keys=True)` to opt back
+  in. Older WebView2 runtimes without `ICoreWebView2Settings3` or older Python
+  native shims without the setting export are handled non-fatally.
+
 ## 0.1.0
 
 `0.1.0` is the first stable release of pywing 0.1. Both Python and npm

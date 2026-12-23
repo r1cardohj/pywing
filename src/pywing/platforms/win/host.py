@@ -271,6 +271,13 @@ def _run_ui_on_current_thread(app: App) -> None:
             devtools=bool(options.debug),
             context_menus=bool(options.debug),
         )
+        # WebView2 couples browser accelerators with F12 / Ctrl+Shift+I DevTools
+        # shortcuts: disabling accelerators blocks those keys too. Keep them
+        # enabled in debug mode so DevTools stays reachable by keyboard.
+        native.set_browser_accelerator_keys(
+            view,
+            True if options.debug else bool(options.browser_accelerator_keys),
+        )
         if app.background_rgb is not None:
             try:
                 native.set_background(view, app.background_rgb)

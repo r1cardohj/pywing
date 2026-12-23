@@ -63,6 +63,14 @@ class Native:
         d.pn_webview_create.restype = c.c_long
         d.pn_settings.argtypes = [c.c_void_p, c.c_int, c.c_int]
         d.pn_settings.restype = c.c_long
+        # Optional export: absent in shims built before accelerator control was
+        # added, so source updates with an older DLL do not fail startup.
+        self._pn_browser_accelerator_keys = getattr(
+            d, "pn_set_browser_accelerator_keys", None
+        )
+        if self._pn_browser_accelerator_keys is not None:
+            self._pn_browser_accelerator_keys.argtypes = [c.c_void_p, c.c_int]
+            self._pn_browser_accelerator_keys.restype = c.c_long
         d.pn_on_web_message.argtypes = [c.c_void_p, MESSAGE_HANDLER, c.c_void_p]
         d.pn_on_navigation_starting.argtypes = [c.c_void_p, ALLOW_HANDLER, c.c_void_p]
         d.pn_on_new_window.argtypes = [c.c_void_p, URI_HANDLER, c.c_void_p]
@@ -120,6 +128,16 @@ class Native:
             self.dll.pn_settings(view, int(devtools), int(context_menus)),
             "WebView2 settings",
         )
+
+    def set_browser_accelerator_keys(self, view: int, enabled: bool) -> bool:
+        """Enable/disable browser accelerators; False when the shim lacks it."""
+        if self._pn_browser_accelerator_keys is None:
+            return False
+        self._check(
+            self._pn_browser_accelerator_keys(view, int(enabled)),
+            "browser accelerator key setting",
+        )
+        return True
 
     def on_web_message(
         self, view: int, handler: Callable[[str, str], None]
