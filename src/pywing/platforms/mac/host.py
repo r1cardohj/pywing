@@ -917,6 +917,8 @@ class MacHost:
             entry.label, None, ""
         )
         item.setEnabled_(bool(entry.enabled))
+        if entry.checked:
+            item.setState_(1)  # NSControlStateValueOn
         token = id(entry)
         self._menu_items[token] = entry
         item.setRepresentedObject_(str(token))

@@ -530,9 +530,12 @@ class LinuxHost:
             item.set_sensitive(bool(entry.enabled))
             return item
 
-        item = Gtk.MenuItem(
-            label=menu_display_label(entry, separator="    ")
-        )
+        label = menu_display_label(entry, separator="    ")
+        if entry.checked:
+            item = Gtk.CheckMenuItem(label=label)
+            item.set_active(True)
+        else:
+            item = Gtk.MenuItem(label=label)
         item.set_sensitive(bool(entry.enabled))
         token = id(entry)
         self._menu_items[token] = entry

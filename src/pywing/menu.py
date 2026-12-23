@@ -18,6 +18,8 @@ class MenuItem:
     - ``accelerator``: optional display-only hint text (e.g. ``"Ctrl+S"``) shown
       next to leaf labels on Windows and Linux. It does not register or route
       keyboard shortcuts; handle key events in your frontend.
+    - ``checked``: optional initial checkmark shown on leaf menu items. Static
+      at creation time; runtime toggling APIs are not provided yet.
     """
 
     id: str
@@ -26,6 +28,7 @@ class MenuItem:
     enabled: bool = True
     submenu: Menu | None = None
     accelerator: str | None = None
+    checked: bool = False
 
     def __post_init__(self) -> None:
         if self.accelerator is None:

@@ -230,6 +230,31 @@ def test_mac_default_menu_has_app_and_window_items() -> None:
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+def test_mac_checked_menu_items_set_initial_state() -> None:
+    from pywing import Menu, MenuItem
+
+    custom = Menu(
+        (
+            MenuItem(
+                "view",
+                "View",
+                submenu=Menu(
+                    (
+                        MenuItem("minimap", "Minimap", action="show", checked=True),
+                        MenuItem("wrap", "Word Wrap", action="show"),
+                    )
+                ),
+            ),
+        )
+    )
+    _, _, main_menu = _install_menu(custom)
+    view_item = next(item for item in main_menu.itemArray() if item.title() == "View")
+    items = {item.title(): item for item in _visible(view_item.submenu())}
+    assert items["Minimap"].state() == 1
+    assert items["Word Wrap"].state() == 0
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_custom_menu_gets_standard_items_and_keeps_user_order() -> None:
     from pywing import Menu, MenuItem
 
