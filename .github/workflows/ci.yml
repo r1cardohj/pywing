@@ -218,7 +218,11 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --group dev
+      - name: Fetch WebView2 native SDK
+        shell: pwsh
+        run: scripts/fetch_webview2_sdk.ps1
       - name: Compile pywing_native.dll
+        shell: cmd
         run: scripts\build_native.bat
       - run: uv run python scripts/smoke_gui.py
       - run: uv run python scripts/smoke_events.py
