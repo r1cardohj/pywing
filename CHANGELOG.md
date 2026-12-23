@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- CI: macOS checks are non-blocking on ordinary pull requests and run when a
+  PR has the `macos` label, on master pushes, or via `workflow_dispatch` (job
+  skipped without allocating a runner otherwise), matching the macOS Beta tier.
+
 - Native menus: add optional `MenuItem.accelerator` display-only hint on Windows
   and Linux GTK (Refs #57; first slice only — does not register shortcuts, and
   macOS hint rendering is deferred to a separate slice).
