@@ -178,6 +178,14 @@ For diagnosis only, `prune_stdlib = false` or `prune_pywin32 = false` can
 confirm whether pruning caused the missing module. Restore pruning and add the
 precise dependency before publishing when possible.
 
+Third-party Python dependencies are collected from declared project/plugin
+requirements and by statically scanning imports in Python files. When
+`[build].files` is set, only files selected by those patterns are scanned;
+otherwise the project tree is scanned except `tests/`/`test/` directories and
+the frontend `frontend_dir` (so `import pytest` in `tests/` does not bundle
+pytest into `site-packages`). Add dynamically imported packages with
+`include_packages` or drop them with `exclude_packages`.
+
 ## 6. Troubleshoot common failures
 
 | Symptom | Remediation |
