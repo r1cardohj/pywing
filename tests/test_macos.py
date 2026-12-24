@@ -715,6 +715,116 @@ def test_mac_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+def test_mac_close_request_interception_and_force(tmp_path: Path) -> None:
+    from AppKit import NSApplication
+
+    from pywing.events import EMITTER
+    from pywing.platforms.mac.host import MacHost
+    from pywing.window import WindowOptions
+
+    NSApplication.sharedApplication()
+    app = SimpleNamespace(
+        splash=None,
+        base_dir=tmp_path,
+        background_rgb=(255, 255, 255),
+        options=SimpleNamespace(close_to_tray=False),
+        tray=None,
+        plugins=SimpleNamespace(window_ready=lambda *_: None),
+    )
+    host = MacHost(app)
+    host._bridge_js = ""
+    window_id = host.create_window(
+        WindowOptions(title="Close test", width=400, height=300), primary=True
+    )
+    borderless_id = host.create_window(
+        WindowOptions(
+            title="Borderless", width=320, height=240, decorations=False
+        )
+    )
+    messages: list[tuple[int | None, dict]] = []
+    EMITTER.set_transport(lambda target, message: messages.append((target, message)))
+    try:
+        host.set_close_interception(True, window=window_id)
+        host.set_close_interception(True, window=borderless_id)
+        assert host.window_should_close(window_id) is False
+        assert len(messages) == 1
+        first_id = messages[0][1]["payload"]["requestId"]
+        assert messages[0][0] == window_id
+        assert messages[0][1]["payload"]["windowId"] == window_id
+
+        host.close_window(window_id, force=False)
+        assert len(messages) == 1  # duplicate while pending is coalesced
+        host.resolve_close("wrong-token", True, window=window_id)
+        assert window_id in host.windows
+        host.resolve_close(first_id, False, window=window_id)
+        assert window_id in host.windows
+
+        host.close_window(borderless_id, force=False)
+        assert borderless_id in host.windows
+        assert len(messages) == 2
+
+        host.close_window(window_id, force=True)
+        assert window_id not in host.windows
+        assert len(messages) == 2
+
+        borderless_token = messages[1][1]["payload"]["requestId"]
+        host.resolve_close(borderless_token, True, window=borderless_id)
+        assert borderless_id not in host.windows
+    finally:
+        EMITTER.set_transport(None)
+        for state in list(host.windows.values()):
+            state.window.close()
+        host.windows.clear()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+def test_mac_close_to_tray_precedes_interception(tmp_path: Path) -> None:
+    from AppKit import NSApplication
+
+    from pywing.platforms.mac.host import MacHost
+
+    NSApplication.sharedApplication()
+    app = SimpleNamespace(
+        splash=None,
+        base_dir=tmp_path,
+        background_rgb=(255, 255, 255),
+        options=SimpleNamespace(close_to_tray=True),
+        tray=object(),
+        plugins=SimpleNamespace(window_ready=lambda *_: None),
+    )
+    host = MacHost(app)
+    from AppKit import NSClosableWindowMask
+
+    host.primary_id = 1
+    state = SimpleNamespace(
+        id=1, label="main", force_close=False, closed=False, hidden=[]
+    )
+
+    class FakeWindow:
+        def styleMask(self):
+            return NSClosableWindowMask
+
+        def performClose_(self, _sender):
+            if host.window_should_close(1):
+                state.closed = True
+
+        def close(self):
+            state.closed = True
+
+    state.window = FakeWindow()
+    host.windows[1] = state
+    host._close_requests.set_js_enabled(1, True)
+    host.hide_primary = lambda: state.hidden.append(True)  # type: ignore[method-assign]
+
+    host.close_window(1, force=False)
+    assert state.hidden == [True]
+    assert state.closed is False
+
+    host.close_window(1, force=True)
+    assert state.closed is True
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
 def test_mac_web_message_window_self_target(tmp_path: Path) -> None:
     import json
 

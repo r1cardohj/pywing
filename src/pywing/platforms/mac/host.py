@@ -73,6 +73,7 @@ from WebKit import (
 
 from pywing.async_runtime import AsyncRuntime
 from pywing.bridge import bridge_source as _bridge_source
+from pywing.close_request import CloseRequestRegistry
 from pywing.devprotocol import clear_dev_state, is_dev_mode
 from pywing.events import EMITTER
 from pywing.menu import Menu, MenuItem
@@ -538,6 +539,7 @@ class WindowState:
     min_size: tuple[int, int] | None = None
     max_size: tuple[int, int] | None = None
     icon: str | None = None
+    force_close: bool = False
 
 
 class MacHost:
@@ -547,6 +549,7 @@ class MacHost:
         self.app = app
         self.runtime = AsyncRuntime()
         self.windows: dict[int, WindowState] = {}
+        self._close_requests = CloseRequestRegistry()
         self.primary_id = 0
         self._next_id = 1
         self._primary_url = "about:blank"
@@ -1316,12 +1319,30 @@ class MacHost:
     def hide_window(self, window=None) -> None:
         self._state(window).window.orderOut_(None)
 
-    def close_window(self, window=None) -> None:
+    def close_window(self, window=None, force: bool = False) -> None:
         state = self._state(window)
-        if int(state.window.styleMask()) & NSClosableWindowMask:
+        closable = bool(int(state.window.styleMask()) & NSClosableWindowMask)
+        if force:
+            state.force_close = True
+            if closable:
+                state.window.performClose_(None)
+            else:
+                state.window.close()
+            return
+        if closable:
             state.window.performClose_(None)
-        else:
+        elif self.window_should_close(state.id):
+            state.force_close = True
             state.window.close()
+
+    def set_close_interception(self, enabled: bool, window=None) -> None:
+        state = self._state(window)
+        self._close_requests.set_js_enabled(state.id, bool(enabled))
+
+    def resolve_close(self, request_id: str, allow: bool, window=None) -> None:
+        state = self._state(window)
+        if self._close_requests.resolve(state.id, str(request_id), bool(allow)) is True:
+            self.close_window(state.id, force=True)
 
     def focus_window(self, window=None) -> None:
         self.show_window(window)
@@ -1563,14 +1584,40 @@ class MacHost:
         if self._running:
             self.stop_running_app()
 
+    def _emit_close_request(self, window_id: int, label: str) -> bool:
+        request_id = self._close_requests.begin(window_id)
+        if request_id is None:
+            return True
+        sent = EMITTER.emit(
+            "close-requested",
+            {"windowId": window_id, "label": label, "requestId": request_id},
+            window=window_id,
+        )
+        if not sent:
+            self._close_requests.resolve(window_id, request_id, False)
+            return False
+        return True
+
     def window_should_close(self, window_id: int) -> bool:
+        state = self.windows.get(window_id)
+        if state is None:
+            return True
+        if state.force_close:
+            state.force_close = False
+            return True
+        if self._quitting:
+            return True
         if (
             window_id == self.primary_id
             and self.app.options.close_to_tray
             and self.app.tray is not None
-            and not self._quitting
         ):
             self.hide_primary()
+            return False
+        if (
+            self._close_requests.is_js_enabled(window_id)
+            and self._emit_close_request(window_id, state.label)
+        ):
             return False
         return True
 
@@ -1593,6 +1640,7 @@ class MacHost:
             ns_app.postEvent_atStart_(wake, True)
 
     def window_closed(self, window_id: int) -> None:
+        self._close_requests.clear(window_id)
         state = self.windows.pop(window_id, None)
         if state is None:
             return
@@ -1616,6 +1664,7 @@ class MacHost:
             self._reload_server = None
         for state in list(self.windows.values()):
             try:
+                state.force_close = True
                 state.window.close()
             except Exception:  # noqa: BLE001
                 logger.exception("window cleanup failed")

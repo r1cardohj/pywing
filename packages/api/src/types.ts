@@ -103,6 +103,22 @@ export interface PywingEvent<T = unknown> {
   payload: T;
 }
 
+export interface CloseWindowOptions {
+  force?: boolean;
+}
+
+export interface CloseRequestedPayload {
+  windowId: number;
+  label: string;
+}
+
+export interface CloseRequestedEvent {
+  event: "close-requested";
+  payload: CloseRequestedPayload;
+  readonly defaultPrevented: boolean;
+  preventDefault(): void;
+}
+
 export type PluginCommands = Record<string, (args?: any) => Promise<any>>;
 
 export interface PluginHandle {
@@ -114,7 +130,7 @@ export type Plugin<T extends object = PluginCommands> = T & PluginHandle;
 export interface WindowBridgeApi {
   show(): Promise<void>;
   hide(): Promise<void>;
-  close(): Promise<void>;
+  close(options?: CloseWindowOptions): Promise<void>;
   focus(): Promise<void>;
   open(options?: OpenWindowOptions): Promise<number>;
   list(): Promise<WindowInfo[]>;

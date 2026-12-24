@@ -1,6 +1,7 @@
 import { requireBridge } from "./internal.js";
 import type {
   Bounds,
+  CloseWindowOptions,
   Monitor,
   OpenWindowOptions,
   Point,
@@ -12,7 +13,7 @@ import type {
 export interface WindowHandle {
   show(): Promise<void>;
   hide(): Promise<void>;
-  close(): Promise<void>;
+  close(options?: CloseWindowOptions): Promise<void>;
   focus(): Promise<void>;
   getInfo(): Promise<WindowInfo>;
   getLabel(): Promise<string>;
@@ -59,7 +60,7 @@ export interface WindowHandle {
 const currentWindow: WindowHandle = {
   show: () => requireBridge().window.show(),
   hide: () => requireBridge().window.hide(),
-  close: () => requireBridge().window.close(),
+  close: (options) => requireBridge().window.close(options),
   focus: () => requireBridge().window.focus(),
   getInfo: () => requireBridge().window.getInfo(),
   getLabel: () => requireBridge().window.getLabel(),

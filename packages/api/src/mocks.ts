@@ -200,7 +200,10 @@ function buildWindowApi(
   return {
     show: () => windowCall("show").then(() => undefined),
     hide: () => windowCall("hide").then(() => undefined),
-    close: () => windowCall("close").then(() => undefined),
+    close: (options?: { force?: boolean }) =>
+      windowCall("close", { force: Boolean(options?.force) }).then(
+        () => undefined
+      ),
     focus: () => windowCall("focus").then(() => undefined),
     open: (options?: OpenWindowOptions) =>
       invoke(

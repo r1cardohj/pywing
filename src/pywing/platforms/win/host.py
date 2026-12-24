@@ -17,6 +17,7 @@ import win32gui
 
 from pywing.async_runtime import AsyncRuntime
 from pywing.bridge import bridge_source as _bridge_source
+from pywing.close_request import CloseRequestRegistry
 from pywing.devprotocol import clear_dev_state, is_dev_mode, write_hwnd
 from pywing.events import EMITTER
 from pywing.menu import Menu, MenuItem
@@ -115,10 +116,10 @@ def _run_ui_on_current_thread(app: App) -> None:
         apply_min_max_info,
         apply_window_icon,
         center_window,
-        close_window,
         create_main_window,
         desired_style,
         destroy_icon,
+        destroy_window,
         get_bounds,
         get_client_size,
         get_style,
@@ -170,6 +171,7 @@ def _run_ui_on_current_thread(app: App) -> None:
 
     # hwnd -> window state
     windows: dict[int, dict[str, Any]] = {}
+    close_requests = CloseRequestRegistry()
     primary_hwnd = 0
     env_ready = False
     quitting = False
@@ -210,11 +212,14 @@ def _run_ui_on_current_thread(app: App) -> None:
     def queue_ipc_reply(hwnd: int | None, payload: dict[str, Any]) -> None:
         reply_queue.put((hwnd, payload))
         target = primary_hwnd or hwnd
-        if not target:
-            # No window to wake yet; the queue is flushed once one exists.
+        if not target or not win32gui.IsWindow(target):
             return
         try:
             win32gui.PostMessage(target, WM_PYWING_IPC_REPLY, 0, 0)
+        except win32gui.error:
+            # The window may close between IsWindow and PostMessage (e.g. a
+            # command or close decision that destroys its own window).
+            pass
         except Exception:  # noqa: BLE001
             logger.exception("failed to wake UI for IPC reply")
 
@@ -358,7 +363,7 @@ def _run_ui_on_current_thread(app: App) -> None:
                 "pywing",
                 f"Failed to navigate to:\n{target_url}\n\n{exc}",
             )
-            close_window(hwnd)
+            destroy_window(hwnd)
         else:
             app.plugins.window_ready(hwnd)
 
@@ -386,7 +391,7 @@ def _run_ui_on_current_thread(app: App) -> None:
                 "https://developer.microsoft.com/microsoft-edge/webview2/\n\n"
                 f"Details:\n{exc}",
             )
-            close_window(hwnd)
+            destroy_window(hwnd)
 
     def dispose_splash(hwnd: int) -> None:
         state = windows.get(hwnd)
@@ -427,6 +432,11 @@ def _run_ui_on_current_thread(app: App) -> None:
     def hide_primary() -> None:
         if primary_hwnd and win32gui.IsWindow(primary_hwnd):
             win32gui.ShowWindow(primary_hwnd, win32con.SW_HIDE)
+
+    def destroy_now(hwnd: int) -> None:
+        if win32gui.IsWindow(hwnd):
+            close_requests.clear(hwnd)
+            destroy_window(hwnd)
 
     def quit_app() -> None:
         nonlocal quitting
@@ -621,6 +631,25 @@ def _run_ui_on_current_thread(app: App) -> None:
             "icon": state.get("icon"),
         }
 
+    def emit_close_request(hwnd: int) -> bool:
+        request_id = close_requests.begin(hwnd)
+        if request_id is None:
+            return True
+        state = windows.get(hwnd) or {}
+        sent = EMITTER.emit(
+            "close-requested",
+            {
+                "windowId": hwnd,
+                "label": state.get("label", ""),
+                "requestId": request_id,
+            },
+            window=hwnd,
+        )
+        if not sent:
+            close_requests.resolve(hwnd, request_id, False)
+            return False
+        return True
+
     def run_window_op(op: str, payload: dict[str, Any]) -> Any:
         if op == "ui_call":
             return payload["fn"]()
@@ -637,6 +666,16 @@ def _run_ui_on_current_thread(app: App) -> None:
             return win32_monitors.available_monitors()
         hwnd = resolve_window(payload.get("window"))
         state = windows[hwnd]
+        if op == "set_close_interception":
+            close_requests.set_js_enabled(hwnd, bool(payload.get("enabled")))
+            return None
+        if op == "resolve_close":
+            allow = close_requests.resolve(
+                hwnd, str(payload.get("request_id", "")), bool(payload.get("allow"))
+            )
+            if allow is True:
+                destroy_now(hwnd)
+            return None
         if op == "current_monitor":
             return win32_monitors.current_monitor(hwnd)
         if op == "show":
@@ -644,7 +683,10 @@ def _run_ui_on_current_thread(app: App) -> None:
         elif op == "hide":
             win32gui.ShowWindow(hwnd, win32con.SW_HIDE)
         elif op == "close":
-            win32gui.SendMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+            if payload.get("force"):
+                destroy_now(hwnd)
+            else:
+                win32gui.SendMessage(hwnd, win32con.WM_CLOSE, 0, 0)
         elif op == "focus":
             show_window_for(hwnd)
         elif op == "get_info":
@@ -854,10 +896,13 @@ def _run_ui_on_current_thread(app: App) -> None:
                 ):
                     hide_primary()
                     return 0
+                if close_requests.is_js_enabled(hwnd) and emit_close_request(hwnd):
+                    return 0
                 win32gui.DestroyWindow(hwnd)
                 return 0
 
             if msg == win32con.WM_DESTROY:
+                close_requests.clear(hwnd)
                 dispose_splash(hwnd)
                 destroy_webview(hwnd)
                 state = windows.pop(hwnd, None)

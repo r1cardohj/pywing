@@ -425,6 +425,70 @@ def test_linux_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
             Gtk.main_iteration_do(False)
 
 
+@requires_gtk
+def test_linux_close_request_interception_and_force(tmp_path: Path) -> None:
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("WebKit2", "4.1")
+    from gi.repository import Gtk
+
+    from pywing.events import EMITTER
+    from pywing.platforms.linux.host import LinuxHost
+    from pywing.window import WindowOptions
+
+    Gtk.init([])
+    app = SimpleNamespace(
+        splash=None,
+        base_dir=tmp_path,
+        background_rgb=(255, 255, 255),
+        options=SimpleNamespace(close_to_tray=False, title="pywing hello"),
+        tray=None,
+        menu=None,
+        plugins=SimpleNamespace(window_ready=lambda *_: None, shutdown=lambda: None),
+    )
+    host = LinuxHost(app)
+    host._bridge_js = ""
+    host._gtk_ready = True
+    window_id = host.create_window(
+        WindowOptions(title="Close test", width=400, height=300, url="about:blank"),
+        primary=True,
+    )
+    messages: list[tuple[int | None, dict]] = []
+    EMITTER.set_transport(lambda target, message: messages.append((target, message)))
+    try:
+        host.set_close_interception(True, window=window_id)
+        assert host._on_delete(window_id) is True
+        assert host._on_delete(window_id) is True
+        assert len(messages) == 1
+        token = messages[0][1]["payload"]["requestId"]
+
+        host.resolve_close(token, False, window=window_id)
+        assert window_id in host.windows
+        host.close_window(window_id, force=False)
+        assert len(messages) == 2
+        assert window_id in host.windows
+
+        host.resolve_close(messages[1][1]["payload"]["requestId"], True, window=window_id)
+        assert window_id not in host.windows
+
+        force_id = host.create_window(
+            WindowOptions(title="Force", width=320, height=240, url="about:blank")
+        )
+        host.set_close_interception(True, window=force_id)
+        host.close_window(force_id, force=True)
+        assert force_id not in host.windows
+        assert len(messages) == 2
+    finally:
+        EMITTER.set_transport(None)
+        for state in list(host.windows.values()):
+            try:
+                state.window.destroy()
+            except Exception:
+                pass
+        host.windows.clear()
+
+
 def test_linux_global_shortcut_register_does_not_timeout_on_wake_pipe() -> None:
     """Regression: blocking wake pipe hung after the first wake byte."""
     import os

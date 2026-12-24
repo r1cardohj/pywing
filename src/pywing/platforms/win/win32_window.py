@@ -148,6 +148,10 @@ def close_window(hwnd: int) -> None:
     win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
 
 
+def destroy_window(hwnd: int) -> None:
+    win32gui.DestroyWindow(hwnd)
+
+
 def get_bounds(hwnd: int) -> dict[str, int]:
     left, top, right, bottom = win32gui.GetWindowRect(hwnd)
     return {

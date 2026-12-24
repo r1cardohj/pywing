@@ -51,8 +51,18 @@ class WindowController(ABC):
         """Hide a window without destroying it."""
 
     @abstractmethod
-    def close(self, window: WindowRef = None) -> None:
+    def close(self, window: WindowRef = None, *, force: bool = False) -> None:
         """Close a window (the app exits when the last one closes)."""
+
+    @abstractmethod
+    def set_close_interception(self, enabled: bool, *, window: WindowRef = None) -> None:
+        """Enable or disable frontend close-request interception for a window."""
+
+    @abstractmethod
+    def resolve_close(
+        self, request_id: str, allow: bool, *, window: WindowRef = None
+    ) -> None:
+        """Resolve a pending close request; stale request ids are ignored."""
 
     @abstractmethod
     def focus(self, window: WindowRef = None) -> None:
@@ -266,6 +276,8 @@ _UNBOUND_METHODS = [
     "show",
     "hide",
     "close",
+    "set_close_interception",
+    "resolve_close",
     "focus",
     "quit",
     "open",

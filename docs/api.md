@@ -166,7 +166,7 @@ Rules and behavior:
 
 ### Window handle (Python)
 
-`from pywing import get_window` returns the primary `WindowController` for Python-side control (`show`, `hide`, `close`, `set_title`, `set_size`, etc.). For rich per-window control from JS, prefer `@pywing/api`'s `getCurrentWindow()`.
+`from pywing import get_window` returns the primary `WindowController` for Python-side control (`show`, `hide`, `close`, `set_title`, `set_size`, etc.). For rich per-window control from JS, prefer `@pywing/api`'s `getCurrentWindow()`. `close(window=..., force=False)` participates in window close interception by default (see `close-requested` below); `force=True` bypasses both interception and `close_to_tray` and destroys the window immediately.
 
 ### Helpers
 
@@ -182,7 +182,7 @@ Import everything from `@pywing/api` (subpath imports `@pywing/api/core`, `/even
 | Export | Signature | Notes |
 | --- | --- | --- |
 | `invoke` | `invoke<T>(cmd: string, args?: object): Promise<T>` | Call a Python `@command` or `plugin:<name>\|<method>`. |
-| `listen` | `listen<T>(event: string, cb: (e: { event: string; payload: T }) => void): () => void` | Subscribe to backend `emit()` or plugin events; returns an unsubscribe function. |
+| `listen` | `listen<T>(event: string, cb: (e: { event: string; payload: T }) => void): () => void` (plus `"close-requested"` overload) | Subscribe to backend `emit()`, plugin events, or `close-requested`; returns an unsubscribe function. |
 | `whenBridgeReady` | `whenBridgeReady(timeoutMs = 5000): Promise<void>` | Resolves once the native bridge is injected; rejects with `InvokeError` (`"bridge_unavailable"` or `"timeout"`). |
 | `isBridgeAvailable` | `isBridgeAvailable(): boolean` | Sync check for native bridge presence (false in a plain browser). |
 | `InvokeError` | `class InvokeError extends Error { code }` | Thrown by `whenBridgeReady`/version checks. Python command failures reject with a plain `Error`. |
@@ -191,7 +191,7 @@ Import everything from `@pywing/api` (subpath imports `@pywing/api/core`, `/even
 
 `getCurrentWindow(): WindowHandle` — control the window this page runs in (all methods return `Promise`s):
 
-- **Lifecycle:** `show()`, `hide()`, `close()`, `focus()`
+- **Lifecycle:** `show()`, `hide()`, `close(options?: { force?: boolean })`, `focus()`
 - **Title & info:** `setTitle(title)`, `getTitle()`, `getInfo()`, `getLabel()`, `isVisible()`, `isFocused()`
 - **Geometry:** `getBounds()` / `setBounds({x?, y?, width?, height?})`, `getPosition()` / `setPosition(x, y)` (or `{x, y}`), `getSize()` / `setSize(w, h)` (or `{width, height}`), `center()`, `getMinSize()` / `setMinSize(...)`, `getMaxSize()` / `setMaxSize(...)`
 - **Window state:** `minimize()`, `maximize()`, `restore()`, `isMinimized()`, `isMaximized()`, `setFullscreen(flag)` / `isFullscreen()`
@@ -202,6 +202,42 @@ Other window helpers:
 
 - `openWindow(options?): Promise<number>` — opens another window, resolves to its numeric id. Options: `{ label?, title?, width?, height?, url?, x?, y?, debug?, resizable?, decorations? }` (additional `OpenWindowOptions` like `min_width`, `always_on_top` use snake_case). Multi-window is lightly tested compared to single-window apps.
 - `listWindows(): Promise<WindowInfo[]>`
+
+#### Intercepting window close (`close-requested`)
+
+Use `listen("close-requested", handler)` to intercept close requests for the calling window (title-bar X, Alt+F4, macOS `Cmd+W`, window-menu Close, and programmatic `close()`):
+
+- Once a `close-requested` listener is registered, native close is deferred. The handler receives a `CloseRequestedEvent` (`payload` is `{ windowId, label }`, plus `defaultPrevented` and `preventDefault()`); TypeScript infers this type automatically via an overload on `listen`.
+- **`preventDefault()` must be called synchronously inside the handler.** After synchronous dispatch finishes, the bridge reports the decision to the host: if any listener called `preventDefault()`, this close is cancelled; otherwise the close proceeds normally.
+- To show an async confirmation UI (Save / Don't Save / Cancel), call `event.preventDefault()` synchronously to keep the window open, then call `getCurrentWindow().close({ force: true })` after the user confirms. `force: true` bypasses `close-requested` listeners so it cannot loop back into your confirmation handler.
+- With no `close-requested` listener, close behavior is unchanged. Removing the last listener with `unlisten()` disables interception for that window. Repeated close clicks while a request is awaiting its reply are coalesced; after a cancel, the next close gets a fresh request.
+- **`close_to_tray` takes precedence:** when enabled, a normal close click hides the window to the tray without emitting `close-requested`. `close({ force: true })` bypasses both `close-requested` and `close_to_tray`.
+- **App-level quit is not intercepted yet:** `quit()` / Python `get_window().quit()`, macOS `Cmd+Q`, and tray Quit still exit directly.
+
+Example (`openUnsavedModal` / `saveAll` are your app's own HTML modal and save function; avoid `window.confirm()`, which has no WKWebView script-confirm panel wired up on macOS):
+
+```js
+import { listen, getCurrentWindow } from "@pywing/api";
+
+let dirty = false; // set to true when editor content changes
+
+const unlisten = listen("close-requested", (event) => {
+  if (!dirty) return; // clean: close normally
+
+  event.preventDefault(); // synchronously cancel this close
+  openUnsavedModal().then(async (choice) => {
+    // choice: "save" | "discard" | "cancel"
+    if (choice === "cancel") return;
+    if (choice === "save") await saveAll();
+    dirty = false;
+    await getCurrentWindow().close({ force: true });
+  });
+});
+
+// Call unlisten() when the page/component is disposed.
+```
+
+Type-only exports `CloseWindowOptions`, `CloseRequestedPayload`, and `CloseRequestedEvent` are available from `@pywing/api`. For frontend unit tests, `@pywing/api/mocks` `mockInvoke` can handle `window_close` commands.
 
 ### Built-in plugins
 
