@@ -116,6 +116,9 @@ jobs:
 
   publish:
     needs: build
+    # Explicit needs result avoids implicit success() skipping PyPI after a
+    # cancelled/failed launcher matrix leg that build already tolerated.
+    if: ${{ needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     environment:
       name: pypi
