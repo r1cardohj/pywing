@@ -117,6 +117,7 @@ class WindowState:
     icon: str | None = None
     menu_bar: Gtk.MenuBar | None = None
     handlers: list[int] = field(default_factory=list)
+    force_close: bool = False
 
 
 class MainThreadDispatcher:
@@ -1034,8 +1035,17 @@ class LinuxHost:
         state = self._state(window)
         if force:
             state.window.destroy()
-        else:
+            return
+        # GTK gtk_window_close dispatches delete-event asynchronously; run our
+        # close policy synchronously so programmatic close is intercepted too.
+        if self._on_delete(state.id):
+            return
+        state.force_close = True
+        try:
             state.window.close()
+        except Exception:
+            state.force_close = False
+            raise
 
     def set_close_interception(self, enabled: bool, window=None) -> None:
         state = self._state(window)
@@ -1352,6 +1362,10 @@ class LinuxHost:
             Gtk.main_quit()
 
     def _on_delete(self, window_id: int) -> bool:
+        state = self.windows.get(window_id)
+        if state is not None and state.force_close:
+            state.force_close = False
+            return False
         if (
             window_id == self.primary_id
             and self.app.options.close_to_tray
@@ -1365,7 +1379,6 @@ class LinuxHost:
             request_id = self._close_requests.begin(window_id)
             if request_id is None:
                 return True
-            state = self.windows.get(window_id)
             sent = EMITTER.emit(
                 "close-requested",
                 {
