@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.1
+
+Patch release published together as `pywing==0.1.1` and `@pywing/api@0.1.1`
+(npm `latest`). Additive APIs only; 0.1.x compatibility policy applies.
+
 - Window close interception (#58): `listen("close-requested", handler)` can cancel
   window close requests by calling `event.preventDefault()` synchronously, then
   confirm asynchronously and close via `getCurrentWindow().close({ force: true })`

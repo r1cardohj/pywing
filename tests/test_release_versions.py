@@ -47,7 +47,7 @@ def _write_version_tree(root: Path, python: str, npm: str) -> None:
 
 
 def test_repository_release_versions_match() -> None:
-    assert release_versions.check_versions() == ("0.1.0", "0.1.0")
+    assert release_versions.check_versions() == ("0.1.1", "0.1.1")
 
 
 @pytest.mark.parametrize(
