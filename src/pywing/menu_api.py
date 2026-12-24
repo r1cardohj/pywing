@@ -31,11 +31,13 @@ class RuntimeMenuController:
         apply_checked: Callable[[str, bool], bool],
         apply_enabled: Callable[[str, bool], bool],
         apply_popup: Callable[[Any, float | None, float | None], str | None] | None = None,
+        run_popup: Callable[[Callable[[], Any]], Any] | None = None,
     ) -> None:
         self._run_on_ui = run_on_ui
         self._apply_checked = apply_checked
         self._apply_enabled = apply_enabled
         self._apply_popup = apply_popup
+        self._run_popup = run_popup if run_popup is not None else run_on_ui
 
     def set_checked(self, item_id: str, checked: bool) -> bool:
         clean_id = _validate_item_id(item_id)
@@ -52,7 +54,7 @@ class RuntimeMenuController:
             raise NotSupportedError(
                 "context popup menus are not supported on this platform yet"
             )
-        return self._run_on_ui(lambda: self._apply_popup(model, x, y))
+        return self._run_popup(lambda: self._apply_popup(model, x, y))
 
 
 _controller: RuntimeMenuController | None = None
@@ -215,3 +217,28 @@ def popup_menu(
         raise ValueError("x and y must be provided together")
     model = normalize_popup_items(items)
     return _require_controller().popup(model, cx, cy)
+
+
+def ns_view_location(
+    x_css: float, y_css: float, view_height: float, is_flipped: bool
+) -> tuple[float, float]:
+    """Convert CSS top-left client coords to AppKit NSView coordinates (points)."""
+    return (
+        float(x_css),
+        float(y_css) if is_flipped else float(view_height) - float(y_css),
+    )
+
+
+def gtk_root_position(
+    x_css: float,
+    y_css: float,
+    origin_x: float,
+    origin_y: float,
+    scale: float = 1.0,
+) -> tuple[int, int, bool]:
+    """Convert CSS client coords to GTK root-window pixels and push-in=True."""
+    return (
+        int(round(origin_x + x_css * scale)),
+        int(round(origin_y + y_css * scale)),
+        True,
+    )

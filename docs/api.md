@@ -126,7 +126,7 @@ await menu.setEnabled("save", true);
 
 #### Context popup menus (`popup` / `popup_menu`)
 
-Show a native context menu and get the selected `id` back (or `null` / `None` if the user presses Esc or clicks outside). **Supported on Windows in this release**; on macOS and Linux it raises `NotSupportedError` in Python (the JS Promise rejects with that error) — the API contract is cross-platform for follow-up support.
+Show a native context menu and get the selected `id` back (or `null` / `None` if the user presses Esc or clicks outside). Supported on **Windows, macOS, and Linux**.
 
 ```js
 import { menu } from "@pywing/api";
@@ -161,8 +161,8 @@ picked = popup_menu(
 Rules and behavior:
 - Items are `{ id, label, enabled?, checked?, accelerator?, submenu? }` dicts (`null`/`None` is a separator); you can also pass a `pywing.Menu` from Python. `id` values must be non-empty strings and **unique across the whole tree** (submenus count too); empty item/submenu lists raise `ValueError`.
 - **Popup never runs `MenuItem.action`** — actions are stripped internally so picking an item never double-fires Python callbacks or built-in `"quit"`. The caller handles the returned `id` (or `None`/`null` when cancelled).
-- Coordinates: omit both `x` and `y` to use the current mouse cursor position; pass both for `event.clientX`/`event.clientY` CSS client coordinates (host converts client origin + DPI scale to physical screen pixels). Passing only one raises `ValueError`.
-- `checked`, `enabled`, and `accelerator` hints render natively inside popup items. Blocking inside the host happens on the UI thread's native modal loop while JS `await menu.popup(...)` resolves via IPC normally (the WebView page does not freeze).
+- Coordinates: omit both `x` and `y` to use the current mouse cursor position; pass both for `event.clientX`/`event.clientY` CSS client coordinates (host converts to native screen/view coordinates on each platform). Passing only one raises `ValueError`.
+- `checked` and `enabled` render natively inside popup items (`accelerator` hint text renders on Windows and Linux). Blocking inside the host never blocks your JS: on Windows it runs `TrackPopupMenu` on the UI thread; on macOS `popUpMenuPositioningItem` on the AppKit main thread; on Linux GTK `menu.popup` is asynchronous and waits on completion signals (worker callers block on an Event while GTK's main loop runs; synchronous Python callers on the GTK main thread run a bounded nested loop).
 
 ### Window handle (Python)
 

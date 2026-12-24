@@ -747,3 +747,36 @@ def test_mac_web_message_window_self_target(tmp_path: Path) -> None:
         "pywing://localhost/",
     )
     assert router.messages[1]["args"] == {}
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+def test_mac_popup_ns_menu_structure_has_no_action_selectors() -> None:
+    from pywing import Menu, MenuItem
+    from pywing.platforms.mac.host import MacHost
+
+    host = MacHost(SimpleNamespace(menu=None, options=SimpleNamespace(title="x")))
+    model = Menu(
+        (
+            MenuItem("open", "Open", action="quit"),
+            None,
+            MenuItem("on", "On", checked=True, enabled=False),
+            MenuItem(
+                "more",
+                "More",
+                submenu=Menu((MenuItem("child", "Child"),)),
+            ),
+        )
+    )
+    ns_menu = host._build_popup_ns_menu(model)
+    assert ns_menu.autoenablesItems() is False
+    open_item = ns_menu.itemAtIndex_(0)
+    assert open_item.action() is None
+    assert open_item.representedObject() == "open"
+    assert ns_menu.itemAtIndex_(1).isSeparatorItem()
+    on_item = ns_menu.itemAtIndex_(2)
+    assert on_item.state() == 1 and on_item.isEnabled() is False
+    more_item = ns_menu.itemAtIndex_(3)
+    assert more_item.submenu() is not None
+    child = more_item.submenu().itemAtIndex_(0)
+    assert child.representedObject() == "child"
+    assert child.action() is None

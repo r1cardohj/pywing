@@ -123,7 +123,7 @@ await menu.setEnabled("save", true);
 
 #### 右键上下文弹出菜单（`popup` / `popup_menu`）
 
-弹出原生右键菜单并返回选中项的 `id`（用户按 Esc 或点外部取消则返回 `null` / `None`）。**当前版本支持 Windows**；macOS 和 Linux 暂抛 `NotSupportedError`（Python）或 Promise reject（JS），接口契约已按跨平台设计，后续补齐。
+弹出原生右键菜单并返回选中项的 `id`（用户按 Esc 或点外部取消则返回 `null` / `None`）。支持 **Windows、macOS 和 Linux** 三个平台。
 
 ```js
 import { menu } from "@pywing/api";
@@ -158,8 +158,8 @@ picked = popup_menu(
 规则与行为说明：
 - 菜单项为 `{ id, label, enabled?, checked?, accelerator?, submenu? }`（`null` / `None` 表示分隔线），Python 端也可以直接传 `pywing.Menu` 对象。所有 `id` 必须是非空字符串且**整棵树内唯一**（含子菜单内的 id）；空列表或空子菜单会抛 `ValueError`。
 - **弹出菜单绝不自动执行 `MenuItem.action`**——底层会强制清空 `action`，避免选中后 Python 回调和前端逻辑执行两遍。由调用方根据返回的 `id`（或取消时的 `None` / `null`）处理。
-- 坐标：不传 `x`/`y`（或两者都省略）时弹在当前鼠标光标处；成对传入时为 `event.clientX` / `event.clientY`（相对 WebView 客户区的 CSS 像素，host 会自动加上客户区屏幕原点并按 DPI 缩放换算成物理屏幕坐标）。只传一个抛 `ValueError`。
-- 右键菜单项内同样支持原生 `checked` 勾选、`enabled` 置灰和 `accelerator` 提示文字。模态菜单在 UI 线程原生消息循环里运行，JS `await menu.popup(...)` 通过 IPC 正常异步返回，WebView 页面不会卡死。
+- 坐标：不传 `x`/`y`（或两者都省略）时弹在当前鼠标光标处；成对传入时为 `event.clientX` / `event.clientY`（相对 WebView 客户区的 CSS 像素，host 会按各平台坐标系（客户区原点 + DPI 缩放 / 视图坐标 / GTK 根窗口坐标）自动换算）。只传一个抛 `ValueError`。
+- 右键菜单项内支持原生 `checked` 勾选和 `enabled` 置灰（`accelerator` 提示文字在 Windows 和 Linux 上显示）。JS 侧 `await menu.popup(...)` 永远不会卡住 WebView 页面：Windows 在 UI 线程运行 `TrackPopupMenu` 模态循环；macOS 在 AppKit 主线程运行 `popUpMenuPositioningItem`；Linux GTK 的 `menu.popup` 本身是异步的，通过完成信号返回结果（工作线程调用方在 Event 上等待、GTK 主循环照常运行；在 GTK 主线程直接同步调用 Python 接口时运行有上限时间的嵌套事件循环）。
 
 ### Python 侧窗口控制
 
