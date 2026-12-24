@@ -237,7 +237,7 @@ def create() -> Plugin:
     "@pywing/api": ">=0.1.0"
   }},
   "devDependencies": {{
-    "@pywing/api": "0.1.0",
+    "@pywing/api": "0.1.1",
     "typescript": "^5.7.2"
   }}
 }}
