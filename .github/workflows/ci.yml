@@ -278,6 +278,7 @@ jobs:
       - run: uv run python scripts/smoke_windows.py
       - run: uv run python scripts/smoke_browser_accelerators.py
       - run: uv run python scripts/smoke_menu_runtime.py
+      - run: uv run python scripts/smoke_close_request.py
 
   linux-gui-smoke:
     name: gui-smoke (ubuntu-24.04)

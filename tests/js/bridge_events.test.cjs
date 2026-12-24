@@ -186,6 +186,99 @@ async function main() {
     assert.throws(() => bridge.pywing.listen("", () => {}), /non-empty string/);
   }
 
+  // close-requested enables native interception on first subscribe and disables
+  // on last unsubscribe; preventDefault() is synchronous and answers once.
+  {
+    const bridge = createBridge();
+    const sentByCmd = (cmd) => bridge.posted.filter((m) => m.cmd === cmd);
+    assert.equal(sentByCmd("window_set_close_interception").length, 0);
+
+    const seen = [];
+    const unlisten1 = bridge.pywing.listen("close-requested", (event) => {
+      seen.push(event);
+      event.preventDefault();
+    });
+    assert.deepEqual(sentByCmd("window_set_close_interception").map((m) => m.args), [
+      { window: "__self__", enabled: true },
+    ]);
+    const unlisten2 = bridge.pywing.listen("close-requested", (event) => {
+      assert.equal(event.defaultPrevented, true);
+      assert.deepEqual(JSON.parse(JSON.stringify(event.payload)), {
+        windowId: 42,
+        label: "main",
+      });
+    });
+    assert.equal(sentByCmd("window_set_close_interception").length, 1);
+
+    bridge.receive({
+      event: "close-requested",
+      payload: { windowId: 42, label: "main", requestId: "req-1" },
+    });
+    const decisions = sentByCmd("window_close_decision");
+    assert.equal(decisions.length, 1);
+    assert.deepEqual(decisions[0].args, {
+      window: "__self__",
+      request_id: "req-1",
+      allow: false,
+    });
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].defaultPrevented, true);
+    assert.equal(seen[0].payload.requestId, undefined);
+
+    unlisten1();
+    unlisten1();
+    assert.equal(sentByCmd("window_set_close_interception").length, 1);
+    unlisten2();
+    unlisten2();
+    assert.deepEqual(sentByCmd("window_set_close_interception").map((m) => m.args), [
+      { window: "__self__", enabled: true },
+      { window: "__self__", enabled: false },
+    ]);
+  }
+
+  // Without a synchronous preventDefault (or with zero local listeners after a
+  // page reload), close-requested allows the pending close to proceed.
+  {
+    const bridge = createBridge();
+    bridge.receive({
+      event: "close-requested",
+      payload: { windowId: 7, label: "main", requestId: "stale-page" },
+    });
+    assert.deepEqual(
+      bridge.posted.filter((m) => m.cmd === "window_close_decision").map((m) => m.args),
+      [{ window: "__self__", request_id: "stale-page", allow: true }]
+    );
+
+    bridge.pywing.listen("close-requested", () => {
+      throw new Error("listener boom");
+    });
+    bridge.pywing.listen("close-requested", () => {});
+    bridge.receive({
+      event: "close-requested",
+      payload: { windowId: 7, label: "main", requestId: "req-2" },
+    });
+    const decisions = bridge.posted.filter((m) => m.cmd === "window_close_decision");
+    assert.equal(decisions.length, 2);
+    assert.equal(decisions[1].args.allow, true);
+    assert.equal(bridge.errors.length, 1);
+  }
+
+  // window.close() stays unforced by default and accepts { force: true }.
+  {
+    const bridge = createBridge();
+    const closeCalls = () =>
+      bridge.posted.filter((m) => m.cmd === "window_close");
+    const plain = bridge.pywing.window.close();
+    assert.deepEqual(closeCalls()[0].args, { force: false, window: "__self__" });
+    bridge.receive({ id: closeCalls()[0].id, ok: true, result: "ok" });
+    await plain;
+
+    const forced = bridge.pywing.window.close({ force: true });
+    assert.deepEqual(closeCalls()[1].args, { force: true, window: "__self__" });
+    bridge.receive({ id: closeCalls()[1].id, ok: true, result: "ok" });
+    await forced;
+  }
+
   // pywing.window.* calls are real invoke commands scoped to the calling window.
   {
     const bridge = createBridge();

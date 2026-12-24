@@ -10,6 +10,7 @@ from typing import Any
 
 from pywing.commands import CommandRegistry, get_global_registry
 from pywing.platforms.base import UnboundWindowController, WindowController
+from pywing.window import WindowNotFoundError
 
 # The frontend bridge sends this placeholder as ``window`` so a window command
 # targets the calling web view. The host replaces it with the sender's id.
@@ -118,8 +119,29 @@ def install_window_commands(registry: CommandRegistry | None = None) -> None:
         get_window().hide(window=window)
         return _ok()
 
-    def window_close(window: Any = None) -> str:
-        get_window().close(window=window)
+    def window_close(window: Any = None, force: bool = False) -> str:
+        get_window().close(window=window, force=bool(force))
+        return _ok()
+
+    # Coroutine handlers with no internal await run to completion in FIFO order
+    # on the single AsyncRuntime loop instead of concurrently in the executor.
+    async def window_set_close_interception(
+        enabled: bool = False, window: Any = None
+    ) -> str:
+        try:
+            get_window().set_close_interception(bool(enabled), window=window)
+        except WindowNotFoundError:
+            pass
+        return _ok()
+
+    async def window_close_decision(
+        request_id: str, allow: bool = False, window: Any = None
+    ) -> str:
+        if isinstance(request_id, str) and request_id:
+            try:
+                get_window().resolve_close(request_id, bool(allow), window=window)
+            except WindowNotFoundError:
+                pass
         return _ok()
 
     def window_focus(window: Any = None) -> str:
@@ -274,6 +296,8 @@ def install_window_commands(registry: CommandRegistry | None = None) -> None:
         "window_show": window_show,
         "window_hide": window_hide,
         "window_close": window_close,
+        "window_set_close_interception": window_set_close_interception,
+        "window_close_decision": window_close_decision,
         "window_focus": window_focus,
         "window_list": window_list,
         "window_get_info": window_get_info,

@@ -124,8 +124,23 @@ class Win32WindowController(WindowController):
     def hide(self, window: WindowRef = None) -> None:
         self._call("hide", window=window)
 
-    def close(self, window: WindowRef = None) -> None:
-        self._call("close", window=window)
+    def close(self, window: WindowRef = None, *, force: bool = False) -> None:
+        self._call("close", window=window, force=bool(force))
+
+    def set_close_interception(self, enabled: bool, *, window: WindowRef = None) -> None:
+        self._call(
+            "set_close_interception", enabled=bool(enabled), window=window
+        )
+
+    def resolve_close(
+        self, request_id: str, allow: bool, *, window: WindowRef = None
+    ) -> None:
+        self._call(
+            "resolve_close",
+            request_id=str(request_id),
+            allow=bool(allow),
+            window=window,
+        )
 
     def focus(self, window: WindowRef = None) -> None:
         self._call("focus", window=window)

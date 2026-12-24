@@ -126,12 +126,16 @@ test("window helpers route through mocked invoke command names", async () => {
   assert.equal(await win.getLabel(), "main");
   await win.setTitle("Settings");
   assert.equal(await openWindow({ title: "Second" }), 7);
+  await win.close({ force: true });
+  await win.close();
 
   assert.equal(calls[0].cmd, "window_get_label");
   assert.equal(calls[0].args.window, "__self__");
   assert.equal(calls[1].cmd, "window_set_title");
   assert.deepEqual(calls[1].args, { title: "Settings", window: "__self__" });
   assert.equal(calls[2].cmd, "window_open");
+  assert.deepEqual(calls[3].args, { force: true, window: "__self__" });
+  assert.deepEqual(calls[4].args, { force: false, window: "__self__" });
 });
 
 test("plugin helpers route through mocked plugin:*|* commands", async () => {

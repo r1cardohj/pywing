@@ -55,8 +55,20 @@ class MacWindowController(WindowController):
     def hide(self, window: WindowRef = None) -> None:
         self._submit(lambda host: host.hide_window(window))
 
-    def close(self, window: WindowRef = None) -> None:
-        self._submit(lambda host: host.close_window(window))
+    def close(self, window: WindowRef = None, *, force: bool = False) -> None:
+        self._submit(lambda host: host.close_window(window, force=force))
+
+    def set_close_interception(self, enabled: bool, *, window: WindowRef = None) -> None:
+        self._submit(
+            lambda host: host.set_close_interception(enabled, window=window)
+        )
+
+    def resolve_close(
+        self, request_id: str, allow: bool, *, window: WindowRef = None
+    ) -> None:
+        self._submit(
+            lambda host: host.resolve_close(request_id, allow, window=window)
+        )
 
     def focus(self, window: WindowRef = None) -> None:
         self._submit(lambda host: host.focus_window(window))

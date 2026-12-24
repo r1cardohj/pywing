@@ -21,6 +21,7 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, WebKit2  # noqa: E402
 
 from pywing.async_runtime import AsyncRuntime
 from pywing.bridge import bridge_source as _bridge_source
+from pywing.close_request import CloseRequestRegistry
 from pywing.devprotocol import clear_dev_state, is_dev_mode
 from pywing.events import EMITTER
 from pywing.menu import Menu, MenuItem, menu_display_label
@@ -168,6 +169,7 @@ class LinuxHost:
         self.app = app
         self.runtime = AsyncRuntime()
         self.windows: dict[int, WindowState] = {}
+        self._close_requests = CloseRequestRegistry()
         self.primary_id = 0
         self._next_id = 1
         self._primary_url = "about:blank"
@@ -1028,9 +1030,21 @@ class LinuxHost:
     def hide_window(self, window=None) -> None:
         self._state(window).window.hide()
 
-    def close_window(self, window=None) -> None:
+    def close_window(self, window=None, force: bool = False) -> None:
         state = self._state(window)
-        state.window.close()
+        if force:
+            state.window.destroy()
+        else:
+            state.window.close()
+
+    def set_close_interception(self, enabled: bool, window=None) -> None:
+        state = self._state(window)
+        self._close_requests.set_js_enabled(state.id, bool(enabled))
+
+    def resolve_close(self, request_id: str, allow: bool, window=None) -> None:
+        state = self._state(window)
+        if self._close_requests.resolve(state.id, str(request_id), bool(allow)) is True:
+            self.close_window(state.id, force=True)
 
     def focus_window(self, window=None) -> None:
         self.show_window(window)
@@ -1347,6 +1361,23 @@ class LinuxHost:
         ):
             self.hide_primary()
             return True  # stop the default destroy
+        if self._close_requests.is_js_enabled(window_id):
+            request_id = self._close_requests.begin(window_id)
+            if request_id is None:
+                return True
+            state = self.windows.get(window_id)
+            sent = EMITTER.emit(
+                "close-requested",
+                {
+                    "windowId": window_id,
+                    "label": state.label if state is not None else "",
+                    "requestId": request_id,
+                },
+                window=window_id,
+            )
+            if sent:
+                return True
+            self._close_requests.resolve(window_id, request_id, False)
         return False
 
     def _on_window_state(self, window_id: int, event) -> bool:
@@ -1370,6 +1401,7 @@ class LinuxHost:
         return False
 
     def window_closed(self, window_id: int) -> None:
+        self._close_requests.clear(window_id)
         state = self.windows.pop(window_id, None)
         if state is None:
             return

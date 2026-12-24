@@ -4,6 +4,7 @@
   }
 
   const pending = new Map();
+  const SELF_WINDOW = "__self__";
   // event name -> Set of subscriber callbacks
   const listeners = new Map();
   const runtime = Object.freeze({
@@ -40,6 +41,47 @@
     }
   }
 
+  function setCloseInterception(enabled) {
+    invoke("window_set_close_interception", {
+      window: SELF_WINDOW,
+      enabled: Boolean(enabled),
+    }).catch((err) => {
+      console.error("pywing close interception setup failed", err);
+    });
+  }
+
+  function dispatchCloseRequested(payload) {
+    let defaultPrevented = false;
+    const event = {
+      event: "close-requested",
+      payload: {
+        windowId: payload.windowId,
+        label: payload.label ?? "",
+      },
+      get defaultPrevented() {
+        return defaultPrevented;
+      },
+      preventDefault() {
+        defaultPrevented = true;
+      },
+    };
+    const handlers = listeners.get("close-requested") || new Set();
+    for (const handler of Array.from(handlers)) {
+      try {
+        handler(event);
+      } catch (err) {
+        console.error('pywing listener for "close-requested" failed', err);
+      }
+    }
+    invoke("window_close_decision", {
+      window: SELF_WINDOW,
+      request_id: payload.requestId,
+      allow: !defaultPrevented,
+    }).catch((err) => {
+      console.error("pywing close decision failed", err);
+    });
+  }
+
   const webview2 = window.chrome && window.chrome.webview;
   const wkMessageHandler =
     window.webkit &&
@@ -64,6 +106,12 @@
     }
     if (data.id !== undefined) {
       settle(data);
+    } else if (
+      data.event === "close-requested" &&
+      data.payload &&
+      data.payload.requestId
+    ) {
+      dispatchCloseRequested(data.payload);
     } else if (typeof data.event === "string") {
       publish(data);
     }
@@ -90,6 +138,9 @@
       listeners.set(event, handlers);
     }
     handlers.add(handler);
+    if (event === "close-requested" && handlers.size === 1) {
+      setCloseInterception(true);
+    }
     let active = true;
     return () => {
       if (!active) {
@@ -99,6 +150,9 @@
       handlers.delete(handler);
       if (handlers.size === 0) {
         listeners.delete(event);
+        if (event === "close-requested") {
+          setCloseInterception(false);
+        }
       }
     };
   }
@@ -119,8 +173,6 @@
 
   // The host swaps this sentinel for the calling window's id, so
   // pywing.window.* always controls the window that sent the call.
-  const SELF_WINDOW = "__self__";
-
   function windowCall(method, args = {}) {
     return invoke(`window_${method}`, { ...(args || {}), window: SELF_WINDOW });
   }
@@ -183,7 +235,12 @@
   const windowApi = {
     show: () => windowCall("show").then(() => undefined),
     hide: () => windowCall("hide").then(() => undefined),
-    close: () => windowCall("close").then(() => undefined),
+    close: (options = {}) =>
+      windowCall("close", {
+        force: Boolean(
+          options && typeof options === "object" && options.force
+        ),
+      }).then(() => undefined),
     focus: () => windowCall("focus").then(() => undefined),
     open: (options = {}) =>
       invoke("window_open", options && typeof options === "object" ? options : {}),

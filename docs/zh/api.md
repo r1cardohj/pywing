@@ -163,7 +163,7 @@ picked = popup_menu(
 
 ### Python 侧窗口控制
 
-`from pywing import get_window` 获取主窗口控制器（`show`、`hide`、`close`、`set_title`、`set_size` 等）。多窗口或前端界面按钮控制窗口时，更推荐用前端 `getCurrentWindow()`。
+`from pywing import get_window` 获取主窗口控制器（`show`、`hide`、`close`、`set_title`、`set_size` 等）。多窗口或前端界面按钮控制窗口时，更推荐用前端 `getCurrentWindow()`。`close(window=..., force=False)` 默认会触发窗口关闭拦截（见下文 `close-requested`）；传 `force=True` 时跳过拦截与 `close_to_tray` 直接销毁窗口。
 
 ### 辅助函数
 
@@ -179,7 +179,7 @@ picked = popup_menu(
 | 导出 | 签名 | 说明 |
 | --- | --- | --- |
 | `invoke` | `invoke<T>(cmd: string, args?: object): Promise<T>` | 调用 Python `@command` 或 `plugin:<name>\|<method>`。 |
-| `listen` | `listen<T>(event, cb): () => void` | `cb` 收到 `{ event, payload }`；返回取消监听函数。 |
+| `listen` | `listen<T>(event, cb): () => void`（`"close-requested"` 有专用重载） | `cb` 收到 `{ event, payload }`；返回取消监听函数。关闭事件用法见下文。 |
 | `whenBridgeReady` | `whenBridgeReady(timeoutMs = 5000): Promise<void>` | 原生 bridge 注入后 resolve；失败抛 `InvokeError`（code 为 `"bridge_unavailable"` 或 `"timeout"`）。 |
 | `isBridgeAvailable` | `isBridgeAvailable(): boolean` | 同步判断是否在原生 WebView bridge 环境中。 |
 | `InvokeError` | `class InvokeError extends Error { code }` | 用于 bridge/版本检查错误；Python 命令执行失败时 reject 的是普通 `Error`。 |
@@ -188,7 +188,7 @@ picked = popup_menu(
 
 `getCurrentWindow(): WindowHandle` — 控制当前页面所在窗口（方法均返回 `Promise`）：
 
-- **生命周期：** `show()`、`hide()`、`close()`、`focus()`
+- **生命周期：** `show()`、`hide()`、`close(options?: { force?: boolean })`、`focus()`
 - **标题与信息：** `setTitle(title)`、`getTitle()`、`getInfo()`、`getLabel()`、`isVisible()`、`isFocused()`
 - **位置尺寸：** `getBounds()` / `setBounds({x?, y?, width?, height?})`、`getPosition()` / `setPosition(x, y)`、`getSize()` / `setSize(w, h)`、`center()`、`getMinSize()` / `setMinSize(...)`、`getMaxSize()` / `setMaxSize(...)`
 - **窗口状态：** `minimize()`、`maximize()`、`restore()`、`isMinimized()`、`isMaximized()`、`setFullscreen(flag)` / `isFullscreen()`
@@ -198,6 +198,42 @@ picked = popup_menu(
 其他窗口函数：
 - `openWindow(options?): Promise<number>`：打开新窗口，resolve 为窗口数字 id。常用参数 `{ label?, title?, width?, height?, url?, x?, y?, debug?, resizable?, decorations? }`（其他参数如 `min_width`、`always_on_top` 是 snake_case）。多窗口目前验证较少，建议优先单窗口架构。
 - `listWindows(): Promise<WindowInfo[]>`
+
+#### 拦截窗口关闭（`close-requested`）
+
+通过 `listen("close-requested", handler)` 拦截当前窗口的关闭请求（标题栏 X、Alt+F4、macOS `Cmd+W`、窗口菜单 Close、程序化 `close()`）：
+
+- 注册了该事件的 listener 后，原生关闭会被暂缓；`handler` 收到 `CloseRequestedEvent`（`payload` 为 `{ windowId, label }`，另有 `defaultPrevented` 和 `preventDefault()`）。`listen` 针对 `"close-requested"` 提供了 TypeScript 重载，回调参数会自动推导为 `CloseRequestedEvent`。
+- **`preventDefault()` 必须在 `handler` 同步执行阶段调用。** 同步分发结束后 bridge 会自动把决定发回宿主：调用过 `preventDefault()` 则本次关闭取消，否则本次关闭继续执行。未调用 `preventDefault()` 的正常关闭不需要额外写代码。
+- 需要弹自定义确认框（如“保存 / 不保存 / 取消”）时：先同步调用 `event.preventDefault()` 保住窗口，等用户在异步 UI 中做出选择后，再调用 `getCurrentWindow().close({ force: true })` 真正关闭。`force: true` 会绕过 `close-requested` 监听器，避免再次触发确认死循环。
+- 没注册 `close-requested` listener 时，关闭行为与之前完全一致；最后一个 listener `unlisten()` 后会关闭该窗口的拦截。若已有 pending 请求尚未回执，重复点 X 会被合并；一次取消完成后下一次关闭请求会生成新的请求。
+- **`close_to_tray` 优先级更高：** 开启后非强制点 X 仍是隐藏到托盘，不触发 `close-requested`。`close({ force: true })` 同时绕过 `close-requested` 和 `close_to_tray`。
+- **应用级退出暂不触发此事件：** `quit()` / Python `get_window().quit()`、macOS `Cmd+Q`、托盘 Quit 目前仍会直接退出，不做未保存确认。
+
+示例（`openUnsavedModal` / `saveAll` 为应用自己的 HTML 弹窗与保存函数；不建议依赖 `window.confirm()`，macOS WKWebView 未启用脚本确认面板）：
+
+```js
+import { listen, getCurrentWindow } from "@pywing/api";
+
+let dirty = false; // 编辑器内容变更时设为 true
+
+const unlisten = listen("close-requested", (event) => {
+  if (!dirty) return; // 无未保存修改：正常关闭
+
+  event.preventDefault(); // 同步取消本次关闭，先保住窗口
+  openUnsavedModal().then(async (choice) => {
+    // choice: "save" | "discard" | "cancel"
+    if (choice === "cancel") return;
+    if (choice === "save") await saveAll();
+    dirty = false;
+    await getCurrentWindow().close({ force: true });
+  });
+});
+
+// 页面/组件销毁时调用 unlisten() 取消监听。
+```
+
+相关类型 `CloseWindowOptions`、`CloseRequestedPayload`、`CloseRequestedEvent` 均从 `@pywing/api` 导出（仅类型）。前端单元测试可用 `@pywing/api/mocks` 的 `mockInvoke` 模拟 `window_close` 等命令。
 
 ### 内置插件
 

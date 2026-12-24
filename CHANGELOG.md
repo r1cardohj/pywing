@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Window close interception (#58): `listen("close-requested", handler)` can cancel
+  window close requests by calling `event.preventDefault()` synchronously, then
+  confirm asynchronously and close via `getCurrentWindow().close({ force: true })`
+  (Python: `get_window().close(force=True)`). Wired to `WM_CLOSE` on Windows,
+  `windowShouldClose:` on macOS, and `delete-event` on Linux GTK; works for
+  borderless programmatic close too. Without listeners, behavior is unchanged;
+  `close_to_tray` still hides before interception. App-level `quit()` / Cmd+Q /
+  tray Quit bypasses window close interception for now.
 - Add experimental, opt-in sandboxed `fs` plugin (default off, requires
   configured `roots`, no roots means no access): `read_dir`, `exists`, `stat`,
   `read_text`, atomic `write_text` with `expected_mtime`, `mkdir`, and `delete`

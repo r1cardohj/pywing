@@ -351,6 +351,37 @@ test("window handle delegates current-window methods", async () => {
   assert.deepEqual(calls[4].args, [{ width: 320, height: 240 }]);
 });
 
+test("window close forwards optional force option and close-requested overload", async () => {
+  const { bridge, calls } = installMockBridge();
+  const win = getCurrentWindow();
+  await win.close();
+  await win.close({ force: true });
+  assert.deepEqual(calls.map((call) => [call.name, call.args]), [
+    ["window.close", [undefined]],
+    ["window.close", [{ force: true }]],
+  ]);
+
+  let received = null;
+  bridge.listen = (event, handler) => {
+    received = { event, handler };
+    return () => {};
+  };
+  listen("close-requested", (event) => {
+    event.preventDefault();
+  });
+  assert.equal(received.event, "close-requested");
+  let prevented = false;
+  received.handler({
+    event: "close-requested",
+    payload: { windowId: 1, label: "main" },
+    defaultPrevented: false,
+    preventDefault() {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true);
+});
+
 test("openWindow and listWindows delegate to window API", async () => {
   const { calls } = installMockBridge();
   assert.equal(await openWindow({ title: "Second" }), 2);

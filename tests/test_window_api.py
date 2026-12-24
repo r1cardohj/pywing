@@ -170,6 +170,49 @@ def test_window_commands_delegate_to_controller() -> None:
     controller.available_monitors.assert_called_with()
 
 
+def test_window_close_and_close_interception_commands() -> None:
+    import asyncio
+    import inspect
+
+    async def run() -> None:
+        controller = MagicMock()
+        install_window_controller(controller)
+        reg = CommandRegistry()
+        install_window_commands(reg)
+        install_window_commands(reg)
+
+        assert call_command(reg, "window_close", {}) == "ok"
+        controller.close.assert_called_with(window=None, force=False)
+        assert call_command(reg, "window_close", {"window": 7, "force": True}) == "ok"
+        controller.close.assert_called_with(window=7, force=True)
+
+        for name in ("window_set_close_interception", "window_close_decision"):
+            handler = reg.get(name)
+            assert handler is not None and inspect.iscoroutinefunction(handler)
+
+        enabled = await call_command(
+            reg, "window_set_close_interception", {"enabled": True}
+        )
+        assert enabled == "ok"
+        controller.set_close_interception.assert_called_with(True, window=None)
+        decision = await call_command(
+            reg,
+            "window_close_decision",
+            {"request_id": "abc", "allow": True, "window": 5},
+        )
+        assert decision == "ok"
+        controller.resolve_close.assert_called_with("abc", True, window=5)
+
+        controller.reset_mock()
+        ignored = await call_command(
+            reg, "window_close_decision", {"request_id": "", "allow": True}
+        )
+        assert ignored == "ok"
+        controller.resolve_close.assert_not_called()
+
+    asyncio.run(run())
+
+
 def test_legacy_window_commands_still_work() -> None:
     controller = MagicMock()
     install_window_controller(controller)

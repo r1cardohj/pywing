@@ -25,6 +25,7 @@ from pywing.window_api import (
 PUBLIC_MODULES = [
     "app.py",
     "async_runtime.py",
+    "close_request.py",
     "commands.py",
     "devprotocol.py",
     "events.py",
@@ -136,6 +137,12 @@ def test_unbound_controller_covers_window_surface() -> None:
         get_window().set_theme("dark")
     with pytest.raises(RuntimeError, match="not available"):
         get_window().list_windows()
+    with pytest.raises(RuntimeError, match="not available"):
+        get_window().close(force=True)
+    with pytest.raises(RuntimeError, match="not available"):
+        get_window().set_close_interception(True)
+    with pytest.raises(RuntimeError, match="not available"):
+        get_window().resolve_close("token", True)
 
 
 def test_emit_window_id_and_hwnd_alias() -> None:
