@@ -618,12 +618,24 @@ class LinuxHost:
                     gdk_win = gtk_win.get_window()
                     ox, oy = 0, 0
                     if gdk_win is not None:
-                        origin = gdk_win.get_origin()  # (x, y, ok) on PyGObject
-                        ox, oy = int(origin[0]), int(origin[1])
+                        # PyGObject: get_origin() -> (ignored, x, y)
+                        _ignored, ox, oy = gdk_win.get_origin()
+                        ox, oy = int(ox), int(oy)
                     scale = gtk_win.get_scale_factor()
                     pos = gtk_root_position(x, y, ox, oy, scale)
+
+                    def _place_menu(_menu, _x, _y, _user_data, _pos=pos):
+                        # PyGObject MenuPositionFunc(menu, x, y, user_data)
+                        # must return (x, y, push_in).
+                        return _pos
+
                     menu_widget.popup(
-                        None, None, lambda _m: pos, None, 3, Gtk.get_current_event_time()
+                        None,
+                        None,
+                        _place_menu,
+                        None,
+                        3,
+                        Gtk.get_current_event_time(),
                     )
                 else:
                     menu_widget.popup(

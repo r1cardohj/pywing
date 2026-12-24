@@ -593,6 +593,113 @@ def test_gtk_popup_with_css_coords_dismiss_returns_none_and_main_thread_nested_l
         host.windows.clear()
 
 
+def _gdk_origin_xy(gdk_win) -> tuple[int, int]:
+    """Unpack PyGObject Gdk.Window.get_origin() as root (x, y).
+
+    The binding returns ``(ignored, x, y)``. Indexes 0 and 1 are the success
+    flag and x, not the window origin.
+    """
+    origin = gdk_win.get_origin()
+    assert len(origin) >= 3, f"unexpected get_origin() shape: {origin!r}"
+    return int(origin[1]), int(origin[2])
+
+
+def test_gtk_popup_css_coords_map_near_requested_client_point() -> None:
+    """CSS x/y popups must map at the window client point, not the screen corner."""
+    import os
+    import threading
+
+    if not os.environ.get("DISPLAY"):
+        pytest.skip("DISPLAY required for GTK popup")
+
+    from gi.repository import GLib, Gtk
+
+    host = _gtk_popup_host()
+    win = Gtk.Window(title="gtk-popup-css-place-test")
+    win.set_default_size(360, 260)
+    win.move(180, 120)
+    win.show_all()
+    while Gtk.events_pending():
+        Gtk.main_iteration_do(False)
+    # Re-apply after map so the window manager has placed the frame.
+    win.move(180, 120)
+    while Gtk.events_pending():
+        Gtk.main_iteration_do(False)
+
+    host.windows[1] = __import__("types").SimpleNamespace(window=win)
+    host.primary_id = 1
+
+    css_x, css_y = 80.0, 90.0
+    placement: dict = {}
+
+    def on_show(menu_widget, _state):
+        def measure():
+            gdk_win = win.get_window()
+            menu_gdk = menu_widget.get_window()
+            if gdk_win is None or menu_gdk is None:
+                placement["error"] = "popup or host window was not realized"
+            else:
+                ox, oy = _gdk_origin_xy(gdk_win)
+                mx, my = _gdk_origin_xy(menu_gdk)
+                scale = float(win.get_scale_factor())
+                placement.update(
+                    {
+                        "origin": (ox, oy),
+                        "menu": (mx, my),
+                        "expected": (
+                            int(round(ox + css_x * scale)),
+                            int(round(oy + css_y * scale)),
+                        ),
+                    }
+                )
+            menu_widget.popdown()
+            return False
+
+        GLib.timeout_add(250, measure)
+
+        def fallback():
+            if menu_widget is not None and "menu" not in placement:
+                menu_widget.popdown()
+            return False
+
+        GLib.timeout_add(800, fallback)
+
+    results: list = []
+    errors: list = []
+
+    def worker():
+        try:
+            results.append(
+                host._popup_show_and_wait(
+                    _popup_model(), css_x, css_y, on_show=on_show, timeout=6.0
+                )
+            )
+        except BaseException as exc:
+            errors.append(exc)
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    try:
+        _run_gtk_loop_until(t, timeout=8.0)
+        assert not errors, f"CSS-coordinate popup raised: {errors!r}"
+        assert not t.is_alive(), "worker thread did not finish on placement check"
+        assert results == [None]
+        assert "menu" in placement, f"menu never mapped: {placement!r}"
+        mx, my = placement["menu"]
+        ex, ey = placement["expected"]
+        ox, oy = placement["origin"]
+        # The requested client point is well inside a window placed away from
+        # (0, 0). A wrong origin unpack or a failed position callback maps the
+        # menu at the screen corner instead.
+        assert abs(mx - ex) <= 8 and abs(my - ey) <= 8, (
+            f"menu mapped at {(mx, my)}, expected near {(ex, ey)} "
+            f"for CSS {(css_x, css_y)} from window origin {(ox, oy)}"
+        )
+    finally:
+        _cleanup_gtk_window(win)
+        host.windows.clear()
+
+
 def test_gtk_popup_setup_error_raises_immediately_without_timeout_wait() -> None:
     import os
 
