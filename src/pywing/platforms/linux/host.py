@@ -1100,7 +1100,7 @@ class LinuxHost:
         tmp = Path(str(out) + ".partial")
         webview = state.webview
 
-        def on_snapshot(view, result, _user_data=None) -> None:
+        def on_snapshot(view, result, *_args) -> None:
             try:
                 pixbuf = view.get_snapshot_finish(result)
                 if pixbuf is None:
@@ -1112,7 +1112,7 @@ class LinuxHost:
 
         region_enum = getattr(WebKit2, "SnapshotRegion", None)
         region = getattr(region_enum, "VISIBLE", 0) if region_enum is not None else 0
-        webview.get_snapshot(region, None, on_snapshot, None)
+        webview.get_snapshot(region, None, on_snapshot)
         return str(out)
 
     def get_title(self, window=None) -> str:

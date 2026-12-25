@@ -91,7 +91,12 @@ class E2ESession:
         if (target is None) == (executable is None):
             raise ValueError("pass exactly one of target (script/dir/toml) or executable=")
         self._target = Path(target) if target is not None else None
-        self._executable = Path(executable).expanduser().resolve() if executable is not None else None
+        # abspath (not resolve) so a venv's python symlink keeps its pyvenv.cfg.
+        self._executable = (
+            Path(os.path.abspath(str(Path(executable).expanduser())))
+            if executable is not None
+            else None
+        )
         self._manage_process = bool(manage_process)
         self._python = str(python) if python is not None else sys.executable
         self._args = list(args or ())
@@ -397,10 +402,13 @@ class E2ESession:
     ) -> str:
         return self._action("type", {"text": str(text)}, settle=settle, window=window, timeout=timeout)
 
-    def text(self, selector: str, *, window: int | str | None = None) -> str:
+    def text(
+        self, selector: str, *, window: int | str | None = None, timeout: float | None = None
+    ) -> str:
         result = self._call(
             "text",
             {"selector": selector, "window": _window_arg(window)},
+            timeout=timeout,
         )
         return str(result.get("value") or "")
 
@@ -425,7 +433,19 @@ class E2ESession:
         deadline = time.monotonic() + float(timeout)
         last_value: Any = None
         while True:
-            last_value = self.eval(expr, window=window, timeout=max(1.0, deadline - time.monotonic() + 2))
+            remaining = deadline - time.monotonic()
+            attempt_timeout = max(1.0, min(4.0, remaining))
+            try:
+                last_value = self.eval(expr, window=window, timeout=attempt_timeout)
+            except AutomationClientError as exc:
+                # A script can land in a pre-navigation context and get wiped;
+                # treat transport/script timeouts as retryable until deadline.
+                if time.monotonic() >= deadline:
+                    raise E2ETimeoutError(
+                        f"wait_until({expr!r}) timed out after {timeout}s ({exc})"
+                    ) from exc
+                time.sleep(min(float(poll), 0.5))
+                continue
             if last_value:
                 return last_value
             if time.monotonic() >= deadline:
@@ -446,8 +466,9 @@ class E2ESession:
         deadline = time.monotonic() + float(timeout)
         last_error = ""
         while True:
+            attempt_timeout = max(1.0, min(3.0, deadline - time.monotonic()))
             try:
-                value = self.text(selector, window=window)
+                value = self.text(selector, window=window, timeout=attempt_timeout)
                 if text is None or text in value:
                     return value
                 last_error = f"current text was {value!r}"
