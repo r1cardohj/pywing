@@ -1094,31 +1094,22 @@ class LinuxHost:
         self._send_script(state, str(script), state.id)
 
     def screenshot(self, path, window=None) -> str:
-        from gi.repository import Gio
-
+        # GDK window capture keeps dependencies pure PyGObject (PyCairo's
+        # cairo.Surface foreign converter is not required on minimal installs).
         state = self._state(window)
+        gdk_win = state.webview.get_window() or state.window.get_window()
+        if gdk_win is None:
+            raise RuntimeError("window GDK handle is not available yet")
         out = Path(str(path)).expanduser().resolve()
         out.parent.mkdir(parents=True, exist_ok=True)
         tmp = Path(str(out) + ".partial")
-        webview = state.webview
-        cancellable = Gio.Cancellable()
-
-        def on_snapshot(view, result, *_args) -> None:
-            try:
-                pixbuf = view.get_snapshot_finish(result)
-                if pixbuf is None:
-                    return
-                pixbuf.savev(str(tmp), "png", [], [])
-                os.replace(tmp, out)
-            except Exception:  # noqa: BLE001 — error surfaces as screenshot timeout
-                logger.exception("failed to write Linux webview screenshot to %s", out)
-
-        region_enum = getattr(WebKit2, "SnapshotRegion", None)
-        region = getattr(region_enum, "VISIBLE", 0) if region_enum is not None else 0
-        if hasattr(WebKit2, "SnapshotOptions"):
-            webview.get_snapshot(region, WebKit2.SnapshotOptions.NONE, cancellable, on_snapshot)
-        else:
-            webview.get_snapshot(region, cancellable, on_snapshot)
+        width = max(1, int(gdk_win.get_width()))
+        height = max(1, int(gdk_win.get_height()))
+        pixbuf = Gdk.pixbuf_get_from_window(gdk_win, 0, 0, width, height)
+        if pixbuf is None:
+            raise RuntimeError("gdk_pixbuf_get_from_window returned None")
+        pixbuf.savev(str(tmp), "png", [], [])
+        os.replace(tmp, out)
         return str(out)
 
     def get_title(self, window=None) -> str:

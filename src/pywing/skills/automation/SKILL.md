@@ -135,8 +135,8 @@ prints `<path> (<bytes> bytes)` only once the file is fully written.
 - Supported on **Windows** (WebView2 `CapturePreview` — requires a current
   `pywing_native.dll`; rebuild with `scripts/build_native.bat` when building
   pywing from source if the bundled DLL predates `pn_capture_preview`), **macOS**
-  (WKWebView `takeSnapshotWithConfiguration:`), and **Linux** (WebKitGTK
-  `get_snapshot` of the visible region).
+  (WKWebView `takeSnapshotWithConfiguration:`), and **Linux** (WebKitGTK/GTK3
+  window pixels captured via `GdkPixbuf` — no PyCairo dependency).
 - From pytest, prefer the Python API `from pywing.testing import launch` (see
   `pyw skills get testing`): it launches an isolated app process, exposes
   `fill`/`click`/`text`/`wait_for`/`screenshot`, and automatically attaches
