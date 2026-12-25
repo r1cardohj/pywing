@@ -27,7 +27,7 @@ npm install
 pyw dev
 ```
 
-To create a subdirectory in one step: `pyw new my-app` (then `cd my-app && pyw dev`).
+To create a subdirectory in one step: `pyw new my-app` (then `cd my-app && pyw dev`). Frontend templates default to strict TypeScript with generated typed IPC clients (`--js` for plain JavaScript).
 
 ## Documentation
 

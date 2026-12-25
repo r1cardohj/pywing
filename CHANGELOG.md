@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Scaffold default frontend is now strict TypeScript with typed IPC (`pyw new` and
+  `pyw init` default to `--ts`; `--js` opts back into plain JavaScript):
+  - TypeScript scaffolds emit `src/main.ts` calling generated `api` / `events`
+    directly (no hand-written `invoke` boilerplate), `tsconfig.json` (`strict`),
+    `src/vite-env.d.ts`, and a pre-generated `src/generated/pywing.ts` so the
+    project typechecks immediately after `npm install`. `package.json` adds
+    `typecheck` (`tsc --noEmit`) and `typescript` dev dependency in TS mode (both
+    stripped for `--js`).
+  - Shared Python backend template now uses `TypedDict` (`AppInfo`,
+    `GreetProgressPayload`) and `typed_event("greet-progress", ...)` so both TS
+    and JS frontends receive identical typed command/event payloads and
+    `pyw types` works in either mode. `index.html` uses an entry placeholder
+    filled per language mode, and new variant template files are added to the
+    wheel force-include manifest.
+
 ## 0.1.5
 
 - Fix `pyw types` failing with `unsupported command type annotation ForwardRef(...)`

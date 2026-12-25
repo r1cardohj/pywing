@@ -26,7 +26,7 @@ npm install
 pyw dev
 ```
 
-Or create a subdirectory in one step: `pyw new my-app` (first run of `pyw dev` runs `npm install` automatically if `node_modules` is missing).
+Or create a subdirectory in one step: `pyw new my-app` (first run of `pyw dev` runs `npm install` automatically if `node_modules` is missing). **Scaffolds default to strict TypeScript with typed IPC** (`src/main.ts`, `tsconfig.json`, pre-generated `src/generated/pywing.ts` using generated `api`/`events`); pass `--js` (or `--ts` explicitly) to choose JavaScript instead.
 
 - `pyw dev` starts Vite and launches the native window in debug mode. Frontend changes hot-reload; saving a Python file in `src-pywing/` restarts the backend (pass `--no-reload` to disable).
 
@@ -34,8 +34,8 @@ Common CLI commands:
 
 | Command | What it does |
 | --- | --- |
-| `pyw init` | Scaffold into the current directory (refuses to overwrite existing files). |
-| `pyw new my-app` | Scaffold into `./my-app`. |
+| `pyw init` | Scaffold into the current directory (TypeScript by default, `--js` for JavaScript; refuses to overwrite existing files). |
+| `pyw new my-app` | Scaffold into `./my-app` (`--ts` default, `--js` for JavaScript). |
 | `pyw dev` | Run Vite dev server + desktop window with backend auto-reload. |
 | `pyw build` | Run `npm run build`, then package into `dist/` (format from `pywing.toml`). |
 | `pyw build --bundle zip` | Package as a `.zip` (`dir`/`zip` on Windows & Linux, `app`/`dmg`/`zip` on macOS). |
@@ -50,7 +50,8 @@ my-app/
 ├── src-pywing/
 │   └── main.py          # Python entry point ([app] entry)
 ├── src/                 # Frontend source (Vite entry, HTML/CSS/JS/TS)
-│   └── main.js
+│   ├── main.ts          # (--js 时为 main.js)
+│   └── generated/pywing.ts  # pyw types 生成的类型化 api / events
 ├── index.html
 └── package.json
 ```
