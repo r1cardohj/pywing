@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add `pyw update-publish` (and `pywing.update_publish` helpers) to publish signed
+  update manifests and installers to GitHub Releases atomically: local pre-flight
+  checks verify Ed25519 signature, `app_id`/`channel`, filename/platform/arch
+  consistency, tag/version match and installer SHA-256/size before any network
+  call; uploads go into an unpublished draft release (binaries first, verified
+  `update-*.json` feeds last) and only flip to published once every asset upload
+  is confirmed, so `releases/latest/download/` never serves partial releases.
+  Failed uploads leave a resumable draft (`--overwrite`), published releases are
+  never modified, and repo/token defaults integrate with GitHub Actions and `gh`.
+
 - Updater runtime and bundled update window (slice 2, experimental): the
   `updater` plugin now registers `info`, `check`, `download`, `cancel_download`,
   `install`, `skip_version`, `set_automatic_checks`, `set_automatic_downloads`,
