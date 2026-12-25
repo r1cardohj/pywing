@@ -25,7 +25,7 @@ App(*, title=None, width=None, height=None, url=None, debug=False,
 | `menu` | `Menu` | 原生窗口菜单栏（Windows）。 |
 | `tray` | `bool \| TrayOptions` | 启用系统托盘图标；`True` 使用默认 Show/Hide/Quit 菜单。 |
 | `close_to_tray` | `bool` / `False` | 关闭窗口时隐藏到托盘而不是退出。 |
-| `splash` | `bool \| SplashOptions` / `True` | 前端加载完成前显示启动画面。 |
+| `splash` | `bool \| SplashOptions` / `True` | 启动 Splash，仅显示在**主窗口**直到前端加载完成（二级 `open()` 弹窗不显示）。 |
 | `background` | `str` | 窗口背景色十六进制（如 `"#ffffff"`），减少白屏闪烁。 |
 | `registry` | `CommandRegistry` | 自定义命令注册表（默认用全局注册表）。 |
 

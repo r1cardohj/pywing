@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Fix app-startup splash flashing on secondary windows and updater dialog sizing:
+  - Windows and macOS hosts now apply `app.splash` only to the primary startup
+    window (`primary=True`), matching Linux — previously opening a secondary
+    window (e.g. the updater window) briefly flashed a large `Loading…` GDI/native
+    splash with the dialog's title before WebView initialization completed.
+  - The built-in updater window now opens at the compact status outer size
+    (`496×187`, client ~480×148) instead of `636×480` and lets auto-fit expand to
+    the release size only when release notes arrive, avoiding a large window
+    flash-and-shrink on open.
+
 ## 0.1.3
 
 - Automatic typed IPC generation in `pyw dev` and `pyw build` (Experimental):

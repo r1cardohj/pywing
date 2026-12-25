@@ -947,8 +947,11 @@ class UpdaterPlugin(Plugin):
             new_id = int(
                 get_window().open(
                     title=self._strings["title"],
-                    width=636,
-                    height=480,
+                    # Start in the compact status size (client ~480x148 on Windows)
+                    # and auto-fit to release size once info/check returns, avoiding
+                    # a large 636x480 window flashing and immediately shrinking.
+                    width=496,
+                    height=187,
                     url=url,
                     resizable=False,
                     icon=self.icon,

@@ -777,7 +777,7 @@ class MacHost:
         if primary:
             self.primary_id = window_id
 
-        if self.app.splash is None:
+        if self.app.splash is None or not primary:
             window.setContentView_(webview)
         else:
             splash_view, state.animator = self.create_splash(options, width, height)

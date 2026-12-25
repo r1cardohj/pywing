@@ -444,6 +444,8 @@ def test_open_update_window_creates_focuses_reopens(keypair, monkeypatch):
         assert wid == 55
         url = ctrl.open.call_args.kwargs["url"]
         assert url.startswith(UPDATER_WINDOW_URL) and "autocheck=1" in url
+        assert ctrl.open.call_args.kwargs["width"] == 496
+        assert ctrl.open.call_args.kwargs["height"] == 187
 
         # Already open -> focus existing.
         assert plugin.open_window(auto_check=False) == 55
