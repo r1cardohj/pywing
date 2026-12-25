@@ -1094,25 +1094,28 @@ class LinuxHost:
         self._send_script(state, str(script), state.id)
 
     def screenshot(self, path, window=None) -> str:
+        from gi.repository import Gio
+
         state = self._state(window)
         out = Path(str(path)).expanduser().resolve()
         out.parent.mkdir(parents=True, exist_ok=True)
         tmp = Path(str(out) + ".partial")
         webview = state.webview
+        cancellable = Gio.Cancellable()
 
         def on_snapshot(view, result, *_args) -> None:
             try:
                 pixbuf = view.get_snapshot_finish(result)
                 if pixbuf is None:
                     return
-                pixbuf.save(str(tmp), "png")
+                pixbuf.savev(str(tmp), "png", [], [])
                 os.replace(tmp, out)
             except Exception:  # noqa: BLE001 — error surfaces as screenshot timeout
                 logger.exception("failed to write Linux webview screenshot to %s", out)
 
         region_enum = getattr(WebKit2, "SnapshotRegion", None)
         region = getattr(region_enum, "VISIBLE", 0) if region_enum is not None else 0
-        webview.get_snapshot(region, None, on_snapshot)
+        webview.get_snapshot(region, cancellable, on_snapshot)
         return str(out)
 
     def get_title(self, window=None) -> str:
