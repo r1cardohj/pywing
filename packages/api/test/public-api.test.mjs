@@ -25,6 +25,7 @@ const experimentalExports = [
   "event",
   "fs",
   "globalShortcut",
+  "invokeStream",
   "listWindows",
   "menu",
   "openWindow",

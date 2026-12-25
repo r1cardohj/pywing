@@ -27,10 +27,15 @@ STABLE_TOP_LEVEL = {
     "__version__",
 }
 EXPERIMENTAL_TOP_LEVEL = {
+    "CancellationToken",
+    "CommandCancelledError",
+    "CommandContext",
     "SplashOptions",
     "TrayOptions",
     "TypedEvent",
     "WindowOptions",
+    "current_command_ctx",
+    "middleware",
     "typed_event",
 }
 

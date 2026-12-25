@@ -1,7 +1,7 @@
 import "./style.css";
 import mascotUrl from "./assets/mascot.png";
 import logoUrl from "./assets/logo.svg";
-import { invoke, listen, whenBridgeReady } from "@pywing/api";
+import { invoke, invokeStream, listen, whenBridgeReady } from "@pywing/api";
 
 const app = document.querySelector("#app");
 app.innerHTML = `
@@ -90,6 +90,7 @@ app.innerHTML = `
             <button id="greet" class="btn btn-primary" type="button">Say hello</button>
             <button id="slow" class="btn" type="button">Async hello</button>
             <button id="stream" class="btn" type="button">Stream events</button>
+            <button id="tokens" class="btn" type="button">Async stream</button>
           </div>
         </div>
 
@@ -232,6 +233,50 @@ $("#stream").addEventListener("click", () => {
     () => invoke("stream_greet", { name, steps: 5 }),
     { streaming: true }
   );
+});
+
+let streamAbort = null;
+
+$("#tokens").addEventListener("click", async () => {
+  const button = $("#tokens");
+  if (streamAbort) {
+    streamAbort.abort();
+    return;
+  }
+  if (!connected) {
+    out.className = "result err";
+    out.textContent = "Bridge unavailable — start the app with `pyw dev`.";
+    return;
+  }
+  const ac = new AbortController();
+  streamAbort = ac;
+  button.textContent = "Cancel stream";
+  commandText.textContent = "invokeStream('stream_tokens', args, { signal })";
+  out.className = "result pending";
+  let text = "";
+  try {
+    await whenBridgeReady();
+    for await (const token of invokeStream(
+      "stream_tokens",
+      { name: currentName(), steps: 8 },
+      { signal: ac.signal }
+    )) {
+      text += token;
+      out.textContent = text;
+    }
+    out.className = "result ok";
+    setBubble(text.trim(), "ok");
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      out.textContent = `${text} (cancelled)`;
+    } else {
+      out.className = "result err";
+      out.textContent = String(err?.message ?? err);
+    }
+  } finally {
+    streamAbort = null;
+    button.textContent = "Async stream";
+  }
 });
 
 nameInput.addEventListener("keydown", (event) => {

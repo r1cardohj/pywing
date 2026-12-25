@@ -1,7 +1,13 @@
 """pywing: lightweight cross-platform Python desktop framework (native WebView + OS APIs)."""
 
 from pywing.app import App
-from pywing.commands import command
+from pywing.command_context import (
+    CancellationToken,
+    CommandCancelledError,
+    CommandContext,
+    current_command_ctx,
+)
+from pywing.commands import command, middleware
 from pywing.events import emit
 from pywing.menu import Menu, MenuItem
 from pywing.project import resources_path
@@ -13,6 +19,9 @@ from pywing.window_api import get_window
 
 __all__ = [
     "App",
+    "CancellationToken",
+    "CommandCancelledError",
+    "CommandContext",
     "Menu",
     "MenuItem",
     "SplashOptions",
@@ -21,7 +30,9 @@ __all__ = [
     "WindowNotFoundError",
     "WindowOptions",
     "command",
+    "current_command_ctx",
     "emit",
+    "middleware",
     "get_window",
     "resources_path",
     "typed_event",

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -56,6 +57,19 @@ async def ping() -> None:
     return None
 
 
+async def stream_items(count: int = 2) -> "AsyncIterator[Item]":
+    for _ in range(count):
+        yield Item(name="x")
+
+
+async def stream_text() -> "AsyncGenerator[str, None]":
+    yield "token"
+
+
+async def untyped_generator():
+    yield 1
+
+
 class AliasModel(BaseModel):
     real_name: str = Field(alias="otherName")
 
@@ -94,7 +108,7 @@ def test_render_typescript_full_contract() -> None:
     )
     assert count == 4
     assert type_count >= 3
-    assert 'import { invoke } from "@pywing/api";' in code
+    assert 'import { invoke, type InvokeOptions } from "@pywing/api";' in code
 
     # Function names camelCase, parameter keys keep exact Python names (snake_case).
     assert "createItem:" in code
@@ -107,9 +121,9 @@ def test_render_typescript_full_contract() -> None:
     assert "encoding?: string;" in code
     # Return types.
     assert "readFile: (args:" in code
-    assert 'invoke<string>("read_file", args)' in code
+    assert 'invoke<string>("read_file", args, options)' in code
     assert 'invoke<void>("notify"' in code
-    assert 'invoke<void>("ping")' in code
+    assert 'invoke<void>("ping", {}, options)' in code
     assert 'result: void' in code
 
     # Model types and enum unions.
@@ -120,6 +134,22 @@ def test_render_typescript_full_contract() -> None:
     assert '"a" | "b"' in code
     assert "minLength=1" in code and "item name" in code
     assert "PywingCommandMap" in code
+
+
+def test_stream_typescript_codegen_and_untyped_generator_rejected() -> None:
+    code, count, _ = render_typescript(
+        {"stream_items": stream_items, "stream_text": stream_text, "ping": ping}
+    )
+    assert count == 3
+    assert 'import { invoke, invokeStream, type InvokeOptions } from "@pywing/api";' in code
+    assert 'streamItems: (args?: {' in code
+    assert 'options?: InvokeOptions) => invokeStream<Item>("stream_items", args ?? {}, options)' in code
+    assert 'streamText: (options?: InvokeOptions) => invokeStream<string>("stream_text", {}, options)' in code
+    assert '"stream_items": { args:' in code and 'result: AsyncIterable<Item>' in code
+    assert 'ping: (options?: InvokeOptions) => invoke<void>("ping", {}, options)' in code
+
+    with pytest.raises(TypedIpcError, match="async generator.*return type"):
+        render_typescript({"untyped_generator": untyped_generator})
 
 
 def test_model_name_collision_and_fn_collision_rejected() -> None:
@@ -233,6 +263,56 @@ def test_cli_types_reports_unsupported_annotation_cleanly(tmp_path: Path) -> Non
     assert "bad" in res.output and "set" in res.output
 
 
+def test_generated_stream_typescript_compiles_and_checks_iteration(tmp_path: Path) -> None:
+    node = shutil.which("node")
+    tsc = Path(__file__).parents[1] / "packages" / "api" / "node_modules" / "typescript" / "bin" / "tsc"
+    if node is None or not tsc.is_file():
+        pytest.skip("node and local typescript required")
+
+    code, _, _ = render_typescript({"stream_items": stream_items, "stream_text": stream_text})
+    gen = tmp_path / "gen"
+    gen.mkdir()
+    (gen / "pywing.ts").write_text(code, encoding="utf-8")
+    (gen / "consumer.ts").write_text(
+        """import { api } from "./pywing";
+import type { PywingCommandMap } from "./pywing";
+
+async function check() {
+  const items: AsyncIterable<import("./pywing").Item> = api.streamItems({ count: 3 }, { signal: new AbortController().signal });
+  for await (const item of items) {
+    item.name.toUpperCase();
+    // @ts-expect-error name is string
+    const n: number = item.name;
+    console.log(n);
+  }
+  for await (const text of api.streamText()) text.toUpperCase();
+  const mapResult: PywingCommandMap["stream_items"]["result"] = api.streamItems();
+  void mapResult;
+  // @ts-expect-error count must be number
+  api.streamItems({ count: "many" });
+}
+void check();
+""",
+        encoding="utf-8",
+    )
+    api_index = (Path(__file__).parents[1] / "packages" / "api" / "src" / "index.ts").resolve()
+    import json
+    (tmp_path / "tsconfig.json").write_text(
+        json.dumps({
+            "compilerOptions": {
+                "strict": True, "noEmit": True, "target": "ES2022",
+                "module": "ESNext", "moduleResolution": "bundler",
+                "skipLibCheck": True,
+                "paths": {"@pywing/api": [str(api_index).replace("\\", "/")]},
+            },
+            "include": ["gen/*.ts"],
+        }),
+        encoding="utf-8",
+    )
+    proc = subprocess.run([node, str(tsc), "-p", str(tmp_path / "tsconfig.json")], capture_output=True, text=True, timeout=90)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
 def test_generated_typescript_compiles_and_enforces_types_with_tsc(tmp_path: Path) -> None:
     node = shutil.which("node")
     tsc_candidates = [
@@ -341,7 +421,7 @@ def test_render_typescript_with_typed_events_and_shared_models(tmp_path: Path) -
     code, count, _ = render_typescript(
         {"create_item": create_item}, {"progress": ev1, "notes:changed": ev2}
     )
-    assert 'import { event, invoke } from "@pywing/api";' in code
+    assert 'import { event, invoke, type InvokeOptions } from "@pywing/api";' in code
     assert "export const events = {" in code
     assert 'progress: event<Item>("progress")' in code
     assert 'notesChanged: event<NoteItem>("notes:changed")' in code
@@ -352,7 +432,7 @@ def test_render_typescript_with_typed_events_and_shared_models(tmp_path: Path) -
     # No events -> no event import and no events block.
     plain, _, _ = render_typescript({"read_file": read_file})
     assert "event<" not in plain and "events = {" not in plain
-    assert 'import { invoke } from "@pywing/api";' in plain
+    assert 'import { invoke, type InvokeOptions } from "@pywing/api";' in plain
     assert count == 1
 
 
@@ -396,7 +476,7 @@ def test_cli_types_collects_typed_events(tmp_path: Path) -> None:
     assert res.exit_code == 0, res.output
     out_file = root / "src" / "generated" / "pywing.ts"
     text = out_file.read_text(encoding="utf-8")
-    assert 'import { event, invoke } from "@pywing/api";' in text
+    assert 'import { event, invoke, type InvokeOptions } from "@pywing/api";' in text
     assert 'exportProgress: event<Step>("export-progress")' in text
     assert 'labelChanged: event<string>("label:changed")' in text
     assert "/** Sent while exporting files */" in text
