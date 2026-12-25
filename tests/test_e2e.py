@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ SIM_APP_SOURCE = r'''
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -151,6 +153,13 @@ class SimWinCtrl:
                 expr = req["expr"]
                 if expr == "greet_done":
                     result = {"result": model.state["greeting"] != "Hello, nobody"}
+                elif expr == "self_quit":
+                    def do_quit():
+                        time.sleep(0.2)
+                        app.plugins.shutdown()
+                        os._exit(0)
+                    threading.Thread(target=do_quit, daemon=True).start()
+                    result = {"result": True}
                 else:
                     result = {"result": eval(expr, {"__builtins__": {}}, {"title": model.title})}
             else:
@@ -270,7 +279,7 @@ def test_launch_failure_adds_notes_and_saves_screenshot(tmp_path: Path) -> None:
             raise AssertionError("boom")
 
     notes = "\n".join(getattr(excinfo.value, "__notes__", []))
-    assert "Last DOM snapshot:" in notes
+    assert "Last DOM snapshot (window=" in notes
     assert "BeforeFailure" in notes
     saved = list(shots.glob("e2e-failure-*.png"))
     assert len(saved) == 1
@@ -290,3 +299,59 @@ def test_launch_startup_crash_and_invalid_url_errors(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         launch(tmp_path / "missing.py").start()
+
+
+def test_executable_and_manage_process_false_contract(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+    import sys
+
+    script = _write_sim_app(tmp_path)
+
+    # Validation: exactly one target source required.
+    with pytest.raises(ValueError):
+        launch()
+    with pytest.raises(ValueError):
+        launch(script, executable=sys.executable)
+    with pytest.raises(FileNotFoundError):
+        launch(executable=tmp_path / "nope.exe").start()
+
+    # manage_process=False: exiting `with` must NOT kill the process or delete files.
+    s1 = launch(
+        executable=sys.executable,
+        args=[str(script)],
+        manage_process=False,
+        startup_timeout=20.0,
+    )
+    try:
+        with s1 as app:
+            assert app.process.poll() is None
+        assert app.process.poll() is None, "manage_process=False killed running app"
+        assert app.temp_dir.is_dir(), "manage_process=False removed live app files"
+    finally:
+        if s1.process.poll() is None:
+            if os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/PID", str(s1.process.pid), "/T", "/F"],
+                    capture_output=True,
+                    check=False,
+                )
+            else:
+                s1.process.kill()
+            s1.process.wait(timeout=5)
+        shutil.rmtree(s1.temp_dir, ignore_errors=True)
+
+    # manage_process=False + executable=: test can verify app self-exits cleanly.
+    with launch(
+        executable=sys.executable,
+        args=[str(script)],
+        manage_process=False,
+        startup_timeout=20.0,
+    ) as s2:
+        assert s2.eval("self_quit") is True
+        rc = s2.process.wait(timeout=10)
+        assert rc == 0
+        s2_temp = s2.temp_dir
+    assert s2.process.poll() == 0
+    assert s2_temp.is_dir()
+    shutil.rmtree(s2_temp, ignore_errors=True)

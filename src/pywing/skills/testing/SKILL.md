@@ -38,6 +38,22 @@ built to `dist-frontend/`, either run Vite (`npm run dev`) and pass
 `url="http://127.0.0.1:5173"` (loopback URLs only — sets `PYWING_DEV_URL`),
 or test against a built frontend.
 
+For **packaged binaries** (e.g. a fastbuild `dir` bundle `.exe`), pass
+`executable=` instead of `target`, and pass `manage_process=False` when the
+test must verify the app exits on its own (and leaves no residual launcher or
+backend processes):
+- With `manage_process=False`, `close()` / `with` exit only **detaches** — it
+  never sends WM_CLOSE or terminates the process and never deletes
+  `app.temp_dir` (app.log / discovery) while the app may still be running.
+  The test itself waits for process exit (e.g. `app.process.wait(timeout=...)`)
+  or kills it on cleanup and removes `app.temp_dir` afterwards.
+
+Multi-window timing tip: `get_window().open()` returns a window id/hwnd before
+its webview HTML has finished loading. Before acting on a newly opened window,
+wait for an element of that page to exist (`text=None` waits for presence only):
+`app.wait_for("#app-root", window=new_id, timeout=20)`. On failure, diagnostic
+notes and the failure screenshot target the window of the most recent action.
+
 Methods on the yielded `E2ESession`:
 
 - Queries: `snapshot(interactive=False, full=False) -> str` (ref-tagged tree,

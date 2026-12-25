@@ -9,6 +9,15 @@
     window webview executes JS, and yields an `E2ESession` with `fill`, `click`,
     `press`, `key`, `type_text`, `text`, `eval`, `snapshot`, `find_ref`,
     `screenshot`, `wait_for` (poll until element/text matches), and `wait_until`.
+  - `launch(..., executable=..., manage_process=False)` can launch a built
+    binary instead of a Python entry and detach without terminating the app
+    (or deleting its logs/temp dir) so tests can verify self-exit and no
+    residual processes; failure notes/screenshots now target the last-acted
+    window. `test-results/` is git-ignored by default.
+  - Host GUI smoke scripts `smoke_gui.py`, `smoke_windows.py`, and
+    `smoke_events.py` are replaced by real-window E2E tests in `e2e/`
+    (`pytest e2e/`; under `xvfb-run` on Linux), run by CI `gui-smoke` on
+    Windows and Ubuntu. Default `pytest -q` keeps `testpaths = ["tests"]`.
   - Passing runs clean up child processes and temp discovery dirs; failing tests
     automatically attach DOM snapshot and `app.log` tail via `exc.add_note` and
     save a failure screenshot (default `test-results/`, configurable via
