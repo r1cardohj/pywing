@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.6
+
 - Scaffold default frontend is now strict TypeScript with typed IPC (`pyw new` and
   `pyw init` default to `--ts`; `--js` opts back into plain JavaScript):
   - TypeScript scaffolds emit `src/main.ts` calling generated `api` / `events`
