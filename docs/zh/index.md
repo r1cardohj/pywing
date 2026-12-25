@@ -43,7 +43,7 @@ pyw dev
 | `pyw doctor` | 检查 WebView、GTK、工具链和配置（`--json` 输出 JSON）。 |
 | `pyw skills` | 列出当前 pywing 版本自带的 agent 指南（`pyw skills get <name>` 打印全文）。 |
 | `pyw skills install` | 向 `.agents/skills` 和 `.claude/skills` 安装或更新 `pywing-skills` skill 入口。 |
-| `pyw automation` | 驱动运行中的 pywing 应用（DOM 快照、点击/输入/按键、`--settle` diff、执行 JS、Windows 截图）。 |
+| `pyw automation` | 驱动运行中的 pywing 应用（DOM 快照、点击/输入/按键/读取文本、`--settle` diff、执行 JS、截图）。 |
 
 ## 2. 目录结构
 
@@ -66,7 +66,9 @@ my-app/
 
 ### 从脚本或 agent 驱动运行中的应用
 
-`pyw dev` 默认开启仅监听本地回环地址的自动化桥（其它方式启动可设置 `PYWING_AUTOMATION=1`，`PYWING_AUTOMATION=0` 强制关闭）。`pyw automation snapshot` 把窗口 DOM 输出为 `@e1`、`@e2` 短引用，`click`/`fill`/`press`/`key`/`type` 按引用操作，`--settle` 等 DOM 稳定后只打印变化的 diff。`eval` 执行 JS 并返回 JSON；`screenshot out.png` 保存 webview 截图（目前支持 Windows）。每次启动使用随机 token，发现文件位于 `~/.pywing/automation/`；打包后的正式应用除非显式开启否则不会监听。完整说明见 `pyw skills get automation`。
+`pyw dev` 默认开启仅监听本地回环地址的自动化桥（其它方式启动可设置 `PYWING_AUTOMATION=1`，`PYWING_AUTOMATION=0` 强制关闭）。`pyw automation snapshot` 把窗口 DOM 输出为 `@e1`、`@e2` 短引用，`click`/`fill`/`press`/`key`/`type`/`text` 按引用操作，`--settle` 等 DOM 稳定后只打印变化的 diff。`eval` 执行 JS 并返回 JSON；`screenshot out.png` 保存 webview 截图（支持 Windows/macOS/Linux）。每次启动使用随机 token，发现文件位于 `~/.pywing/automation/`；打包后的正式应用除非显式开启否则不会监听。完整说明见 `pyw skills get automation`。
+
+在 pytest 中做真实窗口端到端测试可直接用 `from pywing.testing import launch`：`with launch("src-pywing/main.py") as app:` 会在隔离目录启动真实应用并等到 webview 可执行 JS，提供 `fill`/`click`/`key`/`text`/`eval`/`screenshot` 与 `wait_for`/`wait_until` 等待函数；断言失败时自动保存失败截图并在异常 `notes` 中附上最后的 DOM 快照与日志尾部。
 
 ## 3. 编写 Python 命令并推送事件
 

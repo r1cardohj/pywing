@@ -184,7 +184,15 @@ async function main() {
   await run({ action: "type", text: "X" });
   assert.equal(input.value, "hXo");
 
-  // 6. eval expressions, promises, statements, JSON-safe values
+  // 6. text action returns input value or textContent
+  const tIn = await run({ action: "text", selector: "#name-input" });
+  assert.equal(tIn.value, "hXo");
+  const tBtn = await run({ action: "text", selector: addBtnRef });
+  assert.equal(tBtn.value, "Add");
+  const tPwd = await run({ action: "text", selector: "#pwd" });
+  assert.equal(tPwd.value, "");
+
+  // 7. eval expressions, promises, statements, JSON-safe values
   const ev1 = await run({ action: "eval", expr: "1 + 2" });
   assert.equal(ev1.result, 3);
   const ev2 = await run({ action: "eval", expr: "await Promise.resolve(21 * 2)" });
@@ -194,7 +202,7 @@ async function main() {
   assert.equal(ev3.result.b, "<button#add-btn>");
   assert.equal(ev3.result.self, "[circular]");
 
-  // 7. settle waits for a delayed DOM change and returns updated entries
+  // 8. settle waits for a delayed DOM change and returns updated entries
   setTimeout(() => { btn.textContent = "Added!"; }, 40);
   const settled = await run({ action: "click", selector: addBtnRef, settle: true, timeoutMs: 2000, quietMs: 60 });
   assert(settled.entries.some((e) => e.line.includes('"Added!"')), JSON.stringify(settled.entries));

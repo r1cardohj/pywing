@@ -117,8 +117,8 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def list_instances(*, timeout: float = 0.4) -> list[dict[str, Any]]:
-    root = runtime_dir()
+def list_instances(*, timeout: float = 0.4, root: Path | None = None) -> list[dict[str, Any]]:
+    root = root if root is not None else runtime_dir()
     if not root.is_dir():
         return []
     instances: list[dict[str, Any]] = []
@@ -157,13 +157,14 @@ def _validate_session(session: str) -> str:
     return session
 
 
-def _session_path(session: str) -> Path:
+def _session_path(session: str, root: Path | None = None) -> Path:
     _validate_session(session)
-    return runtime_dir() / "sessions" / f"{session}.json"
+    base = root if root is not None else runtime_dir()
+    return base / "sessions" / f"{session}.json"
 
 
-def load_session(session: str) -> dict[str, Any]:
-    path = _session_path(session)
+def load_session(session: str, root: Path | None = None) -> dict[str, Any]:
+    path = _session_path(session, root)
     if not path.is_file():
         return {}
     try:
@@ -173,16 +174,16 @@ def load_session(session: str) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def save_session(session: str, data: dict[str, Any]) -> None:
-    path = _session_path(session)
+def save_session(session: str, data: dict[str, Any], root: Path | None = None) -> None:
+    path = _session_path(session, root)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data), encoding="utf-8")
     os.replace(tmp, path)
 
 
-def clear_session(session: str) -> bool:
-    path = _session_path(session)
+def clear_session(session: str, root: Path | None = None) -> bool:
+    path = _session_path(session, root)
     if path.is_file():
         path.unlink(missing_ok=True)
         return True

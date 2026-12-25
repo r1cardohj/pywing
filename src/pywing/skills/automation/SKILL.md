@@ -102,6 +102,7 @@ Commands (all support `--window`, `--pid`, `--session`):
 | `fill <sel> <text>` | Replaces field value via native setter + `input`/`change` events (works with React/Vue controlled inputs); `fill @e3 ""` empties it |
 | `key <key>...` | Sends keydown/keyup to focused element (or `--selector <sel>` to focus first): `Enter`, `Escape`, `Tab`, `Shift+Tab`, `Backspace`, `CmdOrCtrl+A`; `key` does not insert text — use `type` for text |
 | `type <text>` | Inserts text at the caret of the focused input/textarea/contenteditable |
+| `text <sel>` | Prints the element's text (or input `.value`; password values omitted) without changing the diff baseline |
 | `eval <expr>` | Runs JS in page context and prints JSON result (`await` supported, e.g. `await window.pywing.runtime.pywingVersion`; bare expressions auto-return, multi-statement code uses explicit `return`) |
 
 ### Settle and diff
@@ -131,12 +132,15 @@ untrusted events may need `eval` or `fill` instead.
 `pyw automation screenshot out.png` captures the webview contents to PNG and
 prints `<path> (<bytes> bytes)` only once the file is fully written.
 
-- **Supported on Windows** (WebView2 `CapturePreview`). Requires a current
-  `pywing_native.dll` (rebuild with `scripts/build_native.bat` when building
-  pywing from source if the bundled DLL predates `pn_capture_preview`).
-- On macOS/Linux it fails cleanly with a message that webview screenshot is
-  not supported there yet; verify via `snapshot`, `eval` (e.g. DOM layout
-  rects, computed styles), or manual inspection on those OSes.
+- Supported on **Windows** (WebView2 `CapturePreview` — requires a current
+  `pywing_native.dll`; rebuild with `scripts/build_native.bat` when building
+  pywing from source if the bundled DLL predates `pn_capture_preview`), **macOS**
+  (WKWebView `takeSnapshotWithConfiguration:`), and **Linux** (WebKitGTK
+  `get_snapshot` of the visible region).
+- From pytest, prefer the Python API `from pywing.testing import launch` (see
+  `pyw skills get testing`): it launches an isolated app process, exposes
+  `fill`/`click`/`text`/`wait_for`/`screenshot`, and automatically attaches
+  DOM snapshot + `app.log` notes and saves a failure screenshot on test errors.
 
 ## Debugging failures
 

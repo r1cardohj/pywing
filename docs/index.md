@@ -43,7 +43,7 @@ Common CLI commands:
 | `pyw doctor` | Diagnose WebView, GTK, toolchain, and config issues (`--json` for JSON). |
 | `pyw skills` | List agent guides bundled with this pywing version (`pyw skills get <name>` prints one). |
 | `pyw skills install` | Install or update the `pywing-skills` agent skill stub into `.agents/skills` and `.claude/skills`. |
-| `pyw automation` | Drive a running pywing app (snapshots, click/fill/key, `--settle` diffs, JS eval, Windows screenshots). |
+| `pyw automation` | Drive a running pywing app (snapshots, click/fill/key/text, `--settle` diffs, JS eval, screenshots). |
 
 ## 2. Project layout
 
@@ -66,7 +66,9 @@ Scaffolds also install a tiny `pywing-skills` agent skill stub (for Codex / `.ag
 
 ### Driving a live app from scripts or agents
 
-`pyw dev` automatically enables a loopback-only automation bridge (or set `PYWING_AUTOMATION=1` when running the app another way; `PYWING_AUTOMATION=0` forces it off). `pyw automation snapshot` prints the window DOM as short refs (`@e1`, `@e2`), `click`/`fill`/`press`/`key`/`type` act on them, and `--settle` waits for DOM quiet and prints only what changed. `eval` runs JavaScript and returns JSON; `screenshot out.png` saves a PNG of the webview (currently Windows). All instances use a random per-launch token stored under `~/.pywing/automation/`; packaged apps never listen unless explicitly opted in. Run `pyw skills get automation` for the full agent guide.
+`pyw dev` automatically enables a loopback-only automation bridge (or set `PYWING_AUTOMATION=1` when running the app another way; `PYWING_AUTOMATION=0` forces it off). `pyw automation snapshot` prints the window DOM as short refs (`@e1`, `@e2`), `click`/`fill`/`press`/`key`/`type`/`text` act on them, and `--settle` waits for DOM quiet and prints only what changed. `eval` runs JavaScript and returns JSON; `screenshot out.png` saves a PNG of the webview (Windows/macOS/Linux). All instances use a random per-launch token stored under `~/.pywing/automation/`; packaged apps never listen unless explicitly opted in. Run `pyw skills get automation` for the full agent guide.
+
+For real-window E2E tests in pytest, use `from pywing.testing import launch`: `with launch("src-pywing/main.py") as app:` runs an isolated app process (waits until its webview executes JS) and exposes `fill`/`click`/`key`/`text`/`eval`/`screenshot` plus `wait_for`/`wait_until` helpers, automatically saving a failure screenshot and attaching DOM/log notes on test failure.
 
 ## 3. Expose Python functions and send events
 

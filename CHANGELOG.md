@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Real-window E2E testing framework built on automation (`pywing.testing.launch`):
+  - `launch(target, ...)` (also `E2ESession` / `E2ETimeoutError` exported from
+    `pywing.testing`) starts an app entry script or `pywing.toml` project in an
+    isolated child process and isolated `PYWING_AUTOMATION_HOME`, waits until a
+    window webview executes JS, and yields an `E2ESession` with `fill`, `click`,
+    `press`, `key`, `type_text`, `text`, `eval`, `snapshot`, `find_ref`,
+    `screenshot`, `wait_for` (poll until element/text matches), and `wait_until`.
+  - Passing runs clean up child processes and temp discovery dirs; failing tests
+    automatically attach DOM snapshot and `app.log` tail via `exc.add_note` and
+    save a failure screenshot (default `test-results/`, configurable via
+    `screenshots_dir`).
+- Cross-platform webview `screenshot`: added macOS (WKWebView
+  `takeSnapshotWithConfiguration:`) and Linux (WebKitGTK `get_snapshot`)
+  implementations alongside Windows (`CapturePreview`).
+- Added `text <selector>` action (`pyw automation text` and `E2ESession.text`)
+  returning element text or input value without mutating the diff baseline.
+
 ## 0.1.6
 
 - Scaffold default frontend is now strict TypeScript with typed IPC (`pyw new` and

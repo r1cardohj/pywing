@@ -1385,9 +1385,39 @@ class MacHost:
         self._send_script(state, str(script), state.id)
 
     def screenshot(self, path, window=None) -> str:
-        from pywing.platforms.capabilities import NotSupportedError
+        import AppKit
 
-        raise NotSupportedError("webview screenshot is currently supported on Windows only")
+        state = self._state(window)
+        out = Path(str(path)).expanduser().resolve()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(str(out) + ".partial")
+
+        file_type = getattr(AppKit, "NSBitmapImageFileTypePNG", None)
+        if file_type is None:
+            file_type = AppKit.NSBitmapImageFileType.png
+
+        def on_snapshot(image, error) -> None:
+            try:
+                if image is None or error is not None:
+                    logger.error("WKWebView snapshot failed: %s", error)
+                    return
+                tiff = image.TIFFRepresentation()
+                if tiff is None:
+                    return
+                rep = NSBitmapImageRep.alloc().initWithData_(tiff)
+                if rep is None:
+                    return
+                png = rep.representationUsingType_properties_(file_type, None)
+                if png is None:
+                    return
+                tmp.parent.mkdir(parents=True, exist_ok=True)
+                if png.writeToFile_atomically_(str(tmp), True):
+                    os.replace(tmp, out)
+            except Exception:  # noqa: BLE001 — error surfaces as screenshot timeout
+                logger.exception("failed to write macOS webview screenshot to %s", out)
+
+        state.webview.takeSnapshotWithConfiguration_completionHandler_(None, on_snapshot)
+        return str(out)
 
     def get_title(self, window=None) -> str:
         return str(self._state(window).window.title())
