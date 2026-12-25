@@ -239,7 +239,13 @@ def new_cmd(name: str, parent: Path) -> None:
     show_default=True,
     help="Restart Python when backend files change (Vite HMR for frontend).",
 )
-def dev_cmd(project_path: Path | None, reload: bool) -> None:
+@click.option(
+    "--no-types",
+    "no_types",
+    is_flag=True,
+    help="Disable automatic pyw types generation (default: on when output file exists or [ipc].auto_generate=true).",
+)
+def dev_cmd(project_path: Path | None, reload: bool, no_types: bool) -> None:
     """Run Vite + the app in development mode."""
     if sys.platform not in {"win32", "darwin"} and not sys.platform.startswith(
         "linux"
@@ -255,11 +261,40 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     click.echo(f"  backend     {project.entry}  (auto-restart on save)")
     click.echo("")
 
+    from pywing.ipc_codegen import (
+        _project_types_out,
+        run_codegen_subprocess,
+        should_auto_generate,
+        write_types_file,
+    )
+
+    types_target = _project_types_out(project.root)
+    try:
+        auto_types = (not no_types) and should_auto_generate(project.root, types_target)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    def _refresh_dev_types() -> None:
+        payload = run_codegen_subprocess(project.root, project.entry)
+        changed = write_types_file(types_target, payload["code"])
+        if changed:
+            _echo_safe(f"[pywing dev] typed IPC types updated: {types_target}")
+
+    if auto_types:
+        try:
+            _refresh_dev_types()
+        except Exception as exc:  # noqa: BLE001 — keep dev running on intermediate bad annotations
+            _echo_safe(f"[pywing dev] typed IPC types generation skipped: {exc}")
+
     if reload:
         from pywing.devserver import run_with_reload
 
         try:
-            run_with_reload(project, log=_echo_safe)
+            run_with_reload(
+                project,
+                log=_echo_safe,
+                on_python_change=_refresh_dev_types if auto_types else None,
+            )
         except RuntimeError as exc:
             raise click.ClickException(str(exc)) from exc
         return
@@ -321,12 +356,19 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
     is_flag=True,
     help="Skip macOS code signing and notarization for .app/.dmg/.zip builds.",
 )
+@click.option(
+    "--no-types",
+    "no_types",
+    is_flag=True,
+    help="Skip automatic typed IPC code generation before building.",
+)
 def build_cmd(
     project_path: Path | None,
     console: bool,
     bundle_format: str | None,
     skip_frontend: bool,
     no_sign: bool,
+    no_types: bool,
 ) -> None:
     """Build frontend (Vite) then package the app with fastbuild."""
     if sys.platform not in {"win32", "darwin"} and not sys.platform.startswith(
@@ -356,6 +398,18 @@ def build_cmd(
             f"{bundle_source} is only supported on Windows"
         )
     project.output_dir.mkdir(parents=True, exist_ok=True)
+
+    if not no_types:
+        from pywing.ipc_codegen import auto_generate_types
+
+        try:
+            ran, _ = auto_generate_types(project)
+        except Exception as exc:  # noqa: BLE001
+            raise click.ClickException(
+                f"typed IPC generation failed (pass --no-types to skip): {exc}"
+            ) from exc
+        if ran:
+            click.echo("[pywing] typed IPC types checked and updated")
 
     if not skip_frontend and project.before_build_command:
         from pywing.frontend import build_frontend
@@ -630,9 +684,13 @@ def types_cmd(
     print_stdout: bool,
 ) -> None:
     """Generate typed TS clients and types from Python @command functions."""
-    import subprocess
 
-    from pywing.ipc_codegen import _project_types_out
+    from pywing.ipc_codegen import (
+        _project_types_out,
+        run_codegen_subprocess,
+        write_types_file,
+    )
+    from pywing.typed_ipc import TypedIpcError
 
     project = _load_project_or_die(project_path)
     target = (
@@ -640,50 +698,11 @@ def types_cmd(
         if out_path is not None
         else _project_types_out(project.root)
     )
-    cmd = [
-        sys.executable,
-        "-m",
-        "pywing.ipc_codegen",
-        "--root",
-        str(project.root),
-        "--entry",
-        str(project.entry),
-    ]
-    for mod in extra_modules:
-        cmd.extend(["--module", mod])
-
-    env = dict(os.environ)
-    package_parent = str(Path(__file__).resolve().parents[1])
-    existing_pp = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = (
-        package_parent + os.pathsep + existing_pp if existing_pp else package_parent
-    )
-    env["PYTHONIOENCODING"] = "utf-8"
-
     try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            env=env,
-            timeout=120,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise click.ClickException(f"could not run type generator subprocess: {exc}") from exc
-
-    if proc.returncode != 0:
-        lines = [line for line in (proc.stderr or "").strip().splitlines() if line.strip()]
-        detail = lines[-1] if lines else (proc.stdout.strip()[:300] or "unknown error")
-        raise click.ClickException(f"type generation failed: {detail}")
-
-    try:
-        payload = json.loads(proc.stdout)
-        code = payload["code"]
-    except (json.JSONDecodeError, KeyError, TypeError) as exc:
-        raise click.ClickException(
-            f"type generator returned invalid payload: {proc.stdout[:300]}"
-        ) from exc
+        payload = run_codegen_subprocess(project.root, project.entry, extra_modules)
+    except TypedIpcError as exc:
+        raise click.ClickException(str(exc)) from exc
+    code = payload["code"]
 
     if print_stdout:
         click.echo(code, nl=False)
@@ -702,8 +721,7 @@ def types_cmd(
         _echo_safe(f"Types up to date: {target} ({payload['commands']} commands)")
         return
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(code, encoding="utf-8", newline="\n")
+    write_types_file(target, code)
     event_note = f", {payload['events']} events" if payload.get("events") else ""
     _echo_safe(
         f"Generated {target} ({payload['commands']} commands, {payload['types']} model types{event_note})"

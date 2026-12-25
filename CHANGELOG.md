@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Automatic typed IPC generation in `pyw dev` and `pyw build` (Experimental):
+  - Enabled by default once the target generated `.ts` file exists or when
+    `[ipc].auto_generate = true` is set (`auto_generate = false` or `--no-types`
+    opts out). Apps without a generated file are unaffected.
+  - `pyw dev` generates at startup and before Python restarts on backend changes
+    (via `run_with_reload`'s `on_python_change` hook), writing only when content
+    changes to avoid Vite reload loops and logging warnings instead of crashing
+    on intermediate type errors. `pyw build` regenerates before frontend build
+    and fails clearly on generation/config errors unless `--no-types` is passed.
+  - Shared subprocess runner and write-if-changed helpers now back both
+    `pyw types` and auto-generation.
+
 - Typed events for `pyw types` and `@pywing/api` (Experimental):
   - New `typed_event(name, payload_type)` / `TypedEvent` exported from top-level
     `pywing`. `Event.emit(payload, window=...)` and `Event.broadcast(payload)`

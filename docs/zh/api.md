@@ -228,6 +228,9 @@ const result = await api.moveFile({ args: { path: "a.txt", dry_run: true } });
 // 编译报错：await api.moveFile({ args: { path: 123 } });
 ```
 
+- **`pyw dev` 与 `pyw build` 自动生成**：只要生成目标文件已经存在（也就是你至少手动跑过一次 `pyw types`），或者在 `pywing.toml` 里显式配置了 `[ipc].auto_generate = true`，`pyw dev` 和 `pyw build` 就会自动重新生成。配置 `auto_generate = false` 或给命令加 `--no-types` 可临时关闭。没有生成文件也没配置开启的普通应用完全不受影响。
+  - `pyw dev` 在启动时先跑一次（`--reload` 和 `--no-reload` 都会），随后在后端 Python 源码变更触发重启前先重新生成；**只有生成内容有变化时才写文件**（LF 换行），避免没变的类型文件反复触发前端 Vite 刷新。开发期遇到临时写坏的注解或类型错误只打印警告日志（`types generation skipped` / `python-change hook failed`），保留上一次的 `.ts` 文件并继续 dev 会话不中断。`--no-reload` 模式没有监听循环，只在启动时生成一次。
+  - `pyw build` 会在执行 `before_build_command`（Vite 构建）**之前**重新生成，保证打进前端包的 TS 是最新的；生成失败或 `[ipc]` 配置写错会直接中止构建并报清晰错误提示（可传 `--no-types` 跳过），不会把过期类型悄悄打包进应用。
 - **命名规则**：客户端函数名为 **camelCase**（`read_file` → `api.readFile`；本身已是驼峰的保持原样）；**参数键严格保持 Python 形参名**（通常是 snake_case，如 `max_results`），因为 Python 按形参名绑关键字参数。模型类型名取 Python 类名（`export type MoveArgs = { ... }`）。同步 `def` 和 `async def` 统一生成返回 `Promise<R>` 的函数；`-> None` 映射为 `Promise<void>`。
 - **命令发现**：在子进程里把 `pywing.toml` 的 `[app].entry` 所在目录加入 `sys.path` 并加载入口模块（加上 `--module` 指定的额外模块），筛选源码文件位于项目根目录内的 `@command` 函数（排除框架内建窗口/菜单命令、`plugin:...` 插件命令）。模块顶层副作用与 `pyw dev` 导入时一致，因此业务逻辑请放在 `if __name__ == "__main__":` 保护块内。生成文件统一 LF 换行，Windows/Linux 跑 `--check` 结果一致。
 - **支持的类型子集**（TS 生成与运行时校验共用一套规则）：
@@ -659,7 +662,7 @@ mockInvoke(async (cmd, args) => {
 | `[app]` | `name`、`entry`（默认 `src-pywing/main.py`）、`title`、`width`、`height`、`url`、`frontend_dir` |
 | `[security]` | `remote_origins`：允许加载并调用 IPC 的 https 来源列表（默认空，最严格） |
 | `[plugins]` | `dialogs` / `clipboard` / `notifications` / `single_instance` / `global_shortcut` 设为 `true`；或 `[plugins.fs]` 配 `roots = [...]` 和权限项；或 `[plugins.updater]` 配 `public_key`、`url`、`channel`、`version`、`app_id`、`app_name`、`icon`、`auto_check`、`language`（Experimental，见上文）；或 `[plugins.<name>]` 指定 `factory = "模块:工厂函数"` 及自定义参数 |
-| `[ipc]` | `types_out`：`pyw types` 输出路径（相对项目根目录，默认 `src/generated/pywing.ts`） |
+| `[ipc]` | `types_out`：`pyw types` 输出路径（相对项目根目录，默认 `src/generated/pywing.ts`）；`auto_generate`（bool）：`pyw dev` / `pyw build` 自动重新生成开关（默认在输出文件已存在时开启） |
 | `[build]` | `output`（默认 `dist`）、`frontend_dir`（`src`）、`frontend_dist`（`dist-frontend`）、`dev_url`、`before_dev_command`、`before_build_command`、`bundle`（`dir`/`zip`/`app`/`dmg`/`installer`）、`files`（支持 `!` 排除的 glob）、`extra_resources`（路径字符串或 `{ source, destination }`）、`include_packages`、`exclude_packages`、`icon`、`publisher` |
 
 配置或环境有疑问时先运行 `pyw doctor`（加 `--json` 输出结构化结果）。
