@@ -3909,6 +3909,8 @@ def test_fast_build_windows_installer_signed_update_manifest(
         "channel": "stable",
         "platform": "windows",
         "arch": "x64",
+        "launcher": "demo.exe",
+        "app_name": project.title.strip() or project.name,
     }
     build_manifest = json.loads(
         (bundle / "build-manifest.json").read_text(encoding="utf-8")

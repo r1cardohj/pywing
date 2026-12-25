@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- Updater runtime and bundled update window (slice 2, experimental): the
+  `updater` plugin now registers `info`, `check`, `download`, `cancel_download`,
+  `install`, `skip_version`, `set_automatic_checks`, `set_automatic_downloads`,
+  and `open_window` IPC commands, plus a typed Experimental JS `updater`
+  namespace (`UPDATER_EVENT` / `updater.onEvent`) in `@pywing/api`. Updates fetch
+  signed manifests over HTTPS (loopback HTTP for tests), verify Ed25519 signature
+  before fields with app/channel/platform/arch pinning and PEP 440 anti-rollback,
+  stream installer downloads to `.part` with SHA-256 and size verification plus
+  progress/speed events and cancellation, and support skip-version and
+  automatic-check/auto-download preferences. Packaged Windows Inno installs can
+  self-update in place: pre-install SHA-256 recheck, an external hidden PowerShell
+  helper waits for the old app process to exit, runs Inno silently with
+  `CloseApplications=yes` and `/NORESTART`, and relaunches the installed launcher
+  on exit code 0/3010. Includes a bundled Sparkle/mygo-style default update
+  window (`openWindow` / `MenuItem(action=plugin.open_window)`): 64px icon, bold
+  title + natural version message, safe text-only Markdown release notes panel,
+  compact 24px buttons (Skip left, Remind Later/Install right with Escape/Enter),
+  automatic-download checkbox, auto-fitted 620×440 release vs ~480×148 status
+  client sizes, and localized English / Simplified Chinese strings (`language =
+  "auto"` default). Signed manifests can include `notes` from `CHANGELOG.md`,
+  and Windows CI `gui-smoke` runs a real two-version Inno install/upgrade/relaunch
+  E2E. macOS/Linux in-place install and delta updates remain follow-up slices.
+
 - Updater plugin foundation (slice 1, experimental): new opt-in built-in
   `updater` plugin configured under `[plugins.updater]` (`public_key`, `url`,
   `channel`, optional `version`), and `pyw update-keygen` to create Ed25519

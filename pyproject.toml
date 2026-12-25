@@ -31,6 +31,10 @@ packages = ["src/pywing"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "src/pywing/assets/bridge.js" = "pywing/assets/bridge.js"
+"src/pywing/assets/updater/index.html" = "pywing/assets/updater/index.html"
+"src/pywing/assets/updater/updater.css" = "pywing/assets/updater/updater.css"
+"src/pywing/assets/updater/updater.js" = "pywing/assets/updater/updater.js"
+"src/pywing/assets/updater/icon.png" = "pywing/assets/updater/icon.png"
 "src/pywing/platforms/linux/bin/pywing-launcher-x86_64" = "pywing/platforms/linux/bin/pywing-launcher-x86_64"
 "src/pywing/platforms/mac/bin/pywing-launcher-arm64" = "pywing/platforms/mac/bin/pywing-launcher-arm64"
 "src/pywing/platforms/win/bin/pywing-launcher.exe" = "pywing/platforms/win/bin/pywing-launcher.exe"

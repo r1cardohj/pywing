@@ -13,6 +13,11 @@ PYWING_INDEX_URL = f"{PYWING_ORIGIN}/"
 # Packaged pages are served from this origin; do not widen CORS to "*".
 PYWING_CORS_ORIGIN = PYWING_ORIGIN
 
+# Reserved trusted path for the bundled updater window (served from pywing assets).
+UPDATER_ASSETS_PREFIX = "__pywing_updater__"
+UPDATER_WINDOW_URL = f"{PYWING_ORIGIN}/{UPDATER_ASSETS_PREFIX}/index.html"
+_UPDATER_ASSET_FILES = frozenset({"index.html", "updater.css", "updater.js", "icon.png"})
+
 _EXTRA_MIME = {
     ".js": "text/javascript",
     ".mjs": "text/javascript",
@@ -130,6 +135,15 @@ def map_pywing_uri(uri: str, asset_root: Path) -> Path | None:
     rel = raw_path.lstrip("/")
     if not rel or rel.endswith("/"):
         rel = f"{rel}index.html" if rel else "index.html"
+
+    if rel == UPDATER_ASSETS_PREFIX:
+        rel = f"{UPDATER_ASSETS_PREFIX}/index.html"
+    if rel.startswith(UPDATER_ASSETS_PREFIX + "/"):
+        name = rel[len(UPDATER_ASSETS_PREFIX) + 1 :]
+        if name not in _UPDATER_ASSET_FILES:
+            return None
+        builtin_root = (Path(__file__).resolve().parent / "assets" / "updater").resolve()
+        return (builtin_root / name).resolve()
 
     root = asset_root.resolve()
     candidate = (root / rel).resolve()

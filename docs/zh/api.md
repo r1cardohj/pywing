@@ -258,7 +258,7 @@ global_shortcut = true
 | `global_shortcut` | `globalShortcut`（注意驼峰） | `register("Ctrl+Shift+K", (e) => ...)`（或传数组）、`unregister(...)`、`unregisterAll()`、`isRegistered(key)`。`e` 为 `{ shortcut, id, state: "Pressed" \| "Released" }`，一次性操作建议只在 `state === "Pressed"` 时触发。Linux 下仅支持 X11。 |
 | `single_instance` | 用 `listen` 监听 | 二次启动时聚焦已有窗口并触发 `"second-instance"` 事件，payload 为 `{ args: string[], cwd: string }`。自定义 Python 回调：`App(plugins=[single_instance(on_second_instance=cb)])`。 |
 | `fs`（Experimental） | `fs`（也可 `plugins.fs`） | 可选启用的沙箱文件读写，默认关闭且必须配置 `roots`，见下节。 |
-| `updater`（Experimental） | 本阶段用 `invoke` / `plugin("updater")` | 官方签名更新插件：本切片提供签名清单构建、`update-keygen` 和 `plugin:updater\|info`；网络检查/下载/安装接口在后续切片加入。 |
+| `updater`（Experimental） | `updater`（也可 `plugins.updater`） | 签名自动更新与内置 Sparkle 风格更新窗口：`updater.openWindow()` 或 `updater.check()`，支持检查、下载、跳过版本、Inno 原地升级与重启，见下节。 |
 
 辅助函数：`plugins.list()` / `listPlugins()` 返回已启用插件名列表，`plugins.isAvailable(name)` / `isPluginAvailable(name)` 判断插件是否可用；`plugins.dialogs` 等属性与单独导入的 `dialogs` 是同一个对象。
 
@@ -310,9 +310,9 @@ if (path) {
 }
 ```
 
-### `updater` 签名更新插件（Experimental，第 1 阶段）
+### `updater` 自动更新插件（Experimental）
 
-`updater` 是官方可选插件，按“小切片”逐步实现自动更新：本切片交付**更新信任根配置、Ed25519 密钥生成、构建期签名更新清单和验签工具**。客户端联网检查/下载/执行安装（`plugin:updater|check` 等）以及前端类型化 `updater` 命名空间会在下一切片加入，当前尚未提供。
+`updater` 是官方可选插件，提供 **Ed25519 签名更新清单构建、`update-keygen` 密钥工具、类型化检查/下载/安装接口，以及内置的 Sparkle 风格默认更新窗口**（布局和交互对齐 mygo / Sparkle）。当前一键安装支持 **Windows Inno Setup 安装版**；检查、验签和下载接口跨平台可用。
 
 安装可选加密依赖（仅启用该插件的应用会在 `pyw build` 时把 `cryptography` 等依赖打进安装包，其他应用不打包）：
 
@@ -333,13 +333,20 @@ pyw update-keygen
 
 ```toml
 [build]
-bundle = "installer"   # 第 1 阶段只对 Windows installer 生成更新清单
+bundle = "installer"   # 一键安装目前支持 Windows installer 包
 
 [plugins.updater]
 url = "https://github.com/you/my-app/releases/latest/download/"  # feed 目录 URL，须以 / 结尾（会自动补）
 public_key = "..."      # 必填，pyw update-keygen 输出的公钥 base64
 channel = "stable"      # 默认 stable；字母数字开头，可含 . _ -
 version = "0.2.0"       # 可选 PEP 440 版本；默认读 pyproject.toml [project].version
+# app_id = "com.example.myapp"  # 可选覆盖信任标识；默认读 app.bundle_id / 包内构建信息
+# app_name = "My App"           # 可选窗口中显示的应用名；默认用应用标题
+# icon = "assets/icon.png"      # 可选窗口左上角 64px 图标（相对应用目录或绝对路径）
+# auto_check = false            # 后台自动检查（默认 false，推荐先用菜单手动触发）
+# check_interval_hours = 24     # 后台检查间隔（小时，0.01~720，默认 24）
+# timeout = 15                  # 网络超时秒数（1~120，默认 15）
+# language = "auto"             # "auto"（跟随系统，支持 en / zh-CN）| "en" | "zh-CN"
 ```
 
 - `url` 必须是 **https**（仅本地测试允许 loopback `http://127.0.0.1/localhost/[::1]`），不能带账号密码、query 或 fragment。它作为 feed 的**目录基础 URL**，客户端将请求 `<url>update-<platform>-<arch>.json`。
@@ -347,19 +354,68 @@ version = "0.2.0"       # 可选 PEP 440 版本；默认读 pyproject.toml [proj
   - `PYWING_UPDATE_PRIVATE_KEY`：私钥的 base64 内容（推荐放 CI Secret）；
   - `PYWING_UPDATE_PRIVATE_KEY_FILE`：私钥 `.key` 文件路径（适合本机构建），优先级低于上面的内联变量；
   - `PYWING_UPDATE_REQUIRE_KEY=1`（或 `true`）：要求必须提供私钥，缺失时让构建直接失败。默认不配置私钥时，本地构建正常产出安装包并打印跳过签名清单的日志。
-- 构建时还会校验**私钥推导出的公钥与 `public_key` 完全一致**，防止密钥配错导致安装后验签失败。`pyw build --bundle installer`（Windows）会在 `dist/` 额外生成 **`update-windows-x64.json`**。`bundle` 为其他格式时第 1 阶段跳过更新清单并打印原因。
-- 构建器还会在包内 `app/updater-info.json` 写入构建时的 `{ version, app_id, channel, platform, arch }`，使打包后的插件无需依赖 `pyproject.toml` 就能读取当前安装版本；该文件包含在 `build-manifest.json` 的文件哈希清单里。
+- 构建时还会校验**私钥推导出的公钥与 `public_key` 完全一致**，防止密钥配错导致安装后验签失败。`pyw build --bundle installer`（Windows）会在 `dist/` 额外生成 **`update-windows-x64.json`**。`bundle` 为其他格式时暂跳过更新清单并打印原因；若开启了 `updater` 但本次构建无私钥/格式不支持，也会清理 `dist/` 里旧的过期清单，避免旧签名留在新安装包旁边。
+- 清单与安装包采用事务性替换（先在临时 staging 目录签好名再替换正式产物）：签名出错时保留旧的安装包和旧清单不动。
+- 构建器还会在包内 `app/updater-info.json` 写入构建时的 `{ version, app_id, channel, platform, arch, launcher, app_name }`，使打包后的插件无需依赖 `pyproject.toml` 就能读取当前安装版本与启动器名；该文件包含在 `build-manifest.json` 的文件哈希清单里。若不用 TOML 而在代码里 `App(plugins=[updater(...)])` 注册，因 fastbuild 静态配置看不到插件表，请在 `[build]` 显式加 `include_packages = ["cryptography"]`（推荐直接用 `[plugins.updater]` TOML 配置以自动收集依赖）。
 
 3. 签名清单格式与防重放设计：
 
-- 文件字段：`schema`（`1`）、`app_id`（取 `[app].bundle_id`，未设置时默认 `com.pywing.<name>`）、`channel`、`platform`（如 `windows`）、`arch`（如 `x64`）、`version`（规范化 PEP 440）、`published_at`（UTC ISO 时间）、`kind`（`"inno-installer"`）、`url`（安装包文件名，默认如 `demo-setup.exe`，固定文件名配合 GitHub `releases/latest/download/` 不会变）、`size`（字节数）、`sha256`（小写 hex）和 `signature`（base64 编码的 64 字节 Ed25519 签名）。
-- 签名消息为 `"pywing-update-manifest-v1\n"`（域分隔前缀）+ 去掉 `signature` 字段后的 **canonical JSON**（键排序、紧凑分隔符、UTF-8、禁止 NaN/Inf）字节。`app_id`、`channel`、`platform`、`arch` 都参与签名，防止别的应用、别的平台、别的频道或跨平台的清单被重放。
-- 默认 Inno 安装包名为 `<name>-setup.exe`（可用 `[build].artifact_name` 覆盖，清单 `url` 随之使用实际文件名），把 `demo-setup.exe` 和 `update-windows-x64.json` 一起上传到 GitHub Release 即可通过固定 URL 下载。当前先用 **HTTPS 传输 + 清单 sha256 校验**；Windows 安装包本身的代码签名（`signtool`）如有配置可叠加保护。
+- 文件字段：`schema`（`1`）、`app_id`（取 `app.bundle_id` 或构建默认标识）、`channel`、`platform`（如 `windows`）、`arch`（如 `x64`）、`version`（规范化 PEP 440）、`published_at`（UTC ISO 时间）、`kind`（`"inno-installer"`）、`url`（安装包文件名，默认如 `demo-setup.exe`，固定文件名配合 GitHub `releases/latest/download/` 不会变）、`size`（字节数）、`sha256`（小写 hex）、可选 `notes`（构建器自动从项目根 `CHANGELOG.md` 的 `## <version>` 或 `## [version]` 小节提取，最长 12000 字符）和 `signature`（base64 编码的 64 字节 Ed25519 签名）。
+- 签名消息为 `"pywing-update-manifest-v1\n"`（域分隔前缀）+ 去掉 `signature` 字段后的 **canonical JSON**（键排序、紧凑分隔符、UTF-8、禁止 NaN/Inf）字节。`app_id`、`channel`、`platform`、`arch`（以及 `notes` 等所有非 signature 字段）都参与签名，防止跨应用、跨平台、跨频道、防回滚篡改或跨平台重放。
+- 默认 Inno 安装包名为 `<name>-setup.exe`（可用 `[build].artifact_name` 覆盖，清单 `url` 随之使用实际文件名），把安装包和 `update-windows-x64.json` 一起上传到 GitHub Release 即可通过固定 URL 下载。传输强制 **HTTPS**（仅 loopback HTTP 例外），安装包下载后还有 **sha256 与字节数双重校验**，Windows `signtool` 代码签名（如配置）可叠加保护。
 
-4. 现阶段可用的接口：
+4. 前端类型化接口（`import { updater, UPDATER_EVENT } from "@pywing/api"`，Experimental，也可从 `plugins.updater` 访问）：
 
-- 前端 IPC 信息命令（本切片唯一挂载的命令，供连通性和测试用）：`invoke("plugin:updater|info")`（或 `plugin("updater").info()`），返回 `{ plugin, url, channel, version, app_id, platform, arch, public_key }`。也可在 Python 显式构造：`from pywing.plugins.updater import updater` → `App(plugins=[updater(public_key=..., url=...)])`。
-- Python 验签与版本比较（`from pywing.update_manifest import ...`）：
+```js
+import { updater, UPDATER_EVENT } from "@pywing/api";
+
+// 打开内置默认更新窗口（若已打开则聚焦；autoCheck 默认 true 时由窗口自动发起检查）
+const winId = await updater.openWindow({ autoCheck: true });
+
+// 也可以用自定义 UI 自己驱动；所有方法都 resolve 为 UpdaterState 状态快照
+// （网络/验签/哈希等业务失败 resolve 为 state: "error" 且带 error 字段，而不是 reject）
+const s = await updater.check({ userInitiated: true });
+if (s.state === "available") {
+  // await updater.download(); await updater.install();  // 或在默认窗口点“安装更新”
+}
+
+const unlisten = updater.onEvent((state) => {
+  // state.state: idle | checking | available | downloading | downloaded |
+  //              installing | up-to-date | cancelled | error
+  // state.progress: 0~1 或 null；state.speedBytesPerSec: 下载速度
+});
+// 或直接用 listen(UPDATER_EVENT, ...)（UPDATER_EVENT === "updater-event"）
+```
+
+| 方法 | 说明 |
+| --- | --- |
+| `updater.info()` | 返回当前 `UpdaterState` 快照（含配置、版本、`availableVersion`、`notes`、`progress`、`speedBytesPerSec`、`downloadedBytes/totalBytes`、`skippedVersion`、`automaticChecks`、`automaticDownloads`、`strings` 等）。 |
+| `updater.check({ userInitiated?: boolean })` | 拉取 `<url>update-<platform>-<arch>.json`（≤ 1 MiB），先 Ed25519 验签再校验字段；绑定当前 `app_id`、`channel`、`platform`、`arch`，并用 PEP 440 拒绝不比当前新的版本（防回滚）。`userInitiated` 默认 `true`：手动检查会忽略已跳过的版本；后台检查传 `false` 时遇到已跳过版本显示已最新，更高版本仍提示。每次新检查开始即清空旧的待下载/已下载目标，验签或网络失败不会残留旧安装包。 |
+| `updater.openWindow({ autoCheck?: boolean })` | 打开或聚焦内置更新窗口（不可拉伸、自动居中并按有无发布说明切换紧凑状态尺寸与 620×440 发布说明尺寸）。返回窗口 id（重复调用已存在窗口时聚焦；`autoCheck=true` 时后台再触发一次手动检查）。 |
+| `updater.download({ version?: string })` | 下载最近一次 `check` 验证通过的资产（**不接受调用方传任意 URL 或本地路径**）。流式写入 `.part` 临时文件并校验大小与 SHA-256 后原子改名；本地已有同哈希缓存文件直接复用。支持 `cancelDownload()` 中断并清理 `.part`。 |
+| `updater.cancelDownload()` | 取消正在进行的下载；未在下载返回 `false`。 |
+| `updater.install({ version?: string })` | 安装已下载并二次 SHA-256 复核通过的安装包。仅打包后的 **Windows Inno installer 安装版**支持（需要包内 `updater-info.json` 与 launcher 定位）；开发目录或未打包构建返回 `state: "error"`。成功后进入 `installing` 状态并在约 0.6 秒后正常退出旧应用。 |
+| `updater.skipVersion({ version?: string })` | 把当前/指定版本记入用户偏好（存于用户数据目录 `pywing-updater/.../preferences.json`），后台检查不再提示该版本，但更新的版本仍会提示。 |
+| `updater.setAutomaticChecks(enabled)` / `updater.setAutomaticDownloads(enabled)` | 读写持久化的“后台自动检查”与“自动下载”偏好。后台自动检查仅在启用后运行（非 dev 会话启动 10 秒后进行，间隔 `check_interval_hours`）。 |
+| `updater.onEvent(cb)` | 订阅状态/进度事件，返回取消订阅函数；等价 `listen(UPDATER_EVENT, (e) => cb(e.payload))`。 |
+
+Python 侧同名方法（snake_case 参数如 `user_initiated` / `auto_check`）挂在插件实例上，也可用 `invoke("plugin:updater|check", { user_initiated: true })` 调用；测试可用 `MockRuntime`（插件会正常启动生命周期）。
+
+5. 内置默认更新窗口（参考 mygo / Sparkle 交互）：
+
+- 纯平面对话框（Windows 白底、深色模式自动适配），左侧 64px 应用图标（默认内置更新图标，可用 `icon` 配置应用图标，或 `icon.png` 资源），右侧依次为**粗体标题**、自然语言版本说明（如“`{app} {version} 现已推出，你当前的版本是 {current}。要现在安装吗？`”）、进度条（下载态显示 `已下载 / 总大小` 和速度明细）、小字错误详情、**更新说明：标签 + 白底 1px 细边框内部滚动面板**（支持安全 Markdown 行解析：标题字号、列表符号、代码块、引用、粗体与行内代码，全部用 DOM `textContent` 渲染），以及发布说明视图下的“以后自动下载并安装更新”复选框。
+- 按钮布局与快捷键与 Sparkle 一致：左下角“跳过这个版本”；右侧“稍后提醒我”（Escape 取消键）和蓝色主按钮“安装更新”（Enter 默认键）；下载/检查中右侧为“取消”（关闭窗口并中断下载）；安装中取消按钮置灰；“已是最新版本！/更新出错！”显示单个“好”按钮（Enter/Esc 均关闭）。窗口有发布说明时客户区约 620×440，普通状态视图约 480×138~158，状态切换自动调整外框并居中（Windows 按物理像素边框差换算，不受 DPI 缩放影响）。
+- 语言 `language = "auto"` 默认跟随系统：中文环境自动显示简体中文文案与“软件更新”窗口标题，其他环境显示英文；也可显式指定 `"en"` 或 `"zh-CN"`。英文与简中文案与 mygo updater 原文对齐。
+- 窗口运行在受信 `pywing://localhost/__pywing_updater__/index.html` 保留路径（由框架资源目录提供，不会覆盖应用同名文件；`..`/编码穿越一律拒绝），CSP 为 `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'`（无内联脚本、禁用页面直接联网），远程 `notes` 只能作为纯文本进入 DOM，不能执行脚本。
+
+6. 安装与重启机制（Windows Inno 原地升级）：
+
+- 安装前再次计算已下载 `.exe` 的 SHA-256 与大小，不匹配立即拒绝。
+- 插件启动一个脱离 App 目录的隐藏 **PowerShell helper**（`-EncodedCommand` 传 UTF-16LE base64 脚本，不走磁盘临时脚本文件，避免路径编码问题）：先等待旧 App 进程退出（超时 60 秒仍未退出则写日志退出，不强杀），再同步运行 `ISCC` 生成的安装包（`/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG=...`）。
+- Inno 安装器的 `[Setup]` 模板已显式开启 `CloseApplications=yes`，沿用固定 AppId 原地覆盖升级（0.1.0 已验证 Inno 升级保留 `%APPDATA%` 用户数据）。安装器退出码为 `0` 或 `3010` 时 helper 拉起安装目录中的新启动器（如 `<InstallDir>\<name>.exe`）；非零则保留退出码供诊断，不启动半成品。
+- 诊断文件位于下载缓存目录（默认 `%LOCALAPPDATA%/pywing-updater/<app_id>/downloads/<version>/`，可用环境变量 `PYWING_UPDATER_DATA_DIR` 覆盖根目录）：`install-result.log`（`app-still-running` 或 Inno 数字退出码）和 `inno-setup.log`（Inno 详细安装日志）。
+
+7. Python 底层验签与版本工具（`from pywing.update_manifest import ...`）：
 
 ```python
 from pywing.update_manifest import verify_manifest, is_newer_version, UpdateManifestError
@@ -450,7 +506,7 @@ mockInvoke(async (cmd, args) => {
 | --- | --- |
 | `[app]` | `name`、`entry`（默认 `src-pywing/main.py`）、`title`、`width`、`height`、`url`、`frontend_dir` |
 | `[security]` | `remote_origins`：允许加载并调用 IPC 的 https 来源列表（默认空，最严格） |
-| `[plugins]` | `dialogs` / `clipboard` / `notifications` / `single_instance` / `global_shortcut` 设为 `true`；或 `[plugins.fs]` 配 `roots = [...]` 和权限项；或 `[plugins.updater]` 配 `public_key`、`url`、`channel`、`version`（Experimental，见上文）；或 `[plugins.<name>]` 指定 `factory = "模块:工厂函数"` 及自定义参数 |
+| `[plugins]` | `dialogs` / `clipboard` / `notifications` / `single_instance` / `global_shortcut` 设为 `true`；或 `[plugins.fs]` 配 `roots = [...]` 和权限项；或 `[plugins.updater]` 配 `public_key`、`url`、`channel`、`version`、`app_id`、`app_name`、`icon`、`auto_check`、`language`（Experimental，见上文）；或 `[plugins.<name>]` 指定 `factory = "模块:工厂函数"` 及自定义参数 |
 | `[build]` | `output`（默认 `dist`）、`frontend_dir`（`src`）、`frontend_dist`（`dist-frontend`）、`dev_url`、`before_dev_command`、`before_build_command`、`bundle`（`dir`/`zip`/`app`/`dmg`/`installer`）、`files`（支持 `!` 排除的 glob）、`extra_resources`（路径字符串或 `{ source, destination }`）、`include_packages`、`exclude_packages`、`icon`、`publisher` |
 
 配置或环境有疑问时先运行 `pyw doctor`（加 `--json` 输出结构化结果）。

@@ -13,6 +13,8 @@ export {
   dialogs,
   fs,
   globalShortcut,
+  updater,
+  UPDATER_EVENT,
   isPluginAvailable,
   listPlugins,
   notifications,
@@ -24,5 +26,10 @@ export {
   type GlobalShortcutApi,
   type NotificationsApi,
   type PluginsApi,
+  type UpdaterApi,
+  type UpdaterState,
+  type UpdaterStateKind,
+  type UpdaterCheckOptions,
+  type UpdaterWindowOptions,
 } from "./plugins.js";
 export type * from "./types.js";

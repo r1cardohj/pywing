@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-import platform
-import sys
+import re
 import tempfile
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -23,34 +22,45 @@ from pywing.plugins.updater import (
 from pywing.project import PywingProject
 from pywing.update_manifest import (
     MANIFEST_SCHEMA_VERSION,
+    default_app_id,
     feed_filename,
     public_key_for_private,
     sha256_file,
     sign_manifest,
+    update_platform_tokens,
 )
 
+from .launcher import launcher_filename
 from .runtime import LogFn, say
-from .wininstaller import default_bundle_id
 
 
 def _default_tokens() -> tuple[str, str]:
-    if sys.platform == "win32":
-        plat = "windows"
-    elif sys.platform == "darwin":
-        plat = "macos"
-    elif sys.platform.startswith("linux"):
-        plat = "linux"
-    else:
-        plat = sys.platform or "unknown"
-    machine = platform.machine().lower()
-    arch = (
-        "arm64"
-        if machine in {"arm64", "aarch64"}
-        else "x64"
-        if machine in {"x86_64", "amd64", "x64"}
-        else machine or "unknown"
-    )
-    return plat, arch
+    return update_platform_tokens()
+
+
+def extract_changelog_notes(
+    root: Path, version: str, *, max_chars: int = 12_000
+) -> str:
+    """Return the CHANGELOG section body for ``version`` (markdown-free trim)."""
+    path = root / "CHANGELOG.md"
+    if not path.is_file():
+        return ""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    target = version.strip()
+    heading = re.compile(r"^##\s+(?:\[(?P<bracket>[^\]]+)\]|(?P<plain>[^\s(]+)).*?$", re.M)
+    matches = list(heading.finditer(text))
+    for idx, match in enumerate(matches):
+        value = (match.group("bracket") or match.group("plain") or "").strip()
+        if value == target:
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+            body = text[match.end() : end].strip()
+            if len(body) > max_chars:
+                body = body[: max_chars - 3].rstrip() + "..."
+            return body
+    return ""
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> Path:
@@ -114,10 +124,12 @@ def write_update_runtime_info(
     version = _resolve_version(plugin, project)
     data = {
         "version": version,
-        "app_id": default_bundle_id(project),
+        "app_id": default_app_id(project.name, project.bundle_id),
         "channel": plugin.channel,
         "platform": platform_token,
         "arch": arch_token,
+        "launcher": launcher_filename(project.name),
+        "app_name": project.title.strip() or project.name,
     }
     return _atomic_write_json(app_dir / INFO_FILENAME, data)
 
@@ -182,7 +194,7 @@ def write_update_feed(
     digest, size = sha256_file(result)
     payload = {
         "schema": MANIFEST_SCHEMA_VERSION,
-        "app_id": default_bundle_id(project),
+        "app_id": default_app_id(project.name, project.bundle_id),
         "channel": plugin.channel,
         "platform": plat,
         "arch": arch,
@@ -195,6 +207,9 @@ def write_update_feed(
         "size": size,
         "sha256": digest,
     }
+    notes = extract_changelog_notes(project.root, version)
+    if notes:
+        payload["notes"] = notes
     signed = sign_manifest(payload, private_key_b64)
     target_dir = output_dir or project.output_dir
     out_path = _atomic_write_json(

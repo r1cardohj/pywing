@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -12,6 +11,7 @@ from pathlib import Path
 from typing import Mapping
 
 from pywing.project import FastBuildOptions, PywingProject
+from pywing.update_manifest import default_app_id
 
 from .manifest import app_version
 from .runtime import LogFn, say
@@ -31,10 +31,7 @@ def _quoted(value: str) -> str:
 
 
 def default_bundle_id(project: PywingProject) -> str:
-    if project.bundle_id:
-        return project.bundle_id
-    safe = re.sub(r"[^A-Za-z0-9.-]+", "-", project.name).strip("-.") or "app"
-    return f"com.pywing.{safe}"
+    return default_app_id(project.name, project.bundle_id)
 
 
 _default_bundle_id = default_bundle_id
@@ -110,6 +107,7 @@ def render_inno_script(
         "Compression=lzma2/ultra64",
         "SolidCompression=yes",
         "WizardStyle=modern",
+        "CloseApplications=yes",
         "ArchitecturesAllowed=x64compatible",
         "ArchitecturesInstallIn64BitMode=x64compatible",
         f"VersionInfoVersion={version_dotted}",

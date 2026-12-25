@@ -53,7 +53,17 @@ def test_builtin_updater_registration_and_plugin_config(keypair) -> None:
     loaded = load_configured_plugins(config)
     assert len(loaded) == 1 and isinstance(loaded[0], UpdaterPlugin)
     assert loaded[0].name == "updater"
-    assert loaded[0].commands().keys() == {"info"}
+    assert set(loaded[0].commands()) == {
+        "info",
+        "check",
+        "download",
+        "cancel_download",
+        "install",
+        "skip_version",
+        "set_automatic_checks",
+        "set_automatic_downloads",
+        "open_window",
+    }
 
     assert updater_options_from_config({"updater": False}) is None
     assert updater_options_from_config({"updater": {"enabled": False}}) is None

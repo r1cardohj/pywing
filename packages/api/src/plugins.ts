@@ -3,6 +3,10 @@ import { fs } from "./fs.js";
 import type { FsApi } from "./fs.js";
 export { fs } from "./fs.js";
 export type { FsApi } from "./fs.js";
+import { updater } from "./updater.js";
+import type { UpdaterApi } from "./updater.js";
+export { updater, UPDATER_EVENT } from "./updater.js";
+export type { UpdaterApi, UpdaterState, UpdaterStateKind, UpdaterCheckOptions, UpdaterWindowOptions } from "./updater.js";
 import type {
   DialogOptions,
   DirectoryOptions,
@@ -46,6 +50,7 @@ export interface PluginsApi {
   notifications: NotificationsApi;
   globalShortcut: GlobalShortcutApi;
   fs: FsApi;
+  updater: UpdaterApi;
 }
 
 export function listPlugins(): Promise<string[]> {
@@ -100,4 +105,5 @@ export const plugins: PluginsApi = {
   notifications,
   globalShortcut,
   fs,
+  updater,
 };
