@@ -24,6 +24,11 @@ from pywing.bridge import bridge_source as _bridge_source
 from pywing.close_request import CloseRequestRegistry
 from pywing.devprotocol import clear_dev_state, is_dev_mode
 from pywing.events import EMITTER, EarlyEventBuffer, is_event_payload
+from pywing.ipc import (
+    cancel_all_for_app,
+    cancel_window_for_app,
+    tag_caller_window,
+)
 from pywing.menu import Menu, MenuItem, menu_display_label
 from pywing.menu_api import (
     RuntimeMenuController,
@@ -919,12 +924,11 @@ class LinuxHost:
                     message = dict(message)
                     message["args"] = args
             self.app.router.dispatch(
-                message,
+                tag_caller_window(message, window_id),
                 runtime=self.runtime,
                 on_done=lambda payload, target=window_id: self.queue_message(
                     target, payload
                 ),
-                window=window_id,
             )
         except Exception:  # noqa: BLE001 — malformed JS messages must not kill GTK
             logger.exception("failed to handle web message")
@@ -970,7 +974,7 @@ class LinuxHost:
 
     def _on_load_changed(self, window_id: int, event) -> None:
         if event == WebKit2.LoadEvent.STARTED:
-            self.app.router.cancel_window(window_id)
+            cancel_window_for_app(self.app, window_id)
             state = self.windows.get(window_id)
             if state is not None:
                 state.page_ready = False
@@ -1466,7 +1470,7 @@ class LinuxHost:
         return False
 
     def window_closed(self, window_id: int) -> None:
-        self.app.router.cancel_window(window_id)
+        cancel_window_for_app(self.app, window_id)
         self._close_requests.clear(window_id)
         self._early_events.discard(window_id)
         state = self.windows.pop(window_id, None)
@@ -1478,7 +1482,7 @@ class LinuxHost:
             Gtk.main_quit()
 
     def shutdown(self) -> None:
-        self.app.router.cancel_all()
+        cancel_all_for_app(self.app)
         self.app.plugins.shutdown()
         EMITTER.set_transport(None)
         if self._reload_server is not None:

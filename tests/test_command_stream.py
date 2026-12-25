@@ -4,6 +4,7 @@ import asyncio
 import threading
 import time
 from collections.abc import AsyncIterator
+from types import SimpleNamespace
 from typing import Any
 
 from pydantic import BaseModel
@@ -15,7 +16,12 @@ from pywing import (
 )
 from pywing.async_runtime import AsyncRuntime
 from pywing.commands import CommandRegistry, run_command
-from pywing.ipc import IpcRouter
+from pywing.ipc import (
+    IpcRouter,
+    cancel_all_for_app,
+    cancel_window_for_app,
+    tag_caller_window,
+)
 
 
 class Chunk(BaseModel):
@@ -368,6 +374,35 @@ def test_stream_errors_have_codes_and_bad_item_response() -> None:
     finally:
         router.cancel_all()
         runtime.stop()
+
+
+def test_host_tagged_window_context_and_stub_router_compatibility() -> None:
+    registry = CommandRegistry()
+    registry.register("win", lambda: current_command_ctx.window_id)
+    runtime = AsyncRuntime()
+    runtime.start()
+    replies = []
+    try:
+        IpcRouter(registry).dispatch(
+            tag_caller_window({"id": "tagged", "cmd": "win", "args": {}}, 42),
+            runtime=runtime,
+            on_done=replies.append,
+        )
+        wait_until(lambda: len(replies) == 1)
+        assert replies[0]["result"] == 42
+    finally:
+        runtime.stop()
+
+    cancel_window_for_app(SimpleNamespace(), 1)
+    cancel_all_for_app(SimpleNamespace())
+    calls = []
+    router_stub = SimpleNamespace(
+        cancel_window=lambda window: calls.append(("window", window)),
+        cancel_all=lambda: calls.append(("all",)),
+    )
+    cancel_window_for_app(SimpleNamespace(router=router_stub), 3)
+    cancel_all_for_app(SimpleNamespace(router=router_stub))
+    assert calls == [("window", 3), ("all",)]
 
 
 def test_handler_self_cancellation_returns_cancelled_error() -> None:

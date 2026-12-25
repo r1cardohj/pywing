@@ -30,6 +30,30 @@ logger = logging.getLogger("pywing.ipc")
 
 ReplyFn = Callable[[dict[str, Any]], None]
 DEFAULT_STREAM_CREDITS = 32
+CALLER_WINDOW_FIELD = "_pywing_caller_window"
+
+
+def tag_caller_window(message: Any, window: int) -> Any:
+    """Attach host-authenticated caller window metadata for router dispatch."""
+    if isinstance(message, dict):
+        tagged = dict(message)
+        tagged[CALLER_WINDOW_FIELD] = window
+        return tagged
+    return message
+
+
+def cancel_window_for_app(app: Any, window: int) -> None:
+    router = getattr(app, "router", None)
+    method = getattr(router, "cancel_window", None)
+    if callable(method):
+        method(window)
+
+
+def cancel_all_for_app(app: Any) -> None:
+    router = getattr(app, "router", None)
+    method = getattr(router, "cancel_all", None)
+    if callable(method):
+        method()
 
 
 @dataclass
@@ -158,6 +182,9 @@ class IpcRouter:
         if not isinstance(message, dict):
             on_done({"id": None, "ok": False, "error": "IPC message must be an object"})
             return
+        tagged_window = message.get(CALLER_WINDOW_FIELD)
+        if window is None and isinstance(tagged_window, int) and not isinstance(tagged_window, bool):
+            window = tagged_window
 
         message_type = message.get("type")
         if message_type == "pywing.cancel":

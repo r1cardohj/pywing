@@ -20,6 +20,11 @@ from pywing.bridge import bridge_source as _bridge_source
 from pywing.close_request import CloseRequestRegistry
 from pywing.devprotocol import clear_dev_state, is_dev_mode, write_hwnd
 from pywing.events import EMITTER, EarlyEventBuffer, is_event_payload
+from pywing.ipc import (
+    cancel_all_for_app,
+    cancel_window_for_app,
+    tag_caller_window,
+)
 from pywing.menu import Menu, MenuItem
 from pywing.menu_api import (
     RuntimeMenuController,
@@ -325,10 +330,9 @@ def _run_ui_on_current_thread(app: App) -> None:
                         message = dict(message)
                         message["args"] = args
                 app.router.dispatch(
-                    message,
+                    tag_caller_window(message, hwnd),
                     runtime=runtime,
                     on_done=lambda payload, h=hwnd: queue_ipc_reply(h, payload),
-                    window=hwnd,
                 )
             except Exception:  # noqa: BLE001
                 logger.exception("failed to handle web message")
@@ -346,7 +350,7 @@ def _run_ui_on_current_thread(app: App) -> None:
             if not allowed:
                 logger.warning("cancelled untrusted navigation")
             else:
-                app.router.cancel_window(hwnd)
+                cancel_window_for_app(app, hwnd)
                 state = windows.get(hwnd)
                 if state is not None:
                     state["page_ready"] = False
@@ -937,7 +941,7 @@ def _run_ui_on_current_thread(app: App) -> None:
                 return 0
 
             if msg == win32con.WM_DESTROY:
-                app.router.cancel_window(hwnd)
+                cancel_window_for_app(app, hwnd)
                 close_requests.clear(hwnd)
                 dispose_splash(hwnd)
                 destroy_webview(hwnd)
@@ -1089,7 +1093,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         reset_window_controller()
         reset_menu_controller()
         EMITTER.set_transport(None)
-        app.router.cancel_all()
+        cancel_all_for_app(app)
         runtime.stop()
         gdiplus.shutdown(gdi_token)
         pythoncom.CoUninitialize()
