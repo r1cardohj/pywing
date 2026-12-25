@@ -43,6 +43,18 @@ class CommandValidationError(ValueError):
         super().__init__(f"invalid command arguments: {summary}")
 
 
+class ResponseValidationError(ValueError):
+    """Raised when a handler's return value violates its return annotation."""
+
+    def __init__(self, issues: list[dict[str, Any]]) -> None:
+        self.issues = issues
+        summary = "; ".join(
+            f"{'.'.join(str(p) for p in issue['path']) or '<root>'}: {issue['message']}"
+            for issue in issues[:4]
+        )
+        super().__init__(f"return value does not match return type annotation: {summary}")
+
+
 def _base_model_cls() -> type | None:
     from pydantic import BaseModel
 
@@ -155,6 +167,35 @@ def convert_arguments(handler: Callable[..., Any], kwargs: dict[str, Any]) -> di
     if issues:
         raise CommandValidationError(issues)
     return converted
+
+
+def serialize_return(handler: Callable[..., Any], result: Any) -> Any:
+    """Validate and serialize a command's return value (FastAPI response_model style).
+
+    - With a concrete return annotation (and a Pydantic schema for it): validate via
+      cached ``TypeAdapter.validate_python`` (fills defaults, filters extra fields per
+      model config, coerces dicts into models) and dump via ``dump_python(mode="json")``.
+    - Without an annotation, with ``Any``, or for annotations without a Pydantic schema:
+      encode JSON-safe output via :func:`to_wire` without imposing a schema.
+    """
+    hints = _safe_type_hints(handler)
+    tp = hints.get("return", inspect.Parameter.empty)
+    if tp is inspect.Parameter.empty or tp is Any:
+        return to_wire(result)
+    ta = _try_type_adapter(tp)
+    if ta is None:
+        return to_wire(result)
+    from pydantic import ValidationError
+
+    try:
+        validated = ta.validate_python(result)
+        return ta.dump_python(validated, mode="json")
+    except ValidationError as exc:
+        raise ResponseValidationError(_pydantic_issues(exc, [])) from exc
+    except Exception as exc:  # noqa: BLE001 — serialization schema mismatch
+        raise ResponseValidationError(
+            [{"path": [], "message": f"{type(exc).__name__}: {exc}"}]
+        ) from exc
 
 
 def to_wire(value: Any) -> Any:

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Validate and serialize command return values from return type annotations
+  (FastAPI `response_model` style, via `pywing.typed_ipc.serialize_return`):
+  concrete return annotations (e.g. `-> WriteResult`, `-> list[Model]`) validate
+  via cached Pydantic `TypeAdapter.validate_python` (model instances or plain
+  dicts accepted, defaults filled, extra fields filtered per model config) and
+  `dump_python(mode="json")` — command bodies no longer need manual
+  `Model.model_validate(...)` calls. Return-type violations fail with
+  `code: "response_validation_error"` (generic message without `details` in
+  non-debug mode like FastAPI's 500, detailed `details.issues` in debug mode).
+  Unannotated or `Any` returns skip schema validation and JSON-encode cleanly
+  via `to_wire`.
+
 - Buffer early events until page readiness across Windows, macOS, and Linux:
   - Hosts queue outbound push events (never `invoke` replies carrying an `"id"`)
     in a per-window bounded FIFO (`EarlyEventBuffer`, 200 items per window) until

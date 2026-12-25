@@ -190,7 +190,7 @@ picked = popup_menu(
 | `event`（Experimental） | `event<T>(name: string): { name, on(cb), once(cb) }` | 类型化事件句柄（供生成的 `events` 对象使用，也可直接调用）：`on`/`once` 的回调参数直接是 `payload`，均返回取消订阅函数。 |
 | `whenBridgeReady` | `whenBridgeReady(timeoutMs = 5000): Promise<void>` | 原生 bridge 注入后 resolve；失败抛 `InvokeError`（code 为 `"bridge_unavailable"` 或 `"timeout"`）。 |
 | `isBridgeAvailable` | `isBridgeAvailable(): boolean` | 同步判断是否在原生 WebView bridge 环境中。 |
-| `InvokeError` | `class InvokeError extends Error { code: string; details?: unknown }` | bridge/版本检查错误和类型安全 IPC 参数校验失败（`code: "validation_error"`）抛出此类；其他 Python 命令异常仍 reject 普通 `Error`。 |
+| `InvokeError` | `class InvokeError extends Error { code: string; details?: unknown }` | bridge/版本检查错误、类型安全 IPC 参数校验失败（`code: "validation_error"`）或返回值不符返回注解（`code: "response_validation_error"`）时抛出此类；其他 Python 命令异常仍 reject 普通 `Error`。 |
 
 ### 类型安全 IPC 与代码生成（Experimental）
 
@@ -248,7 +248,7 @@ const result = await api.moveFile({ args: { path: "a.txt", dry_run: true } });
 - **运行时转换与序列化**：
   - 按签名绑定并 `apply_defaults()` 后，带注解的参数统一通过缓存的 `pydantic.TypeAdapter` 做**严格 JSON 校验**（`validate_json(raw, strict=True)`）：`"3"` 这类字符串和布尔值传给 `int`/`float`/`bool` 会被拒绝（`bool` 也不会当成 `int` 放行），而 `Path`、`datetime`、`date`、`UUID` 和字符串/整数 `Enum` 会以 JSON 字符串形式正确接收并还原成真实的 Python 对象。`BaseModel`、`@dataclass`（默认值和 `default_factory`）、`Literal`、`Union`、容器和 `Field` 约束全部由 Pydantic 这一条路径处理并应用默认值。没有对应 Pydantic schema 的自定义注解和 `Any` 原样透传，保证旧代码兼容（内部直接传非 JSON 可序列化的 Python 对象时回退用 `validate_python`）。
   - 校验失败时 `IpcRouter` 返回 `code: "validation_error"` 和 `details: { issues: [{ path, message }] }`：原生 `window.pywing.invoke` reject 带 `.code`/`.details` 的 `Error`；`@pywing/api` 的 `invoke` 会把它们包装成 `InvokeError`（可用 `instanceof InvokeError` 判断）。非校验错误的普通异常仍按原样 reject 普通 `Error`。
-  - 返回值在 IPC 边界统一经过 `to_wire` 序列化：`BaseModel`（`model_dump(mode="json")`）、dataclass、枚举（取 `.value`）、dict、list/tuple/set、`Path`、`datetime`/`date`、`UUID` 都会先转成纯 JSON 结构再交给 `json.dumps`（修复了过去 dataclass 返回值被 `default=str` 变成 repr 字符串的问题）。
+  - **返回值自动按返回注解校验与序列化（仿 FastAPI `response_model`，经 `serialize_return`）**：只要 handler 写了具体的返回注解（如 `-> WriteResult`）且 Pydantic 能为它建 schema，框架就会用缓存的 `TypeAdapter.validate_python` 校验返回值（既接受模型实例也接受普通 dict，自动补齐模型默认值，并按模型的 `extra` 策略**剔除多余字段**，避免意外泄露内部字段）再用 `dump_python(mode="json")` 干净序列化——**命令函数里不需要自己手写 `Model.model_validate(...)`**。返回值不符合返回注解时返回 `code: "response_validation_error"`：非 debug 模式（`App(debug=False)`）只给通用报错 `"command returned an invalid response"` 且不附带 `details`（具体字段问题记录在后端日志，仿 FastAPI 500 不泄露内部结构），debug 模式（`App(debug=True)`）才在错误信息和 `details.issues` 里给出详细字段路径。**未写返回注解或写 `Any`** 时不做 schema 校验，直接用 `to_wire` 做干净的 JSON 编码（对应 FastAPI 的 `jsonable_encoder`：`BaseModel` 走 `model_dump(mode="json")`，dataclass、`Enum`（取 `.value`）、dict、list/tuple/set、`Path`、`datetime`/`date`、`UUID` 都会正确转成 JSON 结构，而不是之前 `default=str` 产生的 repr 字符串）。
 - **Pydantic 依赖与打包策略（强绑定）**：`pydantic>=2.10,<3` 是 pywing 的核心依赖（`pip install pywing` 自动安装），同时也加入了 fastbuild 所有平台的 `RUNTIME_DEPENDENCIES`——**每个打包出来的应用都会默认带上 `pydantic` 及其依赖树（含 `pydantic_core` 原生 `.pyd`）**，不需要手动配置 `include_packages`。所有带注解的命令共用同一套 Pydantic 校验路径，不再维护两套校验器。代价是每个打包应用都会携带 Pydantic 运行时：目录包未压缩增加约 8 MB（Windows 实测约 8.8 MB），Inno 压缩进安装器后约增加 3～4 MB。
 **类型化事件（`typed_event` + `events`）**——参考 mygo 的 `NewEvent[T]`（Experimental）：
 

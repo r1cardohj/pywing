@@ -10,7 +10,11 @@ from typing import Any
 
 from pywing.async_runtime import AsyncRuntime
 from pywing.commands import CommandRegistry, call_command, run_command
-from pywing.typed_ipc import CommandValidationError, to_wire
+from pywing.typed_ipc import (
+    CommandValidationError,
+    ResponseValidationError,
+    serialize_return,
+)
 
 logger = logging.getLogger("pywing.ipc")
 
@@ -33,9 +37,26 @@ class IpcRouter:
         if isinstance(exc, CommandValidationError):
             payload["code"] = "validation_error"
             payload["details"] = {"issues": exc.issues}
+        elif isinstance(exc, ResponseValidationError):
+            # Like FastAPI response_model errors: surface a generic failure in
+            # non-debug mode (issues logged on backend), field details in debug.
+            payload["code"] = "response_validation_error"
+            payload["error"] = (
+                f"{exc}" if self.debug else "command returned an invalid response"
+            )
+            if self.debug:
+                payload["details"] = {"issues": exc.issues}
         if self.debug:
             payload["traceback"] = traceback.format_exc()
         return payload
+
+    def _serialize_for(self, cmd: str, result: Any) -> Any:
+        handler = self.registry.get(cmd)
+        if handler is None:
+            from pywing.typed_ipc import to_wire
+
+            return to_wire(result)
+        return serialize_return(handler, result)
 
     def handle_message(self, raw: str | dict[str, Any]) -> dict[str, Any]:
         """Handle a message synchronously (tests / simple callers).
@@ -59,7 +80,7 @@ class IpcRouter:
                         f"async command {cmd!r} cannot be resolved on a running "
                         "event loop via handle_message; use dispatch()"
                     )
-            return {"id": msg_id, "ok": True, "result": to_wire(result)}
+            return {"id": msg_id, "ok": True, "result": self._serialize_for(cmd, result)}
         except Exception as exc:  # noqa: BLE001 — surface to frontend
             logger.exception("command failed: %s", cmd)
             return self._failure(msg_id, exc)
@@ -82,7 +103,7 @@ class IpcRouter:
         async def _job() -> None:
             try:
                 result = await run_command(self.registry, cmd, args)
-                on_done({"id": msg_id, "ok": True, "result": to_wire(result)})
+                on_done({"id": msg_id, "ok": True, "result": self._serialize_for(cmd, result)})
             except Exception as exc:  # noqa: BLE001 — surface to frontend
                 logger.exception("command failed: %s", cmd)
                 on_done(self._failure(msg_id, exc))
