@@ -5,6 +5,12 @@
 
   const pending = new Map();
   const SELF_WINDOW = "__self__";
+  // Events delivered before the document DOM is ready (with no listener yet).
+  // Flushed in order on DOMContentLoaded (after module scripts run); leftovers
+  // with no listeners by then are dropped, matching post-ready emit semantics.
+  const earlyEventBacklog = [];
+  const MAX_EARLY_EVENT_BACKLOG = 500;
+  let pageDomReady = true;
   // event name -> Set of subscriber callbacks
   const listeners = new Map();
   const runtime = Object.freeze({
@@ -33,7 +39,7 @@
     }
   }
 
-  function publish(message) {
+  function deliverToHandlers(message) {
     const handlers = listeners.get(message.event);
     if (!handlers) {
       return;
@@ -47,6 +53,38 @@
         console.error(`pywing listener for "${message.event}" failed`, err);
       }
     }
+  }
+
+  function flushEarlyEvents() {
+    pageDomReady = true;
+    if (earlyEventBacklog.length === 0) {
+      return;
+    }
+    const pendingEvents = earlyEventBacklog.splice(0, earlyEventBacklog.length);
+    for (const message of pendingEvents) {
+      deliverToHandlers(message);
+    }
+  }
+
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    if (document.readyState === "loading") {
+      pageDomReady = false;
+      document.addEventListener("DOMContentLoaded", flushEarlyEvents, { once: true });
+    }
+  }
+
+  function publish(message) {
+    const handlers = listeners.get(message.event);
+    if (!handlers || handlers.size === 0) {
+      if (!pageDomReady && message.event !== "close-requested") {
+        earlyEventBacklog.push(message);
+        while (earlyEventBacklog.length > MAX_EARLY_EVENT_BACKLOG) {
+          earlyEventBacklog.shift();
+        }
+      }
+      return;
+    }
+    deliverToHandlers(message);
   }
 
   function setCloseInterception(enabled) {

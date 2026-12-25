@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Buffer early events until page readiness across Windows, macOS, and Linux:
+  - Hosts queue outbound push events (never `invoke` replies carrying an `"id"`)
+    in a per-window bounded FIFO (`EarlyEventBuffer`, 200 items per window) until
+    page navigation finishes loading and the bridge is re-injected, then flush
+    in order; navigation start marks windows not-ready again and window close
+    discards pending early events. `bridge.js` also buffers up to 500 unlistened
+    push events received before `DOMContentLoaded` (excluding `close-requested`)
+    and delivers them at `DOMContentLoaded`, dropping leftovers without
+    listeners. After DOM ready, unlistened events still drop immediately so
+    `unlisten()` semantics are unchanged. `scripts/smoke_events.py` covers
+    early pre-ready sequences and runs in both Windows and Linux GUI smoke CI.
+
 ## 0.1.3
 
 - Automatic typed IPC generation in `pyw dev` and `pyw build` (Experimental):

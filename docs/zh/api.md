@@ -70,6 +70,12 @@ async def fetch_data(url: str): ...
 
 向前端 `listen(event, ...)` 推送可 JSON 序列化的 `payload`。默认广播到所有窗口，传 `window`（窗口 id）或 `hwnd` 可定向发送。可跨线程安全调用。没有挂载窗口宿主时返回 `False`（静默丢弃而不抛异常）。想要带类型声明和源头 payload 校验的事件可用 `typed_event(...)`（见类型安全 IPC 小节）。
 
+启动与页面就绪前的事件缓冲（Windows / macOS / Linux 三端一致，对 `emit`、`typed_event` 和插件事件都生效）：
+
+- **页面加载完成之前**：host 会把外发的推送事件（不带 `"id"` 的消息；`invoke` 命令回复**永远不会**被延迟）放进按窗口隔离的有序队列（每窗上限 200 条，超限淘汰最旧），在页面加载完成（WebView2 `navigation_completed`、WKWebView `didFinishNavigation`、WebKit `LoadEvent.FINISHED`）并重新注入 bridge 后按顺序冲刷送达。页面导航/重载会把 ready 标志重新置回 False，重载期间发出的事件同样会被暂存；窗口关闭时会丢弃该窗口未送出的早发队列。
+- **bridge 收到早于 DOMContentLoaded 的消息**：`bridge.js` 还会缓存最多 500 条在 `document.readyState === "loading"` 期间到达、且当时没有监听者的普通推送事件（`close-requested` 除外），在 `DOMContentLoaded`（模块脚本执行完毕后）按顺序投递给已注册的监听者。
+- **DOM ready 之后**：没有监听者的事件恢复原有的立即丢弃语义——`unlisten()` 之后再次订阅不会收到迟到的补发。在 host 的 `EMITTER` transport 尚未挂载前的极早期 emit 仍返回 `False` 并丢弃。
+
 ### 菜单与托盘
 
 `Menu(items=(..., None, ...))` — 有序菜单项，元素为 `None` 时表示分隔线。`Menu.tray_default()` 返回默认 Show/Hide/Quit 菜单。
@@ -287,7 +293,7 @@ off();
 - **生成的 `events` 对象**：key 为 camelCase（`export-progress`、`export_progress`、`export:progress` 都会生成 `exportProgress`；`_`、`-`、`:`、空格等分隔符都视作单词边界），两个事件名映射到同一个 key 会在生成时报错。payload 类型复用与命令相同的模型 `type` 别名和映射规则（同一模型同时用于命令和事件只生成一次定义）。声明语句上方紧邻的 `#` 注释会被提取为 JSDoc。只收集位于项目根目录内源码文件声明的事件（发现机制与 `@command` 相同），若声明在其他模块且入口未导入可传 `--module`。没有声明任何类型化事件时，生成文件不包含 `events` 块，也不会 import `event`。
 - **`@pywing/api` 的 `event<T>(name)` 工具**：基于底层 `listen` 返回 `{ name, on, once }`（因此也能直接配合 `@pywing/api/mocks` 的 `mockInvoke` handle `.emit` 写测试）。`on(cb)` 直接把 `payload` 传给回调并返回 `Unlisten`；`once(cb)` 第一次收到后自动退订，也返回可在触发前提前取消的 `Unlisten`。已从顶层包和 `@pywing/api/event` 子路径导出（Experimental）。
 
-- **当前边界**：自定义 `Field(alias=...)` 和 TS 值域 branded 类型暂不支持（约束只写进 JSDoc）；`pyw types` 已为 `@command` 生成 `api`、为 `typed_event` 生成 `events`，`plugin:...` 插件命名空间类型和 mygo 那种 **DOM ready 前事件缓存补投**（pywing 仍沿用普通 `emit` 未监听即丢弃的投递语义，启动早期推送建议先用查询命令拉一次状态）属于后续 Slice。
+- **当前边界**：自定义 `Field(alias=...)` 和 TS 值域 branded 类型暂不支持（约束只写进 JSDoc）；`pyw types` 已为 `@command` 生成 `api`、为 `typed_event` 生成 `events`，`plugin:...` 插件命名空间类型与流式通道属于后续 Slice。页面 DOM 就绪前发出的早期事件现在已由 host 与 bridge 两层缓存并在页面就绪时投递（见 `emit` 小节），DOM ready 之后未监听事件仍按原语义丢弃。
 
 ### 窗口 API
 
