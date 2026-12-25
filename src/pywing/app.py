@@ -123,6 +123,12 @@ class App:
 
             configured_plugins = load_configured_plugins(project.plugins)
         self.plugins = PluginManager([*configured_plugins, *(plugins or ())])
+        from pywing.plugins.automation import AutomationPlugin, automation_requested
+
+        if automation_requested() and not any(
+            isinstance(p, AutomationPlugin) for p in self.plugins.plugins
+        ):
+            self.plugins.add(AutomationPlugin())
 
     def register_plugin(self, plugin: Plugin) -> None:
         """Add a plugin before ``run()`` (commands are namespaced per plugin)."""

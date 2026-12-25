@@ -259,3 +259,9 @@ class MacWindowController(WindowController):
 
     def available_monitors(self) -> list[dict[str, Any]]:
         return self._submit(lambda host: host.available_monitors())
+
+    def execute_js(self, script: str, *, window: WindowRef = None) -> None:
+        self._submit(lambda host: host.execute_js(str(script), window))
+
+    def screenshot(self, path: str | Path, *, window: WindowRef = None) -> str:
+        return self._submit(lambda host: host.screenshot(str(path), window))

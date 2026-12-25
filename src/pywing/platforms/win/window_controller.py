@@ -333,3 +333,9 @@ class Win32WindowController(WindowController):
 
     def available_monitors(self) -> list[dict[str, Any]]:
         return list(self._call("available_monitors"))
+
+    def execute_js(self, script: str, *, window: WindowRef = None) -> None:
+        self._call("execute_js", script=str(script), window=window)
+
+    def screenshot(self, path: str | Path, *, window: WindowRef = None) -> str:
+        return str(self._call("screenshot", path=str(path), window=window))

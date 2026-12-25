@@ -22,6 +22,7 @@ Read only the guide(s) relevant to the current task with the same runner:
 ```sh
 uv run pyw skills get development
 uv run pyw skills get testing
+uv run pyw skills get automation
 ```
 
 If none of the runners exists (for example after moving the checkout),

@@ -16,12 +16,12 @@ from pywing.skills import (
 
 def test_bundled_skills_have_valid_front_matter() -> None:
     skills = list_skills()
-    assert [s.name for s in skills] == ["development", "testing"]
+    assert [s.name for s in skills] == ["automation", "development", "testing"]
     for skill in skills:
         assert skill.description
         assert skill.text.startswith(f"---\nname: {skill.name}\n")
         assert f"\ndescription: {skill.description}\n" in skill.text
-    assert get_skill("development").text == skills[0].text
+    assert get_skill("development").text == skills[1].text
 
 
 def test_get_unknown_skill_raises_key_error() -> None:

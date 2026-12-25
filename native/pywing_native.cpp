@@ -347,6 +347,51 @@ __declspec(dllexport) HRESULT pn_execute_script(PnWebView* view, const wchar_t* 
               .Get());
 }
 
+__declspec(dllexport) HRESULT pn_capture_preview(PnWebView* view, const wchar_t* path) {
+  if (!view || !view->core) return E_POINTER;
+  if (!path) return E_INVALIDARG;
+  std::wstring final_path(path);
+  std::wstring tmp_path = final_path + L".partial";
+  DeleteFileW(tmp_path.c_str());
+
+  ComPtr<IStream> stream;
+  HRESULT hr = CreateStreamOnHGlobal(nullptr, TRUE, &stream);
+  if (FAILED(hr)) return hr;
+
+  auto handler = Callback<ICoreWebView2CapturePreviewCompletedHandler>(
+      [stream, final_path, tmp_path](HRESULT result) -> HRESULT {
+        if (SUCCEEDED(result)) {
+          STATSTG stat{};
+          if (SUCCEEDED(stream->Stat(&stat, STATFLAG_NONAME)) &&
+              stat.cbSize.QuadPart > 0) {
+            LARGE_INTEGER zero{};
+            stream->Seek(zero, STREAM_SEEK_SET, nullptr);
+            auto size = static_cast<ULONG>(stat.cbSize.QuadPart);
+            std::string data(size, '\0');
+            ULONG read = 0;
+            if (SUCCEEDED(stream->Read(data.data(), size, &read)) && read > 0) {
+              HANDLE file = CreateFileW(
+                  tmp_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                  FILE_ATTRIBUTE_NORMAL, nullptr);
+              if (file != INVALID_HANDLE_VALUE) {
+                DWORD written = 0;
+                BOOL ok = WriteFile(file, data.data(), read, &written, nullptr);
+                CloseHandle(file);
+                if (ok && written == read) {
+                  MoveFileExW(tmp_path.c_str(), final_path.c_str(),
+                              MOVEFILE_REPLACE_EXISTING);
+                }
+              }
+            }
+          }
+        }
+        return S_OK;
+      });
+  return view->core->CapturePreview(
+      COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, stream.Get(),
+      handler.Get());
+}
+
 __declspec(dllexport) HRESULT pn_navigate(PnWebView* view, const wchar_t* url) {
   if (!view) return E_POINTER;
   return view->core->Navigate(url);

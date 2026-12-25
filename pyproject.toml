@@ -55,6 +55,8 @@ packages = ["src/pywing"]
 "src/pywing/templates/app/.gitignore" = "pywing/templates/app/.gitignore"
 "src/pywing/skills/development/SKILL.md" = "pywing/skills/development/SKILL.md"
 "src/pywing/skills/testing/SKILL.md" = "pywing/skills/testing/SKILL.md"
+"src/pywing/skills/automation/SKILL.md" = "pywing/skills/automation/SKILL.md"
+"src/pywing/plugins/automation_probe.js" = "pywing/plugins/automation_probe.js"
 "src/pywing/templates/skills/pywing-skills/SKILL.md" = "pywing/templates/skills/pywing-skills/SKILL.md"
 "src/pywing/templates/skills/pywing-skills/agents/openai.yaml" = "pywing/templates/skills/pywing-skills/agents/openai.yaml"
 

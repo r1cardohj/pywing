@@ -698,6 +698,18 @@ def _run_ui_on_current_thread(app: App) -> None:
             return None
         if op == "current_monitor":
             return win32_monitors.current_monitor(hwnd)
+        if op == "execute_js":
+            view = state.get("view")
+            if not view:
+                raise RuntimeError("window webview is not ready")
+            native.execute_script(view, str(payload.get("script") or ""))
+            return None
+        if op == "screenshot":
+            view = state.get("view")
+            if not view:
+                raise RuntimeError("window webview is not ready")
+            native.capture_preview(view, str(payload["path"]))
+            return str(payload["path"])
         if op == "show":
             show_window_for(hwnd)
         elif op == "hide":

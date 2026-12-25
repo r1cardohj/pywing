@@ -1089,6 +1089,15 @@ class LinuxHost:
     def set_title(self, title: str, window=None) -> None:
         self._state(window).window.set_title(str(title))
 
+    def execute_js(self, script: str, window=None) -> None:
+        state = self._state(window)
+        self._send_script(state, str(script), state.id)
+
+    def screenshot(self, path, window=None) -> str:
+        from pywing.platforms.capabilities import NotSupportedError
+
+        raise NotSupportedError("webview screenshot is currently supported on Windows only")
+
     def get_title(self, window=None) -> str:
         return str(self._state(window).window.get_title() or "")
 

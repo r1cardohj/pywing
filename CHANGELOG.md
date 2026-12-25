@@ -16,11 +16,27 @@
     `pyw types` works in either mode. `index.html` uses an entry placeholder
     filled per language mode, and new variant template files are added to the
     wheel force-include manifest.
+- Live app automation (`pyw automation` + `automation` skill guide + `AutomationPlugin`):
+  - Enabled automatically under `pyw dev` or explicitly with `PYWING_AUTOMATION=1`
+    (also via `App(plugins=[AutomationPlugin()])`); `PYWING_AUTOMATION=0` forces
+    it off. Packaged runs never listen unless explicitly opted in. Local-only
+    `127.0.0.1` server with per-launch random token and discovery files under
+    `~/.pywing/automation/<pid>.json` (`PYWING_AUTOMATION_HOME` overrides).
+  - Commands: `list`, `open` (attach session), `windows`, `snapshot` (`-i`,
+    `--full`, `--json`), `click`, `press`, `fill`, `key`, `type`, `eval`,
+    `screenshot` (Windows WebView2 `CapturePreview`), `close`. `--session`
+    remembers target instance/window; refs carry their window; `--settle`
+    waits for DOM quiet and prints a compact diff since the last snapshot.
+  - Cross-platform `WindowController.execute_js(script, *, window=None)`
+    runs on the UI thread (returns no value; JS results travel back via
+    `plugin:automation|__reply`). Page probe runs fire-and-forget JS and works
+    without extra native IPC plumbing.
+
 - Agent skills support: `pyw new` and `pyw init` install a tiny `pywing-skills`
   skill stub into `.agents/skills` (with `agents/openai.yaml`) and
   `.claude/skills` (plain copies, no symlinks). Version-matched guides ship
   inside the installed pywing package and are served by `pyw skills` /
-  `pyw skills get <name>` (`development` and `testing` included). Existing
+  `pyw skills get <name>` (`development`, `testing`, and `automation` included). Existing
   projects can run `pyw skills install [dir]` to add or refresh the stub
   without touching other skills or `.claude/settings.json`.
 

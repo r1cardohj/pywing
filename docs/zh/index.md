@@ -43,6 +43,7 @@ pyw dev
 | `pyw doctor` | 检查 WebView、GTK、工具链和配置（`--json` 输出 JSON）。 |
 | `pyw skills` | 列出当前 pywing 版本自带的 agent 指南（`pyw skills get <name>` 打印全文）。 |
 | `pyw skills install` | 向 `.agents/skills` 和 `.claude/skills` 安装或更新 `pywing-skills` skill 入口。 |
+| `pyw automation` | 驱动运行中的 pywing 应用（DOM 快照、点击/输入/按键、`--settle` diff、执行 JS、Windows 截图）。 |
 
 ## 2. 目录结构
 
@@ -62,6 +63,10 @@ my-app/
 `pyw build` 把前端构建到 `dist-frontend/`，运行时通过 `pywing://localhost/` 加载。
 
 脚手架还会安装一个很小的 `pywing-skills` agent skill 入口（分别给读取 `.agents/skills` 的工具和 Claude Code 用），引导 agent 执行 `pyw skills` 按需读取指南。指南本身打包在安装的 `pywing` 里，始终与项目使用的 pywing 版本一致。已有项目可在项目根目录运行 `pyw skills install` 补装或更新入口，不会改动其它自定义 skill 或 `.claude/settings.json`。
+
+### 从脚本或 agent 驱动运行中的应用
+
+`pyw dev` 默认开启仅监听本地回环地址的自动化桥（其它方式启动可设置 `PYWING_AUTOMATION=1`，`PYWING_AUTOMATION=0` 强制关闭）。`pyw automation snapshot` 把窗口 DOM 输出为 `@e1`、`@e2` 短引用，`click`/`fill`/`press`/`key`/`type` 按引用操作，`--settle` 等 DOM 稳定后只打印变化的 diff。`eval` 执行 JS 并返回 JSON；`screenshot out.png` 保存 webview 截图（目前支持 Windows）。每次启动使用随机 token，发现文件位于 `~/.pywing/automation/`；打包后的正式应用除非显式开启否则不会监听。完整说明见 `pyw skills get automation`。
 
 ## 3. 编写 Python 命令并推送事件
 

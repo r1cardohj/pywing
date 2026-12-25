@@ -6,7 +6,7 @@ import runpy
 import shutil
 import sys
 from pathlib import Path
-from typing import Callable, TextIO, cast
+from typing import Any, Callable, TextIO, cast
 
 import click
 
@@ -928,6 +928,430 @@ def skills_install_cmd(path: Path) -> None:
     click.echo(f"Installed pywing-skills in {target}")
     for dest in written:
         click.echo(f"  {dest.relative_to(target).as_posix()}")
+
+
+def _auto_options(func=None, *, settle: bool = False):
+    def wrap(f):
+        f = click.option(
+            "--session",
+            default="default",
+            show_default=True,
+            help="Session name remembering target instance/window.",
+        )(f)
+        f = click.option(
+            "--window",
+            default=None,
+            help="Window id (int) or label; defaults to session window or primary.",
+        )(f)
+        f = click.option(
+            "--pid",
+            type=int,
+            default=None,
+            help="PID of the target running automation instance.",
+        )(f)
+        if settle:
+            f = click.option(
+                "--settle",
+                is_flag=True,
+                default=False,
+                help="Wait for DOM quiet and print diff since last snapshot/diff.",
+            )(f)
+            f = click.option(
+                "--timeout",
+                default="15s",
+                show_default=True,
+                help="Request timeout (e.g. 500ms, 15s, 20).",
+            )(f)
+        return f
+
+    return wrap(func) if func is not None else wrap
+
+
+def _auto_timeout(timeout_text: str | None, *, default: str = "15s") -> tuple[float, int]:
+    from pywing.automation_client import parse_duration_seconds
+
+    seconds = parse_duration_seconds(timeout_text or default)
+    settle_ms = max(500, min(12000, int(seconds * 1000) - 1500))
+    return seconds, settle_ms
+
+
+def _auto_target(pid: int | None, window: str | None, session: str):
+    from pywing.automation_client import load_session, resolve_instance
+
+    inst = resolve_instance(pid=pid, session=session)
+    window_ref: Any = window
+    if window is not None and isinstance(window, str) and window.strip().lstrip("-").isdigit():
+        window_ref = int(window.strip())
+    elif window is None:
+        sess = load_session(session)
+        if sess.get("pid") == inst.get("pid") and sess.get("window") is not None:
+            window_ref = sess["window"]
+    return inst, window_ref
+
+
+def _auto_handle_errors(fn):
+    from functools import wraps
+
+    from pywing.automation_client import AutomationClientError
+
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except (AutomationClientError, ValueError) as exc:
+            raise click.ClickException(str(exc)) from exc
+
+    return wrapper
+
+
+@main.group(name="automation")
+def automation_group() -> None:
+    """Inspect and drive running pywing apps (enabled by default under pyw dev)."""
+
+
+@automation_group.command("list")
+@click.option("--json", "as_json", is_flag=True, help="Print instances as JSON.")
+@_auto_handle_errors
+def automation_list_cmd(as_json: bool) -> None:
+    """List running pywing instances with automation enabled."""
+    from pywing.automation_client import format_started, list_instances
+
+    instances = list_instances()
+    if as_json:
+        click.echo(json.dumps(instances, indent=2, ensure_ascii=False, default=str))
+        return
+    if not instances:
+        click.echo("No running pywing automation instances found.")
+        return
+    for inst in instances:
+        started = format_started(inst.get("started"))
+        started_part = f" started={started}" if started else ""
+        click.echo(
+            f"pid={inst['pid']} port={inst['port']} "
+            f"{json.dumps(inst.get('title') or '', ensure_ascii=False)} "
+            f"windows={len(inst.get('windows') or [])}{started_part} cwd={inst.get('cwd') or ''}"
+        )
+
+
+@automation_group.command("open")
+@click.option("--json", "as_json", is_flag=True, help="Print session selection as JSON.")
+@_auto_options
+@_auto_handle_errors
+def automation_open_cmd(
+    pid: int | None, window: str | None, session: str, as_json: bool
+) -> None:
+    """Attach SESSION to a running instance (and optionally a default window)."""
+    from pywing.automation_client import (
+        load_session,
+        resolve_instance,
+        resolve_window_ref,
+        save_session,
+        send_request,
+    )
+
+    inst = resolve_instance(pid=pid, session=session)
+    windows = list(inst.get("windows") or [])
+    if not windows:
+        windows = list(send_request(inst, "windows", {}, timeout=5.0) or [])
+    window_id: int | None
+    if window is not None:
+        window_id = resolve_window_ref(windows, window)
+    else:
+        prev = load_session(session)
+        prev_win = prev.get("window") if prev.get("pid") == inst.get("pid") else None
+        window_id = (
+            resolve_window_ref(windows, prev_win)
+            if windows
+            else None
+        )
+    save_session(
+        session,
+        {"pid": int(inst["pid"]), "window": window_id, "port": int(inst["port"])},
+    )
+    selected = {"pid": int(inst["pid"]), "window": window_id, "session": session, "windows": windows}
+    if as_json:
+        click.echo(json.dumps(selected, indent=2, ensure_ascii=False))
+        return
+    click.echo(f"Session '{session}' attached to pid {inst['pid']} (window={window_id}).")
+    click.echo(format_windows_text_safe(windows, current=window_id))
+
+
+def format_windows_text_safe(windows: list[dict[str, Any]], current: int | None = None) -> str:
+    from pywing.automation_client import format_windows_text
+
+    return format_windows_text(windows, current=current)
+
+
+@automation_group.command("windows")
+@click.option("--json", "as_json", is_flag=True, help="Print windows as JSON.")
+@_auto_options
+@_auto_handle_errors
+def automation_windows_cmd(
+    pid: int | None, window: str | None, session: str, as_json: bool
+) -> None:
+    """List windows of the target running app."""
+    from pywing.automation_client import load_session, resolve_instance, send_request
+
+    inst = resolve_instance(pid=pid, session=session)
+    windows = list(send_request(inst, "windows", {}, timeout=5.0) or [])
+    sess = load_session(session)
+    current = sess.get("window") if sess.get("pid") == inst.get("pid") else None
+    if as_json:
+        click.echo(json.dumps(windows, indent=2, ensure_ascii=False))
+        return
+    click.echo(format_windows_text_safe(windows, current=current))
+
+
+@automation_group.command("snapshot")
+@click.option("-i", "--interactive", is_flag=True, help="Only show interactive controls.")
+@click.option("--full", is_flag=True, help="Include extra fields (id, bounds).")
+@click.option("--json", "as_json", is_flag=True, help="Print snapshot as JSON.")
+@_auto_options
+@_auto_handle_errors
+def automation_snapshot_cmd(
+    interactive: bool,
+    full: bool,
+    as_json: bool,
+    pid: int | None,
+    window: str | None,
+    session: str,
+) -> None:
+    """Print a ref-tagged snapshot of a window's DOM (baseline for later diffs)."""
+    from pywing.automation_client import send_request
+
+    inst, window_ref = _auto_target(pid, window, session)
+    result = send_request(
+        inst,
+        "snapshot",
+        {
+            "window": window_ref,
+            "interactive": interactive,
+            "full": full,
+            "session": session,
+            "timeout": 15.0,
+        },
+        timeout=20.0,
+    )
+    if as_json:
+        click.echo(json.dumps(result, indent=2, ensure_ascii=False))
+        return
+    text = str(result.get("text") or "")
+    click.echo(text if text else "(no visible elements)")
+
+
+def _auto_action_params(
+    pid: int | None,
+    window: str | None,
+    session: str,
+    timeout_text: str,
+    *,
+    settle: bool,
+) -> tuple[dict[str, Any], dict[str, Any], float]:
+    inst, window_ref = _auto_target(pid, window, session)
+    timeout_s, settle_ms = _auto_timeout(timeout_text)
+    params: dict[str, Any] = {
+        "window": window_ref,
+        "session": session,
+        "settle": settle,
+        "timeout": timeout_s,
+        "settle_timeout_ms": settle_ms,
+    }
+    return inst, params, timeout_s
+
+
+def _echo_auto_action_result(result: dict[str, Any], *, settle: bool, show_value: bool = False) -> None:
+    if show_value and "result" in result:
+        click.echo(json.dumps(result.get("result"), ensure_ascii=False))
+        if not settle:
+            return
+    if settle:
+        diff = str(result.get("diff") or "")
+        click.echo(diff if diff else "(no visible changes)")
+    else:
+        click.echo("ok")
+
+
+@automation_group.command("click")
+@click.argument("selector")
+@_auto_options(settle=True)
+@_auto_handle_errors
+def automation_click_cmd(
+    selector: str,
+    pid: int | None,
+    window: str | None,
+    session: str,
+    settle: bool,
+    timeout: str,
+) -> None:
+    """Click an element by @ref, key=<key>, or CSS selector."""
+    from pywing.automation_client import send_request
+
+    inst, params, timeout_s = _auto_action_params(pid, window, session, timeout, settle=settle)
+    params["selector"] = selector
+    result = send_request(inst, "click", params, timeout=timeout_s + 5.0)
+    _echo_auto_action_result(result, settle=settle)
+
+
+@automation_group.command("press")
+@click.argument("selector")
+@_auto_options(settle=True)
+@_auto_handle_errors
+def automation_press_cmd(
+    selector: str,
+    pid: int | None,
+    window: str | None,
+    session: str,
+    settle: bool,
+    timeout: str,
+) -> None:
+    """Press/activate a control (button click, checkbox toggle) by ref or selector."""
+    from pywing.automation_client import send_request
+
+    inst, params, timeout_s = _auto_action_params(pid, window, session, timeout, settle=settle)
+    params["selector"] = selector
+    result = send_request(inst, "press", params, timeout=timeout_s + 5.0)
+    _echo_auto_action_result(result, settle=settle)
+
+
+@automation_group.command("fill")
+@click.argument("selector")
+@click.argument("text", nargs=-1, required=True)
+@_auto_options(settle=True)
+@_auto_handle_errors
+def automation_fill_cmd(
+    selector: str,
+    text: tuple[str, ...],
+    pid: int | None,
+    window: str | None,
+    session: str,
+    settle: bool,
+    timeout: str,
+) -> None:
+    """Replace the text of a field (input, textarea, select, contenteditable)."""
+    from pywing.automation_client import send_request
+
+    inst, params, timeout_s = _auto_action_params(pid, window, session, timeout, settle=settle)
+    params["selector"] = selector
+    params["value"] = text[0] if len(text) == 1 else " ".join(text)
+    result = send_request(inst, "fill", params, timeout=timeout_s + 5.0)
+    _echo_auto_action_result(result, settle=settle)
+
+
+@automation_group.command("key")
+@click.argument("keys", nargs=-1, required=True)
+@click.option("--selector", default=None, help="Optional ref/selector to focus before pressing keys.")
+@_auto_options(settle=True)
+@_auto_handle_errors
+def automation_key_cmd(
+    keys: tuple[str, ...],
+    selector: str | None,
+    pid: int | None,
+    window: str | None,
+    session: str,
+    settle: bool,
+    timeout: str,
+) -> None:
+    """Press keyboard keys (Enter, Tab, Escape, Shift+Tab, CmdOrCtrl+A, ...)."""
+    from pywing.automation_client import send_request
+
+    inst, params, timeout_s = _auto_action_params(pid, window, session, timeout, settle=settle)
+    params["keys"] = list(keys)
+    if selector:
+        params["selector"] = selector
+    result = send_request(inst, "key", params, timeout=timeout_s + 5.0)
+    _echo_auto_action_result(result, settle=settle)
+
+
+@automation_group.command("type")
+@click.argument("text", nargs=-1, required=True)
+@_auto_options(settle=True)
+@_auto_handle_errors
+def automation_type_cmd(
+    text: tuple[str, ...],
+    pid: int | None,
+    window: str | None,
+    session: str,
+    settle: bool,
+    timeout: str,
+) -> None:
+    """Type text into the currently focused element."""
+    from pywing.automation_client import send_request
+
+    inst, params, timeout_s = _auto_action_params(pid, window, session, timeout, settle=settle)
+    params["text"] = text[0] if len(text) == 1 else " ".join(text)
+    result = send_request(inst, "type", params, timeout=timeout_s + 5.0)
+    _echo_auto_action_result(result, settle=settle)
+
+
+@automation_group.command("eval")
+@click.argument("expr", nargs=-1, required=True)
+@_auto_options(settle=True)
+@_auto_handle_errors
+def automation_eval_cmd(
+    expr: tuple[str, ...],
+    pid: int | None,
+    window: str | None,
+    session: str,
+    settle: bool,
+    timeout: str,
+) -> None:
+    """Evaluate a JavaScript expression in the window and print its JSON result."""
+    from pywing.automation_client import send_request
+
+    inst, params, timeout_s = _auto_action_params(pid, window, session, timeout, settle=settle)
+    params["expr"] = expr[0] if len(expr) == 1 else " ".join(expr)
+    result = send_request(inst, "eval", params, timeout=timeout_s + 5.0)
+    _echo_auto_action_result(result, settle=settle, show_value=True)
+
+
+@automation_group.command("screenshot")
+@click.argument("out", type=click.Path(dir_okay=False, path_type=Path))
+@click.option(
+    "--timeout",
+    default="15s",
+    show_default=True,
+    help="Request timeout (e.g. 5s, 10000ms, 20).",
+)
+@_auto_options
+@_auto_handle_errors
+def automation_screenshot_cmd(
+    out: Path,
+    pid: int | None,
+    window: str | None,
+    session: str,
+    timeout: str,
+) -> None:
+    """Save a PNG screenshot of a window's webview (currently Windows only)."""
+    from pywing.automation_client import send_request
+
+    inst, window_ref = _auto_target(pid, window, session)
+    timeout_s, _ = _auto_timeout(timeout)
+    result = send_request(
+        inst,
+        "screenshot",
+        {
+            "path": str(out.resolve()),
+            "window": window_ref,
+            "timeout": timeout_s,
+        },
+        timeout=timeout_s + 5.0,
+    )
+    click.echo(f"{result.get('path')} ({result.get('size')} bytes)")
+
+
+@automation_group.command("close")
+@click.option("--session", default="default", show_default=True)
+@_auto_handle_errors
+def automation_close_cmd(session: str) -> None:
+    """Detach SESSION from its instance (the app keeps running)."""
+    from pywing.automation_client import clear_session
+
+    removed = clear_session(session)
+    click.echo(
+        f"Session '{session}' closed (app keeps running)."
+        if removed
+        else f"Session '{session}' was not attached."
+    )
 
 
 @main.group()
