@@ -215,6 +215,19 @@ def test_prepare_command_and_router_wire_protocol() -> None:
         runtime.stop()
 
 
+def test_strict_json_input_deserializes_path_datetime_and_enum() -> None:
+    def special(p: Path, at: dt.datetime, color: Color) -> dict:
+        return {"p": str(p), "at": at.year, "color": color}
+
+    out = convert_arguments(
+        special,
+        {"p": "a/b", "at": "2026-12-25T10:00:00", "color": "red"},
+    )
+    assert isinstance(out["p"], Path)
+    assert isinstance(out["at"], dt.datetime)
+    assert out["color"] is Color.RED
+
+
 def test_unannotated_and_any_params_passthrough() -> None:
     def legacy(payload, data: Any) -> dict:
         return {"payload": payload, "data": data}

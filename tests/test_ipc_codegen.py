@@ -303,24 +303,20 @@ void check();
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
-def test_fastbuild_dependency_plan_bundles_pydantic_only_when_imported(tmp_path: Path) -> None:
+def test_fastbuild_dependency_plan_always_includes_pydantic(tmp_path: Path) -> None:
     from pywing.fastbuild.deps import resolve_dependencies
     from pywing.project import load_project
 
-    for name, body, expect_pydantic in (
-        (
-            "with-pyd",
-            "from pydantic import BaseModel\nclass M(BaseModel):\n    x: int\n",
-            True,
-        ),
-        ("without-pyd", "from dataclasses import dataclass\n@dataclass\nclass M:\n    x: int\n", False),
+    for name, body in (
+        ("with-pyd", "from pydantic import BaseModel\nclass M(BaseModel):\n    x: int\n"),
+        ("without-pyd", "from dataclasses import dataclass\n@dataclass\nclass M:\n    x: int\n"),
+        ("scalar-only", "def f(x: int) -> int:\n    return x\n"),
     ):
         src = tmp_path / name
         entry = _write_typed_project(src)
-        entry.write_text(body + "\nfrom pywing import command\n@command\ndef f(m: M) -> str:\n    return 'ok'\n", encoding="utf-8")
+        entry.write_text(body + "\nfrom pywing import command\n", encoding="utf-8")
         project = load_project(src)
         plan = resolve_dependencies(project, log=lambda _msg: None)
         pkg_names = {pkg.name.lower() for pkg in plan.packages}
-        assert ("pydantic" in pkg_names) is expect_pydantic
-        if expect_pydantic:
-            assert "pydantic-core" in pkg_names
+        assert "pydantic" in pkg_names
+        assert "pydantic-core" in pkg_names
