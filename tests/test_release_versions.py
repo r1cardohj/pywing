@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -47,7 +48,11 @@ def _write_version_tree(root: Path, python: str, npm: str) -> None:
 
 
 def test_repository_release_versions_match() -> None:
-    assert release_versions.check_versions() == ("0.1.1", "0.1.1")
+    pyproject = tomllib.loads(
+        (Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    expected = pyproject["project"]["version"]
+    assert release_versions.check_versions() == (expected, expected)
 
 
 @pytest.mark.parametrize(

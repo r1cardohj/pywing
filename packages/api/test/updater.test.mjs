@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { UPDATER_EVENT, updater, plugins } from "../dist/index.js";
+import { PYWING_API_VERSION } from "../dist/version.js";
 
 function installBridge() {
   const calls = [];
@@ -18,7 +19,7 @@ function installBridge() {
         listeners.set(event, handler);
         return () => listeners.delete(event);
       },
-      runtime: { pywingVersion: "0.1.1", protocolVersion: 1 },
+      runtime: { pywingVersion: PYWING_API_VERSION, protocolVersion: 1 },
     },
   };
   return { calls, listeners };
