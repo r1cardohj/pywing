@@ -243,7 +243,7 @@ def test_plan_repo_precedence_and_git_remote(tmp_path: Path, keypair) -> None:
     env = {"GITHUB_REPOSITORY": "env-owner/env-repo"}
     assert (
         build_publish_plan(root, env=env, git_remote="git@github.com:git/repo.git").repo
-        == "env-owner/env-repo"
+        == "acme/demo"
     )
     assert (
         build_publish_plan(
@@ -251,15 +251,8 @@ def test_plan_repo_precedence_and_git_remote(tmp_path: Path, keypair) -> None:
         ).repo
         == "cli-owner/cli-repo"
     )
-    assert (
-        build_publish_plan(
-            root,
-            env={},
-            git_remote="git@github.com:git-owner/git-repo.git",
-        ).repo
-        == "acme/demo"
-    )
     _use_non_github_feed_url(root, keypair)
+    assert build_publish_plan(root, env=env, git_remote="").repo == "env-owner/env-repo"
     assert (
         build_publish_plan(
             root,

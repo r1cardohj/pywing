@@ -477,7 +477,11 @@ def update_keygen_cmd(out_dir: Path | None, force: bool) -> None:
     default=None,
     help="Directory holding signed update-*.json and installers (default: [build] output_dir).",
 )
-@click.option("--repo", default=None, help="GitHub repository OWNER/REPO (inferred if omitted).")
+@click.option(
+    "--repo",
+    default=None,
+    help="GitHub repository OWNER/REPO (default: github.com updater.url, then GITHUB_REPOSITORY, then git origin).",
+)
 @click.option("--tag", default=None, help="Release tag (default: v<version>; must match version).")
 @click.option("--version", default=None, help="Release version override (default: updater/pyproject version).")
 @click.option("--title", default=None, help="Release title (default: tag).")

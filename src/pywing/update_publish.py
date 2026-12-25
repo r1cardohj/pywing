@@ -289,8 +289,8 @@ def build_publish_plan(
     resolved_repo: str | None = None
     lazy_candidates: list[Callable[[], str | None]] = [
         lambda: repo,
-        lambda: env_map.get("GITHUB_REPOSITORY"),
         lambda: _repo_from_github_url(plugin.url),
+        lambda: env_map.get("GITHUB_REPOSITORY"),
         lambda: _repo_from_remote_url(
             git_remote if git_remote is not None else (_git_origin_remote(project_root) or "")
         ),
