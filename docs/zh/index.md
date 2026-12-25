@@ -26,7 +26,7 @@ npm install
 pyw dev
 ```
 
-也可以直接新建子目录：`pyw new my-app`（首次 `pyw dev` 若缺少 `node_modules` 会自动执行 `npm install`）。
+也可以直接新建子目录：`pyw new my-app`（首次 `pyw dev` 若缺少 `node_modules` 会自动执行 `npm install`）。**脚手架默认生成严格 TypeScript + 类型安全 IPC 模板**（`src/main.ts`、`tsconfig.json`、预生成的 `src/generated/pywing.ts`，直接调用生成的 `api`/`events`）；传 `--js`（或显式 `--ts`）可切换回纯 JavaScript。
 
 - `pyw dev` 会启动 Vite 开发服务器并以调试模式打开原生窗口。前端修改热更新；修改 `src-pywing/` 下的 Python 文件会自动重启后端（加 `--no-reload` 可关闭）。
 
@@ -34,8 +34,8 @@ pyw dev
 
 | 命令 | 作用 |
 | --- | --- |
-| `pyw init` | 在当前目录生成脚手架（已有同名文件时拒绝覆盖）。 |
-| `pyw new my-app` | 在 `./my-app` 子目录生成脚手架。 |
+| `pyw init` | 在当前目录生成脚手架（默认 TypeScript，`--js` 生成 JavaScript；已有同名文件时拒绝覆盖）。 |
+| `pyw new my-app` | 在 `./my-app` 子目录生成脚手架（默认 `--ts`，可选 `--js`）。 |
 | `pyw dev` | 启动 Vite + 桌面窗口，后端代码改动自动重载。 |
 | `pyw build` | 执行前端构建并用 fastbuild 打包到 `dist/`。 |
 | `pyw build --bundle zip` | 打包为 `.zip`（Windows 支持 `dir`/`zip`/`installer`；macOS 支持 `app`/`dmg`/`zip`）。 |
@@ -50,7 +50,8 @@ my-app/
 ├── src-pywing/
 │   └── main.py          # Python 入口（由 [app] entry 指定）
 ├── src/                 # 前端源码（Vite 入口）
-│   └── main.js
+│   ├── main.ts          # 前端入口（--js 时为 main.js）
+│   └── generated/pywing.ts  # pyw types 生成的类型化 api / events
 ├── index.html
 └── package.json
 ```

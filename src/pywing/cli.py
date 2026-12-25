@@ -13,6 +13,7 @@ import click
 from pywing.project import DEFAULT_TOML, load_project
 
 TEMPLATES = Path(__file__).resolve().parent / "templates" / "app"
+TEMPLATE_FRONTENDS = Path(__file__).resolve().parent / "templates" / "frontend"
 
 # Top-level files/dirs written by scaffolding (excluding .gitignore, which is merged).
 _SCAFFOLD_ROOT_FILES = (
@@ -20,17 +21,19 @@ _SCAFFOLD_ROOT_FILES = (
     "vite.config.js",
     "index.html",
     "pywing.toml",
+    "tsconfig.json",
 )
 _SCAFFOLD_ROOT_DIRS = (
     "src-pywing",
     "src_pywing",
 )
-_SCAFFOLD_SRC_FILES = (
-    "main.js",
+_SCAFFOLD_SRC_SHARED_FILES = (
     "style.css",
     "assets/mascot.png",
     "assets/logo.svg",
 )
+_SCAFFOLD_SRC_TS_FILES = ("main.ts", "vite-env.d.ts")
+_SCAFFOLD_SRC_JS_FILES = ("main.js",)
 
 
 def _echo_safe(message: str = "", *, err: bool = False) -> None:
@@ -70,16 +73,23 @@ def _normalize_app_name(name: str) -> str:
     return slug
 
 
-def _find_scaffold_conflicts(target: Path) -> list[str]:
+def _find_scaffold_conflicts(target: Path, *, use_ts: bool = True) -> list[str]:
     """Return relative paths that would be overwritten by scaffolding."""
     conflicts: list[str] = []
-    for name in _SCAFFOLD_ROOT_FILES:
+    root_files = list(_SCAFFOLD_ROOT_FILES)
+    if not use_ts:
+        root_files.remove("tsconfig.json")
+    for name in root_files:
         if (target / name).exists():
             conflicts.append(name)
     for name in _SCAFFOLD_ROOT_DIRS:
         if (target / name).exists():
             conflicts.append(name)
-    for name in _SCAFFOLD_SRC_FILES:
+    src_files = (
+        list(_SCAFFOLD_SRC_SHARED_FILES)
+        + (list(_SCAFFOLD_SRC_TS_FILES) if use_ts else list(_SCAFFOLD_SRC_JS_FILES))
+    )
+    for name in src_files:
         rel = f"src/{name}"
         if (target / rel).exists():
             conflicts.append(rel)
@@ -125,7 +135,9 @@ def _copy_template_tree(src: Path, dest: Path) -> None:
             shutil.copy2(item, child)
 
 
-def _scaffold_into(target: Path, *, name: str, title: str) -> None:
+def _scaffold_into(
+    target: Path, *, name: str, title: str, use_ts: bool = True
+) -> None:
     """Copy the Vite + src-pywing template into an existing directory."""
     if not TEMPLATES.is_dir():
         raise click.ClickException(
@@ -160,32 +172,73 @@ def _scaffold_into(target: Path, *, name: str, title: str) -> None:
         encoding="utf-8",
     )
 
+    (target / "src").mkdir(parents=True, exist_ok=True)
+    if use_ts:
+        shutil.copy2(
+            TEMPLATE_FRONTENDS / "ts" / "main.ts", target / "src" / "main.ts"
+        )
+        shutil.copy2(
+            TEMPLATE_FRONTENDS / "ts" / "vite-env.d.ts",
+            target / "src" / "vite-env.d.ts",
+        )
+        shutil.copy2(
+            TEMPLATE_FRONTENDS / "ts" / "tsconfig.json",
+            target / "tsconfig.json",
+        )
+    else:
+        shutil.copy2(
+            TEMPLATE_FRONTENDS / "js" / "main.js", target / "src" / "main.js"
+        )
+        pkg_path = target / "package.json"
+        pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
+        if isinstance(pkg.get("scripts"), dict):
+            pkg["scripts"].pop("typecheck", None)
+        if isinstance(pkg.get("devDependencies"), dict):
+            pkg["devDependencies"].pop("typescript", None)
+        pkg_path.write_text(
+            json.dumps(pkg, indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
+
+    entry = "/src/main.ts" if use_ts else "/src/main.js"
     replacements = {
         "__PYWING_TITLE__": title,
         "__PYWING_NAME__": name,
+        "__PYWING_ENTRY__": entry,
     }
-    (target / "src").mkdir(parents=True, exist_ok=True)
     for rel in (
         "src-pywing/main.py",
         "index.html",
-        "src/main.js",
+        "src/main.ts" if use_ts else "src/main.js",
         "package.json",
     ):
         path = target / rel
         text = path.read_text(encoding="utf-8")
         for old, new in replacements.items():
             text = text.replace(old, new)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+    if use_ts:
+        from pywing.ipc_codegen import run_codegen_subprocess, write_types_file
+
+        payload = run_codegen_subprocess(
+            target, target / "src-pywing" / "main.py"
+        )
+        write_types_file(target / "src" / "generated" / "pywing.ts", payload["code"])
 
 
-def _echo_scaffold_next_steps(target: Path, *, cd_into: str | None = None) -> None:
+def _echo_scaffold_next_steps(
+    target: Path, *, cd_into: str | None = None, use_ts: bool = True
+) -> None:
     click.echo(f"Created {target}")
-    click.echo("  frontend: package.json + Vite (index.html, src/)")
+    kind = "TypeScript" if use_ts else "JavaScript"
+    click.echo(f"  frontend: package.json + Vite ({kind}, index.html, src/)")
     click.echo("  backend:  src-pywing/")
     click.echo("Next:")
     if cd_into:
         click.echo(f"  cd {cd_into}")
     click.echo("  pyw dev          # first run will npm install")
+    if use_ts:
+        click.echo("  npm run typecheck  # strict TypeScript check")
     click.echo("  pyw build        # vite build + fastbuild bundle")
     click.echo(
         "Needs: Node.js and a supported desktop OS (Windows, macOS, or Linux)."
@@ -208,7 +261,14 @@ def main() -> None:
     show_default=True,
     help="Directory in which to create the app folder.",
 )
-def new_cmd(name: str, parent: Path) -> None:
+@click.option(
+    "--ts/--js",
+    "use_ts",
+    default=True,
+    show_default=True,
+    help="Frontend template language: TypeScript with typed IPC (default) or JavaScript.",
+)
+def new_cmd(name: str, parent: Path, use_ts: bool) -> None:
     """Scaffold a new pywing app into a subdirectory (Vite + src-pywing)."""
     slug = _normalize_app_name(name)
     target = (parent / slug).resolve()
@@ -217,12 +277,12 @@ def new_cmd(name: str, parent: Path) -> None:
 
     target.mkdir(parents=False)
     try:
-        _scaffold_into(target, name=slug, title=name.strip() or slug)
+        _scaffold_into(target, name=slug, title=name.strip() or slug, use_ts=use_ts)
     except Exception:
         shutil.rmtree(target, ignore_errors=True)
         raise
 
-    _echo_scaffold_next_steps(target, cd_into=slug)
+    _echo_scaffold_next_steps(target, cd_into=slug, use_ts=use_ts)
 
 
 @main.command("dev")
@@ -769,18 +829,26 @@ def doctor_cmd(project_path: Path | None, as_json: bool) -> None:
     default=None,
     help="App name for pywing.toml / package.json (default: current directory name).",
 )
-def init_cmd(app_name: str | None) -> None:
+@click.option(
+    "--ts/--js",
+    "use_ts",
+    default=True,
+    show_default=True,
+    help="Frontend template language: TypeScript with typed IPC (default) or JavaScript.",
+)
+def init_cmd(app_name: str | None, use_ts: bool) -> None:
     """Scaffold a pywing app into the current directory (Vite + src-pywing).
 
     Drops package.json, Vite config, src/, src-pywing/, and pywing.toml into
-    cwd (Django-style). Refuses if those files already exist; .gitignore is
-    merged. Use `pyw new <name>` to create a subdirectory instead.
+    cwd (Django-style). Frontend defaults to strict TypeScript (`--ts`); pass
+    `--js` for plain JavaScript. Refuses if conflicting files already exist;
+    .gitignore is merged. Use `pyw new <name>` to create a subdirectory instead.
     """
     root = Path.cwd().resolve()
     slug = _normalize_app_name(app_name if app_name is not None else root.name)
     title = (app_name.strip() if app_name else None) or root.name
 
-    conflicts = _find_scaffold_conflicts(root)
+    conflicts = _find_scaffold_conflicts(root, use_ts=use_ts)
     if conflicts:
         listed = ", ".join(conflicts)
         raise click.ClickException(
@@ -789,8 +857,8 @@ def init_cmd(app_name: str | None) -> None:
             "a subdirectory."
         )
 
-    _scaffold_into(root, name=slug, title=title)
-    _echo_scaffold_next_steps(root)
+    _scaffold_into(root, name=slug, title=title, use_ts=use_ts)
+    _echo_scaffold_next_steps(root, use_ts=use_ts)
 
 
 @main.group()

@@ -27,7 +27,7 @@ npm install
 pyw dev
 ```
 
-直接新建子目录可用：`pyw new my-app`（然后 `cd my-app && pyw dev`）。
+直接新建子目录可用：`pyw new my-app`（然后 `cd my-app && pyw dev`）。脚手架默认生成严格 TypeScript 与类型化 IPC 客户端（传 `--js` 则生成纯 JavaScript）。
 
 ## 文档
 

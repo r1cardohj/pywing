@@ -6,16 +6,32 @@ import asyncio
 import os
 import platform
 from pathlib import Path
+from typing import TypedDict
 
-from pywing import App, __version__ as pywing_version, command, emit
+from pywing import App, __version__ as pywing_version, command, typed_event
 from pywing.project import resolve_app_root
 
 HERE = Path(__file__).resolve()
 ROOT = resolve_app_root(HERE)
 
 
+class AppInfo(TypedDict):
+    pywing: str
+    python: str
+    os: str
+
+
+class GreetProgressPayload(TypedDict):
+    step: int
+    total: int
+    name: str
+
+
+GreetProgress = typed_event("greet-progress", GreetProgressPayload)
+
+
 @command
-def app_info() -> dict[str, str]:
+def app_info() -> AppInfo:
     """Runtime facts shown on the welcome screen."""
     return {
         "pywing": pywing_version,
@@ -41,7 +57,7 @@ async def stream_greet(name: str = "world", steps: int = 5) -> str:
     steps = max(1, int(steps))
     for i in range(1, steps + 1):
         await asyncio.sleep(0.2)
-        emit("greet-progress", {"step": i, "total": steps, "name": name})
+        GreetProgress.emit({"step": i, "total": steps, "name": name})
     return f"Hello, {name}! (streamed {steps} events)"
 
 
