@@ -14,7 +14,8 @@ import sys
 import tomllib
 import types
 import uuid as _uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from enum import Enum
 from pathlib import Path
 from typing import (
@@ -61,10 +62,13 @@ def _ts_prop(name: str) -> str:
 
 
 def _safe_type_hints(obj: Any) -> dict[str, Any]:
+    globalns = getattr(obj, "__globals__", None)
     try:
+        if globalns is not None:
+            return get_type_hints(obj, globalns=globalns, include_extras=True)
         return get_type_hints(obj, include_extras=True)
-    except (NameError, TypeError):
-        return dict(getattr(obj, "__annotations__", {}) or {})
+    except (NameError, TypeError) as exc:
+        raise TypedIpcError(f"could not resolve type annotations for {obj!r}: {exc}") from exc
 
 
 class _TSBuilder:
@@ -439,74 +443,102 @@ def _project_types_out(root: Path, configured: str | None = None) -> Path:
     return rel if rel.is_absolute() else (root / rel)
 
 
-def collect_app_api_in_process(
-    root: Path,
-    entry: Path,
-    extra_modules: Sequence[str] = (),
-) -> tuple[dict[str, Callable[..., Any]], dict[str, Any]]:
+@contextmanager
+def _entry_module_loaded(root: Path, entry: Path) -> Iterator[None]:
+    """Import entry with sys.modules/sys.path kept alive for lazy type resolution.
+
+    TypedDict and dataclass field forward refs resolve through ``sys.modules`` when
+    ``get_type_hints`` runs, so the module must remain registered until rendering
+    finishes, not just until ``exec_module`` returns.
+    """
     from pywing.commands import get_global_registry
-    from pywing.typed_events import _EVENTS, get_typed_events
+    from pywing.typed_events import _EVENTS
 
     registry = get_global_registry()
     saved_commands = dict(registry._commands)
-    saved_events = dict(get_typed_events())
+    saved_events = dict(_EVENTS)
     root_resolved = root.resolve()
-    root_str = str(root_resolved)
     entry_parent = str(entry.parent.resolve())
     old_path = list(sys.path)
+    module_name = f"_pywing_ipc_entry_{id(entry)}"
+    had_previous = module_name in sys.modules
+    previous_module = sys.modules.get(module_name)
     try:
-        for candidate in (entry_parent, root_str):
+        for candidate in (entry_parent, str(root_resolved)):
             if candidate not in sys.path:
                 sys.path.insert(0, candidate)
-        spec = importlib.util.spec_from_file_location("_pywing_ipc_entry", entry)
+        spec = importlib.util.spec_from_file_location(module_name, entry)
         if spec is None or spec.loader is None:
             raise TypedIpcError(f"cannot load entry module: {entry}")
         module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module
-        try:
-            spec.loader.exec_module(module)
-        finally:
-            sys.modules.pop(spec.name, None)
-        for mod_name in extra_modules:
-            importlib.import_module(mod_name)
-
-        def in_project(src_file: str | None) -> bool:
-            if not src_file:
-                return False
-            try:
-                return Path(src_file).resolve().is_relative_to(root_resolved)
-            except OSError:
-                return False
-
-        collected: dict[str, Callable[..., Any]] = {}
-        for name, handler in sorted(list(registry._commands.items())):
-            if name.startswith("plugin:"):
-                continue
-            fn = getattr(handler, "__func__", handler)
-            try:
-                src = inspect.getsourcefile(fn) or inspect.getsourcefile(handler)
-            except (TypeError, OSError):
-                src = None
-            if src and in_project(src):
-                collected[name] = handler
-
-        events: dict[str, Any] = {}
-        for name, evt in sorted(list(get_typed_events().items())):
-            if name.startswith("pywing:"):
-                continue
-            if in_project(getattr(evt, "_source_file", None)):
-                events[name] = evt
-        return collected, events
+        sys.modules[module_name] = module
+        spec.loader.exec_module(module)
+        yield
     except TypedIpcError:
         raise
     except Exception as exc:
         raise TypedIpcError(f"importing app modules failed: {exc}") from exc
     finally:
         sys.path[:] = old_path
+        if had_previous and previous_module is not None:
+            sys.modules[module_name] = previous_module
+        else:
+            sys.modules.pop(module_name, None)
         registry._commands.clear()
         registry._commands.update(saved_commands)
         _EVENTS.clear()
         _EVENTS.update(saved_events)
+
+
+def _collect_from_loaded(
+    root: Path,
+    entry: Path,
+    extra_modules: Sequence[str],
+) -> tuple[dict[str, Callable[..., Any]], dict[str, Any]]:
+    from pywing.commands import get_global_registry
+    from pywing.typed_events import get_typed_events
+
+    for mod_name in extra_modules:
+        importlib.import_module(mod_name)
+
+    root_resolved = root.resolve()
+
+    def in_project(src_file: str | None) -> bool:
+        if not src_file:
+            return False
+        try:
+            return Path(src_file).resolve().is_relative_to(root_resolved)
+        except OSError:
+            return False
+
+    collected: dict[str, Callable[..., Any]] = {}
+    for name, handler in sorted(list(get_global_registry()._commands.items())):
+        if name.startswith("plugin:"):
+            continue
+        fn = getattr(handler, "__func__", handler)
+        try:
+            src = inspect.getsourcefile(fn) or inspect.getsourcefile(handler)
+        except (TypeError, OSError):
+            src = None
+        if src and in_project(src):
+            collected[name] = handler
+
+    events: dict[str, Any] = {}
+    for name, evt in sorted(list(get_typed_events().items())):
+        if name.startswith("pywing:"):
+            continue
+        if in_project(getattr(evt, "_source_file", None)):
+            events[name] = evt
+    return collected, events
+
+
+def collect_app_api_in_process(
+    root: Path,
+    entry: Path,
+    extra_modules: Sequence[str] = (),
+) -> tuple[dict[str, Callable[..., Any]], dict[str, Any]]:
+    with _entry_module_loaded(root, entry):
+        return _collect_from_loaded(root, entry, extra_modules)
 
 
 def collect_commands_in_process(
@@ -522,8 +554,9 @@ def collect_and_render(
     entry: Path,
     extra_modules: Sequence[str] = (),
 ) -> tuple[str, int, int, int]:
-    commands, events = collect_app_api_in_process(root, entry, extra_modules)
-    code, cmd_count, type_count = render_typescript(commands, events)
+    with _entry_module_loaded(root, entry):
+        commands, events = _collect_from_loaded(root, entry, extra_modules)
+        code, cmd_count, type_count = render_typescript(commands, events)
     return code, cmd_count, type_count, len(events)
 
 
