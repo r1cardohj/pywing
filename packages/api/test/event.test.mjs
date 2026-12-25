@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
 
 import { event } from "../dist/index.js";
+import { PYWING_API_VERSION } from "../dist/version.js";
 
 afterEach(() => {
   delete globalThis.window;
@@ -12,7 +13,7 @@ function installEventBridge() {
   const unlistenCalls = [];
   globalThis.window = {
     pywing: {
-      runtime: { pywingVersion: "0.1.2", protocolVersion: 1 },
+      runtime: { pywingVersion: PYWING_API_VERSION, protocolVersion: 1 },
       listen(name, cb) {
         if (!handlers.has(name)) handlers.set(name, new Set());
         handlers.get(name).add(cb);
