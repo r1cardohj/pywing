@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.4
+
 - Validate and serialize command return values from return type annotations
   (FastAPI `response_model` style, via `pywing.typed_ipc.serialize_return`):
   concrete return annotations (e.g. `-> WriteResult`, `-> list[Model]`) validate

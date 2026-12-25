@@ -1,7 +1,7 @@
 import { InvokeError } from "./errors.js";
 import type { PywingBridge } from "./types.js";
 
-export const PYWING_API_VERSION = "0.1.3";
+export const PYWING_API_VERSION = "0.1.4";
 export const BRIDGE_PROTOCOL_VERSION = 1;
 
 const STABLE_VERSION = /^\d+\.\d+\.\d+$/;
