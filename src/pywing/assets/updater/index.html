@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Software Update</title>
+    <link rel="stylesheet" href="updater.css" />
+    <script src="updater.js" defer></script>
+  </head>
+  <body>
+    <main class="root" id="root">
+      <div class="top" id="top-row">
+        <img id="app-icon" class="app-icon" src="icon.png" alt="" width="64" height="64" />
+        <div class="body" id="body">
+          <h1 class="title" id="title">Software Update</h1>
+          <p class="message" id="message" hidden></p>
+          <div class="bar-wrap" id="bar-wrap" hidden>
+            <progress id="progress" max="100" value="0"></progress>
+          </div>
+          <p class="detail" id="detail" hidden></p>
+          <div class="notes-wrap" id="notes-wrap" hidden>
+            <div class="notes-label" id="notes-label">Release Notes:</div>
+            <div class="notes-panel" id="notes-panel">
+              <div class="notes-body" id="notes-body"></div>
+            </div>
+          </div>
+          <label class="checkbox-row" id="checkbox-row" hidden>
+            <input type="checkbox" id="auto-downloads" />
+            <span id="auto-downloads-label"></span>
+          </label>
+        </div>
+      </div>
+      <footer class="footer" id="footer">
+        <div class="btn-group" id="aside-buttons"></div>
+        <div class="spacer"></div>
+        <div class="btn-group" id="right-buttons"></div>
+      </footer>
+    </main>
+  </body>
+</html>

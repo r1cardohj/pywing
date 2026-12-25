@@ -21,11 +21,13 @@ const stableExports = [
 ].sort();
 
 const experimentalExports = [
+  "UPDATER_EVENT",
   "fs",
   "globalShortcut",
   "listWindows",
   "menu",
   "openWindow",
+  "updater",
 ].sort();
 
 test("public exports match the 0.1 stability inventory", () => {

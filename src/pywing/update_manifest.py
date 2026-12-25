@@ -16,7 +16,7 @@ import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from packaging.version import InvalidVersion, Version
 
@@ -248,6 +248,9 @@ def verify_manifest(
     if not isinstance(url, str) or not _valid_asset_url(url):
         raise UpdateManifestError(f"manifest url is unsafe or invalid: {url!r}")
 
+    if "notes" in manifest and not isinstance(manifest["notes"], str):
+        raise UpdateManifestError("manifest notes must be a string when present")
+
     return dict(manifest)
 
 
@@ -304,6 +307,48 @@ def validate_feed_url(raw: str) -> str:
     if parsed.scheme == "http" and (parsed.hostname or "").lower() not in LOOPBACK_HOSTS:
         raise ValueError("updater url must use https (http is allowed only for loopback hosts)")
     return text.rstrip("/") + "/"
+
+
+def default_app_id(name: str, bundle_id: str | None = None) -> str:
+    if isinstance(bundle_id, str) and bundle_id.strip():
+        return bundle_id.strip()
+    safe = re.sub(r"[^A-Za-z0-9.-]+", "-", name).strip("-.") or "app"
+    return f"com.pywing.{safe}"
+
+
+def update_platform_tokens() -> tuple[str, str]:
+    import platform
+    import sys
+
+    if sys.platform == "win32":
+        plat = "windows"
+    elif sys.platform == "darwin":
+        plat = "macos"
+    elif sys.platform.startswith("linux"):
+        plat = "linux"
+    else:
+        plat = sys.platform or "unknown"
+    machine = platform.machine().lower()
+    arch = (
+        "arm64"
+        if machine in {"arm64", "aarch64"}
+        else "x64"
+        if machine in {"x86_64", "amd64", "x64"}
+        else machine or "unknown"
+    )
+    return plat, arch
+
+
+def validate_download_url(url: str) -> str:
+    if not isinstance(url, str) or not _valid_asset_url(url):
+        raise UpdateManifestError("update download URL is not an allowed https or loopback http URL")
+    return url
+
+
+def resolve_update_url(base_url: str, relative_or_absolute: str) -> str:
+    """Join a manifest/asset reference and re-validate transport and safety."""
+    resolved = urljoin(base_url, relative_or_absolute)
+    return validate_download_url(resolved)
 
 
 def feed_filename(platform: str, arch: str) -> str:

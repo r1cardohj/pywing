@@ -262,7 +262,7 @@ Or in Python: `App(plugins=[dialogs(), clipboard(), ...])` using factories from 
 | `global_shortcut` | `globalShortcut` | `register("Ctrl+Shift+K", (e) => ...)` (or array of accelerators), `unregister(...)`, `unregisterAll()`, `isRegistered(key)`. `e` is `{ shortcut, id, state: "Pressed" \| "Released" }` — handle only `"Pressed"` for one-shot actions. OS-wide shortcuts; on Linux requires X11 (`XGrabKey`). |
 | `single_instance` | via `listen` / Python options | Focuses the existing window on second launch and emits `"second-instance"` with `{ args: string[], cwd: string }`. Custom Python callback: `App(plugins=[single_instance(on_second_instance=cb)])` (`from pywing.plugins.single_instance import single_instance`). |
 | `fs` (Experimental) | `fs` (also `plugins.fs`) | Opt-in sandboxed UTF-8 file access; disabled by default and requires configured `roots`. See below. |
-| `updater` (Experimental) | `invoke` / `plugin("updater")` for now | Official signed-update plugin. This slice provides signed manifest builds, `update-keygen`, and `plugin:updater\|info`; network check/download/install methods land in the next slice. |
+| `updater` (Experimental) | `updater` (also `plugins.updater`) | Signed auto-update with a built-in Sparkle-style update window: `updater.openWindow()` or `updater.check()`, download, skip version, and in-place Inno upgrade + relaunch. See below. |
 
 Namespace helpers: `plugins.list()` → enabled plugin names; `plugins.isAvailable(name)` (also exported standalone as `listPlugins()`, `isPluginAvailable()`, and `plugins.dialogs` etc. are the same objects).
 
@@ -314,9 +314,9 @@ if (path) {
 }
 ```
 
-### `updater` signed-update plugin (Experimental, stage 1)
+### `updater` auto-update plugin (Experimental)
 
-`updater` is an official opt-in plugin built in reviewable slices. This first slice delivers the **update trust-root configuration, Ed25519 key generation, build-time signed update manifests, and verification helpers**. Runtime network check/download/install commands (`plugin:updater|check`, etc.) and a typed JS `updater` namespace come in the next slice and are not yet present.
+`updater` is an official opt-in plugin providing **Ed25519-signed update manifest builds, `update-keygen`, typed check/download/install APIs, and a built-in Sparkle-style default update window** (modeled on mygo / Sparkle's layout and interaction). One-click installation currently supports **Windows Inno Setup installations**; checking, verification, and downloading work cross-platform.
 
 Install the optional crypto dependency (fastbuild bundles `cryptography` into apps only when the `updater` plugin is enabled):
 
@@ -337,13 +337,20 @@ By default keys are written to **`~/.pywing/keys/` (outside your project to avoi
 
 ```toml
 [build]
-bundle = "installer"   # stage 1 emits update manifests for Windows installer builds
+bundle = "installer"   # one-click install currently targets Windows installer builds
 
 [plugins.updater]
 url = "https://github.com/you/my-app/releases/latest/download/"  # feed directory URL (trailing / normalized)
 public_key = "..."      # required: base64 public key from pyw update-keygen
 channel = "stable"      # default stable; starts with [A-Za-z0-9], may contain . _ -
 version = "0.2.0"       # optional PEP 440 override; defaults to pyproject.toml [project].version
+# app_id = "com.example.myapp"  # optional identity override; defaults to app.bundle_id / bundle metadata
+# app_name = "My App"           # display name in window text; defaults to app title
+# icon = "assets/icon.png"      # optional 64px left icon (relative to app dir or absolute path)
+# auto_check = false            # background auto checks (default false; try manual menu/button first)
+# check_interval_hours = 24     # background check interval in hours (0.01..720, default 24)
+# timeout = 15                  # network timeout seconds (1..120, default 15)
+# language = "auto"             # "auto" (system locale, en / zh-CN) | "en" | "zh-CN"
 ```
 
 - `url` must be **https** (`http` is allowed only for loopback hosts `127.0.0.1`/`localhost`/`::1` during local testing) and must not contain credentials, query strings, or fragments. It is the feed **directory base URL**: clients will fetch `<url>update-<platform>-<arch>.json`.
@@ -351,19 +358,69 @@ version = "0.2.0"       # optional PEP 440 override; defaults to pyproject.toml 
   - `PYWING_UPDATE_PRIVATE_KEY` — base64 private key value (recommended for CI secrets);
   - `PYWING_UPDATE_PRIVATE_KEY_FILE` — path to a `.key` file containing the base64 value (handy locally; inline env var wins);
   - `PYWING_UPDATE_REQUIRE_KEY=1` (or `true`) — fail the build if no private key is configured. By default a build with no key still produces the installer and logs that the signed manifest was skipped.
-- Before signing, the builder checks that the public key derived from the private key matches `public_key`. `pyw build --bundle installer` (Windows) writes **`update-windows-x64.json`** alongside the installer in `dist/`. Other bundle formats are skipped with a log note in stage 1.
-- The builder also writes `app/updater-info.json` inside the bundle with `{ version, app_id, channel, platform, arch }` so the packaged plugin resolves its running version without needing `pyproject.toml`; that file is covered by `build-manifest.json`'s file hashes.
+- Before signing, the builder checks that the public key derived from the private key matches `public_key`. `pyw build --bundle installer` (Windows) writes **`update-windows-x64.json`** alongside the installer in `dist/`. Other bundle formats are skipped for now with a log note. If `updater` is enabled but this build is unsigned (or format unsupported), any stale manifest in `dist/` is removed so an old signature never sits next to a new unsigned installer.
+- Feed and installer outputs are staged before replacing existing outputs: signing errors leave previous installer and manifest files intact.
+- The builder also writes `app/updater-info.json` inside the bundle with `{ version, app_id, channel, platform, arch, launcher, app_name }` so the packaged plugin resolves its running version and launcher without `pyproject.toml`; that file is covered by `build-manifest.json`'s file hashes. If you register `updater(...)` programmatically via `App(plugins=[...])` without `[plugins.updater]` in TOML, fastbuild's static config scan cannot see the plugin table — add `include_packages = ["cryptography"]` under `[build]` yourself (prefer TOML `[plugins.updater]` so dependencies are collected automatically).
 
 3. Manifest format and replay protection:
 
-- Fields: `schema` (`1`), `app_id` (`[app].bundle_id` or default `com.pywing.<name>`), `channel`, `platform` (`windows`), `arch` (`x64`), `version` (normalized PEP 440), `published_at` (UTC ISO timestamp), `kind` (`"inno-installer"`), `url` (installer filename, e.g. `demo-setup.exe` — a stable name works with GitHub `releases/latest/download/`), `size` (bytes), `sha256` (lowercase hex), and `signature` (base64 of the 64-byte Ed25519 signature).
-- Signed bytes are `"pywing-update-manifest-v1\n"` (domain separator) plus the **canonical JSON** of all fields except `signature` (sorted keys, compact separators, UTF-8, no NaN/Infinity). `app_id`, `channel`, `platform`, and `arch` are signed so manifests cannot be replayed across apps, channels, or architectures.
-- Default Inno output is `<name>-setup.exe` (override with `[build].artifact_name` — `url` tracks the actual filename). Upload both the installer and `update-windows-x64.json` to a GitHub Release. Stage 1 uses HTTPS transport plus signed SHA-256/size verification; Windows `signtool` code signing, if configured separately, is complementary.
+- Fields: `schema` (`1`), `app_id` (`app.bundle_id` or builder default), `channel`, `platform` (`windows`), `arch` (`x64`), `version` (normalized PEP 440), `published_at` (UTC ISO timestamp), `kind` (`"inno-installer"`), `url` (installer filename, e.g. `demo-setup.exe` — a stable name works with GitHub `releases/latest/download/`), `size` (bytes), `sha256` (lowercase hex), optional `notes` (auto-extracted by the builder from `CHANGELOG.md` under `## <version>` or `## [version]`, capped at 12000 chars), and `signature` (base64 of the 64-byte Ed25519 signature).
+- Signed bytes are `"pywing-update-manifest-v1\n"` (domain separator) plus the **canonical JSON** of all fields except `signature` (sorted keys, compact separators, UTF-8, no NaN/Infinity). `app_id`, `channel`, `platform`, `arch` (and `notes` and any other non-signature fields) are all signed, preventing cross-app/channel/platform replay and rollback tampering.
+- Default Inno output is `<name>-setup.exe` (override with `[build].artifact_name` — `url` tracks the actual filename). Upload the installer and `update-windows-x64.json` to a GitHub Release. Transport requires **HTTPS** (loopback HTTP only for tests), downloads are verified against **SHA-256 and byte size**, and Windows `signtool` code signing (if configured separately) is complementary.
 
-4. Interfaces available in this slice:
+4. Typed frontend API (`import { updater, UPDATER_EVENT } from "@pywing/api"`, Experimental; also `plugins.updater`):
 
-- IPC info command (the only plugin command registered so far): `invoke("plugin:updater|info")` (or `plugin("updater").info()`), returning `{ plugin, url, channel, version, app_id, platform, arch, public_key }`. Or construct in Python: `from pywing.plugins.updater import updater` → `App(plugins=[updater(public_key=..., url=...)])`.
-- Python verification and version helpers (from `pywing.update_manifest`):
+```js
+import { updater, UPDATER_EVENT } from "@pywing/api";
+
+// Open or focus pywing's built-in update window (autoCheck defaults to true).
+const winId = await updater.openWindow({ autoCheck: true });
+
+// Custom UIs can drive updates directly. All methods resolve to UpdaterState
+// snapshots — network/signature/hash failures resolve with state: "error"
+// and an `error` message rather than rejecting.
+const s = await updater.check({ userInitiated: true });
+if (s.state === "available") {
+  // await updater.download(); await updater.install(); // or use the default window
+}
+
+const unlisten = updater.onEvent((state) => {
+  // state.state: idle | checking | available | downloading | downloaded |
+  //              installing | up-to-date | cancelled | error
+  // state.progress: 0..1 or null; state.speedBytesPerSec: download speed
+});
+// Or listen(UPDATER_EVENT, (e) => ...) directly (UPDATER_EVENT === "updater-event").
+```
+
+| Method | Notes |
+| --- | --- |
+| `updater.info()` | Returns the current `UpdaterState` snapshot (config, `version`, `availableVersion`, `notes`, `progress`, `speedBytesPerSec`, `downloadedBytes`/`totalBytes`, `skippedVersion`, `automaticChecks`, `automaticDownloads`, localized `strings`, etc.). |
+| `updater.check({ userInitiated?: boolean })` | Fetches `<url>update-<platform>-<arch>.json` (≤ 1 MiB), verifies Ed25519 signature before field checks, pins `app_id`/`channel`/`platform`/`arch`, and rejects non-newer versions via PEP 440 (anti-rollback). `userInitiated` defaults to `true`: manual checks still show a skipped version; background checks with `userInitiated: false` suppress a skipped version but show newer versions. Every new check clears previous pending/downloaded targets so failed or tampered checks cannot leave an old installer ready. |
+| `updater.openWindow({ autoCheck?: boolean })` | Opens or focuses the built-in update window (non-resizable, auto-centered, compact status size vs 620×440 release size auto-fitted). Returns window id. |
+| `updater.download({ version?: string })` | Downloads the asset verified by the last `check` (**callers cannot pass arbitrary URLs or file paths**). Streams to `.part`, verifies size + SHA-256, atomically renames; a cached file with matching SHA-256 is reused without re-downloading. Cancelling removes `.part`. |
+| `updater.cancelDownload()` | Cancels an in-progress download (`false` when none is running). |
+| `updater.install({ version?: string })` | Re-verifies SHA-256/size of the downloaded `.exe` before launching. Supported only in **packaged Windows Inno installer installations** (requires `updater-info.json` and launcher metadata; unpackaged/dev builds return `state: "error"`). Enters `installing` and cleanly quits the old app after ~0.6s. |
+| `updater.skipVersion({ version?: string })` | Persists skipped version in user preferences (`pywing-updater/.../preferences.json`). Background checks skip it; newer versions still show. |
+| `updater.setAutomaticChecks(enabled)` / `updater.setAutomaticDownloads(enabled)` | Persist background-check and automatic-download preferences. Background auto checks run only when enabled (10s after startup when not in a dev session, then every `check_interval_hours`). |
+| `updater.onEvent(cb)` | Subscribes to status/progress events, returning an unsubscribe function (`listen(UPDATER_EVENT, ...)` equivalent). |
+
+Matching snake_case methods exist on the Python plugin instance (`user_initiated`, `auto_check`), or call `invoke("plugin:updater|check", { user_initiated: true })`. Works with `MockRuntime` (full plugin lifecycle).
+
+5. Built-in default update window (modeled on mygo / Sparkle):
+
+- Flat dialog surface (white on Windows, automatic dark theme), a **64×64 app icon** on the left (built-in update icon by default, custom `icon` option or `icon.png` resource) and a right column with **bold 13px title**, natural version sentence (e.g. `"{app} {version} is now available—you have {current}. Would you like to install it now?"`), progress bar (with `done / total` and speed detail while downloading), small muted error detail, **`Release Notes:` bold 11px label + white 1px-bordered scrolling notes panel** (safe Markdown rendering: heading sizes, list markers, code blocks, quotes, bold/inline code — all via DOM `textContent`), and the automatic-downloads checkbox on available prompts.
+- Sparkle button arrangement and keys: left **Skip This Version** secondary button; right **Remind Me Later** (`Escape`) and blue **Install Update** primary button (`Enter`); checking/downloading show a right **Cancel** (closes window and cancels download); installing disables Cancel; up-to-date / error show a single right **OK** (`Enter`/`Escape`). Content area auto-fits to **620×440** for release notes views and **~480×138–158** for status views, centered; Windows converts client→outer size in physical pixels so DPI scaling is handled.
+- `language = "auto"` follows the OS locale: Simplified Chinese systems get Chinese strings and a `"软件更新"` title, others English; force `"en"` or `"zh-CN"` explicitly if desired. English and zh-CN strings match mygo's wording.
+- Served from trusted `pywing://localhost/__pywing_updater__/index.html` backed by pywing's own bundled assets (`..`/encoded traversal and unknown filenames rejected). Strict CSP (`default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'` — no inline scripts, no page network access), so remote `notes` can never execute script.
+
+6. Install and relaunch mechanics (Windows Inno in-place upgrade):
+
+- SHA-256 and size are re-checked immediately before launching.
+- The plugin spawns a hidden **PowerShell helper outside the app directory** (`-EncodedCommand` UTF-16LE base64, no temp `.ps1` file needed): it first waits up to 60s for the old app PID to exit (writes `app-still-running` and exits if still running), then runs the installer synchronously with `/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG=...`.
+- Inno scripts include `CloseApplications=yes` and a stable AppId for in-place upgrade preserving `%APPDATA%` user data. On exit code `0` or `3010` the helper starts the installed launcher (`<InstallDir>\<name>.exe`); non-zero codes are recorded without relaunching a half-installed app.
+- Diagnostic files live in the download cache dir (default `%LOCALAPPDATA%/pywing-updater/<app_id>/downloads/<version>/`, override root via `PYWING_UPDATER_DATA_DIR`): `install-result.log` (exit code or `app-still-running`) and `inno-setup.log` (Inno installer log).
+
+7. Python verification and version helpers (from `pywing.update_manifest`):
 
 ```python
 from pywing.update_manifest import verify_manifest, is_newer_version, UpdateManifestError
@@ -454,7 +511,7 @@ mockInvoke(async (cmd, args) => {
 | --- | --- |
 | `[app]` | `name`, `entry` (`src-pywing/main.py`), `title`, `width`, `height`, `url`, `frontend_dir` |
 | `[security]` | `remote_origins` — list of https origins allowed to load and call IPC (empty by default) |
-| `[plugins]` | `dialogs = true`, `clipboard = true`, `notifications = true`, `single_instance = true`, `global_shortcut = true`; or `[plugins.fs]` with `roots = [...]` and permission options; or `[plugins.updater]` with `public_key`, `url`, `channel`, `version` (Experimental, see above); or `[plugins.<name>]` with `factory = "module:attr"` plus factory options |
+| `[plugins]` | `dialogs = true`, `clipboard = true`, `notifications = true`, `single_instance = true`, `global_shortcut = true`; or `[plugins.fs]` with `roots = [...]` and permission options; or `[plugins.updater]` with `public_key`, `url`, `channel`, `version`, `app_id`, `app_name`, `icon`, `auto_check`, `language` (Experimental, see above); or `[plugins.<name>]` with `factory = "module:attr"` plus factory options |
 | `[build]` | `output` (`dist`), `frontend_dir` (`src`), `frontend_dist` (`dist-frontend`), `dev_url`, `before_dev_command`, `before_build_command`, `bundle` (`dir`/`zip`/`app`/`dmg`/`installer`), `files` (glob patterns, `!` excludes), `extra_resources` (string path or `{ source, destination }`), `include_packages`, `exclude_packages`, `icon`, `publisher` |
 
 Packaging options beyond these (hooks, signing identities, pruning toggles, bytecode settings) are available for advanced builds; run `pyw doctor` to validate your environment and config first.

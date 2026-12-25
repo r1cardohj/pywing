@@ -259,7 +259,7 @@ jobs:
   gui-smoke:
     name: gui-smoke (windows-latest)
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -279,6 +279,18 @@ jobs:
       - run: uv run python scripts/smoke_browser_accelerators.py
       - run: uv run python scripts/smoke_menu_runtime.py
       - run: uv run python scripts/smoke_close_request.py
+      - name: Ensure Inno Setup is available for updater E2E
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          )
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not ($candidates | Where-Object { Test-Path $_ })) {
+            choco install innosetup --no-progress -y
+          }
+      - name: Updater real install, window check and in-place upgrade E2E
+        run: uv run python scripts/smoke_updater_e2e.py
 
   linux-gui-smoke:
     name: gui-smoke (ubuntu-24.04)
