@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.1.5
+
+- Fix `pyw types` failing with `unsupported command type annotation ForwardRef(...)`
+  when `from __future__ import annotations` is used and a `TypedDict` (or dataclass)
+  field references a sibling model in the entry module (`list[OtherModel]` etc.):
+  entry module now stays registered in `sys.modules` throughout rendering,
+  functions pass explicit `globalns`, and unresolved annotations raise a clear
+  `TypedIpcError` instead of raw `ForwardRef` strings.
+
 ## 0.1.4
 
 - Validate and serialize command return values from return type annotations
