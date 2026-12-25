@@ -108,3 +108,21 @@ def test_emit_is_thread_safe() -> None:
         thread.join()
 
     assert len(sent) == 8 * 25
+
+
+def test_early_event_buffer_fifo_cap_and_discard() -> None:
+    from pywing.events import EarlyEventBuffer, is_event_payload
+
+    buf = EarlyEventBuffer(max_per_window=3)
+    for i in range(5):
+        buf.buffer(10, {"seq": i})
+    buf.buffer(20, {"seq": 99})
+
+    assert buf.drain(10) == [{"seq": 2}, {"seq": 3}, {"seq": 4}]
+    assert buf.drain(10) == []
+    buf.discard(20)
+    assert buf.drain(20) == []
+
+    assert is_event_payload({"event": "x", "payload": 1}) is True
+    assert is_event_payload({"id": 3, "ok": True, "result": 1}) is False
+    assert is_event_payload({"ok": True}) is False

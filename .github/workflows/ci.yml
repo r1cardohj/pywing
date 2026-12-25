@@ -328,6 +328,10 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x720x24" \
             .venv/bin/python scripts/smoke_linux_gui.py \
             "${{ runner.temp }}/linux-gui-smoke"
+      - name: Run WebKitGTK early and live event smoke
+        run: |
+          xvfb-run -a -s "-screen 0 1280x720x24" \
+            .venv/bin/python scripts/smoke_events.py
       - name: Upload Linux GUI diagnostics
         if: always()
         uses: actions/upload-artifact@v4

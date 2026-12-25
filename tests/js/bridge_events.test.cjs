@@ -21,7 +21,7 @@ const source = fs
   .replaceAll("__PYWING_VERSION__", packageVersion)
   .replaceAll("__PYWING_PROTOCOL_VERSION__", "1");
 
-function createBridge(platform = "webview2") {
+function createBridge(platform = "webview2", documentStub = null) {
   const handlers = [];
   const posted = [];
   const errors = [];
@@ -47,6 +47,7 @@ function createBridge(platform = "webview2") {
   }
   const context = vm.createContext({
     window,
+    ...(documentStub ? { document: documentStub } : {}),
     // Keep listener failures out of the test output.
     console: { error: (...args) => errors.push(args) },
     Event: class Event {
@@ -106,6 +107,68 @@ async function main() {
     unlisten();
     bridge.receive({ event: "tick" });
     assert.equal(count, 1);
+  }
+
+  // Events arriving before DOMContentLoaded with no listener are buffered and
+  // flushed in order on DOMContentLoaded; leftovers without listeners drop.
+  {
+    let domReadyCb = null;
+    const doc = {
+      readyState: "loading",
+      addEventListener(type, cb) {
+        if (type === "DOMContentLoaded") domReadyCb = cb;
+      },
+    };
+    const bridge = createBridge("webview2", doc);
+    const early = [];
+    const orphans = [];
+    bridge.receive({ event: "early", payload: { n: 1 } });
+    bridge.receive({ event: "early", payload: { n: 2 } });
+    bridge.receive({ event: "orphan", payload: { n: 99 } });
+    assert.equal(early.length, 0);
+
+    // A listener registered before DOMContentLoaded receives immediate events
+    // without waiting for flush, and buffered ones flush on DOMContentLoaded.
+    bridge.pywing.listen("early", (ev) => early.push(ev.payload.n));
+    assert.equal(early.length, 0);
+
+    // Already-subscribed events bypass the pre-DOM buffer immediately.
+    bridge.pywing.listen("live", (ev) => early.push(ev.payload.n));
+    bridge.receive({ event: "live", payload: { n: 50 } });
+    assert.deepEqual(early, [50]);
+
+    assert.equal(typeof domReadyCb, "function");
+    doc.readyState = "interactive";
+    domReadyCb();
+    assert.deepEqual(early, [50, 1, 2]);
+
+    // After DOM ready, late listeners do not receive leftover orphans, and new
+    // unlistened events drop immediately (unlisten semantics unchanged).
+    assert.equal(orphans.length, 0); // buffered "orphan" had no listener at flush time
+    bridge.receive({ event: "late-unheard", payload: { n: 100 } });
+    bridge.pywing.listen("late-unheard", (ev) => orphans.push(ev.payload));
+    assert.equal(orphans.length, 0); // post-DOM unlistened events are not buffered
+  }
+
+  // Pre-DOM backlog is bounded (keeps newest 500 messages).
+  {
+    let domReadyCb = null;
+    const doc = {
+      readyState: "loading",
+      addEventListener(_type, cb) {
+        domReadyCb = cb;
+      },
+    };
+    const bridge = createBridge("webview2", doc);
+    for (let i = 0; i < 510; i += 1) {
+      bridge.receive({ event: "cap", payload: { i } });
+    }
+    const got = [];
+    bridge.pywing.listen("cap", (ev) => got.push(ev.payload.i));
+    domReadyCb();
+    assert.equal(got.length, 500);
+    assert.equal(got[0], 10);
+    assert.equal(got[499], 509);
   }
 
   // Events are scoped by name; unknown events are ignored.
