@@ -5,7 +5,22 @@ export async function invoke<T = unknown>(
   cmd: string,
   args?: Record<string, unknown>
 ): Promise<T> {
-  return requireBridge().invoke<T>(cmd, args);
+  try {
+    return await requireBridge().invoke<T>(cmd, args);
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      "code" in err &&
+      typeof (err as { code?: unknown }).code === "string"
+    ) {
+      throw new InvokeError(
+        err.message,
+        (err as Error & { code: string }).code,
+        (err as Error & { details?: unknown }).details
+      );
+    }
+    throw err;
+  }
 }
 
 export function isBridgeAvailable(): boolean {

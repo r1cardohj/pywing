@@ -192,6 +192,23 @@ test("invoke delegates to the injected bridge", async () => {
   assert.deepEqual(calls[0], { name: "invoke", args: ["greet", { name: "Ada" }] });
 });
 
+test("invoke converts bridge errors carrying code and details into InvokeError", async () => {
+  const { bridge } = installMockBridge();
+  bridge.invoke = () =>
+    Promise.reject(
+      Object.assign(new Error("invalid command arguments"), {
+        code: "validation_error",
+        details: { issues: [{ path: ["req"], message: "bad" }] },
+      })
+    );
+  await assert.rejects(invoke("move_file"), (error) => {
+    assert.ok(error instanceof InvokeError);
+    assert.equal(error.code, "validation_error");
+    assert.deepEqual(error.details, { issues: [{ path: ["req"], message: "bad" }] });
+    return true;
+  });
+});
+
 test("invoke rejects when the bridge is unavailable", async () => {
   globalThis.window = {};
   assert.equal(isBridgeAvailable(), false);

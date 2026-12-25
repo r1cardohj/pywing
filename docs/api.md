@@ -67,6 +67,7 @@ async def fetch_data(url: str): ...
 - Input from `invoke(cmd, args)` is bound by parameter name from the `args` dict. If exactly one parameter is unfilled and `args` is a non-empty dict, the whole `args` dict is passed to that parameter (convenient for `def create(item: dict)`).
 - `async def` runs on the host asyncio loop; plain `def` runs on a worker thread.
 - Raising an exception rejects frontend `invoke()` with a plain `Error` carrying `str(exc)` (plus `traceback` field only when `App(debug=True)`). Avoid leaking sensitive internals in exception messages.
+- With typed annotations (supported primitive/container/`Union`/`Literal`/`Enum` types, `@dataclass`, `TypedDict`, or Pydantic `BaseModel`), arguments are validated and converted at the IPC boundary before the handler runs; mismatches reject with `InvokeError` (`code: "validation_error"`, structured field issues in `details.issues`). Returned models/dataclasses/Enums are serialized cleanly to JSON. See **Typed IPC and code generation (Experimental)** below.
 
 ### `emit(event, payload=None, *, window=None, hwnd=None) -> bool`
 
@@ -185,7 +186,64 @@ Import everything from `@pywing/api` (subpath imports `@pywing/api/core`, `/even
 | `listen` | `listen<T>(event: string, cb: (e: { event: string; payload: T }) => void): () => void` (plus `"close-requested"` overload) | Subscribe to backend `emit()`, plugin events, or `close-requested`; returns an unsubscribe function. |
 | `whenBridgeReady` | `whenBridgeReady(timeoutMs = 5000): Promise<void>` | Resolves once the native bridge is injected; rejects with `InvokeError` (`"bridge_unavailable"` or `"timeout"`). |
 | `isBridgeAvailable` | `isBridgeAvailable(): boolean` | Sync check for native bridge presence (false in a plain browser). |
-| `InvokeError` | `class InvokeError extends Error { code }` | Thrown by `whenBridgeReady`/version checks. Python command failures reject with a plain `Error`. |
+| `InvokeError` | `class InvokeError extends Error { code: string; details?: unknown }` | Thrown by `whenBridgeReady`/version checks and typed IPC validation failures (`code: "validation_error"`). Other Python command failures reject with a plain `Error`. |
+
+### Typed IPC and code generation (Experimental)
+
+`pyw types` inspects your Python `@command` functions in an isolated child process and generates a TypeScript module with model type aliases, a `PywingCommandMap` type, and an `api` object of typed functions — so command names, argument shapes, and result types are checked by `tsc` at compile time instead of relying on hand-written `invoke<T>("...")` casts.
+
+1. Write typed Python commands:
+
+```python
+from pydantic import BaseModel, Field
+from pywing import command
+
+class MoveArgs(BaseModel):
+    path: str = Field(min_length=1, description="Target path")
+    dry_run: bool = False
+
+class MoveResult(BaseModel):
+    ok: bool
+    message: str
+
+@command
+def move_file(args: MoveArgs) -> MoveResult:
+    # Inside the handler, args is a real MoveArgs instance (validated by Pydantic).
+    return MoveResult(ok=True, message=f"checked {args.path}")
+```
+
+2. Generate the frontend wrapper and import `api`:
+
+```bash
+pyw types                      # writes src/generated/pywing.ts (or [ipc].types_out)
+pyw types --check              # CI check: fails if generated file is missing/stale (no writes)
+pyw types --out src/lib/ipc.ts # custom output path (relative to project root)
+pyw types --stdout             # print generated TS to stdout
+pyw types --module extra_cmds  # also import additional Python modules holding @command handlers
+```
+
+```ts
+import { api } from "./generated/pywing";
+
+const result = await api.moveFile({ args: { path: "a.txt", dry_run: true } });
+// result is typed as MoveResult (no manual Promise<T> assertion).
+// Compile error: await api.moveFile({ args: { path: 123 } });
+```
+
+- **Naming rules**: client function names are **camelCase** derived from the command name (`read_file` → `api.readFile`, existing camelCase names kept as-is); **argument keys always keep exact Python parameter names** (typically snake_case, e.g. `max_results`) because Python binds by keyword name. Model names are the Python class names (`MoveArgs` → `export type MoveArgs = { ... }`). Both sync `def` and `async def` commands return `Promise<R>`; `-> None` maps to `Promise<void>`.
+- **Discovery**: `pyw types` loads `pywing.toml`'s `[app].entry` (with the entry's parent directory on `sys.path`) plus any `--module` arguments in a fresh subprocess, then collects `@command` handlers whose source file lives inside the project root (built-in window/menu/plugin commands and `plugin:...` names are excluded). Avoid top-level side effects in modules outside `if __name__ == "__main__":` guards. Generated files use LF line endings so `--check` works across Windows/Linux.
+- **Supported type subset** (shared by the TS generator and runtime converter):
+  - `str`/`int`/`float`/`bool`/`None` → `string`/`number`/`number`/`boolean`/`null`; parameters with Python defaults become optional TS properties (`foo?: T`).
+  - `list[T]` → `Array<T>`, `dict[str, V]` → `Record<string, V>`, tuples, `Union` / `T | None`, `Literal[...]`, string/int `Enum`, `@dataclass` (defaults/default factories supported), `TypedDict` (honors `__required_keys__`).
+  - Pydantic `BaseModel` (`model_fields` defaults, requiredness, `description`, `min_length`/`max_length`/`ge`/`le`/`gt`/`lt`/`pattern` constraints — constraints emitted as JSDoc hints) and `Annotated` Pydantic field constraints.
+  - `Path`, `datetime`, `date`, `UUID` → `string` on the wire. Explicit `Any` maps to `unknown` (never `any`).
+  - **Explicit errors instead of silent `any`**: custom `Field(alias=...)` differing from the field name, unsupported annotations (e.g. `set[T]`, arbitrary custom classes), `*args`/`**kwargs` command parameters, non-string/int enum values, duplicate camelCase function names, and duplicate model class names fail generation with an error naming the offending command/field. Untyped parameters map to `unknown`.
+- **Runtime conversion & serialization**:
+  - After signature binding and `apply_defaults()`, supported annotations are validated: strict primitives (`bool` rejected for `int`/`float`), `list`/`dict` elements recursively checked, `Literal`/`Enum` converted (enums become member instances in the handler), `@dataclass` dicts recursively instantiated, and `BaseModel` validated via a cached `pydantic.TypeAdapter` (`validate_python`) that applies defaults and `Field` constraints. Unknown/custom annotations and `Any` pass through untouched for backward compatibility.
+  - On failure, `IpcRouter` returns `code: "validation_error"` and `details: { issues: [{ path: [...], message: "..." }] }`. Raw `window.pywing.invoke` rejects with an `Error` carrying `.code`/`.details`; `@pywing/api`'s `invoke` wraps those into an `InvokeError` (`instanceof InvokeError` works). Non-validation command exceptions keep rejecting with plain `Error` (or `InvokeError` only when `code` is present) as before.
+  - Return values pass through `to_wire` at the IPC boundary: `BaseModel` (`model_dump(mode="json")`), dataclasses, `Enum` (`.value`), dicts, lists/tuples/sets, `Path`, `datetime`/`date`, `UUID` become JSON-serializable before host `json.dumps` (previously dataclass instances hit `default=str` and became repr strings).
+- **Pydantic dependency & packaging**: `pydantic>=2.10,<3` is now a core dependency of `pywing` (installed by `pip install pywing`), lazy-imported at runtime only when `BaseModel`/`Annotated` paths run. During fastbuild packaging, apps that `import pydantic` in their Python sources automatically bundle `pydantic` and its dependency tree (`pydantic_core` native `.pyd` included) via import scanning — no manual `include_packages` needed. Apps using only plain types and `@dataclass` do **not** bundle Pydantic and run their typed validation through the stdlib converter, adding zero Pydantic bundle size (directory bundle measured ~29.9 MB stdlib-only vs ~38.7 MB with Pydantic on Windows).
+- **Notes & limits**: custom Pydantic `Field(alias=...)` and Python type check `Annotated` metadata-only branded types in TS are not in this slice; Pydantic `Field` value constraints are enforced at runtime (Python) and shown in JSDoc, while TS sees base `string`/`number` types. `pyw types` only generates client-side types for `@command` functions; event payloads and `plugin:...` namespaced types are follow-up slices.
 
 ### Windows
 
@@ -562,6 +620,7 @@ mockInvoke(async (cmd, args) => {
 | `[app]` | `name`, `entry` (`src-pywing/main.py`), `title`, `width`, `height`, `url`, `frontend_dir` |
 | `[security]` | `remote_origins` — list of https origins allowed to load and call IPC (empty by default) |
 | `[plugins]` | `dialogs = true`, `clipboard = true`, `notifications = true`, `single_instance = true`, `global_shortcut = true`; or `[plugins.fs]` with `roots = [...]` and permission options; or `[plugins.updater]` with `public_key`, `url`, `channel`, `version`, `app_id`, `app_name`, `icon`, `auto_check`, `language` (Experimental, see above); or `[plugins.<name>]` with `factory = "module:attr"` plus factory options |
+| `[ipc]` | `types_out` — output path for `pyw types` relative to project root (default `src/generated/pywing.ts`) |
 | `[build]` | `output` (`dist`), `frontend_dir` (`src`), `frontend_dist` (`dist-frontend`), `dev_url`, `before_dev_command`, `before_build_command`, `bundle` (`dir`/`zip`/`app`/`dmg`/`installer`), `files` (glob patterns, `!` excludes), `extra_resources` (string path or `{ source, destination }`), `include_packages`, `exclude_packages`, `icon`, `publisher` |
 
 Packaging options beyond these (hooks, signing identities, pruning toggles, bytecode settings) are available for advanced builds; run `pyw doctor` to validate your environment and config first.
