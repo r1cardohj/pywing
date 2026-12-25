@@ -9,7 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@pywing/api": "0.1.4"
+    "@pywing/api": "0.1.5"
   },
   "devDependencies": {
     "vite": "^6.3.5"
