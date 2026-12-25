@@ -466,3 +466,45 @@ offOnce();
         capture_output=True, text=True, timeout=90,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_future_annotations_nested_typeddict_forwardref_in_entry(tmp_path: Path) -> None:
+    root = tmp_path / "fut-app"
+    entry_dir = root / "src-pywing"
+    entry_dir.mkdir(parents=True)
+    (root / "pywing.toml").write_text(
+        '[app]\nname = "fut"\nentry = "src-pywing/main.py"\n', encoding="utf-8"
+    )
+    (root / "pyproject.toml").write_text(
+        '[project]\nname = "fut"\nversion = "0.1.0"\n', encoding="utf-8"
+    )
+    (entry_dir / "main.py").write_text(
+        "from __future__ import annotations\n"
+        "from typing import Literal, TypedDict\n"
+        "from pywing import command\n"
+        "class Item(TypedDict):\n"
+        "    path: str\n"
+        "class Result(TypedDict):\n"
+        "    items: list[Item]\n"
+        "    ok: bool\n"
+        "class DirT(TypedDict):\n"
+        "    kind: Literal['dir']\n"
+        "    path: str\n"
+        "class FileT(TypedDict):\n"
+        "    kind: Literal['file']\n"
+        "    path: str\n"
+        "    parent: str\n"
+        "@command\n"
+        "def search(path: str) -> Result:\n"
+        "    return {'items': [], 'ok': True}\n"
+        "@command\n"
+        "def target() -> DirT | FileT | None:\n"
+        "    return None\n",
+        encoding="utf-8",
+    )
+    res = CliRunner().invoke(main, ["types", "--path", str(root)])
+    assert res.exit_code == 0, res.output
+    ts = (root / "src" / "generated" / "pywing.ts").read_text(encoding="utf-8")
+    assert "export type Item = {" in ts and "export type Result = {" in ts
+    assert "items: Array<Item>;" in ts
+    assert "DirT | FileT | null" in ts
