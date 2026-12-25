@@ -249,7 +249,7 @@ def main() -> int:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     port = server.server_address[1]
-    work = Path(tempfile.mkdtemp(prefix="pywing-updater-e2e-"))
+    work = Path(tempfile.mkdtemp(prefix="pywing-updater-e2e-")).resolve()
     tracked_pids: set[int] = set()
 
     try:
