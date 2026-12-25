@@ -31,6 +31,8 @@ async function run() {
     await wait();
     const seen = [];
     const unlisten = pywing.listen("tick", (event) => seen.push(event.payload));
+    const earlySeen = [];
+    pywing.listen("early-progress", (e) => earlySeen.push(e.payload.seq));
 
     await pywing._smoke_stream();
     await sleep(400);
@@ -40,7 +42,7 @@ async function run() {
     await pywing._smoke_after_unlisten();
     await sleep(300);
 
-    await pywing._smoke_finish({ msg: JSON.stringify({ seen, afterStream }) });
+    await pywing._smoke_finish({ msg: JSON.stringify({ seen, afterStream, earlySeen }) });
   } catch (e) {
     await pywing._smoke_finish({ error: String(e && e.message ? e.message : e) });
   }
@@ -53,6 +55,7 @@ run();
 )
 
 from pywing import App, command, emit, get_window  # noqa: E402
+from pywing.events import EMITTER  # noqa: E402
 
 RESULT: dict[str, object] = {"ok": False, "error": "timeout"}
 
@@ -101,6 +104,8 @@ def _check(payload: str) -> list[str]:
         problems.append(f"unexpected order: {seen}")
     if seen and seen[-1]["src"] != "thread":
         problems.append(f"worker-thread event missing: {seen}")
+    if data.get("earlySeen") != [0, 1, 2, 3, 4]:
+        problems.append(f"early pre-ready events lost or out of order: {data.get('earlySeen')}")
     return problems
 
 
@@ -124,7 +129,25 @@ def main() -> int:
         debug=True,
     )
     app.frontend_dist = FRONTEND
-    app.run()
+    stop_emitter = threading.Event()
+
+    def emit_early() -> None:
+        deadline = time.time() + 8
+        while not EMITTER.is_bound and time.time() < deadline and not stop_emitter.is_set():
+            time.sleep(0.01)
+        time.sleep(0.15)
+        for seq in range(5):
+            if stop_emitter.is_set():
+                return
+            emit("early-progress", {"seq": seq})
+            time.sleep(0.04)
+
+    early_thread = threading.Thread(target=emit_early, daemon=True)
+    early_thread.start()
+    try:
+        app.run()
+    finally:
+        stop_emitter.set()
 
     if not RESULT.get("ok"):
         print(json.dumps(RESULT))

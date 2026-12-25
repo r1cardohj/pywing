@@ -19,7 +19,7 @@ from pywing.async_runtime import AsyncRuntime
 from pywing.bridge import bridge_source as _bridge_source
 from pywing.close_request import CloseRequestRegistry
 from pywing.devprotocol import clear_dev_state, is_dev_mode, write_hwnd
-from pywing.events import EMITTER
+from pywing.events import EMITTER, EarlyEventBuffer, is_event_payload
 from pywing.menu import Menu, MenuItem
 from pywing.menu_api import (
     RuntimeMenuController,
@@ -171,6 +171,7 @@ def _run_ui_on_current_thread(app: App) -> None:
 
     # hwnd -> window state
     windows: dict[int, dict[str, Any]] = {}
+    early_events = EarlyEventBuffer()
     close_requests = CloseRequestRegistry()
     primary_hwnd = 0
     env_ready = False
@@ -190,9 +191,20 @@ def _run_ui_on_current_thread(app: App) -> None:
         if not state:
             return
         view = state.get("view")
+        if is_event_payload(payload) and (not view or not state.get("page_ready")):
+            early_events.buffer(hwnd, payload)
+            return
         if not view:
             return
         native.post_message(view, json.dumps(payload, default=str))
+
+    def flush_early_events(hwnd: int) -> None:
+        state = windows.get(hwnd)
+        view = state.get("view") if state else None
+        if not state or not view:
+            return
+        for payload in early_events.drain(hwnd):
+            native.post_message(view, json.dumps(payload, default=str))
 
     def flush_ipc_replies() -> None:
         while True:
@@ -323,11 +335,19 @@ def _run_ui_on_current_thread(app: App) -> None:
         def on_navigation_completed() -> None:
             _trace("navigation-completed")
             inject_bridge(hwnd)
+            state = windows.get(hwnd)
+            if state is not None:
+                state["page_ready"] = True
+            flush_early_events(hwnd)
 
         def on_navigation_starting(uri: str) -> bool:
             allowed = policy.allow_toplevel_navigation(uri)
             if not allowed:
                 logger.warning("cancelled untrusted navigation")
+            else:
+                state = windows.get(hwnd)
+                if state is not None:
+                    state["page_ready"] = False
             return allowed
 
         def on_new_window(uri: str) -> None:
@@ -907,6 +927,7 @@ def _run_ui_on_current_thread(app: App) -> None:
                 dispose_splash(hwnd)
                 destroy_webview(hwnd)
                 state = windows.pop(hwnd, None)
+                early_events.discard(hwnd)
                 if state is not None:
                     destroy_icon(state.pop("hicon", None))
                 if hwnd == primary_hwnd:
@@ -958,6 +979,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         max_h = 0 if options.max_height is None else max(0, int(options.max_height))
         windows[hwnd] = {
             "view": None,
+            "page_ready": False,
             "options": options,
             "primary": primary,
             "label": label,

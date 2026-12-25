@@ -785,3 +785,37 @@ def test_gtk_popup_setup_error_raises_immediately_without_timeout_wait() -> None
             host._popup_show_and_wait(_popup_model(), None, None, timeout=5.0)
     finally:
         _cleanup_gtk_window(win)
+
+
+def test_linux_host_buffers_events_until_page_ready_but_not_replies() -> None:
+    from types import SimpleNamespace
+
+    pytest.importorskip("gi", reason="requires PyGObject GTK runtime")
+    from pywing.events import EarlyEventBuffer
+    from pywing.platforms.linux.host import LinuxHost
+
+    scripts: list[str] = []
+    fake_wv = SimpleNamespace(
+        evaluate_javascript=lambda script, *_args: scripts.append(script)
+    )
+    host = object.__new__(LinuxHost)
+    host._early_events = EarlyEventBuffer()
+    state = SimpleNamespace(webview=fake_wv, page_ready=False)
+    host.windows = {7: state}
+
+    host.deliver_message(None, {"event": "early", "payload": {"n": 1}})
+    host.deliver_message(None, {"event": "early", "payload": {"n": 2}})
+    assert scripts == []
+
+    # Invoke replies bypass early-event queue immediately.
+    host.deliver_message(7, {"id": "r1", "ok": True, "result": 42})
+    assert len(scripts) == 1 and "r1" in scripts[0]
+
+    state.page_ready = True
+    host._flush_early_events(7)
+    assert len(scripts) == 3 and '\\"n\\": 1' in scripts[1] and '\\"n\\": 2' in scripts[2]
+    host._flush_early_events(7)
+    assert len(scripts) == 3
+
+    host.deliver_message(None, {"event": "early", "payload": {"n": 3}})
+    assert len(scripts) == 4

@@ -73,6 +73,12 @@ async def fetch_data(url: str): ...
 
 Sends a JSON-serializable `payload` to frontend `listen(event, ...)` handlers. Broadcasts to all windows by default; pass `window` (window id / HWND) or `hwnd` to target one. Safe to call from any thread. Returns `False` when no window host is attached (event dropped without raising). For a typed, reusable event declaration with payload validation, use `typed_event(...)` (see Typed IPC section).
 
+Early-event buffering (works for `emit`, `typed_event`, and plugin events across Windows, macOS, and Linux):
+
+- **Before page load completes**: the host holds outbound push events (messages without an `"id"`; `invoke` command replies are **never** delayed) in a per-window FIFO queue (`max 200` per window, oldest evicted on overflow) until the page finishes loading (`navigation_completed` on WebView2, `didFinishNavigation` on WKWebView, WebKit `LoadEvent.FINISHED`), then flushes them in order after bridge re-injection. Reload/navigation sets the window back to not-ready so events during reload are also held; closing a window discards its pending early events.
+- **Before DOMContentLoaded in the bridge**: `bridge.js` also buffers up to `500` push events that arrive with no listener while `document.readyState === "loading"` (never `"close-requested"`), and delivers them in order at `DOMContentLoaded` (after deferred/module scripts run).
+- **After DOM ready**: unlistened events drop immediately as before — `unlisten()` still guarantees no later event is replayed when you subscribe again. Events emitted before `EMITTER` transport attaches (very early pre-host startup) still return `False` and drop.
+
 ### Menus and tray
 
 `Menu(items=(... , None, ...))` — ordered entries; `None` is a separator. `Menu.tray_default()` returns a Show / Hide / Quit menu.
@@ -290,7 +296,7 @@ off();
 - **Generated `events` object**: event keys are camelCase (`export-progress` / `export_progress` / `export:progress` → `exportProgress`; separator characters `_`, `:`, `-`, spaces etc. all act as word boundaries); two event names mapping to the same key fail generation with `TypedIpcError`. Payload types use the same model `type` aliases and type mapping as commands (a model shared by a command and an event is emitted only once). Adjacent `#` comments directly above the declaration are extracted as JSDoc. Only `typed_event` declarations made inside project-root files are collected (same discovery process as `@command`); use `--module` to import additional declaration modules if they are not imported by your entry module. `events` is omitted from the generated file (and `event` not imported) when no typed events exist.
 - **`@pywing/api` `event<T>(name)` helper**: returns `{ name, on, once }` on top of normal bridge `listen` (so it works with `@pywing/api/mocks` `mockInvoke`'s `handle.emit` out of the box). `on(cb)` passes `ev.payload` directly and returns an `Unlisten`; `once(cb)` unsubscribes after its first delivery and also returns an `Unlisten` that can cancel before it fires. `event` is exported from the top-level package and `@pywing/api/event` under Experimental.
 
-- **Notes & limits**: custom Pydantic `Field(alias=...)` and TS branded value types are not in this slice (constraints shown in JSDoc only). `pyw types` generates `api` for `@command` and `events` for `typed_event()`; `plugin:...` namespaced plugin types and mygo-style **DOM-ready event buffering** (replaying early backend events after page JS attaches listeners — pywing still follows normal `emit` drop-if-no-listener delivery) are follow-up slices.
+- **Notes & limits**: custom Pydantic `Field(alias=...)` and TS branded value types are not in this slice (constraints shown in JSDoc only). `pyw types` generates `api` for `@command` and `events` for `typed_event()`; `plugin:...` namespaced plugin types and streaming channels are follow-up slices. Early events emitted before page DOM readiness are buffered and delivered on page ready (see `emit` section).
 
 ### Windows
 

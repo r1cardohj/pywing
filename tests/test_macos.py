@@ -890,3 +890,34 @@ def test_mac_popup_ns_menu_structure_has_no_action_selectors() -> None:
     child = more_item.submenu().itemAtIndex_(0)
     assert child.representedObject() == "child"
     assert child.action() is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+def test_mac_host_buffers_events_until_page_ready() -> None:
+    from types import SimpleNamespace
+
+    from pywing.events import EarlyEventBuffer
+    from pywing.platforms.mac.host import MacHost
+
+    scripts: list[str] = []
+    fake_wv = SimpleNamespace(
+        evaluateJavaScript_completionHandler_=lambda script, *_args: scripts.append(script)
+    )
+    host = object.__new__(MacHost)
+    host._early_events = EarlyEventBuffer()
+    host.windows = {3: SimpleNamespace(webview=fake_wv, page_ready=False)}
+
+    host.deliver_message(None, {"event": "early", "payload": {"n": 1}})
+    host.deliver_message(None, {"event": "early", "payload": {"n": 2}})
+    host.deliver_message(None, {"id": "q9", "ok": True, "result": 1})
+    assert len(scripts) == 1 and "q9" in scripts[0]
+
+    state = host.windows[3]
+    state.page_ready = True
+    host._flush_early_events(3)
+    assert len(scripts) == 3 and '\\"n\\": 1' in scripts[1] and '\\"n\\": 2' in scripts[2]
+
+    host.navigation_started(3)
+    assert state.page_ready is False
+    host.deliver_message(None, {"event": "early", "payload": {"n": 3}})
+    assert len(scripts) == 3

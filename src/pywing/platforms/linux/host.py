@@ -23,7 +23,7 @@ from pywing.async_runtime import AsyncRuntime
 from pywing.bridge import bridge_source as _bridge_source
 from pywing.close_request import CloseRequestRegistry
 from pywing.devprotocol import clear_dev_state, is_dev_mode
-from pywing.events import EMITTER
+from pywing.events import EMITTER, EarlyEventBuffer, is_event_payload
 from pywing.menu import Menu, MenuItem, menu_display_label
 from pywing.menu_api import (
     RuntimeMenuController,
@@ -118,6 +118,7 @@ class WindowState:
     menu_bar: Gtk.MenuBar | None = None
     handlers: list[int] = field(default_factory=list)
     force_close: bool = False
+    page_ready: bool = False
 
 
 class MainThreadDispatcher:
@@ -170,6 +171,7 @@ class LinuxHost:
         self.app = app
         self.runtime = AsyncRuntime()
         self.windows: dict[int, WindowState] = {}
+        self._early_events = EarlyEventBuffer()
         self._close_requests = CloseRequestRegistry()
         self.primary_id = 0
         self._next_id = 1
@@ -931,6 +933,12 @@ class LinuxHost:
             return
         self._dispatcher.schedule(lambda: self.deliver_message(window_id, payload))
 
+    def _send_script(self, state: WindowState, script: str, window_id: int) -> None:
+        try:
+            state.webview.evaluate_javascript(script, -1, None, None, None, None, None)
+        except Exception:  # noqa: BLE001 — a closing window can race a reply
+            logger.exception("failed to deliver message to window %s", window_id)
+
     def deliver_message(self, window_id: int | None, payload: dict[str, Any]) -> None:
         targets = [window_id] if window_id is not None else list(self.windows)
         wire = json.dumps(payload, default=str)
@@ -942,12 +950,29 @@ class LinuxHost:
             state = self.windows.get(target)
             if state is None:
                 continue
-            try:
-                state.webview.evaluate_javascript(script, -1, None, None, None, None, None)
-            except Exception:  # noqa: BLE001 — a closing window can race a reply
-                logger.exception("failed to deliver message to window %s", target)
+            if is_event_payload(payload) and not state.page_ready:
+                self._early_events.buffer(target, payload)
+                continue
+            self._send_script(state, script, target)
+
+    def _flush_early_events(self, window_id: int) -> None:
+        state = self.windows.get(window_id)
+        if state is None or not state.page_ready:
+            return
+        for payload in self._early_events.drain(window_id):
+            wire = json.dumps(payload, default=str)
+            script = (
+                "if (window.__pywingReceive) "
+                f"window.__pywingReceive(JSON.parse({json.dumps(wire)}));"
+            )
+            self._send_script(state, script, window_id)
 
     def _on_load_changed(self, window_id: int, event) -> None:
+        if event == WebKit2.LoadEvent.STARTED:
+            state = self.windows.get(window_id)
+            if state is not None:
+                state.page_ready = False
+            return
         if event != WebKit2.LoadEvent.FINISHED:
             return
         self.navigation_finished(window_id)
@@ -975,6 +1000,8 @@ class LinuxHost:
                 )
             except Exception:  # noqa: BLE001
                 logger.exception("failed to reinject bridge on window %s", window_id)
+        state.page_ready = True
+        self._flush_early_events(window_id)
         _trace("navigation-completed")
 
     def show_primary(self) -> None:
@@ -1415,6 +1442,7 @@ class LinuxHost:
 
     def window_closed(self, window_id: int) -> None:
         self._close_requests.clear(window_id)
+        self._early_events.discard(window_id)
         state = self.windows.pop(window_id, None)
         if state is None:
             return

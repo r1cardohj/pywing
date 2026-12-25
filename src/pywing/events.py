@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections import deque
 from collections.abc import Callable
 from typing import Any
 
@@ -85,6 +86,42 @@ class EventEmitter:
 
 
 EMITTER = EventEmitter()
+
+
+def is_event_payload(payload: Any) -> bool:
+    """True for outbound push events (not ``invoke`` replies carrying an ``id``)."""
+    return isinstance(payload, dict) and "id" not in payload and "event" in payload
+
+
+class EarlyEventBuffer:
+    """Bounded per-window FIFO buffer of events emitted before page readiness.
+
+    Entries are only stored and drained explicitly by hosts on the UI/main thread
+    (or flushed via :meth:`drain`), with overflow dropping the oldest entry so a
+    runaway producer before page load cannot grow memory without bound.
+    """
+
+    def __init__(self, max_per_window: int = 200) -> None:
+        self._max = max(1, int(max_per_window))
+        self._queues: dict[Any, deque[dict[str, Any]]] = {}
+        self._lock = threading.Lock()
+
+    def buffer(self, target: Any, payload: dict[str, Any]) -> None:
+        with self._lock:
+            q = self._queues.get(target)
+            if q is None:
+                q = deque(maxlen=self._max)
+                self._queues[target] = q
+            q.append(payload)
+
+    def drain(self, target: Any) -> list[dict[str, Any]]:
+        with self._lock:
+            q = self._queues.pop(target, None)
+        return list(q) if q else []
+
+    def discard(self, target: Any) -> None:
+        with self._lock:
+            self._queues.pop(target, None)
 
 
 def emit(

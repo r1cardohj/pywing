@@ -75,7 +75,7 @@ from pywing.async_runtime import AsyncRuntime
 from pywing.bridge import bridge_source as _bridge_source
 from pywing.close_request import CloseRequestRegistry
 from pywing.devprotocol import clear_dev_state, is_dev_mode
-from pywing.events import EMITTER
+from pywing.events import EMITTER, EarlyEventBuffer, is_event_payload
 from pywing.menu import Menu, MenuItem
 from pywing.menu_api import (
     RuntimeMenuController,
@@ -419,6 +419,9 @@ class NavigationDelegate(NSObject):
     def webView_didFinishNavigation_(self, webview, navigation) -> None:
         self.host.navigation_finished(self.window_id)
 
+    def webView_didStartProvisionalNavigation_(self, webview, navigation) -> None:
+        self.host.navigation_started(self.window_id)
+
     def webView_didFailProvisionalNavigation_withError_(self, webview, navigation, error) -> None:
         logger.error("WKWebView provisional navigation failed: %s", error)
 
@@ -540,6 +543,7 @@ class WindowState:
     max_size: tuple[int, int] | None = None
     icon: str | None = None
     force_close: bool = False
+    page_ready: bool = False
 
 
 class MacHost:
@@ -549,6 +553,7 @@ class MacHost:
         self.app = app
         self.runtime = AsyncRuntime()
         self.windows: dict[int, WindowState] = {}
+        self._early_events = EarlyEventBuffer()
         self._close_requests = CloseRequestRegistry()
         self.primary_id = 0
         self._next_id = 1
@@ -1221,6 +1226,14 @@ class MacHost:
             return
         self._dispatcher.schedule(lambda: self.deliver_message(window_id, payload))
 
+    def _send_script(self, state: WindowState, script: str, window_id: int) -> None:
+        try:
+            state.webview.evaluateJavaScript_completionHandler_(
+                script, self.javascript_completed
+            )
+        except Exception:  # noqa: BLE001 — a closing window can race a reply
+            logger.exception("failed to deliver message to window %s", window_id)
+
     def deliver_message(self, window_id: int | None, payload: dict[str, Any]) -> None:
         targets = [window_id] if window_id is not None else list(self.windows)
         wire = json.dumps(payload, default=str)
@@ -1232,12 +1245,27 @@ class MacHost:
             state = self.windows.get(target)
             if state is None:
                 continue
-            try:
-                state.webview.evaluateJavaScript_completionHandler_(
-                    script, self.javascript_completed
-                )
-            except Exception:  # noqa: BLE001 — a closing window can race a reply
-                logger.exception("failed to deliver message to window %s", target)
+            if is_event_payload(payload) and not state.page_ready:
+                self._early_events.buffer(target, payload)
+                continue
+            self._send_script(state, script, target)
+
+    def _flush_early_events(self, window_id: int) -> None:
+        state = self.windows.get(window_id)
+        if state is None or not state.page_ready:
+            return
+        for payload in self._early_events.drain(window_id):
+            wire = json.dumps(payload, default=str)
+            script = (
+                "if (window.__pywingReceive) "
+                f"window.__pywingReceive(JSON.parse({json.dumps(wire)}));"
+            )
+            self._send_script(state, script, window_id)
+
+    def navigation_started(self, window_id: int) -> None:
+        state = self.windows.get(window_id)
+        if state is not None:
+            state.page_ready = False
 
     @staticmethod
     def javascript_completed(result, error) -> None:
@@ -1263,6 +1291,8 @@ class MacHost:
             state.webview.evaluateJavaScript_completionHandler_(
                 self._bridge_js, self.javascript_completed
             )
+        state.page_ready = True
+        self._flush_early_events(window_id)
         _trace("navigation-completed")
 
     def show_primary(self) -> None:
@@ -1641,6 +1671,7 @@ class MacHost:
 
     def window_closed(self, window_id: int) -> None:
         self._close_requests.clear(window_id)
+        self._early_events.discard(window_id)
         state = self.windows.pop(window_id, None)
         if state is None:
             return
