@@ -1,0 +1,158 @@
+---
+name: development
+description: Build and modify a pywing desktop app - project layout and pywing.toml, Python @command IPC with automatic type validation, typed events, generated TypeScript clients and event types, windows/menus/tray, built-in plugins, and security boundaries. Read before changing Python commands or the app's IPC surface.
+---
+
+# pywing app development
+
+Confirm the app's pinned pywing version before assuming an API exists. Locate
+the installed package and read its source when a signature or option is in
+doubt (`uv run python -c "import pywing; print(pywing.__version__, pywing.__file__)"`,
+or `.venv/bin/python` / `.venv/Scripts/python`). pywing's own source is plain
+Python (plus a small Windows C++ shim under `native/`); check `src/pywing/app.py`,
+`src/pywing/plugins/`, and `packages/api/src/` for ground truth.
+
+## Project layout
+
+A scaffolded app has:
+
+- `pywing.toml`: app config. `[app]` (`name`, `entry = "src-pywing/main.py"`,
+  `title`, `width`, `height`, `url`), `[build]` (`dev_url`,
+  `before_dev_command = "npm run dev"`, `before_build_command = "npm run build"`,
+  `frontend_dist = "dist-frontend"`, `bundle`, `prune_stdlib`, ...), optional
+  `[plugins]` and `[ipc]` (`types_out`, `auto_generate`) and `[security]`
+  (`remote_origins`).
+- `src-pywing/main.py`: backend entry, started by pywing. Commands, typed
+  events, `App(...)` and `app.run()`. Extra backend modules live beside it.
+- `src/`: web frontend (`index.html` at project root for Vite; default
+  `src/main.ts` strict TypeScript, or `src/main.js` when scaffolded with
+  `pyw new ... --js` / `pyw init --js`).
+- `src/generated/pywing.ts` (or `[ipc].types_out`): generated TypeScript
+  `api` and `events` clients plus shared types. **Never edit this file by
+  hand**; regenerate with `pyw types`.
+
+## Python commands (@command) and return validation
+
+Register commands with `@command` from `pywing` (sync `def` and `async def` are
+both supported; sync handlers run off the main UI thread, async handlers run
+on the async runtime loop). Never block the UI thread with long sleeps or
+heavy I/O in callbacks that run on it; use `async def` with `asyncio` or a
+worker thread.
+
+- Type every parameter and the return value. Parameter types are converted and
+  validated on invoke (`pydantic` is a required pywing dependency, so
+  `BaseModel`, `TypedDict`, dataclasses, unions/literals, and plain Python
+  scalars/containers all work).
+- **Return values are automatically validated and serialized against the
+  return annotation** (FastAPI-style, pywing >= 0.1.4): declare
+  `-> MyModel` or `-> MyTypedDict` and return the instance or a matching dict.
+  Do **not** write boilerplate like `Model.model_validate(...)` just to satisfy
+  the return type. If a command has no return annotation, returned pydantic
+  models / dataclasses are still serialized to JSON-compatible data.
+- Validation failures become structured IPC errors; on the TS side `api.*`
+  rejects with `InvokeError` (from `@pywing/api`).
+- Keep command names `snake_case` in Python; the TS client exposes them in
+  `camelCase` (`slow_greet` -> `api.slowGreet`, `app_info` -> `api.appInfo`).
+  Parameter object keys keep the Python parameter names.
+
+Minimal example:
+
+```python
+from pydantic import BaseModel
+from pywing import command
+
+class NoteOut(BaseModel):
+    path: str
+    mtime: float
+
+@command
+async def read_note(path: str) -> NoteOut:
+    ...
+    return NoteOut(path=path, mtime=0.0)
+```
+
+If commands are defined in modules other than the entry file, make sure that
+module is imported at startup so `@command` runs, and pass `--module pkg.mod`
+(repeatable) to `pyw types` so codegen imports it too.
+
+## Typed IPC codegen and the frontend
+
+Scaffolded TypeScript apps have `[ipc]` auto-generation on (`pyw dev` and
+`pyw build` regenerate automatically when the output file exists or
+`[ipc].auto_generate = true`). After adding or changing `@command` or
+`typed_event` signatures, run `pyw types` (or `pyw types --check` in CI).
+
+In TypeScript, import from `./generated/pywing` (adjust relative path from
+`src/main.ts`):
+
+- `api.<camelCommand>(args?)` returns `Promise<...>` typed from the Python
+  signature and return annotation.
+- `events.<camelEvent>.on(handler)` subscribes to typed events and returns an
+  unsubscribe function; also exports payload types.
+- Prefer the generated `api` / `events` over raw `invoke("...")` so refactors
+  fail at `npm run typecheck` (`tsc --noEmit`).
+
+Events from Python:
+
+- Use `typed_event("my-event", MyPayloadTypedDict)` -> `MyEvent.emit({...})`
+  (or `emit("my-event", payload)` from `pywing.events` for untyped cases).
+  Typed events are discovered by `pyw types` and typed in `events`.
+- Events emitted before a window's DOM is ready are buffered and delivered
+  after the page loads (pywing >= 0.1.3); you do not need a manual ready
+  handshake for early startup progress events, though buffering is bounded.
+
+## Built-in plugins and window APIs: reuse before writing new code
+
+Before writing a Python command that wraps OS file dialogs, clipboard,
+notifications, global shortcuts, sandboxed file access, single-instance, or
+auto-update, check whether a built-in plugin already provides it:
+
+- Built-ins: `dialogs`, `clipboard`, `notifications`, `single_instance`,
+  `global_shortcut`, `fs`, `updater` (plus third-party `pywing-plugin-*`
+  packages). Check the app's config with `pyw plugin list`.
+- Enable/configure in `pywing.toml`:
+  ```toml
+  [plugins]
+  dialogs = true
+  clipboard = true
+  # [plugins.updater] ... (see updater plugin docs / pyw update-keygen --help)
+  ```
+  Note: `updater` needs `pywing[updater]` (`cryptography`) at build/runtime;
+  `pyw doctor --json` and `pyw build` report missing requirements.
+- Frontend helpers come from `@pywing/api`: `dialogs`, `clipboard`, `fs`,
+  `notifications`, `globalShortcut`, `updater`, `menu`, `getCurrentWindow`,
+  `openWindow`, `listWindows`. Prefer these wrappers over raw `plugin:...`
+  invoke strings.
+- From Python, window control goes through `from pywing import get_window`
+  (the active `WindowController`: `get_window().set_title(...)`,
+  `get_window().open(...)`, etc.). `App(...)` accepts `plugins=[...]` (custom
+  `Plugin` instances, added alongside `[plugins]` from `pywing.toml`), `menu=`
+  (`pywing.Menu` / `MenuItem`), `tray=` (`pywing.TrayOptions`), and
+  `close_to_tray=True`; check `pywing/app.py` for full constructor args.
+
+## Security and updates
+
+- Remote URLs are blocked from calling commands unless listed under
+  `[security].remote_origins`; do not add broad wildcards just to silence an
+  error. Prefer loading local/bundled frontend assets (`pywing://localhost/`).
+- Auto-update (`pywing.plugins.updater` + `pyw update-keygen` /
+  `pyw update-publish`): releases are signed (minisign/ed25519 keypair,
+  private key kept secret). Wire the updater plugin rather than downloading
+  and replacing executables from a Python command.
+
+## Everyday commands and environment triage
+
+Run with the project's environment (`uv run ...` or `.venv`):
+
+- `pyw dev` - Vite dev server + Python app with auto-reload on Python changes
+  and HMR on frontend changes; refreshes typed IPC automatically.
+- `npm run typecheck` - strict TypeScript check (scaffolded TS template).
+- `pyw types --check` - verify `pywing.ts` matches Python `@command` / events.
+- `pyw build` - builds frontend + packages via fastbuild (`[build].bundle`:
+  `dir`, `zip`, `installer` on Windows, `app`/`dmg`/`zip` on macOS).
+  `prune_stdlib` / `prune_pywin32` trim unused stdlib: if dynamic imports break
+  the packaged app, add them to `[build].include_stdlib` or set
+  `include_packages` (check `pywing/project.py` `FastBuildOptions`).
+- `pyw doctor --json` - check Python, Node, WebView2 / WebKitGTK / platform
+  toolchain, fastbuild cache/compiler, and produce actionable hints when the
+  app window fails to start or packaging fails.

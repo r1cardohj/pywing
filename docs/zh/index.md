@@ -41,6 +41,8 @@ pyw dev
 | `pyw build --bundle zip` | 打包为 `.zip`（Windows 支持 `dir`/`zip`/`installer`；macOS 支持 `app`/`dmg`/`zip`）。 |
 | `pyw build --bundle installer` | Windows Inno Setup 安装包（需安装 Inno Setup 6）。 |
 | `pyw doctor` | 检查 WebView、GTK、工具链和配置（`--json` 输出 JSON）。 |
+| `pyw skills` | 列出当前 pywing 版本自带的 agent 指南（`pyw skills get <name>` 打印全文）。 |
+| `pyw skills install` | 向 `.agents/skills` 和 `.claude/skills` 安装或更新 `pywing-skills` skill 入口。 |
 
 ## 2. 目录结构
 
@@ -53,10 +55,13 @@ my-app/
 │   ├── main.ts          # 前端入口（--js 时为 main.js）
 │   └── generated/pywing.ts  # pyw types 生成的类型化 api / events
 ├── index.html
-└── package.json
+├── package.json
+└── .agents/skills/pywing-skills/  # 以及 .claude/skills/pywing-skills/SKILL.md
 ```
 
 `pyw build` 把前端构建到 `dist-frontend/`，运行时通过 `pywing://localhost/` 加载。
+
+脚手架还会安装一个很小的 `pywing-skills` agent skill 入口（分别给读取 `.agents/skills` 的工具和 Claude Code 用），引导 agent 执行 `pyw skills` 按需读取指南。指南本身打包在安装的 `pywing` 里，始终与项目使用的 pywing 版本一致。已有项目可在项目根目录运行 `pyw skills install` 补装或更新入口，不会改动其它自定义 skill 或 `.claude/settings.json`。
 
 ## 3. 编写 Python 命令并推送事件
 

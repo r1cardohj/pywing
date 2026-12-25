@@ -41,6 +41,8 @@ Common CLI commands:
 | `pyw build --bundle zip` | Package as a `.zip` (`dir`/`zip` on Windows & Linux, `app`/`dmg`/`zip` on macOS). |
 | `pyw build --bundle installer` | Windows Inno Setup installer (requires Inno Setup 6). |
 | `pyw doctor` | Diagnose WebView, GTK, toolchain, and config issues (`--json` for JSON). |
+| `pyw skills` | List agent guides bundled with this pywing version (`pyw skills get <name>` prints one). |
+| `pyw skills install` | Install or update the `pywing-skills` agent skill stub into `.agents/skills` and `.claude/skills`. |
 
 ## 2. Project layout
 
@@ -53,10 +55,13 @@ my-app/
 │   ├── main.ts          # (--js 时为 main.js)
 │   └── generated/pywing.ts  # pyw types 生成的类型化 api / events
 ├── index.html
-└── package.json
+├── package.json
+└── .agents/skills/pywing-skills/  # plus .claude/skills/pywing-skills/SKILL.md
 ```
 
 `pyw build` compiles the frontend into `dist-frontend/` and serves it inside the app at `pywing://localhost/`.
+
+Scaffolds also install a tiny `pywing-skills` agent skill stub (for Codex / `.agents/skills` and Claude Code / `.claude/skills`) that points agents at `pyw skills`. The guides themselves ship inside the installed `pywing` package, so they always match the app's pinned pywing version. Run `pyw skills install` in an existing app (such as one created by an older pywing version) to add or refresh the stub; your other skills and `.claude/settings.json` are left untouched.
 
 ## 3. Expose Python functions and send events
 

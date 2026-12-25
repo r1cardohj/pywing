@@ -16,6 +16,13 @@
     `pyw types` works in either mode. `index.html` uses an entry placeholder
     filled per language mode, and new variant template files are added to the
     wheel force-include manifest.
+- Agent skills support: `pyw new` and `pyw init` install a tiny `pywing-skills`
+  skill stub into `.agents/skills` (with `agents/openai.yaml`) and
+  `.claude/skills` (plain copies, no symlinks). Version-matched guides ship
+  inside the installed pywing package and are served by `pyw skills` /
+  `pyw skills get <name>` (`development` and `testing` included). Existing
+  projects can run `pyw skills install [dir]` to add or refresh the stub
+  without touching other skills or `.claude/settings.json`.
 
 ## 0.1.5
 

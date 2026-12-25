@@ -225,6 +225,10 @@ def _scaffold_into(
         )
         write_types_file(target / "src" / "generated" / "pywing.ts", payload["code"])
 
+    from pywing.skills import install_skills
+
+    install_skills(target)
+
 
 def _echo_scaffold_next_steps(
     target: Path, *, cd_into: str | None = None, use_ts: bool = True
@@ -233,6 +237,7 @@ def _echo_scaffold_next_steps(
     kind = "TypeScript" if use_ts else "JavaScript"
     click.echo(f"  frontend: package.json + Vite ({kind}, index.html, src/)")
     click.echo("  backend:  src-pywing/")
+    click.echo("  agent skills: .agents/skills/pywing-skills + .claude/skills/pywing-skills")
     click.echo("Next:")
     if cd_into:
         click.echo(f"  cd {cd_into}")
@@ -859,6 +864,70 @@ def init_cmd(app_name: str | None, use_ts: bool) -> None:
 
     _scaffold_into(root, name=slug, title=title, use_ts=use_ts)
     _echo_scaffold_next_steps(root, use_ts=use_ts)
+
+
+def _echo_skills_list() -> None:
+    from pywing import __version__
+    from pywing.skills import list_skills
+
+    click.echo(
+        f"pywing {__version__} guides for agents. Print one with: pyw skills get <name>"
+    )
+    for skill in list_skills():
+        click.echo("")
+        click.echo(skill.name)
+        click.echo(f"  {skill.description}")
+
+
+@main.group(name="skills", invoke_without_command=True)
+@click.pass_context
+def skills_group(ctx: click.Context) -> None:
+    """List agent guides bundled with this pywing version, or install the skill stub."""
+    if ctx.invoked_subcommand is None:
+        _echo_skills_list()
+
+
+@skills_group.command("list")
+def skills_list_cmd() -> None:
+    """List available guides and when to use each."""
+    _echo_skills_list()
+
+
+@skills_group.command("get")
+@click.argument("name")
+def skills_get_cmd(name: str) -> None:
+    """Print the full guide text for NAME (e.g. development, testing)."""
+    from pywing.skills import get_skill, list_skills
+
+    try:
+        skill = get_skill(name)
+    except KeyError as exc:
+        names = ", ".join(s.name for s in list_skills())
+        raise click.ClickException(
+            f"no guide {name!r}: available guides are {names or '(none)'}"
+        ) from exc
+    click.echo(skill.text, nl=False)
+
+
+@skills_group.command("install")
+@click.argument(
+    "path",
+    required=False,
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    default=".",
+)
+def skills_install_cmd(path: Path) -> None:
+    """Install or update the pywing-skills stub in PATH (.agents and .claude)."""
+    from pywing.skills import install_skills
+
+    target = path.resolve()
+    try:
+        written = install_skills(target)
+    except OSError as exc:
+        raise click.ClickException(f"cannot install skills in {target}: {exc}") from exc
+    click.echo(f"Installed pywing-skills in {target}")
+    for dest in written:
+        click.echo(f"  {dest.relative_to(target).as_posix()}")
 
 
 @main.group()

@@ -53,6 +53,10 @@ packages = ["src/pywing"]
 "src/pywing/templates/app/src/assets/mascot.png" = "pywing/templates/app/src/assets/mascot.png"
 "src/pywing/templates/app/src_pywing/main.py.tmpl" = "pywing/templates/app/src_pywing/main.py.tmpl"
 "src/pywing/templates/app/.gitignore" = "pywing/templates/app/.gitignore"
+"src/pywing/skills/development/SKILL.md" = "pywing/skills/development/SKILL.md"
+"src/pywing/skills/testing/SKILL.md" = "pywing/skills/testing/SKILL.md"
+"src/pywing/templates/skills/pywing-skills/SKILL.md" = "pywing/templates/skills/pywing-skills/SKILL.md"
+"src/pywing/templates/skills/pywing-skills/agents/openai.yaml" = "pywing/templates/skills/pywing-skills/agents/openai.yaml"
 
 [tool.uv]
 package = true

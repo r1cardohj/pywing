@@ -144,6 +144,10 @@ def _assert_scaffolded_app(
     assert not (app_dir / "src" / "pywing.d.ts").exists()
     assert (app_dir / "src-pywing" / "main.py").is_file()
     assert not (app_dir / "src_pywing").exists()
+    assert (app_dir / ".agents/skills/pywing-skills/SKILL.md").is_file()
+    assert (app_dir / ".agents/skills/pywing-skills/agents/openai.yaml").is_file()
+    assert (app_dir / ".claude/skills/pywing-skills/SKILL.md").is_file()
+    assert not (app_dir / "AGENTS.md").exists()
 
     pkg = (app_dir / "package.json").read_text(encoding="utf-8")
     assert name in pkg
