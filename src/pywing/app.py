@@ -134,6 +134,13 @@ class App:
         """Add a plugin before ``run()`` (commands are namespaced per plugin)."""
         self.plugins.add(plugin)
 
+    def middleware(self, fn=None):
+        """Register a command middleware on this app's registry."""
+        return self.registry.middleware(fn)
+
+    def use(self, mw) -> None:
+        self.registry.use(mw)
+
     def prepare(self) -> None:
         """Register built-in and plugin commands (shared by real and mock hosts)."""
         install_window_commands(self.registry)

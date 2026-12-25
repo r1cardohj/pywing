@@ -16,10 +16,10 @@ import datetime as _dt
 import inspect
 import json
 import uuid as _uuid
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Callable
 from enum import Enum
 from pathlib import Path
-from typing import Any, get_type_hints
+from typing import Annotated, Any, get_args, get_origin, get_type_hints
 
 _INVALID = object()
 _TYPE_ADAPTER_CACHE: dict[Any, Any] = {}
@@ -189,6 +189,42 @@ def serialize_return(handler: Callable[..., Any], result: Any) -> Any:
 
     try:
         validated = ta.validate_python(result)
+        return ta.dump_python(validated, mode="json")
+    except ValidationError as exc:
+        raise ResponseValidationError(_pydantic_issues(exc, [])) from exc
+    except Exception as exc:  # noqa: BLE001 — serialization schema mismatch
+        raise ResponseValidationError(
+            [{"path": [], "message": f"{type(exc).__name__}: {exc}"}]
+        ) from exc
+
+
+def async_stream_item_type(handler: Callable[..., Any]) -> tuple[bool, Any]:
+    """Return ``(is_stream, item_type)`` for an async iterator return annotation."""
+    hints = _safe_type_hints(handler)
+    tp = hints.get("return", inspect.Parameter.empty)
+    if tp is inspect.Parameter.empty or tp is Any:
+        return False, Any
+    while get_origin(tp) is Annotated:
+        tp = get_args(tp)[0]
+    origin = get_origin(tp)
+    if origin in (AsyncIterator, AsyncIterable, AsyncGenerator):
+        args = get_args(tp)
+        return True, (args[0] if args else Any)
+    return False, Any
+
+
+def serialize_stream_item(handler: Callable[..., Any], value: Any) -> Any:
+    """Validate one stream item against the command's async iterator item type."""
+    is_stream, item_tp = async_stream_item_type(handler)
+    if not is_stream or item_tp is Any:
+        return to_wire(value)
+    ta = _try_type_adapter(item_tp)
+    if ta is None:
+        return to_wire(value)
+    from pydantic import ValidationError
+
+    try:
+        validated = ta.validate_python(value)
         return ta.dump_python(validated, mode="json")
     except ValidationError as exc:
         raise ResponseValidationError(_pydantic_issues(exc, [])) from exc

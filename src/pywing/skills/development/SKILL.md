@@ -85,8 +85,21 @@ Scaffolded TypeScript apps have `[ipc]` auto-generation on (`pyw dev` and
 In TypeScript, import from `./generated/pywing` (adjust relative path from
 `src/main.ts`):
 
-- `api.<camelCommand>(args?)` returns `Promise<...>` typed from the Python
-  signature and return annotation.
+- `api.<camelCommand>(args?, { signal }?)` returns `Promise<...>` typed from the
+  Python signature and return annotation (no-arg commands take `(options?)`).
+- Async generator commands annotated `-> AsyncIterator[T]` (or `AsyncIterable[T]` /
+  `AsyncGenerator[T, S]`) generate `api.<cmd>` returning `AsyncIterable<T>`, for
+  `for await (const item of api.<cmd>(args, { signal }))`. Unannotated async
+  generators are rejected by `pyw types`. `invokeStream<T>(...)` is the raw API.
+- Streams are ordered and credit-based (32 initial credits, at most one backend
+  item prefetched). Early `break`, `iterator.return()`, `AbortSignal`, navigation,
+  and window close cancel and close the generator; clean up in `try/finally`.
+- `current_command_ctx` (`window_id`, `call_id`, `cancellation_token`,
+  `cancelled`, `raise_if_cancelled()`) is available during commands without a
+  signature parameter. Async tasks are cancelled directly; sync worker functions
+  must check the token cooperatively. Middleware uses `@app.middleware`,
+  `@middleware`, or `registry.middleware` with `(next_call)` and must call
+  `next_call()` at most once. For streams `next_call()` only obtains the iterator.
 - `events.<camelEvent>.on(handler)` subscribes to typed events and returns an
   unsubscribe function; also exports payload types.
 - Prefer the generated `api` / `events` over raw `invoke("...")` so refactors

@@ -1,13 +1,23 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import inspect
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Awaitable, Callable
+from typing import Any, TypeVar
 
+from pywing.command_context import (
+    CancellationToken,
+    CommandContext,
+    _activate_command_context,
+    _reset_command_context,
+)
 from pywing.typed_ipc import convert_arguments
 
 CommandHandler = Callable[..., Any]
+NextCall = Callable[[], Awaitable[Any]]
+Middleware = Callable[[NextCall], Any]
+_F = TypeVar("_F", bound=Callable[..., Any])
 
 
 class CommandNotFoundError(LookupError):
@@ -19,6 +29,7 @@ class CommandRegistry:
 
     def __init__(self) -> None:
         self._commands: dict[str, CommandHandler] = {}
+        self._middleware: list[Middleware] = []
 
     def register(self, name: str, handler: CommandHandler) -> None:
         if name in self._commands:
@@ -31,6 +42,21 @@ class CommandRegistry:
     def names(self) -> list[str]:
         return sorted(self._commands)
 
+    def middleware(self, fn: _F | None = None):
+        """Register or decorate a middleware ``(next_call) -> result|awaitable``."""
+        def decorator(mw: Middleware) -> Middleware:
+            if not callable(mw):
+                raise TypeError("middleware must be callable")
+            self._middleware.append(mw)
+            return mw
+
+        if fn is None:
+            return decorator
+        return decorator(fn)
+
+    def use(self, mw: Middleware) -> None:
+        self.middleware(mw)
+
 
 _GLOBAL_REGISTRY = CommandRegistry()
 
@@ -38,16 +64,9 @@ _GLOBAL_REGISTRY = CommandRegistry()
 def command(func: CommandHandler | None = None, *, name: str | None = None):
     """Decorator that registers a function as an invoke command.
 
-    Sync and ``async def`` handlers are both supported::
-
-        @command
-        def greet(name: str) -> str:
-            return f"Hello, {name}!"
-
-        @command
-        async def slow_greet(name: str) -> str:
-            await asyncio.sleep(0.1)
-            return f"Hello, {name}!"
+    Sync and ``async def`` handlers are both supported. Returning an async
+    generator (an annotated ``AsyncIterator``/``AsyncIterable``) exposes a
+    typed, cancellable stream to generated clients.
     """
 
     def decorator(fn: CommandHandler) -> CommandHandler:
@@ -58,6 +77,11 @@ def command(func: CommandHandler | None = None, *, name: str | None = None):
     if func is not None:
         return decorator(func)
     return decorator
+
+
+def middleware(fn: _F | None = None):
+    """Register middleware on the global registry, usable as ``@middleware``."""
+    return _GLOBAL_REGISTRY.middleware(fn)
 
 
 def get_global_registry() -> CommandRegistry:
@@ -127,17 +151,67 @@ async def run_command(
     registry: CommandRegistry,
     name: str,
     args: dict[str, Any] | None,
+    *,
+    context: CommandContext | None = None,
 ) -> Any:
-    """Run a command without blocking the asyncio event loop on sync work."""
+    effective_context = context or CommandContext(cancellation_token=CancellationToken())
+    token = _activate_command_context(effective_context)
+    try:
+        return await _run_command_inner(registry, name, args, context=effective_context)
+    finally:
+        _reset_command_context(token)
+
+
+async def _run_command_inner(
+    registry: CommandRegistry,
+    name: str,
+    args: dict[str, Any] | None,
+    *,
+    context: CommandContext | None = None,
+) -> Any:
+    """Run a command and its middleware without blocking on sync work."""
     handler, positional, kwargs = prepare_command(registry, name, args)
+    assert context is not None
+    middleware_chain = tuple(registry._middleware)
 
-    if inspect.iscoroutinefunction(handler):
-        return await handler(*positional, **kwargs)
+    async def terminal() -> Any:
+        if context is not None:
+            context.raise_if_cancelled()
+        if inspect.iscoroutinefunction(handler):
+            result = await handler(*positional, **kwargs)
+        else:
+            call_context = contextvars.copy_context()
 
-    def _call() -> Any:
-        return handler(*positional, **kwargs)
+            def _call() -> Any:
+                return call_context.run(handler, *positional, **kwargs)
 
-    result = await asyncio.get_running_loop().run_in_executor(None, _call)
-    if inspect.isawaitable(result):
-        return await result
-    return result
+            result = await asyncio.get_running_loop().run_in_executor(None, _call)
+        if context is not None:
+            context.raise_if_cancelled()
+        if inspect.isawaitable(result):
+            result = await result
+        return result
+
+    call_next = terminal
+    for mw in reversed(middleware_chain):
+        call_next = _wrap_middleware(mw, call_next)
+    return await call_next()
+
+
+def _wrap_middleware(mw: Middleware, next_call: NextCall) -> NextCall:
+    next_called = False
+
+    async def next_once() -> Any:
+        nonlocal next_called
+        if next_called:
+            raise RuntimeError("middleware next_call may only be called once")
+        next_called = True
+        return await next_call()
+
+    async def wrapped() -> Any:
+        result = mw(next_once)
+        if inspect.isawaitable(result):
+            return await result
+        return result
+
+    return wrapped

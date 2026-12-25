@@ -4,6 +4,8 @@
   }
 
   const pending = new Map();
+  const streams = new Map();
+  const STREAM_CREDITS = 32;
   const SELF_WINDOW = "__self__";
   // Events delivered before the document DOM is ready (with no listener yet).
   // Flushed in order on DOMContentLoaded (after module scripts run); leftovers
@@ -18,24 +20,65 @@
     protocolVersion: __PYWING_PROTOCOL_VERSION__,
   });
 
+  function makeInvokeError(message) {
+    const error = new Error(message.error || "command failed");
+    if (typeof message.code === "string" && message.code) {
+      error.name = "InvokeError";
+      error.code = message.code;
+    }
+    if (message.details !== undefined) {
+      error.details = message.details;
+    }
+    return error;
+  }
+
+  function abortReason(signal) {
+    if (signal && signal.reason !== undefined) {
+      return signal.reason;
+    }
+    const error = new Error("command cancelled");
+    error.name = "AbortError";
+    error.code = "cancelled";
+    return error;
+  }
+
+  function postControl(type, id, extra = {}) {
+    if (postNative) {
+      postNative(JSON.stringify({ type, id, ...extra }));
+    }
+  }
+
   function settle(message) {
     const entry = pending.get(message.id);
     if (!entry) {
       return;
     }
     pending.delete(message.id);
+    if (entry.signal && entry.onAbort) {
+      entry.signal.removeEventListener("abort", entry.onAbort);
+    }
     if (message.ok) {
       entry.resolve(message.result);
     } else {
-      const error = new Error(message.error || "command failed");
-      if (typeof message.code === "string" && message.code) {
-        error.name = "InvokeError";
-        error.code = message.code;
-      }
-      if (message.details !== undefined) {
-        error.details = message.details;
-      }
-      entry.reject(error);
+      entry.reject(makeInvokeError(message));
+    }
+  }
+
+  function settleStreamError(state, message) {
+    state.fail(makeInvokeError(message));
+  }
+
+  function receiveStream(message) {
+    const state = streams.get(message.id);
+    if (!state) {
+      return;
+    }
+    if (message.event === "next") {
+      state.push(message.value);
+    } else if (message.event === "end") {
+      state.end();
+    } else if (message.event === "error") {
+      settleStreamError(state, message);
     }
   }
 
@@ -150,7 +193,9 @@
     if (!data) {
       return;
     }
-    if (data.id !== undefined) {
+    if (data.type === "pywing.stream") {
+      receiveStream(data);
+    } else if (data.id !== undefined) {
       settle(data);
     } else if (
       data.event === "close-requested" &&
@@ -203,18 +248,205 @@
     };
   }
 
-  function invoke(cmd, args = {}) {
+  function nextId() {
+    return (
+      (crypto.randomUUID && crypto.randomUUID()) ||
+      `id-${Date.now()}-${Math.random().toString(16).slice(2)}`
+    );
+  }
+
+  function invoke(cmd, args = {}, options = {}) {
+    const signal = options && typeof options === "object" ? options.signal : undefined;
+    if (signal && signal.aborted) {
+      return Promise.reject(abortReason(signal));
+    }
     return new Promise((resolve, reject) => {
       if (!postNative) {
         reject(new Error("pywing native bridge is not available"));
         return;
       }
-      const id =
-        (crypto.randomUUID && crypto.randomUUID()) ||
-        `id-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-      pending.set(id, { resolve, reject });
+      const id = nextId();
+      let onAbort = null;
+      if (signal && typeof signal.addEventListener === "function") {
+        onAbort = () => {
+          if (!pending.has(id)) {
+            return;
+          }
+          pending.delete(id);
+          postControl("pywing.cancel", id);
+          reject(abortReason(signal));
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      pending.set(id, { resolve, reject, signal, onAbort });
       postNative(JSON.stringify({ id, cmd, args: args || {} }));
     });
+  }
+
+  function invokeStream(cmd, args = {}, options = {}) {
+    const signal = options && typeof options === "object" ? options.signal : undefined;
+    const id = nextId();
+    const values = [];
+    const waiters = [];
+    let ended = false;
+    let stopped = false;
+    let failure = null;
+    let onAbort = null;
+    let streamSent = false;
+
+    function removeSignalListener() {
+      if (signal && onAbort && typeof signal.removeEventListener === "function") {
+        signal.removeEventListener("abort", onAbort);
+      }
+      onAbort = null;
+    }
+
+    function cleanupIfDone() {
+      if (failure || (ended && values.length === 0) || stopped) {
+        streams.delete(id);
+        removeSignalListener();
+      }
+    }
+
+    function flushDone() {
+      if (failure) {
+        for (const waiter of waiters.splice(0)) {
+          waiter.reject(failure);
+        }
+      } else if (stopped) {
+        for (const waiter of waiters.splice(0)) {
+          waiter.resolve({ value: undefined, done: true });
+        }
+      } else if (ended && values.length === 0) {
+        for (const waiter of waiters.splice(0)) {
+          waiter.resolve({ value: undefined, done: true });
+        }
+      }
+    }
+
+    const state = {
+      push(value) {
+        if (stopped || failure || ended) return;
+        const waiter = waiters.shift();
+        if (waiter) {
+          waiter.resolve({ value, done: false });
+          postControl("pywing.stream.credit", id, { count: 1 });
+        } else {
+          values.push(value);
+        }
+      },
+      end() {
+        if (stopped || failure || ended) return;
+        ended = true;
+        flushDone();
+        cleanupIfDone();
+      },
+      fail(error) {
+        if (stopped || failure) return;
+        failure = error || new Error("stream failed");
+        values.length = 0;
+        ended = true;
+        flushDone();
+        cleanupIfDone();
+      },
+    };
+
+    function stop(silent) {
+      if (stopped || failure) return;
+      stopped = true;
+      values.length = 0;
+      if (!silent) {
+        postControl("pywing.cancel", id);
+      }
+      flushDone();
+      cleanupIfDone();
+    }
+
+    const iterator = {
+      next() {
+        if (values.length > 0) {
+          const value = values.shift();
+          postControl("pywing.stream.credit", id, { count: 1 });
+          cleanupIfDone();
+          return Promise.resolve({ value, done: false });
+        }
+        if (failure) return Promise.reject(failure);
+        if (ended || stopped) return Promise.resolve({ value: undefined, done: true });
+        return new Promise((resolve, reject) => {
+          waiters.push({ resolve, reject });
+        });
+      },
+      return() {
+        stop(false);
+        return Promise.resolve({ value: undefined, done: true });
+      },
+      [Symbol.asyncIterator]() {
+        return this;
+      },
+    };
+
+    function start() {
+      if (signal && signal.aborted) {
+        failure = abortReason(signal);
+        return;
+      }
+      if (!postNative) {
+        failure = new Error("pywing native bridge is not available");
+        return;
+      }
+      if (signal && typeof signal.addEventListener === "function") {
+        onAbort = () => {
+          const reason = abortReason(signal);
+          state.fail(reason);
+          if (!stopped) postControl("pywing.cancel", id);
+          stopped = true;
+          cleanupIfDone();
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      streams.set(id, state);
+      streamSent = true;
+      postNative(
+        JSON.stringify({
+          id,
+          cmd,
+          args: args || {},
+          stream: true,
+          stream_credits: STREAM_CREDITS,
+        })
+      );
+    }
+
+    start();
+    if (!streamSent) {
+      failure = failure || new Error("stream failed to start");
+      if (failure.name !== "AbortError" && !(signal && signal.aborted)) {
+        streams.delete(id);
+      }
+    }
+    return iterator;
+  }
+
+  function cancelAllOnPageExit() {
+    const reason = new Error("page is navigating away");
+    reason.name = "AbortError";
+    reason.code = "cancelled";
+    for (const [id, entry] of Array.from(pending.entries())) {
+      pending.delete(id);
+      if (entry.signal && entry.onAbort) {
+        entry.signal.removeEventListener("abort", entry.onAbort);
+      }
+      entry.reject(reason);
+      postControl("pywing.cancel", id);
+    }
+    for (const [id, state] of Array.from(streams.entries())) {
+      postControl("pywing.cancel", id);
+      state.fail(reason);
+    }
+  }
+
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("pagehide", cancelAllOnPageExit);
   }
 
   // The host swaps this sentinel for the calling window's id, so
@@ -563,7 +795,7 @@
   // await pywing.window.setTitle("Settings")
   // await pywing.plugins.dialogs.openFile({ title: "Pick a file" })
   window.pywing = new Proxy(
-    { invoke, listen, window: windowApi, plugins: pluginsApi, plugin: pluginProxy, runtime },
+    { invoke, invokeStream, listen, window: windowApi, plugins: pluginsApi, plugin: pluginProxy, runtime },
     {
       get(target, prop, receiver) {
         if (prop in target) {

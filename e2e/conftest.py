@@ -22,15 +22,24 @@ INDEX_HTML = """<!doctype html>
   <button id="unlisten-late">Unlisten and late</button>
   <p id="unlisten-done"></p>
 
+  <button id="run-stream">Run stream</button>
+  <p id="stream-out"></p>
+  <button id="cancel-command">Cancel command</button>
+  <p id="cancel-out"></p>
+
   <script>
     window.__ticks = [];
     window.__early = [];
+    window.__streamClosed = 0;
+    window.__commandCancelled = 0;
     let unlistenTick = null;
 
     function setupListeners() {
       if (window.pywing && !unlistenTick) {
         unlistenTick = pywing.listen("tick", (e) => window.__ticks.push(e.payload));
         pywing.listen("early-progress", (e) => window.__early.push(e.payload.seq));
+        pywing.listen("e2e-stream-closed", () => window.__streamClosed += 1);
+        pywing.listen("e2e-command-cancelled", () => window.__commandCancelled += 1);
       }
     }
     setupListeners();
@@ -56,6 +65,24 @@ INDEX_HTML = """<!doctype html>
       await pywing.invoke("emit_late", {});
       document.getElementById("unlisten-done").textContent = "done";
     });
+
+    document.getElementById("run-stream").addEventListener("click", async () => {
+      const seen = [];
+      for await (const item of pywing.invokeStream("count_stream", { count: 8 })) {
+        seen.push([item.index, item.windowId]);
+        if (seen.length === 2) break;
+      }
+      document.getElementById("stream-out").textContent = JSON.stringify(seen);
+    });
+
+    document.getElementById("cancel-command").addEventListener("click", () => {
+      const ac = new AbortController();
+      setTimeout(() => ac.abort(), 50);
+      pywing.invoke("slow_cancel", {}, { signal: ac.signal }).then(
+        () => { document.getElementById("cancel-out").textContent = "unexpected"; },
+        (err) => { document.getElementById("cancel-out").textContent = err.name || "Error"; }
+      );
+    });
   </script>
 </body>
 </html>
@@ -67,9 +94,11 @@ import asyncio
 import sys
 import threading
 import time
+from collections.abc import AsyncIterator
 from pathlib import Path
+from pydantic import BaseModel
 
-from pywing import App, command, emit, get_window
+from pywing import App, command, current_command_ctx, emit, get_window
 from pywing.events import EMITTER
 from pywing.project import resolve_app_root
 
@@ -105,6 +134,30 @@ async def emit_ticks() -> str:
 def emit_late() -> str:
     emit("tick", {"i": 99, "src": "late"})
     return "ok"
+
+
+class StreamItem(BaseModel):
+    index: int
+    windowId: int
+
+
+@command
+async def count_stream(count: int) -> AsyncIterator[StreamItem]:
+    try:
+        for index in range(count):
+            yield StreamItem(index=index, windowId=current_command_ctx.window_id or 0)
+            await asyncio.sleep(0.02)
+    finally:
+        emit("e2e-stream-closed", {})
+
+
+@command
+async def slow_cancel() -> str:
+    try:
+        await asyncio.sleep(30)
+        return "unreachable"
+    finally:
+        emit("e2e-command-cancelled", {})
 
 
 if __name__ == "__main__":

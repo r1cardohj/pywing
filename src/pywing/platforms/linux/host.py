@@ -924,6 +924,7 @@ class LinuxHost:
                 on_done=lambda payload, target=window_id: self.queue_message(
                     target, payload
                 ),
+                window=window_id,
             )
         except Exception:  # noqa: BLE001 — malformed JS messages must not kill GTK
             logger.exception("failed to handle web message")
@@ -969,6 +970,7 @@ class LinuxHost:
 
     def _on_load_changed(self, window_id: int, event) -> None:
         if event == WebKit2.LoadEvent.STARTED:
+            self.app.router.cancel_window(window_id)
             state = self.windows.get(window_id)
             if state is not None:
                 state.page_ready = False
@@ -1464,6 +1466,7 @@ class LinuxHost:
         return False
 
     def window_closed(self, window_id: int) -> None:
+        self.app.router.cancel_window(window_id)
         self._close_requests.clear(window_id)
         self._early_events.discard(window_id)
         state = self.windows.pop(window_id, None)
@@ -1475,6 +1478,7 @@ class LinuxHost:
             Gtk.main_quit()
 
     def shutdown(self) -> None:
+        self.app.router.cancel_all()
         self.app.plugins.shutdown()
         EMITTER.set_transport(None)
         if self._reload_server is not None:

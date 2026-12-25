@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Experimental cancellable IPC, typed async streams, command context, and middleware:
+  - `invoke` (raw and generated clients) accepts `{ signal }` via `InvokeOptions`;
+    cancellation immediately settles the frontend, cancels Python asyncio tasks or
+    invokes cooperative `CancellationToken` signals, and also runs on page
+    navigation/`pagehide` and window close across Windows/macOS/Linux hosts.
+  - Async generator `@command` functions annotated `AsyncIterator[T]`,
+    `AsyncIterable[T]`, or `AsyncGenerator[T, S]` generate `api` functions returning
+    `AsyncIterable<T>` and work through `invokeStream` / raw bridge. Each item is
+    validated against `T`; delivery is ordered and credit-flow-controlled (32 initial
+    credits, at most one prefetched item). Early `break`, `return()`, abort, navigation,
+    and window close close the generator and cancel the backend.
+  - Flask-style `current_command_ctx` (`ContextVar`-backed, propagated to sync worker
+    threads) exposes `window_id`, `call_id`, `cancellation_token` and cancellation
+    helpers; outside a command it raises `RuntimeError`. Middleware registers via
+    `@app.middleware`, global `@middleware`, `registry.middleware`, or `registry.use`,
+    receives `next_call` (callable at most once) and can read `current_command_ctx`.
+  - `mockInvoke` supports async iterable streams and exposes `helpers.signal`; new
+    scaffolds include an interactive typed `stream_tokens` stream/cancel demo.
 - Real-window E2E testing framework built on automation (`pywing.testing.launch`):
   - `launch(target, ...)` (also `E2ESession` / `E2ETimeoutError` exported from
     `pywing.testing`) starts an app entry script or `pywing.toml` project in an

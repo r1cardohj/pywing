@@ -328,6 +328,7 @@ def _run_ui_on_current_thread(app: App) -> None:
                     message,
                     runtime=runtime,
                     on_done=lambda payload, h=hwnd: queue_ipc_reply(h, payload),
+                    window=hwnd,
                 )
             except Exception:  # noqa: BLE001
                 logger.exception("failed to handle web message")
@@ -345,6 +346,7 @@ def _run_ui_on_current_thread(app: App) -> None:
             if not allowed:
                 logger.warning("cancelled untrusted navigation")
             else:
+                app.router.cancel_window(hwnd)
                 state = windows.get(hwnd)
                 if state is not None:
                     state["page_ready"] = False
@@ -935,6 +937,7 @@ def _run_ui_on_current_thread(app: App) -> None:
                 return 0
 
             if msg == win32con.WM_DESTROY:
+                app.router.cancel_window(hwnd)
                 close_requests.clear(hwnd)
                 dispose_splash(hwnd)
                 destroy_webview(hwnd)
@@ -1086,6 +1089,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         reset_window_controller()
         reset_menu_controller()
         EMITTER.set_transport(None)
+        app.router.cancel_all()
         runtime.stop()
         gdiplus.shutdown(gdi_token)
         pythoncom.CoUninitialize()
