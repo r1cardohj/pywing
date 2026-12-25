@@ -25,7 +25,7 @@ Most options default to values in `pywing.toml` when a project is found next to 
 | `menu` | `Menu` | Native window menu bar (Windows). |
 | `tray` | `bool \| TrayOptions` | Enable system tray icon; `True` uses default Show/Hide/Quit menu. |
 | `close_to_tray` | `bool` / `False` | Hide window instead of quitting when closed to tray. |
-| `splash` | `bool \| SplashOptions` / `True` | Startup splash shown until the frontend loads. |
+| `splash` | `bool \| SplashOptions` / `True` | Startup splash shown on the **primary window only** until the frontend loads (secondary `open()` windows never show it). |
 | `background` | `str` | Hex window background color (e.g. `"#ffffff"`), avoids white flash. |
 | `registry` | `CommandRegistry` | Custom command registry (defaults to the global registry). |
 

@@ -840,8 +840,9 @@ def _run_ui_on_current_thread(app: App) -> None:
 
             if msg == win32con.WM_PAINT and app.splash is not None:
                 state = windows.get(hwnd)
-                if state is not None and not state.get("view"):
-                    # Until the WebView exists, only GDI can put pixels up.
+                if state is not None and state.get("primary") and not state.get("view"):
+                    # Until the primary WebView exists, only GDI can put pixels up.
+                    # Secondary windows never show the app-startup splash.
                     renderer = state.get("splash_renderer")
                     if renderer is None:
                         renderer = SplashRenderer(
@@ -1034,7 +1035,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         if options.fullscreen:
             _enter_fullscreen(hwnd)
         _trace("window-shown")
-        if app.splash is not None and app.splash.animation_path is not None:
+        if primary and app.splash is not None and app.splash.animation_path is not None:
             start_animation_timer(hwnd, SPLASH_TIMER_ID, app.splash.frame_interval_ms)
         win32gui.PostMessage(hwnd, WM_WEBVIEW_READY, 0, 0)
         return hwnd
