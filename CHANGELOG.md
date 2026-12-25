@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.3
+
 - Automatic typed IPC generation in `pyw dev` and `pyw build` (Experimental):
   - Enabled by default once the target generated `.ts` file exists or when
     `[ipc].auto_generate = true` is set (`auto_generate = false` or `--no-types`
