@@ -239,3 +239,92 @@ def test_unannotated_and_any_params_passthrough() -> None:
     registry.register("legacy", legacy)
     handler, args, kwargs = prepare_command(registry, "legacy", {"payload": 1, "data": 2})
     assert handler(*args, **kwargs) == {"payload": 1, "data": 2}
+
+
+class PublicUser(BaseModel):
+    name: str
+    tags: list[str] = Field(default_factory=lambda: ["default-tag"])
+
+
+def get_user() -> PublicUser:
+    # Plain dict with extra sensitive field + omitted default field:
+    return {"name": "Ada", "password_hash": "secret-hash"}
+
+
+def get_user_ok() -> PublicUser:
+    return PublicUser(name="Ada", tags=["x"])
+
+
+def bad_return() -> PublicUser:
+    return {"tags": "not-a-list"}
+
+
+def wrong_primitive_return() -> str:
+    return {"not": "a string"}
+
+
+def list_return() -> list[PublicUser]:
+    return [{"name": "A", "extra": 1}]
+
+
+def unannotated_model_return():
+    return PublicUser(name="NoAnnotation")
+
+
+def any_return() -> Any:
+    return PublicUser(name="AnyAnnotated")
+
+
+def test_return_model_validation_filters_and_defaults() -> None:
+    registry = CommandRegistry()
+    registry.register("get_user", get_user)
+    registry.register("get_user_ok", get_user_ok)
+    registry.register("list_return", list_return)
+    router = IpcRouter(registry)
+
+    out = router.handle_message({"id": 1, "cmd": "get_user", "args": {}})
+    assert out == {
+        "id": 1,
+        "ok": True,
+        "result": {"name": "Ada", "tags": ["default-tag"]},
+    }
+
+    ok = router.handle_message({"id": 2, "cmd": "get_user_ok", "args": {}})
+    assert ok["result"] == {"name": "Ada", "tags": ["x"]}
+
+    lst = router.handle_message({"id": 3, "cmd": "list_return", "args": {}})
+    assert lst["result"] == [{"name": "A", "tags": ["default-tag"]}]
+
+
+def test_response_validation_error_safety_and_debug_details() -> None:
+    registry = CommandRegistry()
+    registry.register("bad_return", bad_return)
+    registry.register("wrong_prim", wrong_primitive_return)
+
+    prod = IpcRouter(registry, debug=False)
+    for cid, cmd in (("1", "bad_return"), ("2", "wrong_prim")):
+        res = prod.handle_message({"id": cid, "cmd": cmd, "args": {}})
+        assert res["ok"] is False
+        assert res["code"] == "response_validation_error"
+        assert res["error"] == "command returned an invalid response"
+        assert "details" not in res
+
+    dev = IpcRouter(registry, debug=True)
+    dbg = dev.handle_message({"id": "3", "cmd": "bad_return", "args": {}})
+    assert dbg["code"] == "response_validation_error"
+    assert "details" in dbg and dbg["details"]["issues"]
+
+
+def test_unannotated_and_any_return_still_serialize_models_cleanly() -> None:
+    registry = CommandRegistry()
+    registry.register("unann", unannotated_model_return)
+    registry.register("anyret", any_return)
+    router = IpcRouter(registry)
+    assert router.handle_message({"id": 1, "cmd": "unann", "args": {}})["result"] == {
+        "name": "NoAnnotation",
+        "tags": ["default-tag"],
+    }
+    assert router.handle_message({"id": 2, "cmd": "anyret", "args": {}})["result"] == {
+        "name": "AnyAnnotated",
+        "tags": ["default-tag"],
+    }
