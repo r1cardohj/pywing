@@ -368,7 +368,57 @@ version = "0.2.0"       # optional PEP 440 override; defaults to pyproject.toml 
 - Signed bytes are `"pywing-update-manifest-v1\n"` (domain separator) plus the **canonical JSON** of all fields except `signature` (sorted keys, compact separators, UTF-8, no NaN/Infinity). `app_id`, `channel`, `platform`, `arch` (and `notes` and any other non-signature fields) are all signed, preventing cross-app/channel/platform replay and rollback tampering.
 - Default Inno output is `<name>-setup.exe` (override with `[build].artifact_name` — `url` tracks the actual filename). Upload the installer and `update-windows-x64.json` to a GitHub Release. Transport requires **HTTPS** (loopback HTTP only for tests), downloads are verified against **SHA-256 and byte size**, and Windows `signtool` code signing (if configured separately) is complementary.
 
-4. Typed frontend API (`import { updater, UPDATER_EVENT } from "@pywing/api"`, Experimental; also `plugins.updater`):
+4. Publish to GitHub Releases (`pyw update-publish`):
+
+With `url = "https://github.com/OWNER/REPO/releases/latest/download/"` in `[plugins.updater]`, clients always resolve `<url>update-<platform>-<arch>.json` and the relative installer `url` against GitHub's `latest` download base. Upload both to the same GitHub Release using `pyw update-publish`:
+
+```bash
+# 1) Local pre-flight check (signature, app_id/channel, tag/version match, sha256/size). No network or token needed:
+pyw update-publish --repo OWNER/REPO --dry-run
+
+# 2) Build signed installer (set PYWING_UPDATE_PRIVATE_KEY or PYWING_UPDATE_PRIVATE_KEY_FILE first) and publish:
+pyw update-publish --repo OWNER/REPO
+```
+
+- **Atomic draft publish**: `update-publish` creates an **unpublished draft release** (or reuses an existing draft when `--overwrite` is passed), uploads installer + `--files` binaries **first**, uploads the verified `update-*.json` feed(s) **last**, verifies each upload reports `state: "uploaded"` with the expected byte size, and only then flips `draft: false` (with `make_latest: "true"` for stable releases). Because GitHub excludes drafts from `releases/latest`, clients never see a half-uploaded release.
+- **GitHub edge cache note**: GitHub's API `/releases/latest` updates immediately on publish, but the redirect for `releases/latest/download/<asset>` is cached at GitHub's CDN for roughly **2 minutes** (measured ~2 min in live tests). Right after publishing, a check may still fetch the previous release's manifest for 1–2 minutes; that manifest is still authentically signed and treated as `up-to-date` until the cache expires (no rollback or partial-download risk).
+- **Failure recovery**: if an upload fails partway, the draft is left unpublished (invisible to `/releases/latest/download/`). Fix the cause and re-run `pyw update-publish --overwrite` to resume into that draft (stale conflicting draft assets are replaced). **Already-published releases are never modified**, even with `--overwrite` — publish a new version instead.
+- **Local safety checks before any API call**: each `update-*.json` in `dist/` must verify against `[plugins.updater].public_key`, match `app_id` and `channel`, have a filename matching its signed `platform`/`arch`, and match the release version. The installer referenced by `url` must exist in `dist/` as a plain filename with matching SHA-256 and byte size. Tags default to `v<version>` and must match the version (`--tag` override is also checked). Feed manifests must come from `dist/` and cannot be passed via `--files` (which is for extra assets like checksum files, with no duplicate basenames).
+- **Repo & auth**: `--repo` defaults to `GITHUB_REPOSITORY` env → github.com `updater.url` inference → `git remote get-url origin`. Token resolution order: `--token` → `GITHUB_TOKEN` → `GH_TOKEN` → `gh auth token` (uses your existing `gh` login locally). GitHub Enterprise works via `GITHUB_API_URL` or the Python API `api_url`/`upload_url` args.
+- **Other options**: `--path` (project dir), `--dist-dir`, `--platform windows/x64` (filter feeds when multiple platforms/arches are built; omit to publish all `update-*.json` in `dist/` — for matrix CI builds, download all platform artifacts into one `dist/` directory first and run `update-publish` once from a single job), `--draft` (leave unpublished after uploading), `--prerelease` (defaults to PEP 440 prerelease status; prereleases are never marked latest, matching GitHub `releases/latest` semantics), `--latest`, `--title`, `--body` (defaults to the `CHANGELOG.md` `## <version>` section, falling back to manifest `notes`), and `--target-commitish` (branch/SHA for the new tag).
+- Standard library `urllib` only — `pyw update-publish` does not need the `gh` binary or any extra dependency.
+
+Example `.github/workflows/release.yml` for a pywing app:
+
+```yaml
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest   # windows-latest includes Inno Setup 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - name: Build signed installer and manifest
+        env:
+          PYWING_UPDATE_PRIVATE_KEY: ${{ secrets.PYWING_UPDATE_PRIVATE_KEY }}
+          PYWING_UPDATE_REQUIRE_KEY: "1"
+        run: uv run --extra updater pyw build --bundle installer
+      - name: Publish GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: uv run pyw update-publish --repo ${{ github.repository }} --target-commitish ${{ github.sha }}
+```
+
+5. Typed frontend API (`import { updater, UPDATER_EVENT } from "@pywing/api"`, Experimental; also `plugins.updater`):
 
 ```js
 import { updater, UPDATER_EVENT } from "@pywing/api";
@@ -406,21 +456,21 @@ const unlisten = updater.onEvent((state) => {
 
 Matching snake_case methods exist on the Python plugin instance (`user_initiated`, `auto_check`), or call `invoke("plugin:updater|check", { user_initiated: true })`. Works with `MockRuntime` (full plugin lifecycle).
 
-5. Built-in default update window (modeled on mygo / Sparkle):
+6. Built-in default update window (modeled on mygo / Sparkle):
 
 - Flat dialog surface (white on Windows, automatic dark theme), a **64×64 app icon** on the left (built-in update icon by default, custom `icon` option or `icon.png` resource) and a right column with **bold 13px title**, natural version sentence (e.g. `"{app} {version} is now available—you have {current}. Would you like to install it now?"`), progress bar (with `done / total` and speed detail while downloading), small muted error detail, **`Release Notes:` bold 11px label + white 1px-bordered scrolling notes panel** (safe Markdown rendering: heading sizes, list markers, code blocks, quotes, bold/inline code — all via DOM `textContent`), and the automatic-downloads checkbox on available prompts.
 - Sparkle button arrangement and keys: left **Skip This Version** secondary button; right **Remind Me Later** (`Escape`) and blue **Install Update** primary button (`Enter`); checking/downloading show a right **Cancel** (closes window and cancels download); installing disables Cancel; up-to-date / error show a single right **OK** (`Enter`/`Escape`). Content area auto-fits to **620×440** for release notes views and **~480×138–158** for status views, centered; Windows converts client→outer size in physical pixels so DPI scaling is handled.
 - `language = "auto"` follows the OS locale: Simplified Chinese systems get Chinese strings and a `"软件更新"` title, others English; force `"en"` or `"zh-CN"` explicitly if desired. English and zh-CN strings match mygo's wording.
 - Served from trusted `pywing://localhost/__pywing_updater__/index.html` backed by pywing's own bundled assets (`..`/encoded traversal and unknown filenames rejected). Strict CSP (`default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'` — no inline scripts, no page network access), so remote `notes` can never execute script.
 
-6. Install and relaunch mechanics (Windows Inno in-place upgrade):
+7. Install and relaunch mechanics (Windows Inno in-place upgrade):
 
 - SHA-256 and size are re-checked immediately before launching.
 - The plugin spawns a hidden **PowerShell helper outside the app directory** (`-EncodedCommand` UTF-16LE base64, no temp `.ps1` file needed): it first waits up to 60s for the old app PID to exit (writes `app-still-running` and exits if still running), then runs the installer synchronously with `/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG=...`.
 - Inno scripts include `CloseApplications=yes` and a stable AppId for in-place upgrade preserving `%APPDATA%` user data. On exit code `0` or `3010` the helper starts the installed launcher (`<InstallDir>\<name>.exe`); non-zero codes are recorded without relaunching a half-installed app.
 - Diagnostic files live in the download cache dir (default `%LOCALAPPDATA%/pywing-updater/<app_id>/downloads/<version>/`, override root via `PYWING_UPDATER_DATA_DIR`): `install-result.log` (exit code or `app-still-running`) and `inno-setup.log` (Inno installer log).
 
-7. Python verification and version helpers (from `pywing.update_manifest`):
+8. Python verification and version helpers (from `pywing.update_manifest`):
 
 ```python
 from pywing.update_manifest import verify_manifest, is_newer_version, UpdateManifestError

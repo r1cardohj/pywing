@@ -457,6 +457,132 @@ def update_keygen_cmd(out_dir: Path | None, force: bool) -> None:
     _echo_safe(f"To sign builds locally, set PYWING_UPDATE_PRIVATE_KEY_FILE={private_path}")
     _echo_safe("or set PYWING_UPDATE_PRIVATE_KEY to the private key base64 in CI secrets.")
     _echo_safe('Requires the optional dependency: pip install "pywing[updater]".')
+    _echo_safe(
+        "After signing a build, publish installer + manifest atomically with: "
+        "pyw update-publish --repo OWNER/REPO"
+    )
+
+
+@main.command("update-publish")
+@click.option(
+    "--path",
+    "project_path",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="App directory containing pywing.toml.",
+)
+@click.option(
+    "--dist-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="Directory holding signed update-*.json and installers (default: [build] output_dir).",
+)
+@click.option("--repo", default=None, help="GitHub repository OWNER/REPO (inferred if omitted).")
+@click.option("--tag", default=None, help="Release tag (default: v<version>; must match version).")
+@click.option("--version", default=None, help="Release version override (default: updater/pyproject version).")
+@click.option("--title", default=None, help="Release title (default: tag).")
+@click.option("--body", default=None, help="Release notes body (default: CHANGELOG section or manifest notes).")
+@click.option(
+    "--files",
+    "extra_files",
+    multiple=True,
+    type=click.Path(exists=True, file_okay=True, dir_okay=False, path_type=Path),
+    help="Additional release asset files to upload (repeatable; feed JSONs are auto-discovered).",
+)
+@click.option(
+    "--platform",
+    "platform_filters",
+    multiple=True,
+    help="Only publish specific platform/arch feeds, e.g. windows/x64 (repeatable).",
+)
+@click.option(
+    "--draft",
+    is_flag=True,
+    help="Upload into a draft release and leave it unpublished.",
+)
+@click.option(
+    "--overwrite",
+    is_flag=True,
+    help="Resume/reuse an existing unpublished draft release for this tag (published releases are never modified).",
+)
+@click.option(
+    "--prerelease",
+    is_flag=True,
+    help="Mark release as prerelease (default: inferred from PEP 440 version; prereleases are never latest).",
+)
+@click.option(
+    "--latest",
+    is_flag=True,
+    help="Force make_latest=true (default: true for non-prerelease versions).",
+)
+@click.option(
+    "--target-commitish",
+    default=None,
+    help="Branch or commit SHA for a newly created tag (defaults to repo default branch).",
+)
+@click.option("--token", default=None, help="GitHub token (default: GITHUB_TOKEN / GH_TOKEN / gh auth token).")
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    help="Validate manifests/signatures/artifacts and print the plan without contacting GitHub.",
+)
+def update_publish_cmd(
+    project_path: Path | None,
+    dist_dir: Path | None,
+    repo: str | None,
+    tag: str | None,
+    version: str | None,
+    title: str | None,
+    body: str | None,
+    extra_files: tuple[Path, ...],
+    platform_filters: tuple[str, ...],
+    draft: bool,
+    overwrite: bool,
+    prerelease: bool,
+    latest: bool,
+    target_commitish: str | None,
+    token: str | None,
+    dry_run: bool,
+) -> None:
+    """Publish signed update manifests and installers to a GitHub Release atomically.
+
+    Uploads binaries first into a draft release, then uploads update-*.json last,
+    and only then publishes the release so `releases/latest/download/` never serves
+    a half-uploaded update.
+    """
+    from pywing.project import find_project_root
+    from pywing.update_publish import build_publish_plan, execute_publish_plan
+
+    root = (
+        project_path.resolve()
+        if project_path is not None
+        else (find_project_root() or Path.cwd())
+    )
+    try:
+        plan = build_publish_plan(
+            root,
+            dist_dir=dist_dir,
+            repo=repo,
+            tag=tag,
+            version=version,
+            title=title,
+            body=body,
+            extra_files=extra_files,
+            platform_filters=platform_filters,
+            draft=draft,
+            overwrite=overwrite,
+            prerelease=True if prerelease else None,
+            make_latest=True if latest else None,
+            target_commitish=target_commitish,
+        )
+        if dry_run:
+            _echo_safe(json.dumps(plan.summary(), indent=2, ensure_ascii=False))
+            _echo_safe("Dry run OK: signatures, identity, versions and asset hashes verified.")
+            return
+        summary = execute_publish_plan(plan, token=token, log=_echo_safe)
+    except Exception as exc:  # noqa: BLE001
+        raise click.ClickException(str(exc)) from exc
+    _echo_safe(json.dumps(summary, ensure_ascii=False))
 
 
 @main.command("doctor")

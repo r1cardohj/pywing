@@ -364,7 +364,57 @@ version = "0.2.0"       # 可选 PEP 440 版本；默认读 pyproject.toml [proj
 - 签名消息为 `"pywing-update-manifest-v1\n"`（域分隔前缀）+ 去掉 `signature` 字段后的 **canonical JSON**（键排序、紧凑分隔符、UTF-8、禁止 NaN/Inf）字节。`app_id`、`channel`、`platform`、`arch`（以及 `notes` 等所有非 signature 字段）都参与签名，防止跨应用、跨平台、跨频道、防回滚篡改或跨平台重放。
 - 默认 Inno 安装包名为 `<name>-setup.exe`（可用 `[build].artifact_name` 覆盖，清单 `url` 随之使用实际文件名），把安装包和 `update-windows-x64.json` 一起上传到 GitHub Release 即可通过固定 URL 下载。传输强制 **HTTPS**（仅 loopback HTTP 例外），安装包下载后还有 **sha256 与字节数双重校验**，Windows `signtool` 代码签名（如配置）可叠加保护。
 
-4. 前端类型化接口（`import { updater, UPDATER_EVENT } from "@pywing/api"`，Experimental，也可从 `plugins.updater` 访问）：
+4. 发布到 GitHub Releases（`pyw update-publish`）：
+
+当 `[plugins.updater]` 配置 `url = "https://github.com/OWNER/REPO/releases/latest/download/"` 时，客户端会以该目录 URL 为基准拼出 `update-<platform>-<arch>.json` 和清单里的相对安装包文件名，而 GitHub 会自动把 `releases/latest/download/<文件名>` 重定向到最新正式版 Release 的同名附件。用 `pyw update-publish` 把安装包和签名清单发布到同一个 GitHub Release 即可：
+
+```bash
+# 1) 本地预检（验签、app_id/channel、tag 与版本一致、安装包 sha256/size），不联网、不需要 token：
+pyw update-publish --repo OWNER/REPO --dry-run
+
+# 2) 先配置 PYWING_UPDATE_PRIVATE_KEY（或 PYWING_UPDATE_PRIVATE_KEY_FILE）完成签名构建，再发布：
+pyw update-publish --repo OWNER/REPO
+```
+
+- **草稿原子发布**：`update-publish` 先创建一个**未发布的草稿 Release**（或传 `--overwrite` 时复用已有草稿），**先上传安装包和 `--files` 二进制附件**，**最后上传校验过的 `update-*.json` 清单**，逐个确认上传结果为 `state: "uploaded"` 且字节数一致后，才把 Release 转为 `draft: false`（正式版同时设 `make_latest: "true"`）。由于 GitHub 的 `releases/latest` 不包含草稿，客户端永远不会拿到上传到一半的更新。
+- **GitHub 边缘缓存提示**：发布后 GitHub API 的 `/releases/latest` 立即指向新版，但 `releases/latest/download/<asset>` 的重定向在 GitHub CDN 边缘有约 **2 分钟缓存**（实测约 2 分钟切换）。刚发布后的 1~2 分钟内检查更新可能仍拿到上一个版本的清单；旧清单同样是合法签名的，只会显示“已是最新版本”，不会发生回滚或下到半成品的问题。
+- **失败恢复与不可变保护**：如果中途上传失败，草稿会保持未发布状态留在 GitHub 上（`releases/latest` 不受影响）。排除原因后加 `--overwrite` 重新执行即可在同一个草稿上续传（同名旧附件会先删再传）。**已正式发布的 Release 永远不会被修改**（即使加 `--overwrite` 也会拒绝），发新版本请用新版本号。
+- **任何网络请求之前的本地预检**：`dist/` 下每个 `update-*.json` 都必须通过 `[plugins.updater].public_key` 验签、匹配 `app_id` 和 `channel`、文件名与签名的 `platform`/`arch` 一致、清单版本与发布版本一致；`url` 指向的安装包必须存在于 `dist/` 且 SHA-256 和字节数匹配。tag 默认 `v<version>` 且必须匹配版本号（自定义 `--tag` 也会校验）。清单只能从 `dist/` 自动发现并验签，不能通过 `--files` 绕过；`--files` 用于上传额外的 checksum 等附件（不允许重名文件）。
+- **仓库与凭证推断**：`--repo` 缺省依次取 `GITHUB_REPOSITORY` 环境变量 → `updater.url` 的 github.com 地址推断 → `git remote get-url origin`。Token 依次取 `--token` → `GITHUB_TOKEN` → `GH_TOKEN` → `gh auth token`（本机已 `gh auth login` 时直接复用）。GitHub Enterprise 可通过 `GITHUB_API_URL` 环境变量（或 Python API 的 `api_url`/`upload_url` 参数）支持。
+- **其他参数**：`--path`（项目目录）、`--dist-dir`、`--platform windows/x64`（过滤特定平台/架构清单；缺省发布 `dist/` 下全部 `update-*.json`——矩阵多平台 CI 构建时，建议先把各平台产物下载汇总到一个目录，再由单个 job 调一次 `update-publish`，避免并发抢同一个 Release）、`--draft`（传完后保留为草稿不发布）、`--prerelease`（默认按 PEP 440 预发布版本自动判断；预发布不会标为 latest，与 GitHub 行为一致）、`--latest`、`--title`、`--body`（默认取 `CHANGELOG.md` 的 `## <version>` 小节，其次用清单 `notes`）和 `--target-commitish`（新建 tag 指向的分支或 commit SHA）。
+- 底层只用标准库 `urllib`，不要求本机安装 `gh` CLI，也不引入额外依赖。
+
+应用仓库可参考下面的 `.github/workflows/release.yml`（推送 `v*` tag 自动构建签名并发布 Release）：
+
+```yaml
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest   # windows-latest 已内置 Inno Setup 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - name: Build signed installer and manifest
+        env:
+          PYWING_UPDATE_PRIVATE_KEY: ${{ secrets.PYWING_UPDATE_PRIVATE_KEY }}
+          PYWING_UPDATE_REQUIRE_KEY: "1"
+        run: uv run --extra updater pyw build --bundle installer
+      - name: Publish GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: uv run pyw update-publish --repo ${{ github.repository }} --target-commitish ${{ github.sha }}
+```
+
+5. 前端类型化接口（`import { updater, UPDATER_EVENT } from "@pywing/api"`，Experimental，也可从 `plugins.updater` 访问）：
 
 ```js
 import { updater, UPDATER_EVENT } from "@pywing/api";
@@ -401,21 +451,21 @@ const unlisten = updater.onEvent((state) => {
 
 Python 侧同名方法（snake_case 参数如 `user_initiated` / `auto_check`）挂在插件实例上，也可用 `invoke("plugin:updater|check", { user_initiated: true })` 调用；测试可用 `MockRuntime`（插件会正常启动生命周期）。
 
-5. 内置默认更新窗口（参考 mygo / Sparkle 交互）：
+6. 内置默认更新窗口（参考 mygo / Sparkle 交互）：
 
 - 纯平面对话框（Windows 白底、深色模式自动适配），左侧 64px 应用图标（默认内置更新图标，可用 `icon` 配置应用图标，或 `icon.png` 资源），右侧依次为**粗体标题**、自然语言版本说明（如“`{app} {version} 现已推出，你当前的版本是 {current}。要现在安装吗？`”）、进度条（下载态显示 `已下载 / 总大小` 和速度明细）、小字错误详情、**更新说明：标签 + 白底 1px 细边框内部滚动面板**（支持安全 Markdown 行解析：标题字号、列表符号、代码块、引用、粗体与行内代码，全部用 DOM `textContent` 渲染），以及发布说明视图下的“以后自动下载并安装更新”复选框。
 - 按钮布局与快捷键与 Sparkle 一致：左下角“跳过这个版本”；右侧“稍后提醒我”（Escape 取消键）和蓝色主按钮“安装更新”（Enter 默认键）；下载/检查中右侧为“取消”（关闭窗口并中断下载）；安装中取消按钮置灰；“已是最新版本！/更新出错！”显示单个“好”按钮（Enter/Esc 均关闭）。窗口有发布说明时客户区约 620×440，普通状态视图约 480×138~158，状态切换自动调整外框并居中（Windows 按物理像素边框差换算，不受 DPI 缩放影响）。
 - 语言 `language = "auto"` 默认跟随系统：中文环境自动显示简体中文文案与“软件更新”窗口标题，其他环境显示英文；也可显式指定 `"en"` 或 `"zh-CN"`。英文与简中文案与 mygo updater 原文对齐。
 - 窗口运行在受信 `pywing://localhost/__pywing_updater__/index.html` 保留路径（由框架资源目录提供，不会覆盖应用同名文件；`..`/编码穿越一律拒绝），CSP 为 `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'`（无内联脚本、禁用页面直接联网），远程 `notes` 只能作为纯文本进入 DOM，不能执行脚本。
 
-6. 安装与重启机制（Windows Inno 原地升级）：
+7. 安装与重启机制（Windows Inno 原地升级）：
 
 - 安装前再次计算已下载 `.exe` 的 SHA-256 与大小，不匹配立即拒绝。
 - 插件启动一个脱离 App 目录的隐藏 **PowerShell helper**（`-EncodedCommand` 传 UTF-16LE base64 脚本，不走磁盘临时脚本文件，避免路径编码问题）：先等待旧 App 进程退出（超时 60 秒仍未退出则写日志退出，不强杀），再同步运行 `ISCC` 生成的安装包（`/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG=...`）。
 - Inno 安装器的 `[Setup]` 模板已显式开启 `CloseApplications=yes`，沿用固定 AppId 原地覆盖升级（0.1.0 已验证 Inno 升级保留 `%APPDATA%` 用户数据）。安装器退出码为 `0` 或 `3010` 时 helper 拉起安装目录中的新启动器（如 `<InstallDir>\<name>.exe`）；非零则保留退出码供诊断，不启动半成品。
 - 诊断文件位于下载缓存目录（默认 `%LOCALAPPDATA%/pywing-updater/<app_id>/downloads/<version>/`，可用环境变量 `PYWING_UPDATER_DATA_DIR` 覆盖根目录）：`install-result.log`（`app-still-running` 或 Inno 数字退出码）和 `inno-setup.log`（Inno 详细安装日志）。
 
-7. Python 底层验签与版本工具（`from pywing.update_manifest import ...`）：
+8. Python 底层验签与版本工具（`from pywing.update_manifest import ...`）：
 
 ```python
 from pywing.update_manifest import verify_manifest, is_newer_version, UpdateManifestError
