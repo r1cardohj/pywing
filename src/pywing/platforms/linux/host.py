@@ -1115,7 +1115,10 @@ class LinuxHost:
 
         region_enum = getattr(WebKit2, "SnapshotRegion", None)
         region = getattr(region_enum, "VISIBLE", 0) if region_enum is not None else 0
-        webview.get_snapshot(region, cancellable, on_snapshot)
+        if hasattr(WebKit2, "SnapshotOptions"):
+            webview.get_snapshot(region, WebKit2.SnapshotOptions.NONE, cancellable, on_snapshot)
+        else:
+            webview.get_snapshot(region, cancellable, on_snapshot)
         return str(out)
 
     def get_title(self, window=None) -> str:
