@@ -915,7 +915,7 @@ def test_mac_host_buffers_events_until_page_ready() -> None:
     state = host.windows[3]
     state.page_ready = True
     host._flush_early_events(3)
-    assert len(scripts) == 3 and '"n": 1' in scripts[1] and '"n": 2' in scripts[2]
+    assert len(scripts) == 3 and '\\"n\\": 1' in scripts[1] and '\\"n\\": 2' in scripts[2]
 
     host.navigation_started(3)
     assert state.page_ready is False

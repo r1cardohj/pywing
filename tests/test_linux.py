@@ -790,6 +790,7 @@ def test_gtk_popup_setup_error_raises_immediately_without_timeout_wait() -> None
 def test_linux_host_buffers_events_until_page_ready_but_not_replies() -> None:
     from types import SimpleNamespace
 
+    pytest.importorskip("gi", reason="requires PyGObject GTK runtime")
     from pywing.events import EarlyEventBuffer
     from pywing.platforms.linux.host import LinuxHost
 
@@ -808,11 +809,11 @@ def test_linux_host_buffers_events_until_page_ready_but_not_replies() -> None:
 
     # Invoke replies bypass early-event queue immediately.
     host.deliver_message(7, {"id": "r1", "ok": True, "result": 42})
-    assert len(scripts) == 1 and '"r1"' in scripts[0]
+    assert len(scripts) == 1 and "r1" in scripts[0]
 
     state.page_ready = True
     host._flush_early_events(7)
-    assert len(scripts) == 3 and '"n": 1' in scripts[1] and '"n": 2' in scripts[2]
+    assert len(scripts) == 3 and '\\"n\\": 1' in scripts[1] and '\\"n\\": 2' in scripts[2]
     host._flush_early_events(7)
     assert len(scripts) == 3
 
