@@ -566,6 +566,15 @@
       return takeSnapshot({ interactive: req.interactive, full: req.full });
     }
 
+    if (action === "text") {
+      const el = resolveElement(String(req.selector || ""));
+      const tag = (el.tagName || "").toLowerCase();
+      const isInput = tag === "input" || tag === "textarea" || tag === "select";
+      const isPwd = tag === "input" && String(el.getAttribute("type") || "").toLowerCase() === "password";
+      const value = isInput ? (isPwd ? "" : String(el.value == null ? "" : el.value)) : String(el.textContent == null ? "" : el.textContent);
+      return { value: value };
+    }
+
     if (action === "eval") {
       const result = await evalJs(String(req.expr || ""));
       if (req.settle) {

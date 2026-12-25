@@ -1,12 +1,66 @@
 ---
 name: testing
-description: Test a pywing app - headless Python command/event tests with pywing.testing.MockRuntime and pytest, frontend tests with @pywing/api/mocks (mockInvoke), type/codegen checks in CI, and manual/packaged verification of pywing apps.
+description: Test a pywing app - real-window end-to-end tests with pywing.testing.launch and pytest, headless command/event tests with MockRuntime, frontend tests with @pywing/api/mocks, type/codegen checks in CI, and packaged verification.
 ---
 
 # Testing pywing apps
 
-Prefer headless tests for Python command logic, validation, and emitted
-events; reserve launching a real window for smoke checks or packaged builds.
+Choose the right layer:
+
+- `MockRuntime` (headless, no window): fast unit tests of `@command` logic,
+  input validation, and emitted events. Use for the bulk of backend tests.
+- `pywing.testing.launch` (real window + webview): end-to-end tests that
+  exercise the real HTML/JS frontend, bridge IPC, and Python commands together.
+
+## Real-window E2E tests with `pywing.testing.launch`
+
+`launch` starts the app's entry script as a child process in an isolated
+automation runtime directory (so tests never connect to a developer's
+`pyw dev` window and parallel tests don't collide), waits until the native
+window's webview is executing JavaScript, and yields an `E2ESession`. It
+requires a desktop session (real webview); skip on headless CI runners unless
+a display server is available.
+
+```python
+from pywing.testing import launch
+
+def test_greet_end_to_end():
+    with launch("src-pywing/main.py") as app:  # or launch(".") to read pywing.toml
+        app.fill("input#name", "Ada")          # settle=True by default; returns diff text
+        app.click("button#greet", settle=True)
+        assert "Hello, Ada" in app.text("#greeting")
+        app.screenshot("artifacts/greet.png")   # returns Path; Windows/macOS/Linux
+```
+
+`target` is a Python entry script (like `src-pywing/main.py`) or a project
+directory / `pywing.toml` path. For Vite-backed apps whose frontend isn't
+built to `dist-frontend/`, either run Vite (`npm run dev`) and pass
+`url="http://127.0.0.1:5173"` (loopback URLs only — sets `PYWING_DEV_URL`),
+or test against a built frontend.
+
+Methods on the yielded `E2ESession`:
+
+- Queries: `snapshot(interactive=False, full=False) -> str` (ref-tagged tree,
+  also sets the diff baseline), `find_ref(text) -> str` (`"@eN"` for the first
+  line containing substring `text`), `text(selector) -> str` (input `.value`
+  or element text; works with `@ref`, `key=...`, or CSS selectors),
+  `eval(expr) -> Any` (JS in page, returns Python value, `await` supported),
+  `windows() -> list[dict]`, `logs_tail(n) -> str`.
+- Actions (all accept `settle=True` default, `window=...` override, `timeout=...`;
+  with `settle=True` they return the `- / +` diff string so you can assert on it):
+  `click(sel)`, `press(sel)`, `fill(sel, value)`, `key(*keys, selector=...)`
+  (e.g. `app.key("Enter", "CmdOrCtrl+A")`), `type_text(text)`.
+- Window selection: pass `window=` (id or label) to `launch` for a session
+  default; any method's `window=` overrides it for that call only.
+- Explicit waits (prefer these over `time.sleep` in tests):
+  `wait_for(selector, text="expected substring", timeout=10.0)` and
+  `wait_until("jsTruthyExpr", timeout=10.0)` raise `E2ETimeoutError` on timeout.
+- Failure diagnostics are automatic on exception inside `with launch(...)`:
+  the last DOM snapshot and `app.log` tail are attached to `exc.__notes__`
+  (pytest prints them in the failure report), and a failure screenshot is
+  saved to `test-results/` by default (`screenshots_dir=` overrides,
+  `screenshot_on_failure=False` disables). Child processes and temp discovery
+  dirs are always cleaned up on exit.
 
 ## Backend: MockRuntime (no webview needed)
 

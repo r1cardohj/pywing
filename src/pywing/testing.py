@@ -1,4 +1,10 @@
-"""Headless mock host for unit and integration tests (no real webview).
+"""Testing helpers: real-window E2E via ``launch`` and headless ``MockRuntime``.
+
+Use :func:`pywing.testing.launch` to run a real pywing app in its own process
+and drive its webview via the automation bridge (see ``pywing/e2e.py``).
+
+``MockRuntime`` below is a headless mock host for unit and integration tests
+(no real webview).
 
 Mirrors the production IPC path used by platform hosts:
 
@@ -40,6 +46,7 @@ from typing import TYPE_CHECKING, Any
 
 from pywing.async_runtime import AsyncRuntime
 from pywing.commands import CommandRegistry
+from pywing.e2e import E2ESession, E2ETimeoutError, launch
 from pywing.events import EMITTER
 from pywing.ipc import IpcRouter
 
@@ -325,7 +332,10 @@ def mock_runtime(
 
 
 __all__ = [
+    "E2ESession",
+    "E2ETimeoutError",
     "InvokeError",
     "MockRuntime",
+    "launch",
     "mock_runtime",
 ]

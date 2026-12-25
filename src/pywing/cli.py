@@ -1283,6 +1283,29 @@ def automation_type_cmd(
     _echo_auto_action_result(result, settle=settle)
 
 
+@automation_group.command("text")
+@click.argument("selector")
+@_auto_options
+@_auto_handle_errors
+def automation_text_cmd(
+    selector: str,
+    pid: int | None,
+    window: str | None,
+    session: str,
+) -> None:
+    """Print the text (or input value) of an element matching SELECTOR."""
+    from pywing.automation_client import send_request
+
+    inst, window_ref = _auto_target(pid, window, session)
+    result = send_request(
+        inst,
+        "text",
+        {"selector": selector, "window": window_ref, "session": session},
+        timeout=20.0,
+    )
+    click.echo(str(result.get("value") or ""))
+
+
 @automation_group.command("eval")
 @click.argument("expr", nargs=-1, required=True)
 @_auto_options(settle=True)
