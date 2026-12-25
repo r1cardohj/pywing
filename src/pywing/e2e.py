@@ -72,8 +72,10 @@ class E2ESession:
 
     def __init__(
         self,
-        target: str | Path,
+        target: str | Path | None = None,
         *,
+        executable: str | Path | None = None,
+        manage_process: bool = True,
         python: str | Path | None = None,
         args: Sequence[str] | None = None,
         cwd: str | Path | None = None,
@@ -86,7 +88,16 @@ class E2ESession:
         screenshot_on_failure: bool = True,
         screenshots_dir: str | Path | None = None,
     ) -> None:
-        self._target = Path(target)
+        if (target is None) == (executable is None):
+            raise ValueError("pass exactly one of target (script/dir/toml) or executable=")
+        self._target = Path(target) if target is not None else None
+        # abspath (not resolve) so a venv's python symlink keeps its pyvenv.cfg.
+        self._executable = (
+            Path(os.path.abspath(str(Path(executable).expanduser())))
+            if executable is not None
+            else None
+        )
+        self._manage_process = bool(manage_process)
         self._python = str(python) if python is not None else sys.executable
         self._args = list(args or ())
         self._cwd = Path(cwd).resolve() if cwd is not None else None
@@ -107,6 +118,7 @@ class E2ESession:
         self._log_file: Any = None
         self._proc: subprocess.Popen[bytes] | None = None
         self._instance: dict[str, Any] | None = None
+        self._last_window: int | str | None = None
         self._started = False
         self._closed = False
 
@@ -131,6 +143,17 @@ class E2ESession:
         return self.process.pid
 
     @property
+    def temp_dir(self) -> Path:
+        """Per-session work dir (runtime discovery + app.log).
+
+        Removed automatically on close() when manage_process=True; left on
+        disk when manage_process=False so a still-running app keeps its files.
+        """
+        if self._work_dir is None:
+            raise RuntimeError("session has not been started")
+        return self._work_dir
+
+    @property
     def log_path(self) -> Path:
         if self._log_path is None:
             raise RuntimeError("session has not been started")
@@ -150,19 +173,27 @@ class E2ESession:
                 f"launch(url=...) only accepts loopback http(s) URLs (e.g. http://127.0.0.1:5173), got {self._url!r}"
             )
 
-        target = self._target.expanduser().resolve()
-        if target.is_dir() or target.name == "pywing.toml":
-            project_root = target if target.is_dir() else target.parent
-            project = load_project(project_root)
-            entry = project.entry
-            default_cwd = project.root
-        elif target.is_file():
-            entry = target
-            default_cwd = target.parent
+        if self._executable is not None:
+            if not self._executable.is_file():
+                raise FileNotFoundError(f"executable not found: {self._executable}")
+            cmd = [str(self._executable), *self._args]
+            default_cwd = self._executable.parent
         else:
-            raise FileNotFoundError(
-                f"pywing entry script or app directory not found: {target}"
-            )
+            assert self._target is not None
+            target = self._target.expanduser().resolve()
+            if target.is_dir() or target.name == "pywing.toml":
+                project_root = target if target.is_dir() else target.parent
+                project = load_project(project_root)
+                entry = project.entry
+                default_cwd = project.root
+            elif target.is_file():
+                entry = target
+                default_cwd = target.parent
+            else:
+                raise FileNotFoundError(
+                    f"pywing entry script or app directory not found: {target}"
+                )
+            cmd = [self._python, str(entry), *self._args]
         workdir = self._cwd or default_cwd
 
         work_dir = Path(tempfile.mkdtemp(prefix="pywing-e2e-")).resolve()
@@ -180,7 +211,6 @@ class E2ESession:
         if self._url is not None:
             child_env["PYWING_DEV_URL"] = self._url
 
-        cmd = [self._python, str(entry), *self._args]
         popen_kwargs: dict[str, Any] = {
             "cwd": str(workdir),
             "env": child_env,
@@ -206,6 +236,8 @@ class E2ESession:
         try:
             self._wait_until_ready(self._startup_timeout)
         except Exception:
+            if proc.poll() is None:
+                self._wait_or_terminate(proc)
             self.close()
             raise
 
@@ -273,6 +305,7 @@ class E2ESession:
         if method != "windows":
             w = p.get("window", self._default_window)
             p["window"] = self._default_window if w is None else _window_arg(w)
+            self._last_window = p["window"]
         budget = float(timeout if timeout is not None else self._command_timeout)
         p.setdefault("timeout", budget)
         try:
@@ -369,10 +402,13 @@ class E2ESession:
     ) -> str:
         return self._action("type", {"text": str(text)}, settle=settle, window=window, timeout=timeout)
 
-    def text(self, selector: str, *, window: int | str | None = None) -> str:
+    def text(
+        self, selector: str, *, window: int | str | None = None, timeout: float | None = None
+    ) -> str:
         result = self._call(
             "text",
             {"selector": selector, "window": _window_arg(window)},
+            timeout=timeout,
         )
         return str(result.get("value") or "")
 
@@ -397,7 +433,19 @@ class E2ESession:
         deadline = time.monotonic() + float(timeout)
         last_value: Any = None
         while True:
-            last_value = self.eval(expr, window=window, timeout=max(1.0, deadline - time.monotonic() + 2))
+            remaining = deadline - time.monotonic()
+            attempt_timeout = max(1.0, min(4.0, remaining))
+            try:
+                last_value = self.eval(expr, window=window, timeout=attempt_timeout)
+            except AutomationClientError as exc:
+                # A script can land in a pre-navigation context and get wiped;
+                # treat transport/script timeouts as retryable until deadline.
+                if time.monotonic() >= deadline:
+                    raise E2ETimeoutError(
+                        f"wait_until({expr!r}) timed out after {timeout}s ({exc})"
+                    ) from exc
+                time.sleep(min(float(poll), 0.5))
+                continue
             if last_value:
                 return last_value
             if time.monotonic() >= deadline:
@@ -418,8 +466,9 @@ class E2ESession:
         deadline = time.monotonic() + float(timeout)
         last_error = ""
         while True:
+            attempt_timeout = max(1.0, min(3.0, deadline - time.monotonic()))
             try:
-                value = self.text(selector, window=window)
+                value = self.text(selector, window=window, timeout=attempt_timeout)
                 if text is None or text in value:
                     return value
                 last_error = f"current text was {value!r}"
@@ -442,9 +491,13 @@ class E2ESession:
     def _capture_failure_context(self, exc: BaseException) -> None:
         notes: list[str] = []
         if self._instance is not None and self._proc is not None and self._proc.poll() is None:
+            target_window = self._last_window if self._last_window is not None else self._default_window
             try:
-                tree = self.snapshot(window=self._default_window)
-                notes.append("Last DOM snapshot:\n" + (tree[:3000] or "(empty snapshot)"))
+                tree = self.snapshot(window=target_window)
+                notes.append(
+                    f"Last DOM snapshot (window={target_window}):\n"
+                    + (tree[:3000] or "(empty snapshot)")
+                )
             except Exception as snap_exc:  # noqa: BLE001 — never mask original failure
                 notes.append(f"(snapshot failed during teardown: {snap_exc})")
 
@@ -454,7 +507,7 @@ class E2ESession:
                     out_dir.mkdir(parents=True, exist_ok=True)
                     stamp = time.strftime("%Y%m%d-%H%M%S")
                     target = out_dir / f"e2e-failure-{stamp}-{uuid.uuid4().hex[:6]}.png"
-                    self.screenshot(target)
+                    self.screenshot(target, window=target_window)
                     notes.append(f"Failure screenshot: {target}")
                 except Exception as shot_exc:  # noqa: BLE001
                     notes.append(f"(failure screenshot unavailable: {shot_exc})")
@@ -472,6 +525,17 @@ class E2ESession:
         if self._closed:
             return
         self._closed = True
+
+        if not self._manage_process:
+            # Detach only: leave the process running (caller verifies self-exit),
+            # and leave work_dir/app.log/discovery intact for the live process.
+            if self._log_file is not None:
+                try:
+                    self._log_file.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                self._log_file = None
+            return
 
         proc = self._proc
         if proc is not None:
@@ -528,8 +592,10 @@ class E2ESession:
 
 
 def launch(
-    target: str | Path,
+    target: str | Path | None = None,
     *,
+    executable: str | Path | None = None,
+    manage_process: bool = True,
     python: str | Path | None = None,
     args: Sequence[str] | None = None,
     cwd: str | Path | None = None,
@@ -544,13 +610,23 @@ def launch(
 ) -> E2ESession:
     """Launch a real pywing app for end-to-end tests.
 
-    ``target`` may be a Python entry script (e.g. ``"src-pywing/main.py"``) or an
-    app directory / ``pywing.toml`` path. Pass ``url`` to point the app at a
-    running loopback dev server (sets ``PYWING_DEV_URL``). Returns an
-    :class:`E2ESession` for use as ``with launch(...) as app:``.
+    Pass exactly one of ``target`` (Python entry script like
+    ``"src-pywing/main.py"``, app directory, or ``pywing.toml``) or ``executable``
+    (a built binary, e.g. a fastbuild ``dir`` bundle executable). Pass ``url``
+    to point at a running loopback dev server (sets ``PYWING_DEV_URL``).
+
+    With ``manage_process=True`` (default), closing the session terminates the
+    app if it is still running and removes temp discovery/log files. With
+    ``manage_process=False``, closing only detaches (the process keeps running
+    so tests can assert it exits on its own and leaves no residual processes);
+    ``temp_dir`` stays on disk until the caller removes it.
+
+    Returns an :class:`E2ESession` for use as ``with launch(...) as app:``.
     """
     return E2ESession(
         target,
+        executable=executable,
+        manage_process=manage_process,
         python=python,
         args=args,
         cwd=cwd,

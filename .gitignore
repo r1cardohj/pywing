@@ -18,6 +18,7 @@ build/
 .smoke-*.html
 .smoke-*/
 .pywing-dev/
+test-results/
 scripts/bench/native/sdk/
 scripts/bench/native/build/
 node_modules/
