@@ -68,7 +68,7 @@ async def fetch_data(url: str): ...
 
 ### `emit(event, payload=None, *, window=None, hwnd=None) -> bool`
 
-向前端 `listen(event, ...)` 推送可 JSON 序列化的 `payload`。默认广播到所有窗口，传 `window`（窗口 id）或 `hwnd` 可定向发送。可跨线程安全调用。
+向前端 `listen(event, ...)` 推送可 JSON 序列化的 `payload`。默认广播到所有窗口，传 `window`（窗口 id）或 `hwnd` 可定向发送。可跨线程安全调用。没有挂载窗口宿主时返回 `False`（静默丢弃而不抛异常）。想要带类型声明和源头 payload 校验的事件可用 `typed_event(...)`（见类型安全 IPC 小节）。
 
 ### 菜单与托盘
 
@@ -181,6 +181,7 @@ picked = popup_menu(
 | --- | --- | --- |
 | `invoke` | `invoke<T>(cmd: string, args?: object): Promise<T>` | 调用 Python `@command` 或 `plugin:<name>\|<method>`。 |
 | `listen` | `listen<T>(event, cb): () => void`（`"close-requested"` 有专用重载） | `cb` 收到 `{ event, payload }`；返回取消监听函数。关闭事件用法见下文。 |
+| `event`（Experimental） | `event<T>(name: string): { name, on(cb), once(cb) }` | 类型化事件句柄（供生成的 `events` 对象使用，也可直接调用）：`on`/`once` 的回调参数直接是 `payload`，均返回取消订阅函数。 |
 | `whenBridgeReady` | `whenBridgeReady(timeoutMs = 5000): Promise<void>` | 原生 bridge 注入后 resolve；失败抛 `InvokeError`（code 为 `"bridge_unavailable"` 或 `"timeout"`）。 |
 | `isBridgeAvailable` | `isBridgeAvailable(): boolean` | 同步判断是否在原生 WebView bridge 环境中。 |
 | `InvokeError` | `class InvokeError extends Error { code: string; details?: unknown }` | bridge/版本检查错误和类型安全 IPC 参数校验失败（`code: "validation_error"`）抛出此类；其他 Python 命令异常仍 reject 普通 `Error`。 |
@@ -240,7 +241,50 @@ const result = await api.moveFile({ args: { path: "a.txt", dry_run: true } });
   - 校验失败时 `IpcRouter` 返回 `code: "validation_error"` 和 `details: { issues: [{ path, message }] }`：原生 `window.pywing.invoke` reject 带 `.code`/`.details` 的 `Error`；`@pywing/api` 的 `invoke` 会把它们包装成 `InvokeError`（可用 `instanceof InvokeError` 判断）。非校验错误的普通异常仍按原样 reject 普通 `Error`。
   - 返回值在 IPC 边界统一经过 `to_wire` 序列化：`BaseModel`（`model_dump(mode="json")`）、dataclass、枚举（取 `.value`）、dict、list/tuple/set、`Path`、`datetime`/`date`、`UUID` 都会先转成纯 JSON 结构再交给 `json.dumps`（修复了过去 dataclass 返回值被 `default=str` 变成 repr 字符串的问题）。
 - **Pydantic 依赖与打包策略（强绑定）**：`pydantic>=2.10,<3` 是 pywing 的核心依赖（`pip install pywing` 自动安装），同时也加入了 fastbuild 所有平台的 `RUNTIME_DEPENDENCIES`——**每个打包出来的应用都会默认带上 `pydantic` 及其依赖树（含 `pydantic_core` 原生 `.pyd`）**，不需要手动配置 `include_packages`。所有带注解的命令共用同一套 Pydantic 校验路径，不再维护两套校验器。代价是每个打包应用都会携带 Pydantic 运行时：目录包未压缩增加约 8 MB（Windows 实测约 8.8 MB），Inno 压缩进安装器后约增加 3～4 MB。
-- **当前边界**：自定义 `Field(alias=...)` 暂不支持；Pydantic 的值域约束（如长度/范围/正则）在 Python 运行时严格校验并以 JSDoc 展示，TS 静态类型仍是基础 `string`/`number`。`pyw types` 目前只针对 `@command` 命令生成客户端类型；事件 payload 类型和 `plugin:...` 内置插件命令类型属于后续 Slice。
+**类型化事件（`typed_event` + `events`）**——参考 mygo 的 `NewEvent[T]`（Experimental）：
+
+1. 在模块顶层用 payload 类型声明事件，发送时直接调事件对象方法：
+
+```python
+# events.py（或直接放在 main.py 顶层）
+from pydantic import BaseModel
+from pywing import typed_event
+
+class ProgressInfo(BaseModel):
+    done: int
+    total: int
+    name: str = ""
+
+# 导出文件时发送（这行注释会被提取成生成 TS 里的 JSDoc）
+ExportProgress = typed_event("export-progress", ProgressInfo)
+
+# 广播到所有窗口（先校验并序列化 payload）：
+ExportProgress.broadcast({"done": 1, "total": 10, "name": "a.txt"})
+# 或定向发到指定窗口：
+ExportProgress.emit(ProgressInfo(done=5, total=10), window=window_id)
+```
+
+2. 运行 `pyw types`——当项目里声明了至少一个类型化事件时，生成的模块还会额外导出 `events` 对象：
+
+```ts
+import { events } from "./generated/pywing";
+
+const off = events.exportProgress.on((p) => {
+  // p 自动推导为 ProgressInfo 类型 -> { done: number; total: number; name: string }
+  bar.value = p.done / p.total;
+});
+// once() 最多触发一次；两者都返回取消订阅函数：
+const offOnce = events.exportProgress.once((p) => console.log(p.total));
+offOnce();
+off();
+```
+
+- **声明规则与重名处理**：`typed_event(name, payload_type)` 把事件注册进全局事件表并返回 `TypedEvent` 对象。名称必须是无首尾空白和控制字符的非空字符串；`"pywing:"` 前缀以及框架内建事件名（`close-requested`、`updater-event`、`second-instance`、`pywing-ready`）保留禁用。**同名但 payload 类型不同会直接抛 `TypedIpcError`**；同名且 payload 类型一致时**幂等复用**返回已有实例（按模块名 + 类限定名比较，Python 模块 `reload` 或测试重复加载模块不会误报冲突）。
+- **源头校验 payload**：`TypedEvent.emit(payload, *, window=None, hwnd=None)` 先用缓存的 `pydantic.TypeAdapter` 做 `validate_python` 再 `dump_python(mode="json")`，然后才调用底层 `pywing.emit`——**后端发错 payload 会在源头直接抛 `ValidationError`，不会把脏数据广播给任何窗口**。传 `BaseModel` 实例或匹配的普通 dict 都可以；`payload_type=Any` 时退回 `to_wire` 通用序列化。返回值是 `bool`（未挂载窗口宿主时为 `False`，与 `pywing.emit` 一致）。`broadcast(payload)` 等价于广播调用 `emit(payload)`。
+- **生成的 `events` 对象**：key 为 camelCase（`export-progress`、`export_progress`、`export:progress` 都会生成 `exportProgress`；`_`、`-`、`:`、空格等分隔符都视作单词边界），两个事件名映射到同一个 key 会在生成时报错。payload 类型复用与命令相同的模型 `type` 别名和映射规则（同一模型同时用于命令和事件只生成一次定义）。声明语句上方紧邻的 `#` 注释会被提取为 JSDoc。只收集位于项目根目录内源码文件声明的事件（发现机制与 `@command` 相同），若声明在其他模块且入口未导入可传 `--module`。没有声明任何类型化事件时，生成文件不包含 `events` 块，也不会 import `event`。
+- **`@pywing/api` 的 `event<T>(name)` 工具**：基于底层 `listen` 返回 `{ name, on, once }`（因此也能直接配合 `@pywing/api/mocks` 的 `mockInvoke` handle `.emit` 写测试）。`on(cb)` 直接把 `payload` 传给回调并返回 `Unlisten`；`once(cb)` 第一次收到后自动退订，也返回可在触发前提前取消的 `Unlisten`。已从顶层包和 `@pywing/api/event` 子路径导出（Experimental）。
+
+- **当前边界**：自定义 `Field(alias=...)` 和 TS 值域 branded 类型暂不支持（约束只写进 JSDoc）；`pyw types` 已为 `@command` 生成 `api`、为 `typed_event` 生成 `events`，`plugin:...` 插件命名空间类型和 mygo 那种 **DOM ready 前事件缓存补投**（pywing 仍沿用普通 `emit` 未监听即丢弃的投递语义，启动早期推送建议先用查询命令拉一次状态）属于后续 Slice。
 
 ### 窗口 API
 

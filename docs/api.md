@@ -71,7 +71,7 @@ async def fetch_data(url: str): ...
 
 ### `emit(event, payload=None, *, window=None, hwnd=None) -> bool`
 
-Sends a JSON-serializable `payload` to frontend `listen(event, ...)` handlers. Broadcasts to all windows by default; pass `window` (window id / HWND) or `hwnd` to target one. Safe to call from any thread.
+Sends a JSON-serializable `payload` to frontend `listen(event, ...)` handlers. Broadcasts to all windows by default; pass `window` (window id / HWND) or `hwnd` to target one. Safe to call from any thread. Returns `False` when no window host is attached (event dropped without raising). For a typed, reusable event declaration with payload validation, use `typed_event(...)` (see Typed IPC section).
 
 ### Menus and tray
 
@@ -184,6 +184,7 @@ Import everything from `@pywing/api` (subpath imports `@pywing/api/core`, `/even
 | --- | --- | --- |
 | `invoke` | `invoke<T>(cmd: string, args?: object): Promise<T>` | Call a Python `@command` or `plugin:<name>\|<method>`. |
 | `listen` | `listen<T>(event: string, cb: (e: { event: string; payload: T }) => void): () => void` (plus `"close-requested"` overload) | Subscribe to backend `emit()`, plugin events, or `close-requested`; returns an unsubscribe function. |
+| `event` (Experimental) | `event<T>(name: string): { name: string; on(cb: (payload: T) => void): () => void; once(cb: (payload: T) => void): () => void }` | Typed event handle (used by generated `events` object, or usable directly): `on`/`once` pass `payload` directly and return unsubscribe functions. |
 | `whenBridgeReady` | `whenBridgeReady(timeoutMs = 5000): Promise<void>` | Resolves once the native bridge is injected; rejects with `InvokeError` (`"bridge_unavailable"` or `"timeout"`). |
 | `isBridgeAvailable` | `isBridgeAvailable(): boolean` | Sync check for native bridge presence (false in a plain browser). |
 | `InvokeError` | `class InvokeError extends Error { code: string; details?: unknown }` | Thrown by `whenBridgeReady`/version checks and typed IPC validation failures (`code: "validation_error"`). Other Python command failures reject with a plain `Error`. |
@@ -243,7 +244,50 @@ const result = await api.moveFile({ args: { path: "a.txt", dry_run: true } });
   - On failure, `IpcRouter` returns `code: "validation_error"` and `details: { issues: [{ path: [...], message: "..." }] }`. Raw `window.pywing.invoke` rejects with an `Error` carrying `.code`/`.details`; `@pywing/api`'s `invoke` wraps those into an `InvokeError` (`instanceof InvokeError` works). Non-validation command exceptions keep rejecting with plain `Error` (or `InvokeError` only when `code` is present) as before.
   - Return values pass through `to_wire` at the IPC boundary: `BaseModel` (`model_dump(mode="json")`), dataclasses, `Enum` (`.value`), dicts, lists/tuples/sets, `Path`, `datetime`/`date`, `UUID` become JSON-serializable before host `json.dumps` (previously dataclass instances hit `default=str` and became repr strings).
 - **Pydantic dependency & packaging (strong binding)**: `pydantic>=2.10,<3` is a core dependency of `pywing` (`pip install pywing` installs it) **and** is included in fastbuild's `RUNTIME_DEPENDENCIES` on every platform — every packaged app bundles `pydantic` and its dependency tree (including the `pydantic_core` native `.pyd`) automatically with no `include_packages` setup. All annotated commands share the same Pydantic validation path (no separate stdlib validator to diverge). Trade-off: every built app carries Pydantic at runtime, adding roughly ~8 MB uncompressed (measured ~8.8 MB on Windows dir bundles) or ~3–4 MB in compressed Inno installers.
-- **Notes & limits**: custom Pydantic `Field(alias=...)` and Python type check `Annotated` metadata-only branded types in TS are not in this slice; Pydantic `Field` value constraints are enforced at runtime (Python) and shown in JSDoc, while TS sees base `string`/`number` types. `pyw types` only generates client-side types for `@command` functions; event payloads and `plugin:...` namespaced types are follow-up slices.
+**Typed events (`typed_event` + `events`)** — modeled on mygo's `NewEvent[T]` (Experimental):
+
+1. Declare events at module top level with a payload type and emit through the typed event object:
+
+```python
+# events.py (or directly in main.py)
+from pydantic import BaseModel
+from pywing import typed_event
+
+class ProgressInfo(BaseModel):
+    done: int
+    total: int
+    name: str = ""
+
+# Sent while exporting files (this comment becomes JSDoc in the generated TS)
+ExportProgress = typed_event("export-progress", ProgressInfo)
+
+# Broadcast to all windows (payload validated and serialized first):
+ExportProgress.broadcast({"done": 1, "total": 10, "name": "a.txt"})
+# Or target one window:
+ExportProgress.emit(ProgressInfo(done=5, total=10), window=window_id)
+```
+
+2. Run `pyw types` — when at least one typed event is declared in the project it also emits an `events` object:
+
+```ts
+import { events } from "./generated/pywing";
+
+const off = events.exportProgress.on((p) => {
+  // p is typed as ProgressInfo -> { done: number; total: number; name: string }
+  bar.value = p.done / p.total;
+});
+// once() fires at most once; both return an unsubscribe function:
+const offOnce = events.exportProgress.once((p) => console.log(p.total));
+offOnce();
+off();
+```
+
+- **Declaration rules & validation**: `typed_event(name, payload_type)` registers into a global event registry and returns a `TypedEvent` object. Names must be trimmed non-empty strings without control characters; `"pywing:"` prefix and pywing built-in event names (`close-requested`, `updater-event`, `second-instance`, `pywing-ready`) are reserved and rejected. Declaring the **same name with a different payload type raises `TypedIpcError`**; re-declaring the same name with the same payload type (including after a Python module reload, compared by module + class qualname) is **idempotent** and returns the existing `TypedEvent` instance.
+- **Source-side payload validation**: `TypedEvent.emit(payload, *, window=None, hwnd=None)` validates and serializes payload via cached `pydantic.TypeAdapter` (`validate_python` then `dump_python(mode="json")`) before calling `pywing.emit` — invalid payloads raise `ValidationError` **in the backend before anything is sent to any window**. Already-valid `BaseModel` instances and matching plain dicts are both accepted; `Any` payloads fall back to `to_wire`. Return value is `bool` (`False` if no window host is attached, matching `pywing.emit`). `broadcast(payload)` is a convenience alias for broadcasting to all windows.
+- **Generated `events` object**: event keys are camelCase (`export-progress` / `export_progress` / `export:progress` → `exportProgress`; separator characters `_`, `:`, `-`, spaces etc. all act as word boundaries); two event names mapping to the same key fail generation with `TypedIpcError`. Payload types use the same model `type` aliases and type mapping as commands (a model shared by a command and an event is emitted only once). Adjacent `#` comments directly above the declaration are extracted as JSDoc. Only `typed_event` declarations made inside project-root files are collected (same discovery process as `@command`); use `--module` to import additional declaration modules if they are not imported by your entry module. `events` is omitted from the generated file (and `event` not imported) when no typed events exist.
+- **`@pywing/api` `event<T>(name)` helper**: returns `{ name, on, once }` on top of normal bridge `listen` (so it works with `@pywing/api/mocks` `mockInvoke`'s `handle.emit` out of the box). `on(cb)` passes `ev.payload` directly and returns an `Unlisten`; `once(cb)` unsubscribes after its first delivery and also returns an `Unlisten` that can cancel before it fires. `event` is exported from the top-level package and `@pywing/api/event` under Experimental.
+
+- **Notes & limits**: custom Pydantic `Field(alias=...)` and TS branded value types are not in this slice (constraints shown in JSDoc only). `pyw types` generates `api` for `@command` and `events` for `typed_event()`; `plugin:...` namespaced plugin types and mygo-style **DOM-ready event buffering** (replaying early backend events after page JS attaches listeners — pywing still follows normal `emit` drop-if-no-listener delivery) are follow-up slices.
 
 ### Windows
 

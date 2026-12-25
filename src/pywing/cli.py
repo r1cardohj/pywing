@@ -704,8 +704,9 @@ def types_cmd(
 
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(code, encoding="utf-8", newline="\n")
+    event_note = f", {payload['events']} events" if payload.get("events") else ""
     _echo_safe(
-        f"Generated {target} ({payload['commands']} commands, {payload['types']} model types)"
+        f"Generated {target} ({payload['commands']} commands, {payload['types']} model types{event_note})"
     )
 
 

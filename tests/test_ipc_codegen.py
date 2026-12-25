@@ -320,3 +320,149 @@ def test_fastbuild_dependency_plan_always_includes_pydantic(tmp_path: Path) -> N
         pkg_names = {pkg.name.lower() for pkg in plan.packages}
         assert "pydantic" in pkg_names
         assert "pydantic-core" in pkg_names
+
+
+def test_render_typescript_with_typed_events_and_shared_models(tmp_path: Path) -> None:
+    from pywing.typed_events import TypedEvent
+
+    ProgressPayload = Item  # reuse module-level BaseModel Item
+    source = tmp_path / "events_decl.py"
+    source.write_text("# Upload progress payload\nProgress = typed_event('progress', Item)\n", encoding="utf-8")
+    ev1 = TypedEvent("progress", ProgressPayload)
+    ev1._source_file = str(source)
+    ev1._source_line = 2
+
+    @dataclass
+    class NoteItem:
+        note_id: str
+
+    ev2 = TypedEvent("notes:changed", NoteItem)
+
+    code, count, _ = render_typescript(
+        {"create_item": create_item}, {"progress": ev1, "notes:changed": ev2}
+    )
+    assert 'import { event, invoke } from "@pywing/api";' in code
+    assert "export const events = {" in code
+    assert 'progress: event<Item>("progress")' in code
+    assert 'notesChanged: event<NoteItem>("notes:changed")' in code
+    assert "/** Upload progress payload */" in code
+    # Shared model only emitted once (Item referenced by both command and event).
+    assert code.count("export type Item = {") == 1
+
+    # No events -> no event import and no events block.
+    plain, _, _ = render_typescript({"read_file": read_file})
+    assert "event<" not in plain and "events = {" not in plain
+    assert 'import { invoke } from "@pywing/api";' in plain
+    assert count == 1
+
+
+def test_event_key_collision_rejected() -> None:
+    from pywing.typed_events import TypedEvent
+
+    e1 = TypedEvent("notes:changed", Item)
+    e2 = TypedEvent("notes_changed", Item)
+    with pytest.raises(TypedIpcError, match="both map to TS events key"):
+        render_typescript({}, {"notes:changed": e1, "notes_changed": e2})
+
+
+def test_cli_types_collects_typed_events(tmp_path: Path) -> None:
+    root = tmp_path / "typed-ev-app"
+    entry_dir = root / "src-pywing"
+    entry_dir.mkdir(parents=True)
+    (root / "pywing.toml").write_text(
+        '[app]\nname = "tev"\nentry = "src-pywing/main.py"\n', encoding="utf-8"
+    )
+    (root / "pyproject.toml").write_text(
+        '[project]\nname = "tev"\nversion = "0.1.0"\n', encoding="utf-8"
+    )
+    entry = entry_dir / "main.py"
+    base_src = (
+        "from pydantic import BaseModel\n"
+        "from pywing import command, typed_event\n"
+        "class Step(BaseModel):\n"
+        "    done: int\n"
+        "    total: int\n"
+        "# Sent while exporting files\n"
+        "Progress = typed_event('export-progress', Step)\n"
+        "LabelChanged = typed_event('label:changed', str)\n"
+        "@command\n"
+        "def start_export(path: str) -> bool:\n"
+        "    return True\n"
+    )
+    entry.write_text(base_src, encoding="utf-8")
+
+    runner = CliRunner()
+    res = runner.invoke(main, ["types", "--path", str(root)])
+    assert res.exit_code == 0, res.output
+    out_file = root / "src" / "generated" / "pywing.ts"
+    text = out_file.read_text(encoding="utf-8")
+    assert 'import { event, invoke } from "@pywing/api";' in text
+    assert 'exportProgress: event<Step>("export-progress")' in text
+    assert 'labelChanged: event<string>("label:changed")' in text
+    assert "/** Sent while exporting files */" in text
+
+    chk = runner.invoke(main, ["types", "--path", str(root), "--check"])
+    assert chk.exit_code == 0, chk.output
+
+    entry.write_text(base_src + "\nExtra = typed_event('extra', int)\n", encoding="utf-8")
+    chk2 = runner.invoke(main, ["types", "--path", str(root), "--check"])
+    assert chk2.exit_code != 0 and "out of date" in chk2.output
+
+
+def test_generated_typescript_events_compile_with_tsc(tmp_path: Path) -> None:
+    from pywing.typed_events import TypedEvent
+
+    node = shutil.which("node")
+    tsc = Path(__file__).parents[1] / "packages" / "api" / "node_modules" / "typescript" / "bin" / "tsc"
+    if node is None or not tsc.is_file():
+        pytest.skip("node and local typescript required")
+
+    class ExportProgress(BaseModel):
+        done: int
+        total: int
+        name: str
+
+    events = {"export-progress": TypedEvent("export-progress", ExportProgress)}
+    code, _, _ = render_typescript({}, events)
+
+    gen = tmp_path / "gen"
+    gen.mkdir()
+    (gen / "pywing.ts").write_text(code, encoding="utf-8")
+    (gen / "consumer.ts").write_text(
+        """import { events } from "./pywing";
+
+const off = events.exportProgress.on((p) => {
+  const n: number = p.done;
+  const s: string = p.name;
+  // @ts-expect-error done is number, not string
+  const bad: string = p.done;
+  // @ts-expect-error nonexistent field
+  console.log(p.missing);
+  console.log(n, s);
+});
+off();
+const offOnce = events.exportProgress.once((p) => p.total.toFixed());
+offOnce();
+""",
+        encoding="utf-8",
+    )
+    api_index = (Path(__file__).parents[1] / "packages" / "api" / "src" / "index.ts").resolve()
+    import json
+
+    (tmp_path / "tsconfig.json").write_text(
+        json.dumps({
+            "compilerOptions": {
+                "strict": True, "noEmit": True, "target": "ES2022",
+                "module": "ESNext", "moduleResolution": "bundler",
+                "skipLibCheck": True,
+                "paths": {"@pywing/api": [str(api_index).replace("\\", "/")]},
+            },
+            "include": ["gen/*.ts"],
+        }),
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [node, str(tsc), "-p", str(tmp_path / "tsconfig.json")],
+        capture_output=True, text=True, timeout=90,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
