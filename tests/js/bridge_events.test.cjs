@@ -163,6 +163,23 @@ async function main() {
     const failing = bridge.pywing.invoke("greet", {});
     bridge.receive({ id: bridge.posted[1].id, ok: false, error: "nope" });
     await assert.rejects(failing, /nope/);
+
+    const invalid = bridge.pywing.invoke("move_file", {});
+    bridge.receive({
+      id: bridge.posted[2].id,
+      ok: false,
+      error: "invalid command arguments",
+      code: "validation_error",
+      details: { issues: [{ path: ["req", "path"], message: "missing" }] },
+    });
+    await assert.rejects(invalid, (err) => {
+      assert.equal(err.name, "InvokeError");
+      assert.equal(err.code, "validation_error");
+      assert.deepEqual(err.details, {
+        issues: [{ path: ["req", "path"], message: "missing" }],
+      });
+      return true;
+    });
   }
 
   // WKWebView uses the same invoke/listen contract through messageHandlers.pywing.

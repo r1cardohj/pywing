@@ -64,6 +64,7 @@ async def fetch_data(url: str): ...
 - 前端 `invoke(cmd, args)` 传来的 `args`（dict）**按参数名绑定**给函数参数，未传的用默认值。若恰好只差一个参数且 `args` 非空，会把整个 `args` dict 传给该参数（适合 `def create(item: dict)`）。
 - `async def` 在 asyncio 事件循环执行；普通 `def` 在工作线程执行。
 - 函数抛异常时，前端 `invoke()` 会以普通 `Error` 拒绝，message 为 `str(exc)`（仅 `App(debug=True)` 时附带 `traceback` 字段）。注意不要在异常信息里泄露敏感内部细节。
+- 参数或返回注解属于类型安全子集（基础类型/容器/`Union`/`Literal`/`Enum`、`@dataclass`、`TypedDict` 或 Pydantic `BaseModel`）时，参数会在进 handler 前自动校验并转换，类型不匹配时 `invoke` 以 `InvokeError` 拒绝（`code: "validation_error"`，字段错误详情在 `details.issues`）；返回的模型/dataclass/枚举会被干净地序列化为 JSON。详见下文「类型安全 IPC 与代码生成（Experimental）」。
 
 ### `emit(event, payload=None, *, window=None, hwnd=None) -> bool`
 
@@ -182,7 +183,64 @@ picked = popup_menu(
 | `listen` | `listen<T>(event, cb): () => void`（`"close-requested"` 有专用重载） | `cb` 收到 `{ event, payload }`；返回取消监听函数。关闭事件用法见下文。 |
 | `whenBridgeReady` | `whenBridgeReady(timeoutMs = 5000): Promise<void>` | 原生 bridge 注入后 resolve；失败抛 `InvokeError`（code 为 `"bridge_unavailable"` 或 `"timeout"`）。 |
 | `isBridgeAvailable` | `isBridgeAvailable(): boolean` | 同步判断是否在原生 WebView bridge 环境中。 |
-| `InvokeError` | `class InvokeError extends Error { code }` | 用于 bridge/版本检查错误；Python 命令执行失败时 reject 的是普通 `Error`。 |
+| `InvokeError` | `class InvokeError extends Error { code: string; details?: unknown }` | bridge/版本检查错误和类型安全 IPC 参数校验失败（`code: "validation_error"`）抛出此类；其他 Python 命令异常仍 reject 普通 `Error`。 |
+
+### 类型安全 IPC 与代码生成（Experimental）
+
+`pyw types` 在独立的子进程里加载 app 模块并读取 `@command` 函数的 Python 类型注解，生成一个 TypeScript 模块（模型 type alias、`PywingCommandMap` 类型和一组类型化客户端函数 `api`），让 `tsc` 在编译期检查命令名、参数结构和返回值类型，不再靠手写 `invoke<T>("...")` 断言。
+
+1. 写带类型注解的 Python 命令：
+
+```python
+from pydantic import BaseModel, Field
+from pywing import command
+
+class MoveArgs(BaseModel):
+    path: str = Field(min_length=1, description="目标路径")
+    dry_run: bool = False
+
+class MoveResult(BaseModel):
+    ok: bool
+    message: str
+
+@command
+def move_file(args: MoveArgs) -> MoveResult:
+    # handler 里拿到的 args 是已经通过校验的真实 MoveArgs 实例
+    return MoveResult(ok=True, message=f"checked {args.path}")
+```
+
+2. 生成前端封装并使用 `api`：
+
+```bash
+pyw types                       # 生成 src/generated/pywing.ts（或 [ipc].types_out 指定路径）
+pyw types --check               # CI 检查：文件缺失或过期时报错退出，不改写文件
+pyw types --out src/lib/ipc.ts  # 指定输出路径（相对项目根目录）
+pyw types --stdout              # 直接输出到 stdout
+pyw types --module extra_cmds   # 额外导入包含 @command 的其他 Python 模块（可重复）
+```
+
+```ts
+import { api } from "./generated/pywing";
+
+const result = await api.moveFile({ args: { path: "a.txt", dry_run: true } });
+// result 自动推导为 MoveResult 类型，无需手写 invoke<...> 泛型断言
+// 编译报错：await api.moveFile({ args: { path: 123 } });
+```
+
+- **命名规则**：客户端函数名为 **camelCase**（`read_file` → `api.readFile`；本身已是驼峰的保持原样）；**参数键严格保持 Python 形参名**（通常是 snake_case，如 `max_results`），因为 Python 按形参名绑关键字参数。模型类型名取 Python 类名（`export type MoveArgs = { ... }`）。同步 `def` 和 `async def` 统一生成返回 `Promise<R>` 的函数；`-> None` 映射为 `Promise<void>`。
+- **命令发现**：在子进程里把 `pywing.toml` 的 `[app].entry` 所在目录加入 `sys.path` 并加载入口模块（加上 `--module` 指定的额外模块），筛选源码文件位于项目根目录内的 `@command` 函数（排除框架内建窗口/菜单命令、`plugin:...` 插件命令）。模块顶层副作用与 `pyw dev` 导入时一致，因此业务逻辑请放在 `if __name__ == "__main__":` 保护块内。生成文件统一 LF 换行，Windows/Linux 跑 `--check` 结果一致。
+- **支持的类型子集**（TS 生成与运行时校验共用一套规则）：
+  - `str`/`int`/`float`/`bool`/`None` → `string`/`number`/`number`/`boolean`/`null`；有默认值的参数映射为可选属性（`foo?: T`）。
+  - `list[T]` → `Array<T>`、`dict[str, V]` → `Record<string, V>`、定长/变长 tuple、`Union` / `T | None`、`Literal[...]`、字符串或整数 `Enum`、`@dataclass`（支持默认值和 `default_factory`）、`TypedDict`（区分必填/可选键）。
+  - Pydantic `BaseModel`（按 `model_fields` 判断必填/可选，读取 `description` 和 `min_length`/`max_length`/`ge`/`le`/`gt`/`lt`/`pattern` 约束——约束以 JSDoc 提示生成）以及带约束的 `Annotated` 字段类型。
+  - `Path`、`datetime`、`date`、`UUID` 在传输层为 `string`。显式 `Any` 映射为 `unknown`（绝不生成 `any`）。
+  - **宁可显式报错也不静默降级**：自定义 `Field(alias=...)`（与字段名不一致）、不支持的注解（如 `set[T]`、普通未支持自定义类）、参数里的 `*args`/`**kwargs`、非字符串/整数值的枚举、冲突的 camelCase 函数名或同名不同类模型都会报错并指明具体命令/字段。未标注类型的参数映射为 `unknown`。
+- **运行时转换与序列化**：
+  - 按签名绑定并 `apply_defaults()` 后，带注解的参数统一通过缓存的 `pydantic.TypeAdapter` 做**严格 JSON 校验**（`validate_json(raw, strict=True)`）：`"3"` 这类字符串和布尔值传给 `int`/`float`/`bool` 会被拒绝（`bool` 也不会当成 `int` 放行），而 `Path`、`datetime`、`date`、`UUID` 和字符串/整数 `Enum` 会以 JSON 字符串形式正确接收并还原成真实的 Python 对象。`BaseModel`、`@dataclass`（默认值和 `default_factory`）、`Literal`、`Union`、容器和 `Field` 约束全部由 Pydantic 这一条路径处理并应用默认值。没有对应 Pydantic schema 的自定义注解和 `Any` 原样透传，保证旧代码兼容（内部直接传非 JSON 可序列化的 Python 对象时回退用 `validate_python`）。
+  - 校验失败时 `IpcRouter` 返回 `code: "validation_error"` 和 `details: { issues: [{ path, message }] }`：原生 `window.pywing.invoke` reject 带 `.code`/`.details` 的 `Error`；`@pywing/api` 的 `invoke` 会把它们包装成 `InvokeError`（可用 `instanceof InvokeError` 判断）。非校验错误的普通异常仍按原样 reject 普通 `Error`。
+  - 返回值在 IPC 边界统一经过 `to_wire` 序列化：`BaseModel`（`model_dump(mode="json")`）、dataclass、枚举（取 `.value`）、dict、list/tuple/set、`Path`、`datetime`/`date`、`UUID` 都会先转成纯 JSON 结构再交给 `json.dumps`（修复了过去 dataclass 返回值被 `default=str` 变成 repr 字符串的问题）。
+- **Pydantic 依赖与打包策略（强绑定）**：`pydantic>=2.10,<3` 是 pywing 的核心依赖（`pip install pywing` 自动安装），同时也加入了 fastbuild 所有平台的 `RUNTIME_DEPENDENCIES`——**每个打包出来的应用都会默认带上 `pydantic` 及其依赖树（含 `pydantic_core` 原生 `.pyd`）**，不需要手动配置 `include_packages`。所有带注解的命令共用同一套 Pydantic 校验路径，不再维护两套校验器。代价是每个打包应用都会携带 Pydantic 运行时：目录包未压缩增加约 8 MB（Windows 实测约 8.8 MB），Inno 压缩进安装器后约增加 3～4 MB。
+- **当前边界**：自定义 `Field(alias=...)` 暂不支持；Pydantic 的值域约束（如长度/范围/正则）在 Python 运行时严格校验并以 JSDoc 展示，TS 静态类型仍是基础 `string`/`number`。`pyw types` 目前只针对 `@command` 命令生成客户端类型；事件 payload 类型和 `plugin:...` 内置插件命令类型属于后续 Slice。
 
 ### 窗口 API
 
@@ -557,6 +615,7 @@ mockInvoke(async (cmd, args) => {
 | `[app]` | `name`、`entry`（默认 `src-pywing/main.py`）、`title`、`width`、`height`、`url`、`frontend_dir` |
 | `[security]` | `remote_origins`：允许加载并调用 IPC 的 https 来源列表（默认空，最严格） |
 | `[plugins]` | `dialogs` / `clipboard` / `notifications` / `single_instance` / `global_shortcut` 设为 `true`；或 `[plugins.fs]` 配 `roots = [...]` 和权限项；或 `[plugins.updater]` 配 `public_key`、`url`、`channel`、`version`、`app_id`、`app_name`、`icon`、`auto_check`、`language`（Experimental，见上文）；或 `[plugins.<name>]` 指定 `factory = "模块:工厂函数"` 及自定义参数 |
+| `[ipc]` | `types_out`：`pyw types` 输出路径（相对项目根目录，默认 `src/generated/pywing.ts`） |
 | `[build]` | `output`（默认 `dist`）、`frontend_dir`（`src`）、`frontend_dist`（`dist-frontend`）、`dev_url`、`before_dev_command`、`before_build_command`、`bundle`（`dir`/`zip`/`app`/`dmg`/`installer`）、`files`（支持 `!` 排除的 glob）、`extra_resources`（路径字符串或 `{ source, destination }`）、`include_packages`、`exclude_packages`、`icon`、`publisher` |
 
 配置或环境有疑问时先运行 `pyw doctor`（加 `--json` 输出结构化结果）。

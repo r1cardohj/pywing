@@ -10,6 +10,7 @@ from typing import Any
 
 from pywing.async_runtime import AsyncRuntime
 from pywing.commands import CommandRegistry, call_command, run_command
+from pywing.typed_ipc import CommandValidationError, to_wire
 
 logger = logging.getLogger("pywing.ipc")
 
@@ -29,6 +30,9 @@ class IpcRouter:
             "ok": False,
             "error": str(exc),
         }
+        if isinstance(exc, CommandValidationError):
+            payload["code"] = "validation_error"
+            payload["details"] = {"issues": exc.issues}
         if self.debug:
             payload["traceback"] = traceback.format_exc()
         return payload
@@ -55,7 +59,7 @@ class IpcRouter:
                         f"async command {cmd!r} cannot be resolved on a running "
                         "event loop via handle_message; use dispatch()"
                     )
-            return {"id": msg_id, "ok": True, "result": result}
+            return {"id": msg_id, "ok": True, "result": to_wire(result)}
         except Exception as exc:  # noqa: BLE001 — surface to frontend
             logger.exception("command failed: %s", cmd)
             return self._failure(msg_id, exc)
@@ -78,7 +82,7 @@ class IpcRouter:
         async def _job() -> None:
             try:
                 result = await run_command(self.registry, cmd, args)
-                on_done({"id": msg_id, "ok": True, "result": result})
+                on_done({"id": msg_id, "ok": True, "result": to_wire(result)})
             except Exception as exc:  # noqa: BLE001 — surface to frontend
                 logger.exception("command failed: %s", cmd)
                 on_done(self._failure(msg_id, exc))

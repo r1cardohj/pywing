@@ -21,7 +21,15 @@
     if (message.ok) {
       entry.resolve(message.result);
     } else {
-      entry.reject(new Error(message.error || "command failed"));
+      const error = new Error(message.error || "command failed");
+      if (typeof message.code === "string" && message.code) {
+        error.name = "InvokeError";
+        error.code = message.code;
+      }
+      if (message.details !== undefined) {
+        error.details = message.details;
+      }
+      entry.reject(error);
     }
   }
 

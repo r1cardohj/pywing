@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- Experimental typed IPC and code generation (`pyw types` and `pywing.typed_ipc`):
+  - `pydantic>=2.10,<3` is now a core dependency and part of fastbuild's default
+    runtime bundle set on all platforms (`RUNTIME_DEPENDENCIES`): every packaged
+    app bundles `pydantic` and its dependency tree (including `pydantic_core`
+    native `.pyd`), adding roughly ~8 MB uncompressed (~3–4 MB compressed in
+    Inno installers).
+  - New `pyw types` CLI (and `src-pywing` `[ipc].types_out` config, `--out`,
+    `--check`, `--module`, `--stdout`) collects user `@command` handlers in an
+    isolated subprocess and emits deterministic TypeScript model type aliases,
+    `PywingCommandMap`, and camelCase client functions in `api` whose argument
+    keys keep exact Python parameter names. Supported type subset: primitives,
+    `list`/`dict`/`tuple`, `Union`/`Optional`, `Literal`, string/int `Enum`,
+    `@dataclass`, `TypedDict`, Pydantic `BaseModel`, `Path`/`datetime`/`date`/`UUID`
+    as strings, explicit `Any` as `unknown`; unsupported annotations, custom
+    field aliases, `*args/**kwargs` or name collisions fail with clear errors
+    instead of emitting `any`.
+  - At the IPC boundary, all annotated arguments are validated and converted via
+    cached Pydantic `TypeAdapter.validate_json(..., strict=True)` (strict scalar
+    typing without string/bool coercion, JSON string forms restored to `Path`,
+    datetime and `Enum` objects, one unified Pydantic path).
+    Validation failures reject with `code: "validation_error"` and structured
+    field `details.issues`, wrapped into `InvokeError` by `@pywing/api` `invoke`
+    (and `Error` with `.code`/`.details` on the raw bridge). Return values pass
+    through `to_wire` so `BaseModel`, dataclasses, enums, `Path`, datetime/UUID
+    serialize as proper JSON instead of `default=str` repr strings.
+
 ## 0.1.2
 
 - Add `pyw update-publish` (and `pywing.update_publish` helpers) to publish signed

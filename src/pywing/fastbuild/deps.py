@@ -29,15 +29,17 @@ from .runtime import LogFn, say
 
 # Runtime-only dependencies. Build/dev tooling such as click and watchdog stays
 # out of the bundle unless the app itself declares it. packaging is required at
-# runtime to enforce third-party plugin compatibility declarations.
+# runtime to enforce third-party plugin compatibility declarations, and pydantic
+# backs typed IPC argument validation in every packaged app.
 RUNTIME_DEPENDENCIES = {
     "darwin": [
         "packaging",
+        "pydantic",
         "pyobjc-framework-Cocoa",
         "pyobjc-framework-WebKit",
     ],
-    "win32": ["packaging", "pywin32"],
-    "linux": ["packaging"],
+    "win32": ["packaging", "pydantic", "pywin32"],
+    "linux": ["packaging", "pydantic"],
 }
 
 _INTERNAL_DISTRIBUTIONS = {"pywing"}

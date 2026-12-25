@@ -589,6 +589,126 @@ def update_publish_cmd(
     _echo_safe(json.dumps(summary, ensure_ascii=False))
 
 
+@main.command("types")
+@click.option(
+    "--path",
+    "project_path",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="App directory containing pywing.toml.",
+)
+@click.option(
+    "--out",
+    "out_path",
+    type=click.Path(file_okay=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Output .ts path (default: [ipc].types_out or src/generated/pywing.ts, relative to project root).",
+)
+@click.option(
+    "--module",
+    "extra_modules",
+    multiple=True,
+    help="Extra importable Python module containing @command handlers (repeatable).",
+)
+@click.option(
+    "--check",
+    "check_only",
+    is_flag=True,
+    help="Check that the generated file is up to date without writing it (for CI).",
+)
+@click.option(
+    "--stdout",
+    "print_stdout",
+    is_flag=True,
+    help="Print generated TypeScript to stdout instead of writing a file.",
+)
+def types_cmd(
+    project_path: Path | None,
+    out_path: Path | None,
+    extra_modules: tuple[str, ...],
+    check_only: bool,
+    print_stdout: bool,
+) -> None:
+    """Generate typed TS clients and types from Python @command functions."""
+    import subprocess
+
+    from pywing.ipc_codegen import _project_types_out
+
+    project = _load_project_or_die(project_path)
+    target = (
+        (out_path if out_path.is_absolute() else (project.root / out_path))
+        if out_path is not None
+        else _project_types_out(project.root)
+    )
+    cmd = [
+        sys.executable,
+        "-m",
+        "pywing.ipc_codegen",
+        "--root",
+        str(project.root),
+        "--entry",
+        str(project.entry),
+    ]
+    for mod in extra_modules:
+        cmd.extend(["--module", mod])
+
+    env = dict(os.environ)
+    package_parent = str(Path(__file__).resolve().parents[1])
+    existing_pp = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = (
+        package_parent + os.pathsep + existing_pp if existing_pp else package_parent
+    )
+    env["PYTHONIOENCODING"] = "utf-8"
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
+            timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise click.ClickException(f"could not run type generator subprocess: {exc}") from exc
+
+    if proc.returncode != 0:
+        lines = [line for line in (proc.stderr or "").strip().splitlines() if line.strip()]
+        detail = lines[-1] if lines else (proc.stdout.strip()[:300] or "unknown error")
+        raise click.ClickException(f"type generation failed: {detail}")
+
+    try:
+        payload = json.loads(proc.stdout)
+        code = payload["code"]
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise click.ClickException(
+            f"type generator returned invalid payload: {proc.stdout[:300]}"
+        ) from exc
+
+    if print_stdout:
+        click.echo(code, nl=False)
+        return
+
+    if check_only:
+        existing = (
+            target.read_text(encoding="utf-8").replace("\r\n", "\n")
+            if target.is_file()
+            else None
+        )
+        if existing != code:
+            raise click.ClickException(
+                f"{target} is out of date; run `pyw types` to regenerate"
+            )
+        _echo_safe(f"Types up to date: {target} ({payload['commands']} commands)")
+        return
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(code, encoding="utf-8", newline="\n")
+    _echo_safe(
+        f"Generated {target} ({payload['commands']} commands, {payload['types']} model types)"
+    )
+
+
 @main.command("doctor")
 @click.option(
     "--path",

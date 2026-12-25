@@ -5,6 +5,8 @@ import inspect
 from collections.abc import Callable
 from typing import Any
 
+from pywing.typed_ipc import convert_arguments
+
 CommandHandler = Callable[..., Any]
 
 
@@ -105,6 +107,7 @@ def prepare_command(
         if missing and len(missing) == 1 and payload and missing[0] not in payload:
             bound.arguments[missing[0]] = payload
         bound.apply_defaults()
+        bound.arguments.update(convert_arguments(handler, dict(bound.arguments)))
         return handler, bound.args, bound.kwargs
     except TypeError:
         return handler, (), dict(payload)
