@@ -26,7 +26,13 @@ STABLE_TOP_LEVEL = {
     "resources_path",
     "__version__",
 }
-EXPERIMENTAL_TOP_LEVEL = {"SplashOptions", "TrayOptions", "WindowOptions"}
+EXPERIMENTAL_TOP_LEVEL = {
+    "SplashOptions",
+    "TrayOptions",
+    "TypedEvent",
+    "WindowOptions",
+    "typed_event",
+}
 
 
 def test_top_level_exports_match_stability_contract() -> None:

@@ -1,7 +1,7 @@
 export { invoke, isBridgeAvailable, whenBridgeReady } from "./core.js";
 export { menu, type MenuApi, type PopupMenuItem, type PopupMenuOptions } from "./menu.js";
 export { InvokeError } from "./errors.js";
-export { listen } from "./event.js";
+export { event, listen, type TypedEventHandle } from "./event.js";
 export {
   getCurrentWindow,
   listWindows,

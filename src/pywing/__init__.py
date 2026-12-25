@@ -7,6 +7,7 @@ from pywing.menu import Menu, MenuItem
 from pywing.project import resources_path
 from pywing.splash import SplashOptions
 from pywing.tray import TrayOptions
+from pywing.typed_events import TypedEvent, typed_event
 from pywing.window import WindowNotFoundError, WindowOptions
 from pywing.window_api import get_window
 
@@ -16,12 +17,14 @@ __all__ = [
     "MenuItem",
     "SplashOptions",
     "TrayOptions",
+    "TypedEvent",
     "WindowNotFoundError",
     "WindowOptions",
     "command",
     "emit",
     "get_window",
     "resources_path",
+    "typed_event",
     "__version__",
 ]
 __version__ = "0.1.2"

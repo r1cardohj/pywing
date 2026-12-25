@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Typed events for `pyw types` and `@pywing/api` (Experimental):
+  - New `typed_event(name, payload_type)` / `TypedEvent` exported from top-level
+    `pywing`. `Event.emit(payload, window=...)` and `Event.broadcast(payload)`
+    validate and JSON-serialize payload through a cached Pydantic `TypeAdapter`
+    before sending via `pywing.emit` (invalid payloads raise `ValidationError` in
+    Python before broadcast; return `bool` like `pywing.emit`). Names reserve
+    `pywing:` and built-in event names; duplicate names with different payload
+    types raise `TypedIpcError`, while identical re-declarations (e.g. module
+    reloads) are idempotent.
+  - `pyw types` now collects project-local `typed_event` declarations and emits
+    an `events` object alongside `api` with camelCase keys (e.g.
+    `"export-progress"` -> `exportProgress`), `event<Payload>("...")` entries,
+    declaration `#` comments as JSDoc, key-collision errors, and shared model
+    type aliases with commands.
+  - `@pywing/api` adds experimental `event<T>(name)` handle (`name`, `on(cb)`
+    passing payload directly and returning `Unlisten`, plus `once(cb)` with
+    auto-unsubscribe and cancellable `Unlisten`) built on bridge `listen`, so it
+    also works with `mockInvoke`.
+
 - Experimental typed IPC and code generation (`pyw types` and `pywing.typed_ipc`):
   - `pydantic>=2.10,<3` is now a core dependency and part of fastbuild's default
     runtime bundle set on all platforms (`RUNTIME_DEPENDENCIES`): every packaged

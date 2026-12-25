@@ -22,6 +22,7 @@ const stableExports = [
 
 const experimentalExports = [
   "UPDATER_EVENT",
+  "event",
   "fs",
   "globalShortcut",
   "listWindows",
