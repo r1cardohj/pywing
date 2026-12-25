@@ -36,6 +36,7 @@ BUILTIN_PLUGINS: dict[str, tuple[str, str]] = {
         "global_shortcut",
     ),
     "fs": ("pywing.plugins.fs", "fs"),
+    "updater": ("pywing.plugins.updater", "updater"),
 }
 
 BUILTIN_DESCRIPTIONS: dict[str, str] = {
@@ -45,6 +46,7 @@ BUILTIN_DESCRIPTIONS: dict[str, str] = {
     "single_instance": "Single-instance lock and activation",
     "global_shortcut": "Global keyboard shortcut registration and events",
     "fs": "Opt-in sandboxed text file access within configured roots (experimental)",
+    "updater": "Signed update feed and updater integration (experimental)",
 }
 
 
@@ -278,6 +280,23 @@ def plugin_import_targets(plugins_config: dict[str, Any] | None) -> list[str]:
     return targets
 
 
+def plugin_build_requirements(plugins_config: dict[str, Any] | None) -> list[str]:
+    """Third-party requirements needed only when specific built-in plugins are enabled."""
+    requirements: list[str] = []
+    for name, value in (plugins_config or {}).items():
+        parsed = _parse_entry(name, value)
+        if parsed is None:
+            continue
+        _opts, factory = parsed
+        if factory is not None or name not in BUILTIN_PLUGINS:
+            continue
+        if name == "updater":
+            req = "cryptography>=43"
+            if req not in requirements:
+                requirements.append(req)
+    return requirements
+
+
 def plugin_overview(
     plugins_config: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
@@ -433,6 +452,7 @@ __all__ = [
     "PluginFactoryError",
     "PluginNotFoundError",
     "load_configured_plugins",
+    "plugin_build_requirements",
     "plugin_import_targets",
     "plugin_overview",
 ]

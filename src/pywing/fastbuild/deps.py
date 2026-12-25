@@ -17,7 +17,10 @@ from packaging.markers import default_environment
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 
-from pywing.plugins.config import plugin_import_targets
+from pywing.plugins.config import (
+    plugin_build_requirements,
+    plugin_import_targets,
+)
 from pywing.project import FastBuildOptions, PywingProject
 
 from .files import iter_project_python_files, local_top_level_names
@@ -598,6 +601,14 @@ class DependencyResolver:
                 continue
             self.add_requirement(requirement, "pywing runtime dependency")
 
+    def _add_plugin_build_requirements(self) -> None:
+        try:
+            requirements = plugin_build_requirements(self.project.plugins)
+        except ValueError as exc:
+            raise DependencyError(f"invalid [plugins] config: {exc}") from exc
+        for raw in requirements:
+            self.add_requirement(Requirement(raw), "plugin optional dependency")
+
     def _add_declared_requirements(self) -> None:
         for raw, source in self.app_metadata.requirements:
             try:
@@ -661,6 +672,7 @@ class DependencyResolver:
         self._add_pywing_requirements()
         self._add_declared_requirements()
         self._add_plugin_roots()
+        self._add_plugin_build_requirements()
         self._add_import_roots()
         self._add_explicit_roots()
         self._drain()

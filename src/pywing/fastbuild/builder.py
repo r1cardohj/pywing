@@ -55,6 +55,7 @@ from .signing import (
     signing_manifest_entry,
 )
 from .stdlib import find_stdlib_layout, prune_runtime_stdlib
+from .update_feed import write_update_feed, write_update_runtime_info
 from .winapp import resolve_publisher, validate_windows_icon
 from .wininstaller import create_inno_installer
 
@@ -481,6 +482,13 @@ def build_fast(
                 | stat.S_IXOTH
             )
 
+        write_update_runtime_info(
+            project,
+            app_dir,
+            platform_token=_platform_token(),
+            arch_token=_arch_token(),
+        )
+
         if options.precompile:
             if bytecode_enabled:
                 _compile_sourceless(
@@ -637,6 +645,18 @@ def build_fast(
                     log=log,
                 )
 
+        # Sign the staged artifact before replacing previous outputs so a
+        # signing error (bad/mismatched key) leaves prior outputs intact.
+        staged_update_feed = write_update_feed(
+            project,
+            staged_artifact if staged_artifact is not None else staging,
+            bundle_format=requested_format,
+            platform_token=_platform_token(),
+            arch_token=_arch_token(),
+            output_dir=staging_root,
+            log=log,
+        )
+
         if final_dir.exists():
             shutil.rmtree(final_dir)
         replace_path(staging, final_dir)
@@ -650,6 +670,10 @@ def build_fast(
                     final_artifact.unlink()
             replace_path(staged_artifact, final_artifact)
             result = final_artifact
+        if staged_update_feed is not None:
+            target_feed = out_dir / staged_update_feed.name
+            target_feed.unlink(missing_ok=True)
+            replace_path(staged_update_feed, target_feed)
     finally:
         if staging_root.exists():
             shutil.rmtree(staging_root, ignore_errors=True)

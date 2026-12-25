@@ -262,6 +262,7 @@ Or in Python: `App(plugins=[dialogs(), clipboard(), ...])` using factories from 
 | `global_shortcut` | `globalShortcut` | `register("Ctrl+Shift+K", (e) => ...)` (or array of accelerators), `unregister(...)`, `unregisterAll()`, `isRegistered(key)`. `e` is `{ shortcut, id, state: "Pressed" \| "Released" }` — handle only `"Pressed"` for one-shot actions. OS-wide shortcuts; on Linux requires X11 (`XGrabKey`). |
 | `single_instance` | via `listen` / Python options | Focuses the existing window on second launch and emits `"second-instance"` with `{ args: string[], cwd: string }`. Custom Python callback: `App(plugins=[single_instance(on_second_instance=cb)])` (`from pywing.plugins.single_instance import single_instance`). |
 | `fs` (Experimental) | `fs` (also `plugins.fs`) | Opt-in sandboxed UTF-8 file access; disabled by default and requires configured `roots`. See below. |
+| `updater` (Experimental) | `invoke` / `plugin("updater")` for now | Official signed-update plugin. This slice provides signed manifest builds, `update-keygen`, and `plugin:updater\|info`; network check/download/install methods land in the next slice. |
 
 Namespace helpers: `plugins.list()` → enabled plugin names; `plugins.isAvailable(name)` (also exported standalone as `listPlugins()`, `isPluginAvailable()`, and `plugins.dialogs` etc. are the same objects).
 
@@ -311,6 +312,72 @@ if (path) {
   const file = await fs.readText(path); // rejects if outside configured roots
   await fs.writeText(path, file.content + "\n", { expectedMtime: file.mtime });
 }
+```
+
+### `updater` signed-update plugin (Experimental, stage 1)
+
+`updater` is an official opt-in plugin built in reviewable slices. This first slice delivers the **update trust-root configuration, Ed25519 key generation, build-time signed update manifests, and verification helpers**. Runtime network check/download/install commands (`plugin:updater|check`, etc.) and a typed JS `updater` namespace come in the next slice and are not yet present.
+
+Install the optional crypto dependency (fastbuild bundles `cryptography` into apps only when the `updater` plugin is enabled):
+
+```bash
+pip install "pywing[updater]"
+```
+
+1. Generate an Ed25519 key pair:
+
+```bash
+pyw update-keygen
+# or choose a directory: pyw update-keygen --out-dir ./local-keys
+```
+
+By default keys are written to **`~/.pywing/keys/` (outside your project to avoid accidental commits)** as `pywing-update.key` (private) and `pywing-update.pub` (public). Existing files are not overwritten unless you pass `--force` (key rotation — installed apps pinned to the old key will reject feeds signed by a new key). The private key is **never printed to stdout**. Both `public_key` and the private key value are base64 of their raw 32-byte Ed25519 values.
+
+2. Configure `pywing.toml` and build a Windows installer:
+
+```toml
+[build]
+bundle = "installer"   # stage 1 emits update manifests for Windows installer builds
+
+[plugins.updater]
+url = "https://github.com/you/my-app/releases/latest/download/"  # feed directory URL (trailing / normalized)
+public_key = "..."      # required: base64 public key from pyw update-keygen
+channel = "stable"      # default stable; starts with [A-Za-z0-9], may contain . _ -
+version = "0.2.0"       # optional PEP 440 override; defaults to pyproject.toml [project].version
+```
+
+- `url` must be **https** (`http` is allowed only for loopback hosts `127.0.0.1`/`localhost`/`::1` during local testing) and must not contain credentials, query strings, or fragments. It is the feed **directory base URL**: clients will fetch `<url>update-<platform>-<arch>.json`.
+- Because `pywing.toml` ships inside your app bundle, **keep private keys out of it**. Build-time signing keys are read only from environment variables on the build machine:
+  - `PYWING_UPDATE_PRIVATE_KEY` — base64 private key value (recommended for CI secrets);
+  - `PYWING_UPDATE_PRIVATE_KEY_FILE` — path to a `.key` file containing the base64 value (handy locally; inline env var wins);
+  - `PYWING_UPDATE_REQUIRE_KEY=1` (or `true`) — fail the build if no private key is configured. By default a build with no key still produces the installer and logs that the signed manifest was skipped.
+- Before signing, the builder checks that the public key derived from the private key matches `public_key`. `pyw build --bundle installer` (Windows) writes **`update-windows-x64.json`** alongside the installer in `dist/`. Other bundle formats are skipped with a log note in stage 1.
+- The builder also writes `app/updater-info.json` inside the bundle with `{ version, app_id, channel, platform, arch }` so the packaged plugin resolves its running version without needing `pyproject.toml`; that file is covered by `build-manifest.json`'s file hashes.
+
+3. Manifest format and replay protection:
+
+- Fields: `schema` (`1`), `app_id` (`[app].bundle_id` or default `com.pywing.<name>`), `channel`, `platform` (`windows`), `arch` (`x64`), `version` (normalized PEP 440), `published_at` (UTC ISO timestamp), `kind` (`"inno-installer"`), `url` (installer filename, e.g. `demo-setup.exe` — a stable name works with GitHub `releases/latest/download/`), `size` (bytes), `sha256` (lowercase hex), and `signature` (base64 of the 64-byte Ed25519 signature).
+- Signed bytes are `"pywing-update-manifest-v1\n"` (domain separator) plus the **canonical JSON** of all fields except `signature` (sorted keys, compact separators, UTF-8, no NaN/Infinity). `app_id`, `channel`, `platform`, and `arch` are signed so manifests cannot be replayed across apps, channels, or architectures.
+- Default Inno output is `<name>-setup.exe` (override with `[build].artifact_name` — `url` tracks the actual filename). Upload both the installer and `update-windows-x64.json` to a GitHub Release. Stage 1 uses HTTPS transport plus signed SHA-256/size verification; Windows `signtool` code signing, if configured separately, is complementary.
+
+4. Interfaces available in this slice:
+
+- IPC info command (the only plugin command registered so far): `invoke("plugin:updater|info")` (or `plugin("updater").info()`), returning `{ plugin, url, channel, version, app_id, platform, arch, public_key }`. Or construct in Python: `from pywing.plugins.updater import updater` → `App(plugins=[updater(public_key=..., url=...)])`.
+- Python verification and version helpers (from `pywing.update_manifest`):
+
+```python
+from pywing.update_manifest import verify_manifest, is_newer_version, UpdateManifestError
+
+verified = verify_manifest(
+    manifest_dict,                    # parsed JSON dict (whitespace/formatting does not affect signature)
+    public_key_b64,                   # pinned trust-root public key
+    expected_app_id="com.pywing.demo", # optional bindings for channel/platform/arch also accepted
+    expected_platform="windows",
+    expected_arch="x64",
+)   # raises UpdateManifestError on failure; signature checked before semantic field validation
+
+if is_newer_version(verified["version"], current_version):  # PEP 440 compare; raises UpdateManifestError if invalid
+    ...
 ```
 
 ### Custom and local plugins
@@ -387,7 +454,7 @@ mockInvoke(async (cmd, args) => {
 | --- | --- |
 | `[app]` | `name`, `entry` (`src-pywing/main.py`), `title`, `width`, `height`, `url`, `frontend_dir` |
 | `[security]` | `remote_origins` — list of https origins allowed to load and call IPC (empty by default) |
-| `[plugins]` | `dialogs = true`, `clipboard = true`, `notifications = true`, `single_instance = true`, `global_shortcut = true`; or `[plugins.fs]` with `roots = [...]` and permission options; or `[plugins.<name>]` with `factory = "module:attr"` plus factory options |
+| `[plugins]` | `dialogs = true`, `clipboard = true`, `notifications = true`, `single_instance = true`, `global_shortcut = true`; or `[plugins.fs]` with `roots = [...]` and permission options; or `[plugins.updater]` with `public_key`, `url`, `channel`, `version` (Experimental, see above); or `[plugins.<name>]` with `factory = "module:attr"` plus factory options |
 | `[build]` | `output` (`dist`), `frontend_dir` (`src`), `frontend_dist` (`dist-frontend`), `dev_url`, `before_dev_command`, `before_build_command`, `bundle` (`dir`/`zip`/`app`/`dmg`/`installer`), `files` (glob patterns, `!` excludes), `extra_resources` (string path or `{ source, destination }`), `include_packages`, `exclude_packages`, `icon`, `publisher` |
 
 Packaging options beyond these (hooks, signing identities, pruning toggles, bytecode settings) are available for advanced builds; run `pyw doctor` to validate your environment and config first.
