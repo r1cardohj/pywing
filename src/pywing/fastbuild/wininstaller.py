@@ -30,11 +30,14 @@ def _quoted(value: str) -> str:
     return f'"{_inno_string(value)}"'
 
 
-def _default_bundle_id(project: PywingProject) -> str:
+def default_bundle_id(project: PywingProject) -> str:
     if project.bundle_id:
         return project.bundle_id
     safe = re.sub(r"[^A-Za-z0-9.-]+", "-", project.name).strip("-.") or "app"
     return f"com.pywing.{safe}"
+
+
+_default_bundle_id = default_bundle_id
 
 
 def _iscc_candidates(env: Mapping[str, str]) -> list[Path]:

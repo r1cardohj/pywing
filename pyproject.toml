@@ -24,6 +24,7 @@ pyw = "pywing.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "psutil>=7", "ruff>=0.17", "ty>=1.5"]
+updater = ["cryptography>=43"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pywing"]
@@ -54,6 +55,7 @@ dev = [
   "psutil>=7",
   "ruff>=0.17",
   "ty>=1.5",
+  "cryptography>=43",
 ]
 
 [tool.ruff]

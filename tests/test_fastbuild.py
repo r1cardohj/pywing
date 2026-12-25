@@ -3851,6 +3851,95 @@ def test_fast_build_windows_installer_bundle(tmp_path: Path, monkeypatch) -> Non
 
 
 @windows_only
+def test_fast_build_windows_installer_signed_update_manifest(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from pywing.plugins.updater import PRIVATE_KEY_ENV
+    from pywing.update_manifest import generate_keypair, sha256_file, verify_manifest
+
+    priv, pub = generate_keypair()
+    project_dir, _old_project = _prepare_windows_build(
+        tmp_path,
+        monkeypatch,
+        pyproject=(
+            '[project]\nname = "demo"\nversion = "1.4.0"\n'
+            'authors = [{name = "Alice"}]\n'
+            'dependencies = ["demodep"]\n'
+        ),
+    )
+    toml_path = project_dir / "pywing.toml"
+    toml_path.write_text(
+        toml_path.read_text(encoding="utf-8")
+        + '\n[plugins.updater]\nurl = "https://example.com/releases/latest/download/"\n'
+        + f'public_key = "{pub}"\n',
+        encoding="utf-8",
+    )
+    project = load_project(project_dir)
+    monkeypatch.setenv(PRIVATE_KEY_ENV, priv)
+
+    def fake_installer(bundle_dir, output_path, **kwargs):
+        output_path.write_bytes(b"installer-v1.4.0")
+        return output_path
+
+    monkeypatch.setattr(builder, "create_inno_installer", fake_installer)
+    result = builder.build_fast(project, bundle_format="installer")
+
+    feed_path = project_dir / "dist" / "update-windows-x64.json"
+    assert feed_path.is_file()
+    feed = json.loads(feed_path.read_text(encoding="utf-8"))
+    verified = verify_manifest(
+        feed,
+        pub,
+        expected_app_id="com.pywing.demo",
+        expected_platform="windows",
+        expected_arch="x64",
+    )
+    assert verified["version"] == "1.4.0"
+    assert verified["kind"] == "inno-installer"
+    assert verified["url"] == result.name
+    assert verified["sha256"] == sha256_file(result)[0]
+
+    bundle = project_dir / "dist" / "demo-fast"
+    runtime_info = json.loads(
+        (bundle / "app" / "updater-info.json").read_text(encoding="utf-8")
+    )
+    assert runtime_info == {
+        "version": "1.4.0",
+        "app_id": "com.pywing.demo",
+        "channel": "stable",
+        "platform": "windows",
+        "arch": "x64",
+    }
+    build_manifest = json.loads(
+        (bundle / "build-manifest.json").read_text(encoding="utf-8")
+    )
+    assert "app/updater-info.json" in {
+        entry["path"] for entry in build_manifest["files"]
+    }
+    bundled_py = bundle / "app" / "site-packages" / "pywing"
+    assert (bundled_py / "update_manifest.py").is_file() or (
+        bundled_py / "update_manifest.pyc"
+    ).is_file()
+    assert (bundled_py / "plugins" / "updater.py").is_file() or (
+        bundled_py / "plugins" / "updater.pyc"
+    ).is_file()
+
+    # A signing failure (wrong private key) must leave previous outputs intact.
+    other_priv, _other_pub = generate_keypair()
+    monkeypatch.setenv(PRIVATE_KEY_ENV, other_priv)
+    with pytest.raises(RuntimeError, match="does not match"):
+        builder.build_fast(project, bundle_format="installer")
+    assert result.read_bytes() == b"installer-v1.4.0"
+    assert json.loads(feed_path.read_text(encoding="utf-8")) == verified
+
+    # A later unsigned local build clears the stale manifest rather than leaving
+    # an older signature next to a new unsigned installer.
+    monkeypatch.delenv(PRIVATE_KEY_ENV, raising=False)
+    builder.build_fast(project, bundle_format="installer")
+    assert result.is_file() and not feed_path.exists()
+
+
+@windows_only
 def test_fast_build_windows_installer_failure_preserves_existing_outputs(
     tmp_path: Path, monkeypatch
 ) -> None:

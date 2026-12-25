@@ -258,6 +258,7 @@ global_shortcut = true
 | `global_shortcut` | `globalShortcut`（注意驼峰） | `register("Ctrl+Shift+K", (e) => ...)`（或传数组）、`unregister(...)`、`unregisterAll()`、`isRegistered(key)`。`e` 为 `{ shortcut, id, state: "Pressed" \| "Released" }`，一次性操作建议只在 `state === "Pressed"` 时触发。Linux 下仅支持 X11。 |
 | `single_instance` | 用 `listen` 监听 | 二次启动时聚焦已有窗口并触发 `"second-instance"` 事件，payload 为 `{ args: string[], cwd: string }`。自定义 Python 回调：`App(plugins=[single_instance(on_second_instance=cb)])`。 |
 | `fs`（Experimental） | `fs`（也可 `plugins.fs`） | 可选启用的沙箱文件读写，默认关闭且必须配置 `roots`，见下节。 |
+| `updater`（Experimental） | 本阶段用 `invoke` / `plugin("updater")` | 官方签名更新插件：本切片提供签名清单构建、`update-keygen` 和 `plugin:updater\|info`；网络检查/下载/安装接口在后续切片加入。 |
 
 辅助函数：`plugins.list()` / `listPlugins()` 返回已启用插件名列表，`plugins.isAvailable(name)` / `isPluginAvailable(name)` 判断插件是否可用；`plugins.dialogs` 等属性与单独导入的 `dialogs` 是同一个对象。
 
@@ -307,6 +308,72 @@ if (path) {
   const file = await fs.readText(path); // 若不在配置的 roots 内会被拒绝
   await fs.writeText(path, file.content + "\n", { expectedMtime: file.mtime });
 }
+```
+
+### `updater` 签名更新插件（Experimental，第 1 阶段）
+
+`updater` 是官方可选插件，按“小切片”逐步实现自动更新：本切片交付**更新信任根配置、Ed25519 密钥生成、构建期签名更新清单和验签工具**。客户端联网检查/下载/执行安装（`plugin:updater|check` 等）以及前端类型化 `updater` 命名空间会在下一切片加入，当前尚未提供。
+
+安装可选加密依赖（仅启用该插件的应用会在 `pyw build` 时把 `cryptography` 等依赖打进安装包，其他应用不打包）：
+
+```bash
+pip install "pywing[updater]"
+```
+
+1. 生成 Ed25519 密钥对：
+
+```bash
+pyw update-keygen
+# 或指定输出目录：pyw update-keygen --out-dir ./local-keys
+```
+
+默认写到 **`~/.pywing/keys/`（项目目录外，避免误提交）**，生成 `pywing-update.key`（私钥）和 `pywing-update.pub`（公钥）。文件已存在时拒绝覆盖（除非传 `--force` 轮换密钥——轮换后旧 App 不会再信任新密钥签的清单）。私钥内容**不会打印到终端**。公钥是 32 字节原始 Ed25519 公钥的 base64（44 字符）。
+
+2. 在 `pywing.toml` 配置并构建 Windows 安装包：
+
+```toml
+[build]
+bundle = "installer"   # 第 1 阶段只对 Windows installer 生成更新清单
+
+[plugins.updater]
+url = "https://github.com/you/my-app/releases/latest/download/"  # feed 目录 URL，须以 / 结尾（会自动补）
+public_key = "..."      # 必填，pyw update-keygen 输出的公钥 base64
+channel = "stable"      # 默认 stable；字母数字开头，可含 . _ -
+version = "0.2.0"       # 可选 PEP 440 版本；默认读 pyproject.toml [project].version
+```
+
+- `url` 必须是 **https**（仅本地测试允许 loopback `http://127.0.0.1/localhost/[::1]`），不能带账号密码、query 或 fragment。它作为 feed 的**目录基础 URL**，客户端将请求 `<url>update-<platform>-<arch>.json`。
+- `pywing.toml` 会被打进 App 包，因此**只允许放公钥等公开配置，绝不能写私钥**。构建时的签名私钥只从环境变量读取（不随包分发）：
+  - `PYWING_UPDATE_PRIVATE_KEY`：私钥的 base64 内容（推荐放 CI Secret）；
+  - `PYWING_UPDATE_PRIVATE_KEY_FILE`：私钥 `.key` 文件路径（适合本机构建），优先级低于上面的内联变量；
+  - `PYWING_UPDATE_REQUIRE_KEY=1`（或 `true`）：要求必须提供私钥，缺失时让构建直接失败。默认不配置私钥时，本地构建正常产出安装包并打印跳过签名清单的日志。
+- 构建时还会校验**私钥推导出的公钥与 `public_key` 完全一致**，防止密钥配错导致安装后验签失败。`pyw build --bundle installer`（Windows）会在 `dist/` 额外生成 **`update-windows-x64.json`**。`bundle` 为其他格式时第 1 阶段跳过更新清单并打印原因。
+- 构建器还会在包内 `app/updater-info.json` 写入构建时的 `{ version, app_id, channel, platform, arch }`，使打包后的插件无需依赖 `pyproject.toml` 就能读取当前安装版本；该文件包含在 `build-manifest.json` 的文件哈希清单里。
+
+3. 签名清单格式与防重放设计：
+
+- 文件字段：`schema`（`1`）、`app_id`（取 `[app].bundle_id`，未设置时默认 `com.pywing.<name>`）、`channel`、`platform`（如 `windows`）、`arch`（如 `x64`）、`version`（规范化 PEP 440）、`published_at`（UTC ISO 时间）、`kind`（`"inno-installer"`）、`url`（安装包文件名，默认如 `demo-setup.exe`，固定文件名配合 GitHub `releases/latest/download/` 不会变）、`size`（字节数）、`sha256`（小写 hex）和 `signature`（base64 编码的 64 字节 Ed25519 签名）。
+- 签名消息为 `"pywing-update-manifest-v1\n"`（域分隔前缀）+ 去掉 `signature` 字段后的 **canonical JSON**（键排序、紧凑分隔符、UTF-8、禁止 NaN/Inf）字节。`app_id`、`channel`、`platform`、`arch` 都参与签名，防止别的应用、别的平台、别的频道或跨平台的清单被重放。
+- 默认 Inno 安装包名为 `<name>-setup.exe`（可用 `[build].artifact_name` 覆盖，清单 `url` 随之使用实际文件名），把 `demo-setup.exe` 和 `update-windows-x64.json` 一起上传到 GitHub Release 即可通过固定 URL 下载。当前先用 **HTTPS 传输 + 清单 sha256 校验**；Windows 安装包本身的代码签名（`signtool`）如有配置可叠加保护。
+
+4. 现阶段可用的接口：
+
+- 前端 IPC 信息命令（本切片唯一挂载的命令，供连通性和测试用）：`invoke("plugin:updater|info")`（或 `plugin("updater").info()`），返回 `{ plugin, url, channel, version, app_id, platform, arch, public_key }`。也可在 Python 显式构造：`from pywing.plugins.updater import updater` → `App(plugins=[updater(public_key=..., url=...)])`。
+- Python 验签与版本比较（`from pywing.update_manifest import ...`）：
+
+```python
+from pywing.update_manifest import verify_manifest, is_newer_version, UpdateManifestError
+
+verified = verify_manifest(
+    manifest_dict,                 # 解析后的 JSON dict（格式化空白不影响验签）
+    public_key_b64,                # 信任根公钥
+    expected_app_id="com.pywing.demo",  # 可选绑定参数：channel/platform/arch 同理
+    expected_platform="windows",
+    expected_arch="x64",
+)   # 失败抛 UpdateManifestError；先验签再做字段语义校验
+
+if is_newer_version(verified["version"], current_version):  # PEP 440 比较，非法版本抛 UpdateManifestError
+    ...
 ```
 
 ### 自定义与本地插件
@@ -383,7 +450,7 @@ mockInvoke(async (cmd, args) => {
 | --- | --- |
 | `[app]` | `name`、`entry`（默认 `src-pywing/main.py`）、`title`、`width`、`height`、`url`、`frontend_dir` |
 | `[security]` | `remote_origins`：允许加载并调用 IPC 的 https 来源列表（默认空，最严格） |
-| `[plugins]` | `dialogs` / `clipboard` / `notifications` / `single_instance` / `global_shortcut` 设为 `true`；或 `[plugins.fs]` 配 `roots = [...]` 和权限项；或 `[plugins.<name>]` 指定 `factory = "模块:工厂函数"` 及自定义参数 |
+| `[plugins]` | `dialogs` / `clipboard` / `notifications` / `single_instance` / `global_shortcut` 设为 `true`；或 `[plugins.fs]` 配 `roots = [...]` 和权限项；或 `[plugins.updater]` 配 `public_key`、`url`、`channel`、`version`（Experimental，见上文）；或 `[plugins.<name>]` 指定 `factory = "模块:工厂函数"` 及自定义参数 |
 | `[build]` | `output`（默认 `dist`）、`frontend_dir`（`src`）、`frontend_dist`（`dist-frontend`）、`dev_url`、`before_dev_command`、`before_build_command`、`bundle`（`dir`/`zip`/`app`/`dmg`/`installer`）、`files`（支持 `!` 排除的 glob）、`extra_resources`（路径字符串或 `{ source, destination }`）、`include_packages`、`exclude_packages`、`icon`、`publisher` |
 
 配置或环境有疑问时先运行 `pyw doctor`（加 `--json` 输出结构化结果）。

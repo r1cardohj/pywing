@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Updater plugin foundation (slice 1, experimental): new opt-in built-in
+  `updater` plugin configured under `[plugins.updater]` (`public_key`, `url`,
+  `channel`, optional `version`), and `pyw update-keygen` to create Ed25519
+  key pairs outside the project by default. `pyw build --bundle installer` on
+  Windows now writes build metadata `app/updater-info.json` and, when a signing
+  key is provided via `PYWING_UPDATE_PRIVATE_KEY` or
+  `PYWING_UPDATE_PRIVATE_KEY_FILE`, a signed `update-windows-x64.json` manifest
+  with SHA-256/size and domain-separated canonical JSON Ed25519 signature
+  binding app id, channel, platform, and arch. Signing private keys never live
+  in the shipped `pywing.toml`, and the build rejects a private key whose public
+  half does not match `public_key`. `cryptography` is an optional
+  `pywing[updater]` extra bundled by fastbuild only when the `updater` plugin is
+  enabled. `pywing.update_manifest` provides `verify_manifest` and PEP 440
+  `is_newer_version` helpers, and the plugin exposes `plugin:updater|info`.
+  Runtime network check/download/install commands and the typed JS updater
+  namespace arrive in the next slice.
+
 ## 0.1.1
 
 Patch release published together as `pywing==0.1.1` and `@pywing/api@0.1.1`

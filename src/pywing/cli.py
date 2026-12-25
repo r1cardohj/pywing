@@ -401,6 +401,64 @@ def build_cmd(
         )
 
 
+@main.command("update-keygen")
+@click.option(
+    "--out-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help=(
+        "Directory for pywing-update.key and pywing-update.pub "
+        "(default: ~/.pywing/keys, outside the project)."
+    ),
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Overwrite existing key files (rotating keys breaks updates for installed apps).",
+)
+def update_keygen_cmd(out_dir: Path | None, force: bool) -> None:
+    """Generate an Ed25519 key pair for signing pywing update manifests."""
+    from pywing.update_manifest import generate_keypair
+
+    try:
+        private_b64, public_b64 = generate_keypair()
+    except RuntimeError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    target_dir = (out_dir or (Path.home() / ".pywing" / "keys")).resolve()
+    private_path = target_dir / "pywing-update.key"
+    public_path = target_dir / "pywing-update.pub"
+    if not force:
+        for existing in (private_path, public_path):
+            if existing.exists():
+                raise click.ClickException(
+                    f"refusing to overwrite existing key file: {existing} "
+                    "(pass --force to rotate keys; installed apps pinned to the old "
+                    "public key will not trust feeds signed by the new key)"
+                )
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+    private_path.write_text(private_b64 + "\n", encoding="utf-8")
+    try:
+        private_path.chmod(0o600)
+    except OSError:
+        pass
+    public_path.write_text(public_b64 + "\n", encoding="utf-8")
+
+    _echo_safe(f"Private key written to: {private_path} (keep secret; never commit or bundle)")
+    _echo_safe(f"Public key written to:  {public_path}")
+    _echo_safe("")
+    _echo_safe("Add the updater plugin and public key to pywing.toml:")
+    _echo_safe("[plugins.updater]")
+    _echo_safe('url = "https://github.com/OWNER/REPO/releases/latest/download/"')
+    _echo_safe(f'public_key = "{public_b64}"')
+    _echo_safe('version = "0.1.0"  # optional when pyproject.toml [project].version is set')
+    _echo_safe("")
+    _echo_safe(f"To sign builds locally, set PYWING_UPDATE_PRIVATE_KEY_FILE={private_path}")
+    _echo_safe("or set PYWING_UPDATE_PRIVATE_KEY to the private key base64 in CI secrets.")
+    _echo_safe('Requires the optional dependency: pip install "pywing[updater]".')
+
+
 @main.command("doctor")
 @click.option(
     "--path",
