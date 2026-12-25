@@ -195,6 +195,7 @@ def run_with_reload(
     *,
     debounce_s: float = 0.35,
     log: Callable[[str], None] | None = None,
+    on_python_change: Callable[[], None] | None = None,
 ) -> None:
     """Dev loop: Vite for frontend HMR; restart Python on backend changes."""
     try:
@@ -252,6 +253,11 @@ def run_with_reload(
             state["pending_kind"] = None
             state["pending_reason"] = ""
         if kind == "python":
+            if on_python_change is not None:
+                try:
+                    on_python_change()
+                except Exception as exc:  # noqa: BLE001 — dev loop must survive codegen errors
+                    say(f"[pywing dev] python-change hook failed: {exc}")
             restart(reason)
         elif kind == "ui":
             soft_reload_ui(reason)

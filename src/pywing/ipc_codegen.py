@@ -555,3 +555,109 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def ipc_config(root: Path) -> dict[str, Any]:
+    config_path = Path(root) / "pywing.toml"
+    if not config_path.is_file():
+        return {}
+    data = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    ipc = data.get("ipc") or {}
+    if not isinstance(ipc, dict):
+        raise ValueError("[ipc] in pywing.toml must be a table")
+    if "types_out" in ipc and not isinstance(ipc["types_out"], str):
+        raise ValueError("[ipc].types_out must be a string path")
+    if "auto_generate" in ipc and not isinstance(ipc["auto_generate"], bool):
+        raise ValueError("[ipc].auto_generate must be a boolean")
+    return ipc
+
+
+def should_auto_generate(
+    root: Path, target: Path, override: bool | None = None
+) -> bool:
+    if override is not None:
+        return bool(override)
+    cfg = ipc_config(root)
+    if "auto_generate" in cfg:
+        return bool(cfg["auto_generate"])
+    return Path(target).is_file()
+
+
+def run_codegen_subprocess(
+    root: Path,
+    entry: Path,
+    extra_modules: Sequence[str] = (),
+) -> dict[str, Any]:
+    import os
+    import subprocess
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "pywing.ipc_codegen",
+        "--root",
+        str(root),
+        "--entry",
+        str(entry),
+    ]
+    for mod in extra_modules:
+        cmd.extend(["--module", mod])
+
+    env = dict(os.environ)
+    package_parent = str(Path(__file__).resolve().parents[1])
+    existing_pp = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = (
+        package_parent + os.pathsep + existing_pp if existing_pp else package_parent
+    )
+    env["PYTHONIOENCODING"] = "utf-8"
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
+            timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise TypedIpcError(f"could not run type generator subprocess: {exc}") from exc
+
+    if proc.returncode != 0:
+        lines = [line for line in (proc.stderr or "").strip().splitlines() if line.strip()]
+        detail = lines[-1] if lines else (proc.stdout.strip()[:300] or "unknown error")
+        raise TypedIpcError(f"type generation failed: {detail}")
+
+    try:
+        payload = json.loads(proc.stdout)
+        assert isinstance(payload["code"], str)
+    except (json.JSONDecodeError, KeyError, TypeError, AssertionError) as exc:
+        raise TypedIpcError(
+            f"type generator returned invalid payload: {proc.stdout[:300]}"
+        ) from exc
+    return payload
+
+
+def write_types_file(target: Path, code: str) -> bool:
+    target = Path(target)
+    existing = target.read_text(encoding="utf-8") if target.is_file() else None
+    if existing == code:
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(code, encoding="utf-8", newline="\n")
+    return True
+
+
+def auto_generate_types(
+    project: Any,
+    *,
+    override: bool | None = None,
+    extra_modules: Sequence[str] = (),
+) -> tuple[bool, bool]:
+    """Run auto type generation if enabled. Returns ``(ran, changed)``."""
+    target = _project_types_out(project.root)
+    if not should_auto_generate(project.root, target, override=override):
+        return False, False
+    payload = run_codegen_subprocess(project.root, project.entry, extra_modules)
+    changed = write_types_file(target, payload["code"])
+    return True, changed
