@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.2
+
 - Add `pyw update-publish` (and `pywing.update_publish` helpers) to publish signed
   update manifests and installers to GitHub Releases atomically: local pre-flight
   checks verify Ed25519 signature, `app_id`/`channel`, filename/platform/arch
