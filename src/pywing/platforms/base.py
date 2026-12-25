@@ -271,6 +271,17 @@ class WindowController(ABC):
     def available_monitors(self) -> list[dict[str, Any]]:
         """All connected monitors."""
 
+    @abstractmethod
+    def execute_js(self, script: str, *, window: WindowRef = None) -> None:
+        """Evaluate JavaScript in a window's webview on the UI thread (no return value)."""
+
+    @abstractmethod
+    def screenshot(self, path: str | Path, *, window: WindowRef = None) -> str:
+        """Capture a window's webview to a PNG file and return its path.
+
+        Raises NotSupportedError on platforms without webview capture support.
+        """
+
 
 _UNBOUND_METHODS = [
     "show",
@@ -318,6 +329,8 @@ _UNBOUND_METHODS = [
     "current_monitor",
     "primary_monitor",
     "available_monitors",
+    "execute_js",
+    "screenshot",
 ]
 
 

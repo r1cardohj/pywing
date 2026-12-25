@@ -71,6 +71,10 @@ class Native:
         if self._pn_browser_accelerator_keys is not None:
             self._pn_browser_accelerator_keys.argtypes = [c.c_void_p, c.c_int]
             self._pn_browser_accelerator_keys.restype = c.c_long
+        self._pn_capture_preview = getattr(d, "pn_capture_preview", None)
+        if self._pn_capture_preview is not None:
+            self._pn_capture_preview.argtypes = [c.c_void_p, c.c_wchar_p]
+            self._pn_capture_preview.restype = c.c_long
         d.pn_on_web_message.argtypes = [c.c_void_p, MESSAGE_HANDLER, c.c_void_p]
         d.pn_on_navigation_starting.argtypes = [c.c_void_p, ALLOW_HANDLER, c.c_void_p]
         d.pn_on_new_window.argtypes = [c.c_void_p, URI_HANDLER, c.c_void_p]
@@ -203,6 +207,16 @@ class Native:
 
     def execute_script(self, view: int, js: str) -> None:
         self._check(self.dll.pn_execute_script(view, js), "ExecuteScript")
+
+    def capture_preview(self, view: int, path: str | Path) -> None:
+        if self._pn_capture_preview is None:
+            raise NativeError(
+                "pywing_native.dll is missing pn_capture_preview; "
+                "rebuild it with scripts/build_native.bat"
+            )
+        self._check(
+            self._pn_capture_preview(view, str(path)), "CapturePreview"
+        )
 
     def navigate(self, view: int, url: str) -> None:
         self._check(self.dll.pn_navigate(view, url), f"navigation to {url}")

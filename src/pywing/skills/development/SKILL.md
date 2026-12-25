@@ -156,3 +156,6 @@ Run with the project's environment (`uv run ...` or `.venv`):
 - `pyw doctor --json` - check Python, Node, WebView2 / WebKitGTK / platform
   toolchain, fastbuild cache/compiler, and produce actionable hints when the
   app window fails to start or packaging fails.
+- `pyw automation` - inspect and drive a running app's DOM (snapshots, refs,
+  click/fill/key, `--settle` diffs, JS eval, Windows screenshots); enabled
+  automatically in `pyw dev`. Run `pyw skills get automation` for the guide.
