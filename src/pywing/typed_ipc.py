@@ -72,7 +72,7 @@ def _safe_type_hints(obj: Any) -> dict[str, Any]:
         return dict(getattr(obj, "__annotations__", {}) or {})
 
 
-def _convert_dataclass(cls: type, value: Any, path: list[Any]) -> Any:
+def _convert_dataclass(cls: Any, value: Any, path: list[Any]) -> Any:
     if isinstance(value, cls):
         return value
     if not isinstance(value, dict):

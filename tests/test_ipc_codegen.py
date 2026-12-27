@@ -301,13 +301,13 @@ void check();
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
-def test_fastbuild_dependency_plan_always_includes_pydantic(tmp_path: Path) -> None:
+def test_fastbuild_dependency_plan_does_not_bundle_pydantic(tmp_path: Path) -> None:
     from pywing.fastbuild.deps import resolve_dependencies
     from pywing.project import load_project
 
     for name, body in (
-        ("with-pyd", "from pydantic import BaseModel\nclass M(BaseModel):\n    x: int\n"),
-        ("without-pyd", "from dataclasses import dataclass\n@dataclass\nclass M:\n    x: int\n"),
+        ("with-schema", "from pywing import schema\n@schema\nclass M:\n    x: int\n"),
+        ("without-schema", "from dataclasses import dataclass\n@dataclass\nclass M:\n    x: int\n"),
         ("scalar-only", "def f(x: int) -> int:\n    return x\n"),
     ):
         src = tmp_path / name
@@ -316,8 +316,8 @@ def test_fastbuild_dependency_plan_always_includes_pydantic(tmp_path: Path) -> N
         project = load_project(src)
         plan = resolve_dependencies(project, log=lambda _msg: None)
         pkg_names = {pkg.name.lower() for pkg in plan.packages}
-        assert "pydantic" in pkg_names
-        assert "pydantic-core" in pkg_names
+        assert "pydantic" not in pkg_names
+        assert "pydantic-core" not in pkg_names
 
 
 def test_render_typescript_with_typed_events_and_shared_models(tmp_path: Path) -> None:
