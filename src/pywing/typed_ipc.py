@@ -1,28 +1,27 @@
-"""Typed IPC boundary conversion and validation for ``@command`` handlers.
-
-Pydantic is a core dependency of pywing and is bundled by fastbuild into packaged
-applications. Annotated command parameters are validated through cached
-``TypeAdapter`` schemas using strict JSON semantics: scalar types are not
-coerced from strings or booleans, while JSON string forms of ``Path``,
-``datetime``, and string-valued ``Enum`` values deserialize to real Python
-objects. Annotations without a Pydantic schema and ``Any`` pass through
-unchanged for backward compatibility.
-"""
+"""Dataclass-based typed IPC conversion and JSON serialization."""
 
 from __future__ import annotations
 
 import dataclasses
 import datetime as _dt
 import inspect
-import json
+import types
 import uuid as _uuid
 from collections.abc import Callable
 from enum import Enum
 from pathlib import Path
-from typing import Any, get_type_hints
+from typing import (
+    Annotated,
+    Any,
+    Literal,
+    Union,
+    get_args,
+    get_origin,
+    get_type_hints,
+    is_typeddict,
+)
 
-_INVALID = object()
-_TYPE_ADAPTER_CACHE: dict[Any, Any] = {}
+_TYPE_HINTS_CACHE: dict[Any, dict[str, Any]] = {}
 
 
 class TypedIpcError(ValueError):
@@ -30,7 +29,7 @@ class TypedIpcError(ValueError):
 
 
 class CommandValidationError(ValueError):
-    """Raised when frontend arguments fail typed IPC validation."""
+    """Raised when frontend arguments fail typed IPC conversion."""
 
     def __init__(self, issues: list[dict[str, Any]]) -> None:
         self.issues = issues
@@ -43,99 +42,246 @@ class CommandValidationError(ValueError):
         super().__init__(f"invalid command arguments: {summary}")
 
 
-class ResponseValidationError(ValueError):
-    """Raised when a handler's return value violates its return annotation."""
-
+class _ConversionFailure(Exception):
     def __init__(self, issues: list[dict[str, Any]]) -> None:
         self.issues = issues
-        summary = "; ".join(
-            f"{'.'.join(str(p) for p in issue['path']) or '<root>'}: {issue['message']}"
-            for issue in issues[:4]
-        )
-        super().__init__(f"return value does not match return type annotation: {summary}")
 
 
-def _base_model_cls() -> type | None:
-    from pydantic import BaseModel
-
-    return BaseModel
+def _fail(path: list[Any], message: str) -> _ConversionFailure:
+    return _ConversionFailure([{"path": list(path), "message": message}])
 
 
-def _is_base_model_class(tp: Any) -> bool:
-    bm = _base_model_cls()
-    return bm is not None and isinstance(tp, type) and issubclass(tp, bm)
-
-
-def _type_adapter(tp: Any):
-    from pydantic import TypeAdapter
-
+def _type_hints(obj: Any) -> dict[str, Any]:
     try:
-        ta = _TYPE_ADAPTER_CACHE.get(tp)
-    except TypeError:
-        ta = None
-    if ta is not None:
-        return ta
-    ta = TypeAdapter(tp)
+        return _TYPE_HINTS_CACHE[obj]
+    except (KeyError, TypeError):
+        pass
+    globalns = getattr(obj, "__globals__", None)
+    hints = get_type_hints(obj, globalns=globalns, include_extras=True)
     try:
-        _TYPE_ADAPTER_CACHE[tp] = ta
+        _TYPE_HINTS_CACHE[obj] = hints
     except TypeError:
         pass
-    return ta
-
-
-def _try_type_adapter(tp: Any) -> Any | None:
-    try:
-        return _type_adapter(tp)
-    except Exception:
-        return None
-
-
-def _validate_with_adapter(ta: Any, value: Any, path: list[Any], issues: list[dict[str, Any]]) -> Any:
-    from pydantic import ValidationError
-
-    try:
-        raw = json.dumps(value, ensure_ascii=False, allow_nan=False)
-    except (TypeError, ValueError):
-        raw = None
-
-    try:
-        if raw is not None:
-            return ta.validate_json(raw, strict=True)
-        return ta.validate_python(value)
-    except ValidationError as exc:
-        issues.extend(_pydantic_issues(exc, path))
-        return _INVALID
-
-
-def _pydantic_issues(exc: Exception, path: list[Any]) -> list[dict[str, Any]]:
-    errors_fn = getattr(exc, "errors", None)
-    errors = errors_fn(include_url=False) if callable(errors_fn) else []
-    result: list[dict[str, Any]] = []
-    for err in errors:
-        loc = list(err.get("loc", ()))
-        issue_path: list[Any] = list(path) + [
-            item if isinstance(item, (str, int)) else str(item) for item in loc
-        ]
-        result.append(
-            {
-                "path": issue_path,
-                "message": str(err.get("msg") or "invalid value"),
-            }
-        )
-    if not result:
-        result.append({"path": list(path), "message": str(exc)})
-    return result
+    return hints
 
 
 def _safe_type_hints(obj: Any) -> dict[str, Any]:
     try:
-        return get_type_hints(obj, include_extras=True)
+        return _type_hints(obj)
     except (NameError, TypeError):
         return dict(getattr(obj, "__annotations__", {}) or {})
 
 
+def _convert_dataclass(cls: type, value: Any, path: list[Any]) -> Any:
+    if isinstance(value, cls):
+        return value
+    if not isinstance(value, dict):
+        raise _fail(path, f"expected an object for {cls.__name__}")
+
+    hints = _safe_type_hints(cls)
+    fields = [field for field in dataclasses.fields(cls) if field.init]
+    issues: list[dict[str, Any]] = []
+    for field in fields:
+        if (
+            field.name not in value
+            and field.default is dataclasses.MISSING
+            and field.default_factory is dataclasses.MISSING
+        ):
+            issues.append(
+                {
+                    "path": [*path, field.name],
+                    "message": "missing required field",
+                }
+            )
+
+    converted: dict[str, Any] = {}
+    for field in fields:
+        if field.name not in value:
+            continue
+        field_path = [*path, field.name]
+        try:
+            converted[field.name] = _convert_value(
+                hints.get(field.name, field.type), value[field.name], field_path
+            )
+        except _ConversionFailure as exc:
+            issues.extend(exc.issues)
+    if issues:
+        raise _ConversionFailure(issues)
+
+    try:
+        return cls(**converted)
+    except (TypeError, ValueError) as exc:
+        raise _fail(path, str(exc)) from exc
+
+
+def _convert_typed_dict(tp: Any, value: Any, path: list[Any]) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise _fail(path, "expected an object")
+    hints = _safe_type_hints(tp)
+    required = set(getattr(tp, "__required_keys__", set()))
+    issues: list[dict[str, Any]] = [
+        {"path": [*path, key], "message": "missing required field"}
+        for key in required
+        if key not in value
+    ]
+    converted = dict(value)
+    for key, field_tp in hints.items():
+        if key not in value:
+            continue
+        try:
+            converted[key] = _convert_value(field_tp, value[key], [*path, key])
+        except _ConversionFailure as exc:
+            issues.extend(exc.issues)
+    if issues:
+        raise _ConversionFailure(issues)
+    return converted
+
+
+def _convert_list(item_tp: Any, value: Any, path: list[Any]) -> list[Any]:
+    if not isinstance(value, list):
+        raise _fail(path, "expected an array")
+    result: list[Any] = []
+    issues: list[dict[str, Any]] = []
+    for index, item in enumerate(value):
+        try:
+            result.append(_convert_value(item_tp, item, [*path, index]))
+        except _ConversionFailure as exc:
+            issues.extend(exc.issues)
+    if issues:
+        raise _ConversionFailure(issues)
+    return result
+
+
+def _convert_tuple(args: tuple[Any, ...], value: Any, path: list[Any]) -> tuple[Any, ...]:
+    if not isinstance(value, (list, tuple)):
+        raise _fail(path, "expected an array")
+    if not args:
+        return tuple(value)
+    if len(args) == 2 and args[1] is Ellipsis:
+        return tuple(_convert_list(args[0], list(value), path))
+    if len(value) != len(args):
+        raise _fail(path, f"expected a tuple of length {len(args)}")
+    result: list[Any] = []
+    issues: list[dict[str, Any]] = []
+    for index, (item_tp, item) in enumerate(zip(args, value, strict=True)):
+        try:
+            result.append(_convert_value(item_tp, item, [*path, index]))
+        except _ConversionFailure as exc:
+            issues.extend(exc.issues)
+    if issues:
+        raise _ConversionFailure(issues)
+    return tuple(result)
+
+
+def _convert_dict(value_tp: Any, value: Any, path: list[Any]) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise _fail(path, "expected an object")
+    result: dict[str, Any] = {}
+    issues: list[dict[str, Any]] = []
+    for key, item in value.items():
+        try:
+            result[str(key)] = _convert_value(value_tp, item, [*path, str(key)])
+        except _ConversionFailure as exc:
+            issues.extend(exc.issues)
+    if issues:
+        raise _ConversionFailure(issues)
+    return result
+
+
+def _convert_value(tp: Any, value: Any, path: list[Any]) -> Any:
+    if tp is inspect.Parameter.empty or tp is Any:
+        return value
+    if isinstance(tp, str):
+        return value
+
+    origin = get_origin(tp)
+    if origin is Annotated:
+        return _convert_value(get_args(tp)[0], value, path)
+    if origin in (Union, types.UnionType):
+        for arg in get_args(tp):
+            try:
+                return _convert_value(arg, value, path)
+            except _ConversionFailure:
+                continue
+        raise _fail(path, "value does not match any type in union")
+    if origin is Literal:
+        for literal in get_args(tp):
+            if type(value) is type(literal) and value == literal:
+                return value
+        raise _fail(path, "value does not match literal")
+    if tp is type(None):
+        if value is None:
+            return None
+        raise _fail(path, "expected null")
+
+    if tp in (str, int, float, bool):
+        return value
+    if isinstance(tp, type) and issubclass(tp, Path):
+        if isinstance(value, Path):
+            return value
+        if isinstance(value, str):
+            return tp(value)
+        raise _fail(path, "expected a path string")
+    if tp is _dt.datetime:
+        if isinstance(value, _dt.datetime):
+            return value
+        if isinstance(value, str):
+            try:
+                return _dt.datetime.fromisoformat(value)
+            except ValueError as exc:
+                raise _fail(path, "expected an ISO 8601 datetime") from exc
+        raise _fail(path, "expected an ISO 8601 datetime string")
+    if tp is _dt.date:
+        if isinstance(value, _dt.date):
+            return value
+        if isinstance(value, str):
+            try:
+                return _dt.date.fromisoformat(value)
+            except ValueError as exc:
+                raise _fail(path, "expected an ISO 8601 date") from exc
+        raise _fail(path, "expected an ISO 8601 date string")
+    if tp is _uuid.UUID:
+        if isinstance(value, _uuid.UUID):
+            return value
+        if isinstance(value, str):
+            try:
+                return _uuid.UUID(value)
+            except ValueError as exc:
+                raise _fail(path, "expected a UUID string") from exc
+        raise _fail(path, "expected a UUID string")
+    if isinstance(tp, type) and issubclass(tp, Enum):
+        if isinstance(value, tp):
+            return value
+        try:
+            return tp(value)
+        except (TypeError, ValueError) as exc:
+            raise _fail(path, f"invalid {tp.__name__} value") from exc
+
+    if origin is list:
+        (item_tp,) = get_args(tp) or (Any,)
+        return _convert_list(item_tp, value, path)
+    if origin is tuple:
+        return _convert_tuple(get_args(tp), value, path)
+    if origin is dict:
+        args = get_args(tp) or (str, Any)
+        return _convert_dict(args[1], value, path)
+    if is_typeddict(tp):
+        return _convert_typed_dict(tp, value, path)
+    if isinstance(tp, type) and dataclasses.is_dataclass(tp):
+        return _convert_dataclass(tp, value, path)
+    return value
+
+
+def convert_value(tp: Any, value: Any) -> Any:
+    """Convert a typed value, raising ``CommandValidationError`` on failure."""
+    try:
+        return _convert_value(tp, value, [])
+    except _ConversionFailure as exc:
+        raise CommandValidationError(exc.issues) from exc
+
+
 def convert_arguments(handler: Callable[..., Any], kwargs: dict[str, Any]) -> dict[str, Any]:
-    """Validate and convert keyword arguments via cached Pydantic adapters."""
+    """Convert keyword arguments using their type annotations."""
     if not kwargs:
         return kwargs
     hints = _safe_type_hints(handler)
@@ -158,44 +304,18 @@ def convert_arguments(handler: Callable[..., Any], kwargs: dict[str, Any]) -> di
         tp = hints.get(name, inspect.Parameter.empty)
         if tp is inspect.Parameter.empty or tp is Any:
             continue
-        ta = _try_type_adapter(tp)
-        if ta is None:
-            continue
-        result = _validate_with_adapter(ta, value, [name], issues)
-        if result is not _INVALID:
-            converted[name] = result
+        try:
+            converted[name] = _convert_value(tp, value, [name])
+        except _ConversionFailure as exc:
+            issues.extend(exc.issues)
     if issues:
         raise CommandValidationError(issues)
     return converted
 
 
 def serialize_return(handler: Callable[..., Any], result: Any) -> Any:
-    """Validate and serialize a command's return value (FastAPI response_model style).
-
-    - With a concrete return annotation (and a Pydantic schema for it): validate via
-      cached ``TypeAdapter.validate_python`` (fills defaults, filters extra fields per
-      model config, coerces dicts into models) and dump via ``dump_python(mode="json")``.
-    - Without an annotation, with ``Any``, or for annotations without a Pydantic schema:
-      encode JSON-safe output via :func:`to_wire` without imposing a schema.
-    """
-    hints = _safe_type_hints(handler)
-    tp = hints.get("return", inspect.Parameter.empty)
-    if tp is inspect.Parameter.empty or tp is Any:
-        return to_wire(result)
-    ta = _try_type_adapter(tp)
-    if ta is None:
-        return to_wire(result)
-    from pydantic import ValidationError
-
-    try:
-        validated = ta.validate_python(result)
-        return ta.dump_python(validated, mode="json")
-    except ValidationError as exc:
-        raise ResponseValidationError(_pydantic_issues(exc, [])) from exc
-    except Exception as exc:  # noqa: BLE001 — serialization schema mismatch
-        raise ResponseValidationError(
-            [{"path": [], "message": f"{type(exc).__name__}: {exc}"}]
-        ) from exc
+    """Serialize a command return value without return-schema validation."""
+    return to_wire(result)
 
 
 def to_wire(value: Any) -> Any:
@@ -204,9 +324,6 @@ def to_wire(value: Any) -> Any:
         return value
     if isinstance(value, Enum):
         return to_wire(value.value)
-    model_dump = getattr(value, "model_dump", None)
-    if callable(model_dump):
-        return to_wire(model_dump(mode="json"))
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {
             field.name: to_wire(getattr(value, field.name))

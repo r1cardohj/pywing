@@ -1,10 +1,9 @@
 """Typed event declarations for Python-to-frontend events (``typed_event``).
 
 A ``TypedEvent`` pairs an event name with a payload annotation. Calling
-``Event.emit(payload)`` validates and serializes the payload with a cached
-Pydantic ``TypeAdapter`` before handing it to the normal ``pywing.emit``
-transport, and ``pyw types`` collects declared events to generate a typed
-``events`` object on the frontend.
+``TypedEvent.emit(payload)`` converts and serializes the payload before handing
+it to the normal ``pywing.emit`` transport, and ``pyw types`` collects declared
+events to generate a typed ``events`` object on the frontend.
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ from pathlib import Path
 from typing import Any, Generic, TypeVar
 
 from pywing.events import emit as _bridge_emit
-from pywing.typed_ipc import TypedIpcError, _type_adapter, to_wire
+from pywing.typed_ipc import TypedIpcError, convert_value, to_wire
 
 T = TypeVar("T")
 
@@ -71,9 +70,7 @@ def _caller_location() -> tuple[str, int] | tuple[None, None]:
 def _serialize_payload(tp: Any, payload: Any) -> Any:
     if tp is Any or tp is inspect.Parameter.empty:
         return to_wire(payload)
-    ta = _type_adapter(tp)
-    validated = ta.validate_python(payload)
-    return ta.dump_python(validated, mode="json")
+    return to_wire(convert_value(tp, payload))
 
 
 class TypedEvent(Generic[T]):
@@ -102,8 +99,8 @@ class TypedEvent(Generic[T]):
         """Validate/serialize payload and send to one window or all windows.
 
         Returns ``False`` when no window host is attached (same contract as
-        ``pywing.emit``); invalid payloads raise Pydantic ``ValidationError``
-        before anything is sent.
+        ``pywing.emit``); payloads that cannot be converted raise
+        ``CommandValidationError`` before anything is sent.
         """
         wire_payload = _serialize_payload(self._payload_type, payload)
         return _bridge_emit(self._name, wire_payload, window=window, hwnd=hwnd)

@@ -31,6 +31,7 @@ EXPERIMENTAL_TOP_LEVEL = {
     "TrayOptions",
     "TypedEvent",
     "WindowOptions",
+    "schema",
     "typed_event",
 }
 
