@@ -132,7 +132,7 @@ class _TSBuilder:
                 return " | ".join(_ts_string(v) for v in values)
             return " | ".join(str(v) for v in values)
 
-        if origin is list:
+        if tp is list or origin is list:
             (item,) = get_args(tp) or (Any,)
             return f"Array<{self.render(item)}>"
 
@@ -142,7 +142,7 @@ class _TSBuilder:
                 return f"Array<{self.render(args[0])}>"
             return "[" + ", ".join(self.render(a) for a in args) + "]"
 
-        if origin is dict:
+        if tp is dict or origin is dict:
             args = get_args(tp) or (str, Any)
             if args[0] is not str:
                 raise TypedIpcError(f"dict key type {args[0]!r} is not str (JSON object keys are strings)")

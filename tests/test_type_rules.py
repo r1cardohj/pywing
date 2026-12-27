@@ -268,6 +268,22 @@ def test_max_conversion_depth_returns_structured_error() -> None:
     assert excinfo.value.issues[0]["path"]
 
 
+def test_bare_dict_report_command_converts_and_generates_types() -> None:
+    def e2e_finish(report: dict) -> bool:
+        return isinstance(report, dict)
+
+    def values(payload: list) -> list:
+        return payload
+
+    ts, count, _ = render_typescript({"e2e_finish": e2e_finish, "values": values})
+    assert count == 2
+    assert "report: Record<string, unknown>;" in ts
+    assert "payload: Array<unknown>;" in ts
+    assert convert_arguments(e2e_finish, {"report": {"checks": {"ok": True}}}) == {
+        "report": {"checks": {"ok": True}}
+    }
+
+
 def test_typed_dict_extra_fields_are_ignored() -> None:
     converted = convert_value(
         SimpleTD, {"name": "n", "child": {"value": 1}, "extra": "drop"}
@@ -284,7 +300,9 @@ def test_typed_dict_extra_fields_are_ignored() -> None:
         (float, 1.5),
         (bool, True),
         (type(None), None),
+        (list, ["a", {"nested": True}]),
         (list[int], [1, 2]),
+        (dict, {"nested": {"values": [1, 2]}}),
         (dict[str, int], {"a": 1}),
         (tuple[int, str], [1, "a"]),
         (tuple[int, ...], [1, 2]),

@@ -16,7 +16,8 @@
   errors; make unions deterministic with exact-match priorities and explicit
   ambiguity errors; support dataclass options through `@schema(...)`; align
   `init=False`, extra-key, dict-key, Enum, Literal, and `Annotated` behavior with
-  codegen; enforce a conversion depth limit of 64.
+  codegen; support bare `dict`/`list` as `dict[str, Any]`/`list[Any]`; enforce a
+  conversion depth limit of 64.
 - Windows background memory mode: hiding or minimizing a window now hides its
   WebView2, requests `TrySuspend`, and selects the low memory usage target;
   showing or restoring reverses those steps while preserving page state.

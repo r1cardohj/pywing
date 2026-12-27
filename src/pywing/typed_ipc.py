@@ -309,12 +309,12 @@ def _convert_value(tp: Any, value: Any, path: list[Any], depth: int) -> Any:
         except (TypeError, ValueError) as exc:
             raise _fail(path, f"invalid {tp.__name__} value") from exc
 
-    if origin is list:
+    if tp is list or origin is list:
         (item_tp,) = get_args(tp) or (Any,)
         return _convert_list(item_tp, value, path, depth)
     if origin is tuple:
         return _convert_tuple(get_args(tp), value, path, depth)
-    if origin is dict:
+    if tp is dict or origin is dict:
         args = get_args(tp) or (str, Any)
         return _convert_dict(args[1], value, path, depth)
     if is_typeddict(tp):

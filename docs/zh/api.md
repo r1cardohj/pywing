@@ -249,7 +249,7 @@ const result = await api.moveFile({ args: { path: "a.txt", dry_run: true } });
 - **命令发现**：在子进程里把 `pywing.toml` 的 `[app].entry` 所在目录加入 `sys.path` 并加载入口模块（加上 `--module` 指定的额外模块），筛选源码文件位于项目根目录内的 `@command` 函数（排除框架内建窗口/菜单命令、`plugin:...` 插件命令）。模块顶层副作用与 `pyw dev` 导入时一致，因此业务逻辑请放在 `if __name__ == "__main__":` 保护块内。生成文件统一 LF 换行，Windows/Linux 跑 `--check` 结果一致。
 - **支持的类型子集**（TS 生成与运行时转换共用一套规则）：
   - `str`/`int`/`float`/`bool`/`None` → `string`/`number`/`number`/`boolean`/`null`；有默认值的参数映射为可选属性（`foo?: T`）。
-  - `list[T]` → `Array<T>`、`dict[str, V]` → `Record<string, V>`、定长/变长 tuple、`Union` / `T | None`、`Literal[...]`、字符串或整数 `Enum`、`@schema`/`@dataclass`（支持默认值和 `default_factory`）以及 `TypedDict`（区分必填/可选键）。`Annotated[T, ...]` 渲染为 `T`，metadata 不增加运行时约束。
+  - `list[T]` → `Array<T>`（裸 `list` → `Array<unknown>`）、`dict[str, V]` → `Record<string, V>`（裸 `dict` → `Record<string, unknown>`）、定长/变长 tuple、`Union` / `T | None`、`Literal[...]`、字符串或整数 `Enum`、`@schema`/`@dataclass`（支持默认值和 `default_factory`）以及 `TypedDict`（区分必填/可选键）。`Annotated[T, ...]` 渲染为 `T`，metadata 不增加运行时约束。
   - `Path`、`datetime`、`date`、`UUID` 在传输层为 `string`。显式 `Any` 映射为 `unknown`（绝不生成 `any`）。
   - **宁可显式报错也不静默降级**：不支持的注解（如 `set[T]` 或任意自定义类）、参数里的 `*args`/`**kwargs`、非字符串/整数值的枚举、冲突的 camelCase 函数名或同名不同类模型都会报错并指明具体命令。未标注类型的参数映射为 `unknown`。
   - schema 类可以使用 `field(metadata={"description": "..."})`，description 会输出为 JSDoc。`@schema` 是带 PyWing 标记的标准 dataclass 装饰器，不需要模型基类或额外依赖。同时支持 `@schema` 和 `@schema(...)`，后者将 `slots=True`、`kw_only=True`、`frozen=True` 等关键字参数透传给 `dataclasses.dataclass`。`init=False` 字段在生成的 TypeScript 中为可选。

@@ -195,7 +195,7 @@ def _validate_annotation(tp: Any, seen: set[int]) -> None:
     if isinstance(tp, type) and issubclass(tp, Enum):
         enum_values(tp)
         return
-    if origin is list:
+    if tp is list or origin is list:
         (item,) = get_args(tp) or (Any,)
         _validate_annotation(item, seen)
         return
@@ -204,7 +204,7 @@ def _validate_annotation(tp: Any, seen: set[int]) -> None:
             if arg is not Ellipsis:
                 _validate_annotation(arg, seen)
         return
-    if origin is dict:
+    if tp is dict or origin is dict:
         args = get_args(tp) or (str, Any)
         if args[0] is not str:
             raise TypedIpcError(
