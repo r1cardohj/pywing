@@ -9,7 +9,8 @@
 ```python
 App(*, title=None, width=None, height=None, url=None, debug=False,
     base_dir=None, registry=None, close_to_tray=False, tray=None,
-    menu=None, splash=True, background=None, plugins=None)
+    menu=None, splash=True, background=None, background_destroy_after=None,
+    plugins=None)
 ```
 
 Most options default to values in `pywing.toml` when a project is found next to `base_dir`.
@@ -27,7 +28,13 @@ Most options default to values in `pywing.toml` when a project is found next to 
 | `close_to_tray` | `bool` / `False` | Hide window instead of quitting when closed to tray. |
 | `splash` | `bool \| SplashOptions` / `True` | Startup splash shown on the **primary window only** until the frontend loads (secondary `open()` windows never show it). |
 | `background` | `str` | Hex window background color (e.g. `"#ffffff"`), avoids white flash. |
+| `background_destroy_after` | `float \| None` / `None` | Windows: seconds before a hidden/minimized WebView is destroyed. `None` keeps it suspended with page state intact; a numeric delay frees more memory but reloads the page on restore. |
 | `registry` | `CommandRegistry` | Custom command registry (defaults to the global registry). |
+
+On Windows, hiding or minimizing a window also hides and suspends its WebView2
+and selects the low memory usage target. Showing or restoring resumes it. With
+`background_destroy_after`, restore recreates the WebView and reloads the page,
+so frontend state must be persisted by the application if it is needed.
 
 Methods:
 - `app.run()` — create the native window and block until the app exits.

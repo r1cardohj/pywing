@@ -59,6 +59,14 @@ class Native:
             c.c_int,
         ]
         d.pn_env_create.restype = c.c_long
+        self._pn_env_destroy = getattr(d, "pn_env_destroy", None)
+        if self._pn_env_destroy is not None:
+            self._pn_env_destroy.argtypes = []
+            self._pn_env_destroy.restype = None
+        self._pn_background_mode = getattr(d, "pn_set_background_mode", None)
+        if self._pn_background_mode is not None:
+            self._pn_background_mode.argtypes = [c.c_void_p, c.c_int]
+            self._pn_background_mode.restype = c.c_long
         d.pn_webview_create.argtypes = [c.c_void_p, c.POINTER(c.c_void_p)]
         d.pn_webview_create.restype = c.c_long
         d.pn_settings.argtypes = [c.c_void_p, c.c_int, c.c_int]
@@ -120,6 +128,12 @@ class Native:
         array = (ctypes.c_wchar_p * len(origins))(*origins)
         hr = self.dll.pn_env_create(str(user_data), scheme, array, len(origins))
         self._check(hr, "WebView2 environment creation")
+
+    def destroy_environment(self) -> bool:
+        if self._pn_env_destroy is None:
+            return False
+        self._pn_env_destroy()
+        return True
 
     def create_webview(self, hwnd: int) -> int:
         view = ctypes.c_void_p()
@@ -232,6 +246,16 @@ class Native:
 
     def set_visible(self, view: int, visible: bool) -> None:
         self._check(self.dll.pn_set_visible(view, int(visible)), "visibility")
+
+    def set_background_mode(self, view: int, background: bool) -> bool:
+        if self._pn_background_mode is None:
+            self.set_visible(view, not background)
+            return False
+        self._check(
+            self._pn_background_mode(view, int(background)),
+            "WebView2 background mode",
+        )
+        return True
 
     def set_background(self, view: int, rgb: tuple[int, int, int]) -> None:
         r, g, b = rgb
