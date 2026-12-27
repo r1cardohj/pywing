@@ -26,7 +26,7 @@ _KEY_B64_RE = re.compile(r"^[A-Za-z0-9+/]{43}=$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _TOKEN_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _CHANNEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-SUPPORTED_UPDATE_KINDS = frozenset({"inno-installer"})
+SUPPORTED_UPDATE_KINDS = frozenset({"inno-installer", "macos-app-zip"})
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _REQUIRED_FIELDS = (
     "schema",

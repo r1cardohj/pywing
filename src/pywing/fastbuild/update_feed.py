@@ -156,7 +156,11 @@ def write_update_feed(
     default_plat, default_arch = _default_tokens()
     plat = platform_token or default_plat
     arch = arch_token or default_arch
-    if bundle_format != "installer" or plat != "windows":
+    if plat == "windows" and bundle_format == "installer":
+        kind = "inno-installer"
+    elif plat == "macos" and bundle_format == "zip":
+        kind = "macos-app-zip"
+    else:
         _clear_stale_feed(project, plat, arch)
         say(
             log,
@@ -202,7 +206,7 @@ def write_update_feed(
         "published_at": datetime.now(timezone.utc)
         .isoformat(timespec="seconds")
         .replace("+00:00", "Z"),
-        "kind": "inno-installer",
+        "kind": kind,
         "url": result.name,
         "size": size,
         "sha256": digest,
