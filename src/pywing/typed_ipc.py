@@ -7,7 +7,7 @@ import datetime as _dt
 import inspect
 import types
 import uuid as _uuid
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Callable
 from enum import Enum
 from pathlib import Path
 from typing import (
@@ -370,6 +370,25 @@ def convert_arguments(handler: Callable[..., Any], kwargs: dict[str, Any]) -> di
 def serialize_return(handler: Callable[..., Any], result: Any) -> Any:
     """Serialize a command return value without return-schema validation."""
     return to_wire(result)
+
+
+def async_stream_item_type(handler: Callable[..., Any]) -> tuple[bool, Any]:
+    """Return ``(is_stream, item_type)`` for an async iterator return annotation."""
+    hints = type_hints_for(handler)
+    tp = hints.get("return", inspect.Parameter.empty)
+    if tp is inspect.Parameter.empty or tp is Any:
+        return False, Any
+    tp = unwrap_annotated(tp)
+    origin = get_origin(tp)
+    if origin in (AsyncIterator, AsyncIterable, AsyncGenerator):
+        args = get_args(tp)
+        return True, (args[0] if args else Any)
+    return False, Any
+
+
+def serialize_stream_item(handler: Callable[..., Any], value: Any) -> Any:
+    """Serialize one stream item without runtime item-schema validation."""
+    return to_wire(value)
 
 
 def to_wire(value: Any) -> Any:

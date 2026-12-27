@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -176,6 +177,27 @@ def test_mutually_recursive_local_models_are_prepared_together() -> None:
             LocalA, {"peer": {"peer": {"peer": None}}}
         )
         assert converted.peer.peer.peer is None
+    finally:
+        get_global_registry()._commands.pop(command_name, None)
+
+
+def test_local_stream_item_schema_is_prepared_for_codegen() -> None:
+    command_name = "test_local_stream_item_schema"
+
+    @schema
+    class LocalChunk:
+        text: str
+
+    @command(name=command_name)
+    async def stream_chunks(count: int = 1) -> AsyncIterator[LocalChunk]:  # noqa: F821
+        for _ in range(count):
+            yield LocalChunk("ok")
+
+    try:
+        ts, count, _ = render_typescript({"stream_chunks": stream_chunks})
+        assert count == 1
+        assert "export type LocalChunk" in ts
+        assert "invokeStream<LocalChunk>" in ts
     finally:
         get_global_registry()._commands.pop(command_name, None)
 

@@ -177,6 +177,7 @@ class MockRuntime:
         if not self._started:
             return
         EMITTER.set_transport(None)
+        self.router.cancel_all()
         self.runtime.stop()
         if self.app is not None and self._plugins_started:
             self.app.plugins.shutdown()
@@ -242,6 +243,7 @@ class MockRuntime:
             message,
             runtime=self.runtime,
             on_done=on_done,
+            window=self.window_id,
         )
         if not done.wait(timeout):
             raise TimeoutError(f"invoke timed out after {timeout}s")

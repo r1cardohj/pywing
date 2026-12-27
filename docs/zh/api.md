@@ -304,7 +304,80 @@ off();
 - **生成的 `events` 对象**：key 为 camelCase（`export-progress`、`export_progress`、`export:progress` 都会生成 `exportProgress`；`_`、`-`、`:`、空格等分隔符都视作单词边界），两个事件名映射到同一个 key 会在生成时报错。payload 类型复用与命令相同的模型 `type` 别名和映射规则（同一模型同时用于命令和事件只生成一次定义）。声明语句上方紧邻的 `#` 注释会被提取为 JSDoc。只收集位于项目根目录内源码文件声明的事件（发现机制与 `@command` 相同），若声明在其他模块且入口未导入可传 `--module`。没有声明任何类型化事件时，生成文件不包含 `events` 块，也不会 import `event`。
 - **`@pywing/api` 的 `event<T>(name)` 工具**：基于底层 `listen` 返回 `{ name, on, once }`（因此也能直接配合 `@pywing/api/mocks` 的 `mockInvoke` handle `.emit` 写测试）。`on(cb)` 直接把 `payload` 传给回调并返回 `Unlisten`；`once(cb)` 第一次收到后自动退订，也返回可在触发前提前取消的 `Unlisten`。已从顶层包和 `@pywing/api/event` 子路径导出（Experimental）。
 
-- **当前边界**：自定义字段别名、运行时约束 metadata 和 TS 值域 branded 类型暂不支持；`pyw types` 已为 `@command` 生成 `api`、为 `typed_event` 生成 `events`，`plugin:...` 插件命名空间类型与流式通道属于后续 Slice。页面 DOM 就绪前发出的早期事件现在已由 host 与 bridge 两层缓存并在页面就绪时投递（见 `emit` 小节），DOM ready 之后未监听事件仍按原语义丢弃。
+- **当前边界**：自定义字段别名、运行时约束 metadata 和 TS 值域 branded 类型暂不支持；`pyw types` 已为 `@command`（含类型化异步流）生成 `api`、为 `typed_event` 生成 `events`；`plugin:...` 插件命名空间类型与前端到后端的源流属于后续工作。页面 DOM 就绪前发出的早期事件现在已由 host 与 bridge 两层缓存并在页面就绪时投递（见 `emit` 小节），DOM ready 之后未监听事件仍按原语义丢弃。
+
+### 可取消调用、类型化异步流、命令上下文与中间件（Experimental）
+
+生成的客户端函数接受末尾可选参数 `options?: InvokeOptions`（无业务参数的命令只有 `options?`），可传 `{ signal }` 取消：
+
+```ts
+const ac = new AbortController();
+const pending = api.slowTask({ input: "large" }, { signal: ac.signal });
+ac.abort();
+await pending; // 抛出 signal.reason（默认是 AbortError）
+```
+
+原始 `invoke(cmd, args, { signal })` 行为相同。取消会立即移除前端 pending 项并忽略迟到回复。页面导航、`pagehide`、关闭窗口和应用关闭也会取消后端工作。cancel 和 credit 消息只能操作发送窗口自己拥有的调用。
+
+后端**异步生成器**命令标注 `AsyncIterator[T]`、`AsyncIterable[T]` 或 `AsyncGenerator[T, S]` 返回类型后就是类型化流。`T` 用于 TypeScript 生成；发送时与普通返回值一样通过 `to_wire()` 序列化，不做运行时 schema 校验。未写返回注解的异步生成器会被 `pyw types` 拒绝。
+
+```python
+from collections.abc import AsyncIterator
+from pywing import command, current_command_ctx, schema
+
+@schema
+class Token:
+    text: str
+    done: bool = False
+
+@command
+async def generate(text: str) -> AsyncIterator[Token]:
+    for word in text.split():
+        current_command_ctx.raise_if_cancelled()
+        yield Token(text=word + " ")
+```
+
+```ts
+const ac = new AbortController();
+let output = "";
+for await (const token of api.generate({ text: "typed streams" }, { signal: ac.signal })) {
+  output += token.text;
+  if (output.length > 100) break; // 取消并关闭 Python 生成器
+}
+```
+
+也可以直接调用 `invokeStream<T>(cmd, args, { signal })`。使用 `mockInvoke` 时让 mock handler 返回 `AsyncIterable`，并提供 `helpers.signal`。
+
+流的规则：
+
+- 元素按顺序且按调用隔离投递，不与 `emit()` 事件或其他流混淆。全部元素之后发送 `end`。
+- 使用 credit 背压：bridge 初始有 32 个 credit，每消费一项补一个。后端只按可用 credit 发送，最多额外预取 1 个元素用于结束检测。
+- `break`、`iterator.return()`、`AbortSignal`、导航/卸载和关闭窗口都会取消并关闭生成器。本地取消不发重复错误；外部中止抛出 `signal.reason`。
+- 参数转换失败返回 `code: "validation_error"`。生成器自身异常以普通错误消息结束流，没有单独的流元素 schema 校验错误码。
+- 普通调用返回异步迭代器会提示改用 `invokeStream`；用 `invokeStream` 调用非迭代器命令会以明确错误结束流。
+
+`current_command_ctx` 是上下文代理，不占命令参数；在命令处理之外访问会抛 `RuntimeError`。它提供 `window_id`、`call_id`、`cancellation_token`、`metadata`、`cancelled`、`cancel()`、`raise_if_cancelled()`、`wait_cancelled()`。`CancellationToken` 提供 `is_cancelled`、`cancel()`、`raise_if_cancelled()`、`await wait_cancelled()`。
+
+`async def` 通过取消 asyncio task 来取消。普通 `def` 在工作线程运行，Python 无法强杀线程：前端立即结束，业务代码需自行检查 token 并退出。`contextvars` 上下文会传入工作线程。
+
+中间件可按 registry 或 App 注册，支持 `def` 或 `async def`，接收一个最多调用一次的 `next_call`；重复调用会抛出 `RuntimeError`：
+
+```python
+import time
+from pywing import App, current_command_ctx
+
+app = App()
+
+@app.middleware
+async def timing(next_call):
+    started = time.perf_counter()
+    try:
+        return await next_call()
+    finally:
+        print(current_command_ctx.call_id, time.perf_counter() - started)
+```
+
+也可使用全局 `@middleware`（或 `middleware(fn)`）、`registry.middleware(...)`、`registry.use(...)`。中间件在参数转换后执行，覆盖同一 registry 的命令。对流来说 `next_call()` 拿到异步迭代器后即返回；生成器生命周期的清理放在 `try/finally` 中，`current_command_ctx` 在整个生成器期间有效。
 
 ### 窗口 API
 

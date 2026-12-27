@@ -117,6 +117,33 @@ const stop = listen("progress", (event) => {
 // 取消监听：stop();
 ```
 
+### 可取消的类型化异步流（Experimental）
+
+把命令写成标注 `AsyncIterator[T]` 的异步生成器，`pyw types` 会生成返回 `AsyncIterable<T>` 的客户端。它支持 `{ signal }`、提前 `break` 取消以及有界 credit 背压：
+
+```python
+from collections.abc import AsyncIterator
+from pywing import command, current_command_ctx
+
+@command
+async def tokens(text: str) -> AsyncIterator[str]:
+    for word in text.split():
+        current_command_ctx.raise_if_cancelled()
+        yield word + " "
+```
+
+```ts
+import { api } from "./generated/pywing";
+
+const ac = new AbortController();
+for await (const token of api.tokens({ text: "hello streaming" }, { signal: ac.signal })) {
+  console.log(token);
+  // break 同样会取消 Python 并执行生成器 try/finally 清理
+}
+```
+
+普通命令可给生成的 TS 客户端最后一个可选参数传 `{ signal }`，或直接用 `invoke(cmd, args, { signal })`。命令内部可通过 `current_command_ctx` 读取 `window_id`、`call_id`、`cancellation_token` 和 `raise_if_cancelled()`，无需把它加进业务参数；`@app.middleware` / `@middleware` 注册 `(next_call)` 中间件。同步工作线程协作取消与流的详细语义见 [API 参考](/zh/api)。
+
 ## 5. 配置文件 `pywing.toml`
 
 `pyw init` 生成的默认配置即可直接用。常用字段：

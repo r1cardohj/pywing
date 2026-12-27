@@ -98,6 +98,11 @@ export type ShortcutHandler = (event: ShortcutEvent) => void;
 
 export type Unlisten = () => void;
 
+export interface InvokeOptions {
+  /** Cancels an in-flight command or stream and aborts backend work. */
+  signal?: AbortSignal;
+}
+
 export interface PywingEvent<T = unknown> {
   event: string;
   payload: T;
@@ -210,8 +215,14 @@ export interface PywingRuntimeInfo {
 export interface PywingBridge {
   invoke<T = unknown>(
     cmd: string,
-    args?: Record<string, unknown>
+    args?: Record<string, unknown>,
+    options?: InvokeOptions
   ): Promise<T>;
+  invokeStream<T = unknown>(
+    cmd: string,
+    args?: Record<string, unknown>,
+    options?: InvokeOptions
+  ): AsyncIterable<T>;
   listen<T = unknown>(
     event: string,
     handler: (event: PywingEvent<T>) => void

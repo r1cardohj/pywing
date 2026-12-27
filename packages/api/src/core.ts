@@ -1,26 +1,59 @@
 import { InvokeError } from "./errors.js";
 import { getBridge, requireBridge } from "./internal.js";
+import type { InvokeOptions } from "./types.js";
+
+function normalizeError(err: unknown): unknown {
+  if (
+    err instanceof Error &&
+    "code" in err &&
+    typeof (err as { code?: unknown }).code === "string"
+  ) {
+    return new InvokeError(
+      err.message,
+      (err as Error & { code: string }).code,
+      (err as Error & { details?: unknown }).details
+    );
+  }
+  return err;
+}
 
 export async function invoke<T = unknown>(
   cmd: string,
-  args?: Record<string, unknown>
+  args?: Record<string, unknown>,
+  options?: InvokeOptions
 ): Promise<T> {
   try {
-    return await requireBridge().invoke<T>(cmd, args);
+    const bridge = requireBridge();
+    return await (options === undefined
+      ? bridge.invoke<T>(cmd, args)
+      : bridge.invoke<T>(cmd, args, options));
   } catch (err) {
-    if (
-      err instanceof Error &&
-      "code" in err &&
-      typeof (err as { code?: unknown }).code === "string"
-    ) {
-      throw new InvokeError(
-        err.message,
-        (err as Error & { code: string }).code,
-        (err as Error & { details?: unknown }).details
-      );
-    }
-    throw err;
+    throw normalizeError(err);
   }
+}
+
+export function invokeStream<T = unknown>(
+  cmd: string,
+  args?: Record<string, unknown>,
+  options?: InvokeOptions
+): AsyncIterable<T> {
+  let source: AsyncIterable<T>;
+  try {
+    source = requireBridge().invokeStream<T>(cmd, args, options);
+  } catch (err) {
+    throw normalizeError(err);
+  }
+  return {
+    async *[Symbol.asyncIterator]() {
+      try {
+        for await (const item of source) {
+          yield item;
+        }
+      } catch (err) {
+        throw normalizeError(err);
+      }
+    },
+  };
 }
 
 export function isBridgeAvailable(): boolean {
@@ -83,8 +116,6 @@ export function whenBridgeReady(timeoutMs = 5000): Promise<void> {
       timeoutMs
     );
     host.addEventListener("pywing-ready", onReady, { once: true });
-    // The bridge may have been installed between the first check and the
-    // listener registration.
     if (getBridge()) {
       onReady();
     }

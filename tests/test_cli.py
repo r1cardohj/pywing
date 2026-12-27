@@ -73,6 +73,8 @@ def test_pywing_new_and_load(tmp_path: Path) -> None:
     assert 'from "./generated/pywing"' in main_ts
     assert "api.greet(" in main_ts
     assert "api.streamGreet(" in main_ts
+    assert "api.streamTokens(" in main_ts
+    assert "streamTokens" in (app_dir / "src" / "generated" / "pywing.ts").read_text(encoding="utf-8")
     assert "events.greetProgress.on(" in main_ts
     assert "mascot.png" in main_ts
     check_types = runner.invoke(main, ["types", "--path", str(app_dir), "--check"])

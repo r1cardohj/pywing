@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Experimental cancellable IPC, typed async streams, command context, and middleware:
+  - `invoke` (raw and generated clients) accepts `{ signal }` via `InvokeOptions`;
+    cancellation settles the frontend immediately and cancels Python asyncio
+    tasks or cooperative `CancellationToken` work on navigation/`pagehide`,
+    window close, and app shutdown across Windows, macOS, and Linux hosts.
+  - Async generator `@command` functions annotated `AsyncIterator[T]`,
+    `AsyncIterable[T]`, or `AsyncGenerator[T, S]` generate `AsyncIterable<T>`
+    clients through `invokeStream`. Item annotations drive TypeScript types;
+    emitted items use `to_wire()` without return-schema validation. Delivery is
+    ordered and credit-flow-controlled (32 initial credits, at most one
+    prefetched item), and early `break`, `return()`, abort, navigation, or window
+    close closes the generator and cancels the backend.
+  - Flask-style `current_command_ctx` exposes `window_id`, `call_id`,
+    `cancellation_token` and cancellation helpers, with context propagation to
+    sync worker threads. Middleware is available through `@app.middleware`,
+    global `@middleware`, `registry.middleware`, and `registry.use`, with a
+    once-only guarded `next_call`.
+  - `mockInvoke` supports async iterables and `helpers.signal`, and new scaffolds
+    include an interactive stream/cancel demo.
 - Breaking: typed IPC now uses dependency-free `@schema` declarations based on
   standard dataclasses and no longer depends on or bundles Pydantic. Replace
   `BaseModel` with `@schema` and Pydantic `Field` with `dataclasses.field` (field

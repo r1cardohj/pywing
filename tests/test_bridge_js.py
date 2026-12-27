@@ -14,11 +14,12 @@ def test_bridge_js_events() -> None:
     if node is None:
         pytest.skip("Node.js is required for the bridge.js tests")
 
-    script = Path(__file__).parent / "js" / "bridge_events.test.cjs"
-    result = subprocess.run(
-        [node, str(script)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
+    for name in ("bridge_events.test.cjs", "bridge_streams.test.cjs"):
+        script = Path(__file__).parent / "js" / name
+        result = subprocess.run(
+            [node, str(script)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr

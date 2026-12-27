@@ -90,6 +90,7 @@ document.querySelector<HTMLElement>("#app")!.innerHTML = `
             <button id="greet" class="btn btn-primary" type="button">Say hello</button>
             <button id="slow" class="btn" type="button">Async hello</button>
             <button id="stream" class="btn" type="button">Stream events</button>
+            <button id="tokens" class="btn" type="button">Async stream</button>
           </div>
         </div>
 
@@ -243,6 +244,49 @@ $("#stream").addEventListener("click", () => {
     () => api.streamGreet({ name, steps: 5 }),
     { streaming: true }
   );
+});
+
+let streamAbort: AbortController | undefined;
+
+$("#tokens").addEventListener("click", async () => {
+  const button = $("#tokens") as HTMLButtonElement;
+  if (streamAbort) {
+    streamAbort.abort();
+    return;
+  }
+  if (!connected) {
+    out.className = "result err";
+    out.textContent = "Bridge unavailable — start the app with `pyw dev`.";
+    return;
+  }
+  const ac = new AbortController();
+  streamAbort = ac;
+  button.textContent = "Cancel stream";
+  commandText.textContent = "api.streamTokens(args, { signal })";
+  out.className = "result pending";
+  let text = "";
+  try {
+    await whenBridgeReady();
+    for await (const token of api.streamTokens(
+      { name: currentName(), steps: 8 },
+      { signal: ac.signal }
+    )) {
+      text += token;
+      out.textContent = text;
+    }
+    out.className = "result ok";
+    setBubble(text.trim(), "ok");
+  } catch (err: unknown) {
+    if (err instanceof Error && err.name === "AbortError") {
+      out.textContent = `${text} (cancelled)`;
+    } else {
+      out.className = "result err";
+      out.textContent = err instanceof Error ? err.message : String(err);
+    }
+  } finally {
+    streamAbort = undefined;
+    button.textContent = "Async stream";
+  }
 });
 
 nameInput.addEventListener("keydown", (event) => {

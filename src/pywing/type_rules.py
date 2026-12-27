@@ -124,7 +124,7 @@ def _prepare_annotation(
         return
     if origin is Literal:
         return
-    if origin in (list, tuple, dict):
+    if origin is not None:
         for arg in get_args(tp):
             if arg is not Ellipsis:
                 _prepare_annotation(arg, localns, seen)

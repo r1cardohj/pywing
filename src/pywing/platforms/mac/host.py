@@ -76,6 +76,11 @@ from pywing.bridge import bridge_source as _bridge_source
 from pywing.close_request import CloseRequestRegistry
 from pywing.devprotocol import clear_dev_state, is_dev_mode
 from pywing.events import EMITTER, EarlyEventBuffer, is_event_payload
+from pywing.ipc import (
+    cancel_all_for_app,
+    cancel_window_for_app,
+    tag_caller_window,
+)
 from pywing.menu import Menu, MenuItem
 from pywing.menu_api import (
     RuntimeMenuController,
@@ -1212,7 +1217,7 @@ class MacHost:
                     message = dict(message)
                     message["args"] = args
             self.app.router.dispatch(
-                message,
+                tag_caller_window(message, window_id),
                 runtime=self.runtime,
                 on_done=lambda payload, target=window_id: self.queue_message(
                     target, payload
@@ -1263,6 +1268,7 @@ class MacHost:
             self._send_script(state, script, window_id)
 
     def navigation_started(self, window_id: int) -> None:
+        cancel_window_for_app(self.app, window_id)
         state = self.windows.get(window_id)
         if state is not None:
             state.page_ready = False
@@ -1709,6 +1715,7 @@ class MacHost:
             ns_app.postEvent_atStart_(wake, True)
 
     def window_closed(self, window_id: int) -> None:
+        cancel_window_for_app(self.app, window_id)
         self._close_requests.clear(window_id)
         self._early_events.discard(window_id)
         state = self.windows.pop(window_id, None)
@@ -1727,6 +1734,7 @@ class MacHost:
             self.stop_running_app()
 
     def shutdown(self) -> None:
+        cancel_all_for_app(self.app)
         self.app.plugins.shutdown()
         EMITTER.set_transport(None)
         if self._reload_server is not None:

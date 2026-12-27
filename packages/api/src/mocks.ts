@@ -16,6 +16,7 @@ import type {
   Bounds,
   DialogOptions,
   DirectoryOptions,
+  InvokeOptions,
   Monitor,
   NotificationOptions,
   OpenWindowOptions,
@@ -42,6 +43,8 @@ export type MockInvokeHandler = (
 export interface MockInvokeHelpers {
   /** Push an event to current `listen` subscribers (for stream-style commands). */
   emit(event: string, payload?: unknown): void;
+  /** Cancellation signal for the current invoke or stream invocation. */
+  signal?: AbortSignal;
 }
 
 export interface MockInvokeOptions {
@@ -538,7 +541,7 @@ export function installMockInvoke(
 
   const shouldMockEvents = options.shouldMockEvents !== false;
   const bus = createEventBus();
-  const helpers: MockInvokeHelpers = {
+  const makeHelpers = (signal?: AbortSignal): MockInvokeHelpers => ({
     emit(event, payload) {
       if (!shouldMockEvents) {
         throw new Error(
@@ -547,10 +550,78 @@ export function installMockInvoke(
       }
       bus.emit(event, payload);
     },
+    signal,
+  });
+
+  function abortReason(signal?: AbortSignal): unknown {
+    if (signal?.reason !== undefined) return signal.reason;
+    return new Error("command cancelled");
+  }
+
+  async function withAbort<T>(
+    work: Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T> {
+    if (!signal) return work;
+    if (signal.aborted) throw abortReason(signal);
+    let onAbort: (() => void) | undefined;
+    const aborted = new Promise<never>((_resolve, reject) => {
+      onAbort = () => reject(abortReason(signal));
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      return await Promise.race([work, aborted]);
+    } finally {
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+    }
+  }
+
+  const invoke: PywingBridge["invoke"] = async (cmd, args, options) => {
+    return (await withAbort(
+      Promise.resolve().then(() => handler(cmd, args, makeHelpers(options?.signal))),
+      options?.signal
+    )) as never;
   };
 
-  const invoke: PywingBridge["invoke"] = async (cmd, args) => {
-    return (await handler(cmd, args, helpers)) as never;
+  const invokeStream = <T = unknown>(
+    cmd: string,
+    args?: Record<string, unknown>,
+    options?: InvokeOptions
+  ): AsyncIterable<T> => {
+    const signal = options?.signal;
+    const iterable: AsyncIterable<unknown> = {
+      async *[Symbol.asyncIterator]() {
+        if (signal?.aborted) throw abortReason(signal);
+        const value = await withAbort(
+          Promise.resolve().then(() => handler(cmd, args, makeHelpers(signal))),
+          signal
+        );
+        const factory = (value as AsyncIterable<unknown> | null)?.[
+          Symbol.asyncIterator
+        ];
+        if (typeof factory !== "function") {
+          throw new TypeError(
+            `mock command ${JSON.stringify(cmd)} did not return an async iterable`
+          );
+        }
+        const iterator = factory.call(value) as AsyncIterator<unknown>;
+        try {
+          while (true) {
+            const step = await withAbort(
+              Promise.resolve(iterator.next()),
+              signal
+            );
+            if (step.done) return;
+            yield step.value;
+          }
+        } finally {
+          if (typeof iterator.return === "function") {
+            await iterator.return();
+          }
+        }
+      },
+    };
+    return iterable as AsyncIterable<T>;
   };
 
   const listen: PywingBridge["listen"] = shouldMockEvents
@@ -563,6 +634,7 @@ export function installMockInvoke(
 
   const bridge: PywingBridge = {
     invoke,
+    invokeStream,
     listen,
     window: buildWindowApi(invoke),
     plugins: buildPluginsApi(invoke, listen),
@@ -594,7 +666,7 @@ export function installMockInvoke(
   activeUninstall = uninstall;
 
   return {
-    emit: helpers.emit,
+    emit: makeHelpers().emit,
     uninstall,
   };
 }

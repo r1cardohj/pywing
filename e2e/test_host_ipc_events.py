@@ -81,3 +81,22 @@ def test_events_async_worker_unlisten_and_early_buffering(host_app: Path) -> Non
         app.wait_for("#unlisten-done", text="done", timeout=10.0)
         time.sleep(0.25)
         assert app.eval("window.__ticks") == ticks
+
+
+def test_stream_break_and_abort_signal_cancel_backend_work(host_app: Path) -> None:
+    with launch(host_app, startup_timeout=60.0) as app:
+        app.click("#run-stream")
+        app.wait_until(
+            "document.getElementById('stream-out').textContent.endsWith(']]')",
+            timeout=15.0,
+        )
+        stream_text = app.text("#stream-out")
+        assert stream_text.startswith("[[0,") and stream_text.endswith("]]"), stream_text
+        app.wait_until("window.__streamClosed === 1", timeout=10.0)
+        time.sleep(0.2)
+        assert app.text("#stream-out") == stream_text
+
+        app.click("#cancel-command")
+        cancel_out = app.wait_for("#cancel-out", text="AbortError", timeout=10.0)
+        assert cancel_out == "AbortError"
+        app.wait_until("window.__commandCancelled === 1", timeout=10.0)

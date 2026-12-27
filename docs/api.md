@@ -308,7 +308,80 @@ off();
 - **Generated `events` object**: event keys are camelCase (`export-progress` / `export_progress` / `export:progress` → `exportProgress`; separator characters `_`, `:`, `-`, spaces etc. all act as word boundaries); two event names mapping to the same key fail generation with `TypedIpcError`. Payload types use the same model `type` aliases and type mapping as commands (a model shared by a command and an event is emitted only once). Adjacent `#` comments directly above the declaration are extracted as JSDoc. Only `typed_event` declarations made inside project-root files are collected (same discovery process as `@command`); use `--module` to import additional declaration modules if they are not imported by your entry module. `events` is omitted from the generated file (and `event` not imported) when no typed events exist.
 - **`@pywing/api` `event<T>(name)` helper**: returns `{ name, on, once }` on top of normal bridge `listen` (so it works with `@pywing/api/mocks` `mockInvoke`'s `handle.emit` out of the box). `on(cb)` passes `ev.payload` directly and returns an `Unlisten`; `once(cb)` unsubscribes after its first delivery and also returns an `Unlisten` that can cancel before it fires. `event` is exported from the top-level package and `@pywing/api/event` under Experimental.
 
-- **Notes & limits**: custom field aliases, runtime constraint metadata, and TS branded value types are not in this slice. `pyw types` generates `api` for `@command` and `events` for `typed_event()`; `plugin:...` namespaced plugin types and streaming channels are follow-up slices. Early events emitted before page DOM readiness are buffered and delivered on page ready (see `emit` section).
+- **Notes & limits**: custom field aliases, runtime constraint metadata, and TS branded value types are not in this slice. `pyw types` generates `api` for `@command` (including typed async streams) and `events` for `typed_event()`; `plugin:...` namespaced plugin types and frontend-to-backend streaming sources are follow-up slices. Early events emitted before page DOM readiness are buffered and delivered on page ready (see `emit` section).
+
+### Cancellable calls, typed async streams, command context, and middleware (Experimental)
+
+Generated client functions accept a trailing `options?: InvokeOptions` (for a command with no declared parameters, the only parameter is `options?`). Pass `{ signal }` to cancel from an `AbortController`:
+
+```ts
+const ac = new AbortController();
+const work = api.slowTask({ input: "large" }, { signal: ac.signal });
+ac.abort();
+await work; // rejects with signal.reason (an AbortError by default)
+```
+
+Raw `invoke(cmd, args, { signal })` works the same way. Cancellation removes the frontend pending entry immediately and ignores late replies. Navigation, `pagehide`, window close, and app shutdown also cancel backend work. Cancel and credit messages are restricted to calls owned by the sender's window.
+
+An **async generator** command annotated with `AsyncIterator[T]`, `AsyncIterable[T]`, or `AsyncGenerator[T, S]` is a typed stream. `T` drives TypeScript generation. Items are serialized with `to_wire()` without runtime schema validation, matching ordinary command returns. Unannotated async generator commands are rejected by `pyw types`.
+
+```python
+from collections.abc import AsyncIterator
+from pywing import command, current_command_ctx, schema
+
+@schema
+class Token:
+    text: str
+    done: bool = False
+
+@command
+async def generate(text: str) -> AsyncIterator[Token]:
+    for word in text.split():
+        current_command_ctx.raise_if_cancelled()
+        yield Token(text=word + " ")
+```
+
+```ts
+const ac = new AbortController();
+let output = "";
+for await (const token of api.generate({ text: "typed streams" }, { signal: ac.signal })) {
+  output += token.text;
+  if (output.length > 100) break; // cancels and closes Python's generator
+}
+```
+
+You can also use `invokeStream<T>(cmd, args, { signal })` directly. With `mockInvoke`, return an `AsyncIterable` from the mock handler; `helpers.signal` is also provided.
+
+Stream rules:
+
+- Items are ordered and scoped to one invocation, separate from `emit()` events and other streams. Completion sends `end` after all items.
+- Flow control uses credits: the bridge starts with 32 credits and replenishes one per consumed item. The backend sends only with credit and prefetches at most one extra item for end detection.
+- `break`, `iterator.return()`, `AbortSignal`, navigation/unload, and window close cancel the call and close the generator. Local cancellation does not emit a duplicate error; external abort rejects with `signal.reason`.
+- Parameter conversion failures reject with `code: "validation_error"`. Generator exceptions fail the stream with their normal error message; there is no separate stream item schema-validation error code.
+- An ordinary call returning an async iterator is rejected with guidance to use `invokeStream`; calling `invokeStream` on a non-iterator command fails the stream with a clear error.
+
+`current_command_ctx` is a context-local proxy and is not a command parameter. Outside command handling it raises `RuntimeError`. It provides `window_id`, `call_id`, `cancellation_token`, `metadata`, `cancelled`, `cancel()`, `raise_if_cancelled()`, and `wait_cancelled()`. `CancellationToken` provides `is_cancelled`, `cancel()`, `raise_if_cancelled()`, and `await wait_cancelled()`.
+
+`async def` handlers are cancelled by cancelling their asyncio task. Plain `def` handlers run in a worker thread that Python cannot forcibly kill: the frontend settles immediately, while cooperative code checks the token and exits. `contextvars` context is propagated to that thread.
+
+Middleware can be registered per registry or per app and may be `def` or `async def`. It receives one `next_call` callable that may be called at most once, otherwise the call fails with `RuntimeError`:
+
+```python
+import time
+from pywing import App, current_command_ctx
+
+app = App()
+
+@app.middleware
+async def timing(next_call):
+    started = time.perf_counter()
+    try:
+        return await next_call()
+    finally:
+        print(current_command_ctx.call_id, time.perf_counter() - started)
+```
+
+Global `@middleware` (or `middleware(fn)`) registers on the global registry; `registry.middleware(...)` and `registry.use(...)` work on a `CommandRegistry`. Middleware runs after argument conversion and applies to commands in the same registry. For a stream, `next_call()` returns once the async iterator is produced; put generator lifetime cleanup in its `try/finally`. `current_command_ctx` remains bound for the generator's lifetime.
 
 ### Windows
 
