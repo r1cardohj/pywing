@@ -17,15 +17,18 @@ from typing import (
     Union,
     get_args,
     get_origin,
-    get_type_hints,
     is_typeddict,
 )
 
-_TYPE_HINTS_CACHE: dict[Any, dict[str, Any]] = {}
+from pywing.type_rules import (
+    TypedIpcError,
+    literal_values,
+    type_hints_for,
+    unwrap_annotated,
+    validate_supported_annotation,
+)
 
-
-class TypedIpcError(ValueError):
-    """Raised when a command annotation cannot be represented safely."""
+_MAX_DEPTH = 64
 
 
 class CommandValidationError(ValueError):
@@ -51,34 +54,86 @@ def _fail(path: list[Any], message: str) -> _ConversionFailure:
     return _ConversionFailure([{"path": list(path), "message": message}])
 
 
-def _type_hints(obj: Any) -> dict[str, Any]:
+def _validate_conversion_type(tp: Any, path: list[Any]) -> None:
     try:
-        return _TYPE_HINTS_CACHE[obj]
-    except (KeyError, TypeError):
-        pass
-    globalns = getattr(obj, "__globals__", None)
-    hints = get_type_hints(obj, globalns=globalns, include_extras=True)
-    try:
-        _TYPE_HINTS_CACHE[obj] = hints
-    except TypeError:
-        pass
-    return hints
+        validate_supported_annotation(tp)
+    except TypedIpcError as exc:
+        raise _fail(path, str(exc)) from exc
 
 
-def _safe_type_hints(obj: Any) -> dict[str, Any]:
-    try:
-        return _type_hints(obj)
-    except (NameError, TypeError):
-        return dict(getattr(obj, "__annotations__", {}) or {})
+def _literal_match(tp: Any, value: Any) -> bool:
+    return any(
+        type(value) is type(literal) and value == literal
+        for literal in literal_values(tp)
+    )
 
 
-def _convert_dataclass(cls: Any, value: Any, path: list[Any]) -> Any:
+def _is_special_type(tp: Any) -> bool:
+    return (
+        (isinstance(tp, type) and issubclass(tp, Path))
+        or tp in (_dt.datetime, _dt.date, _uuid.UUID)
+        or (isinstance(tp, type) and issubclass(tp, Enum))
+    )
+
+
+def _branch_priority(tp: Any, value: Any) -> int:
+    tp = unwrap_annotated(tp)
+    origin = get_origin(tp)
+    if origin is Literal and _literal_match(tp, value):
+        return 0
+    if tp is type(None) and value is None:
+        return 0
+    if isinstance(tp, type) and dataclasses.is_dataclass(tp) and isinstance(value, tp):
+        return 0
+    if tp in (str, int, float, bool) and type(value) is tp:
+        return 1
+    if isinstance(tp, type) and dataclasses.is_dataclass(tp):
+        return 2
+    if is_typeddict(tp):
+        return 3
+    if _is_special_type(tp):
+        return 3
+    if origin in (list, tuple, dict):
+        return 3
+    if tp in (str, int, float, bool):
+        return 4
+    if tp is Any:
+        return 5
+    return 3
+
+
+def _type_label(tp: Any) -> str:
+    tp = unwrap_annotated(tp)
+    return getattr(tp, "__name__", str(tp))
+
+
+def _convert_union(args: tuple[Any, ...], value: Any, path: list[Any], depth: int) -> Any:
+    attempts: list[tuple[int, Any, Any]] = []
+    for branch in args:
+        try:
+            converted = _convert_value(branch, value, path, depth)
+        except _ConversionFailure:
+            continue
+        attempts.append((_branch_priority(branch, value), branch, converted))
+    if not attempts:
+        names = ", ".join(_type_label(arg) for arg in args)
+        raise _fail(path, f"value does not match any type in union ({names})")
+
+    best_priority = min(priority for priority, _, _ in attempts)
+    best = [item for item in attempts if item[0] == best_priority]
+    if len(best) > 1:
+        names = ", ".join(_type_label(item[1]) for item in best)
+        raise _fail(path, f"ambiguous union value: matches {names}")
+    return best[0][2]
+
+
+def _convert_dataclass(cls: Any, value: Any, path: list[Any], depth: int) -> Any:
     if isinstance(value, cls):
         return value
     if not isinstance(value, dict):
         raise _fail(path, f"expected an object for {cls.__name__}")
 
-    hints = _safe_type_hints(cls)
+    hints = type_hints_for(cls)
     fields = [field for field in dataclasses.fields(cls) if field.init]
     issues: list[dict[str, Any]] = []
     for field in fields:
@@ -98,10 +153,9 @@ def _convert_dataclass(cls: Any, value: Any, path: list[Any]) -> Any:
     for field in fields:
         if field.name not in value:
             continue
-        field_path = [*path, field.name]
         try:
             converted[field.name] = _convert_value(
-                hints.get(field.name, field.type), value[field.name], field_path
+                hints[field.name], value[field.name], [*path, field.name], depth + 1
             )
         except _ConversionFailure as exc:
             issues.extend(exc.issues)
@@ -114,22 +168,24 @@ def _convert_dataclass(cls: Any, value: Any, path: list[Any]) -> Any:
         raise _fail(path, str(exc)) from exc
 
 
-def _convert_typed_dict(tp: Any, value: Any, path: list[Any]) -> dict[str, Any]:
+def _convert_typed_dict(tp: Any, value: Any, path: list[Any], depth: int) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise _fail(path, "expected an object")
-    hints = _safe_type_hints(tp)
+    hints = type_hints_for(tp)
     required = set(getattr(tp, "__required_keys__", set()))
     issues: list[dict[str, Any]] = [
         {"path": [*path, key], "message": "missing required field"}
-        for key in required
+        for key in sorted(required)
         if key not in value
     ]
-    converted = dict(value)
+    converted: dict[str, Any] = {}
     for key, field_tp in hints.items():
         if key not in value:
             continue
         try:
-            converted[key] = _convert_value(field_tp, value[key], [*path, key])
+            converted[key] = _convert_value(
+                field_tp, value[key], [*path, key], depth + 1
+            )
         except _ConversionFailure as exc:
             issues.extend(exc.issues)
     if issues:
@@ -137,14 +193,14 @@ def _convert_typed_dict(tp: Any, value: Any, path: list[Any]) -> dict[str, Any]:
     return converted
 
 
-def _convert_list(item_tp: Any, value: Any, path: list[Any]) -> list[Any]:
+def _convert_list(item_tp: Any, value: Any, path: list[Any], depth: int) -> list[Any]:
     if not isinstance(value, list):
         raise _fail(path, "expected an array")
     result: list[Any] = []
     issues: list[dict[str, Any]] = []
     for index, item in enumerate(value):
         try:
-            result.append(_convert_value(item_tp, item, [*path, index]))
+            result.append(_convert_value(item_tp, item, [*path, index], depth + 1))
         except _ConversionFailure as exc:
             issues.extend(exc.issues)
     if issues:
@@ -152,20 +208,22 @@ def _convert_list(item_tp: Any, value: Any, path: list[Any]) -> list[Any]:
     return result
 
 
-def _convert_tuple(args: tuple[Any, ...], value: Any, path: list[Any]) -> tuple[Any, ...]:
+def _convert_tuple(
+    args: tuple[Any, ...], value: Any, path: list[Any], depth: int
+) -> tuple[Any, ...]:
     if not isinstance(value, (list, tuple)):
         raise _fail(path, "expected an array")
     if not args:
         return tuple(value)
     if len(args) == 2 and args[1] is Ellipsis:
-        return tuple(_convert_list(args[0], list(value), path))
+        return tuple(_convert_list(args[0], list(value), path, depth))
     if len(value) != len(args):
         raise _fail(path, f"expected a tuple of length {len(args)}")
     result: list[Any] = []
     issues: list[dict[str, Any]] = []
     for index, (item_tp, item) in enumerate(zip(args, value, strict=True)):
         try:
-            result.append(_convert_value(item_tp, item, [*path, index]))
+            result.append(_convert_value(item_tp, item, [*path, index], depth + 1))
         except _ConversionFailure as exc:
             issues.extend(exc.issues)
     if issues:
@@ -173,14 +231,14 @@ def _convert_tuple(args: tuple[Any, ...], value: Any, path: list[Any]) -> tuple[
     return tuple(result)
 
 
-def _convert_dict(value_tp: Any, value: Any, path: list[Any]) -> dict[str, Any]:
+def _convert_dict(value_tp: Any, value: Any, path: list[Any], depth: int) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise _fail(path, "expected an object")
     result: dict[str, Any] = {}
     issues: list[dict[str, Any]] = []
     for key, item in value.items():
         try:
-            result[str(key)] = _convert_value(value_tp, item, [*path, str(key)])
+            result[key] = _convert_value(value_tp, item, [*path, key], depth + 1)
         except _ConversionFailure as exc:
             issues.extend(exc.issues)
     if issues:
@@ -188,26 +246,20 @@ def _convert_dict(value_tp: Any, value: Any, path: list[Any]) -> dict[str, Any]:
     return result
 
 
-def _convert_value(tp: Any, value: Any, path: list[Any]) -> Any:
+def _convert_value(tp: Any, value: Any, path: list[Any], depth: int) -> Any:
+    if depth > _MAX_DEPTH:
+        raise _fail(path, f"maximum conversion depth ({_MAX_DEPTH}) exceeded")
     if tp is inspect.Parameter.empty or tp is Any:
-        return value
-    if isinstance(tp, str):
         return value
 
     origin = get_origin(tp)
     if origin is Annotated:
-        return _convert_value(get_args(tp)[0], value, path)
+        return _convert_value(get_args(tp)[0], value, path, depth)
     if origin in (Union, types.UnionType):
-        for arg in get_args(tp):
-            try:
-                return _convert_value(arg, value, path)
-            except _ConversionFailure:
-                continue
-        raise _fail(path, "value does not match any type in union")
+        return _convert_union(get_args(tp), value, path, depth)
     if origin is Literal:
-        for literal in get_args(tp):
-            if type(value) is type(literal) and value == literal:
-                return value
+        if _literal_match(tp, value):
+            return value
         raise _fail(path, "value does not match literal")
     if tp is type(None):
         if value is None:
@@ -259,23 +311,24 @@ def _convert_value(tp: Any, value: Any, path: list[Any]) -> Any:
 
     if origin is list:
         (item_tp,) = get_args(tp) or (Any,)
-        return _convert_list(item_tp, value, path)
+        return _convert_list(item_tp, value, path, depth)
     if origin is tuple:
-        return _convert_tuple(get_args(tp), value, path)
+        return _convert_tuple(get_args(tp), value, path, depth)
     if origin is dict:
         args = get_args(tp) or (str, Any)
-        return _convert_dict(args[1], value, path)
+        return _convert_dict(args[1], value, path, depth)
     if is_typeddict(tp):
-        return _convert_typed_dict(tp, value, path)
+        return _convert_typed_dict(tp, value, path, depth)
     if isinstance(tp, type) and dataclasses.is_dataclass(tp):
-        return _convert_dataclass(tp, value, path)
-    return value
+        return _convert_dataclass(tp, value, path, depth)
+    raise _fail(path, f"unsupported typed IPC annotation: {tp!r}")
 
 
 def convert_value(tp: Any, value: Any) -> Any:
     """Convert a typed value, raising ``CommandValidationError`` on failure."""
     try:
-        return _convert_value(tp, value, [])
+        _validate_conversion_type(tp, [])
+        return _convert_value(tp, value, [], 0)
     except _ConversionFailure as exc:
         raise CommandValidationError(exc.issues) from exc
 
@@ -284,7 +337,7 @@ def convert_arguments(handler: Callable[..., Any], kwargs: dict[str, Any]) -> di
     """Convert keyword arguments using their type annotations."""
     if not kwargs:
         return kwargs
-    hints = _safe_type_hints(handler)
+    hints = type_hints_for(handler)
     if not hints:
         return kwargs
     try:
@@ -305,7 +358,8 @@ def convert_arguments(handler: Callable[..., Any], kwargs: dict[str, Any]) -> di
         if tp is inspect.Parameter.empty or tp is Any:
             continue
         try:
-            converted[name] = _convert_value(tp, value, [name])
+            _validate_conversion_type(tp, [name])
+            converted[name] = _convert_value(tp, value, [name], 0)
         except _ConversionFailure as exc:
             issues.extend(exc.issues)
     if issues:

@@ -5,6 +5,7 @@ import inspect
 from collections.abc import Callable
 from typing import Any
 
+from pywing.type_rules import prepare_type_hints
 from pywing.typed_ipc import convert_arguments
 
 CommandHandler = Callable[..., Any]
@@ -50,7 +51,12 @@ def command(func: CommandHandler | None = None, *, name: str | None = None):
             return f"Hello, {name}!"
     """
 
+    current_frame = inspect.currentframe()
+    frame = current_frame.f_back if current_frame is not None else None
+    localns = dict(frame.f_locals) if frame is not None else {}
+
     def decorator(fn: CommandHandler) -> CommandHandler:
+        prepare_type_hints(fn, localns=localns)
         cmd_name = name or getattr(fn, "__name__", type(fn).__name__)
         _GLOBAL_REGISTRY.register(cmd_name, fn)
         return fn

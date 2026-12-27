@@ -252,10 +252,12 @@ const result = await api.moveFile({ args: { path: "a.txt", dry_run: true } });
   - `list[T]` → `Array<T>`、`dict[str, V]` → `Record<string, V>`、定长/变长 tuple、`Union` / `T | None`、`Literal[...]`、字符串或整数 `Enum`、`@schema`/`@dataclass`（支持默认值和 `default_factory`）以及 `TypedDict`（区分必填/可选键）。`Annotated[T, ...]` 渲染为 `T`，metadata 不增加运行时约束。
   - `Path`、`datetime`、`date`、`UUID` 在传输层为 `string`。显式 `Any` 映射为 `unknown`（绝不生成 `any`）。
   - **宁可显式报错也不静默降级**：不支持的注解（如 `set[T]` 或任意自定义类）、参数里的 `*args`/`**kwargs`、非字符串/整数值的枚举、冲突的 camelCase 函数名或同名不同类模型都会报错并指明具体命令。未标注类型的参数映射为 `unknown`。
-  - schema 类可以使用 `field(metadata={"description": "..."})`，description 会输出为 JSDoc。`@schema` 本身是带 PyWing 标记的标准 dataclass 装饰器，不需要模型基类或额外依赖。
+  - schema 类可以使用 `field(metadata={"description": "..."})`，description 会输出为 JSDoc。`@schema` 是带 PyWing 标记的标准 dataclass 装饰器，不需要模型基类或额外依赖。同时支持 `@schema` 和 `@schema(...)`，后者将 `slots=True`、`kw_only=True`、`frozen=True` 等关键字参数透传给 `dataclasses.dataclass`。`init=False` 字段在生成的 TypeScript 中为可选。
+- **前向引用解析**：`@command` 和 `typed_event` 在声明执行、局部名称仍在作用域内时解析并缓存参数/payload 及嵌套模型的字段注解。支持同一作用域内的局部类型、自引用和互相引用模型。无法解析的注解会抛出包含字段名的 `TypedIpcError`，不会退回原始字符串或静默跳过转换。
 - **运行时转换与序列化**：
-  - 按签名绑定并 `apply_defaults()` 后，根据 Python 类型注解对支持的参数做结构转换：字典转为 `@schema`/`@dataclass` 实例，嵌套容器递归转换，`Enum`、`Path`、`datetime`、`date`、`UUID` 还原为对应对象。缺少必填 dataclass 字段或模型/容器结构不合法时会产生转换错误。默认值和 `default_factory` 由 dataclass 构造器处理，dataclass 输入中的额外字段会被忽略。
-  - 标量（`str`/`int`/`float`/`bool`）原样传递，不做严格类型检查或字符串到数字的强制转换。`Literal` 会匹配字面值；`TypedDict` 保持字典，只递归转换已知字段并检查必填键；union 采用第一个转换成功的分支。`Any`、未标注参数以及转换器子集之外的注解原样透传。
+  - 按签名绑定并 `apply_defaults()` 后，根据 Python 类型注解对支持的参数做结构转换：字典转为 `@schema`/`@dataclass` 实例，嵌套容器递归转换，`Enum`、`Path`、`datetime`、`date`、`UUID` 还原为对应对象。缺少必填 dataclass 字段或模型/容器结构不合法时会产生转换错误。默认值和 `default_factory` 由 dataclass 构造器处理，dataclass 和 `TypedDict` 输入中的额外字段都会被忽略。`init=False` 字段在输入时忽略，输出经 `to_wire()` 时仍会包含。转换最大深度为 64，超过后返回结构化错误。
+  - 标量（`str`/`int`/`float`/`bool`）原样传递，不做严格类型检查或字符串到数字的强制转换。`Literal` 会匹配字面值；`TypedDict` 保持字典，只递归转换已知字段并检查必填键。Union 优先采用精确匹配（None、字面量、已有模型实例、精确标量类型），再做结构转换，并在容器等兜底分支之前优先选择 schema/dataclass 分支。最高优先级仍有多个不同分支同时匹配时，返回 `ambiguous union value` 错误，不再静默选择第一个。`Any` 和未标注参数原样透传；`set[T]`、`dict[int, ...]` 等不支持的注解会产生转换错误。
+  - codegen 与运行时共用注解值范围：`dict` 键必须是 `str`，`Enum` 的值必须全为 `str` 或全为 `int`（不能为布尔），`Literal` 值只能是 `str`/`int`/`bool`。`Annotated[T, ...]` 始终按 `T` 转换并忽略 metadata。
   - 转换失败时 `IpcRouter` 返回 `code: "validation_error"` 和 `details: { issues: [{ path, message }] }`：原生 `window.pywing.invoke` reject 带 `.code`/`.details` 的 `Error`；`@pywing/api` 的 `invoke` 会把它们包装成 `InvokeError`（可用 `instanceof InvokeError` 判断）。其他命令异常仍按原样 reject 普通 `Error`（除非带有 `code`）。
   - **返回值只序列化、不做 schema 校验**：所有返回值都交给 `to_wire()`，将 dataclass、`Enum.value`、dict、list/tuple/set、`Path`、`datetime`/`date`、`UUID` 转成 JSON 兼容结构。返回注解只用于 TypeScript 类型生成，不会为返回字典补默认值，也不会过滤多余字段；请只返回适合暴露给前端的字段。
   - **依赖与打包**：typed IPC 只使用 Python 标准库。`pywing` 和 fastbuild 都不会为了类型化命令或事件安装、打包第三方模型/校验运行时；业务相关的校验由命令代码显式执行。
