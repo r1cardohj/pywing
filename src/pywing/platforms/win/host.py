@@ -74,6 +74,7 @@ logger = logging.getLogger("pywing.win")
 
 WM_WEBVIEW_READY = win32con.WM_APP + 1
 SPLASH_TIMER_ID = 0x50
+BACKGROUND_TIMER_ID = 0x51
 
 # PYWING_TRACE=1 logs wall-clock timestamps of startup phases. With
 # PYWING_TRACE_OUT=<file> they are appended to that file instead of stdout,
@@ -175,6 +176,11 @@ def _run_ui_on_current_thread(app: App) -> None:
     close_requests = CloseRequestRegistry()
     primary_hwnd = 0
     env_ready = False
+    background_destroy_ms = (
+        None
+        if app.background_destroy_after is None
+        else max(1, min(round(app.background_destroy_after * 1000), 0xFFFFFFFE))
+    )
     quitting = False
     menu_id_map: dict[int, MenuItem] = {}
     menu_bar_box: dict[str, Any] = {}
@@ -241,6 +247,68 @@ def _run_ui_on_current_thread(app: App) -> None:
             return
         w, h = get_client_size(hwnd)
         native.set_bounds(state["view"], w, h)
+
+    def cancel_background_destroy(hwnd: int) -> None:
+        state = windows.get(hwnd)
+        if not state or not state.pop("background_timer", False):
+            return
+        stop_animation_timer(hwnd, BACKGROUND_TIMER_ID)
+
+    def release_environment_if_unused() -> None:
+        nonlocal env_ready
+        if not env_ready or any(
+            state.get("view") or state.get("webview_starting")
+            for state in windows.values()
+        ):
+            return
+        if native.destroy_environment():
+            env_ready = False
+
+    def schedule_background_destroy(hwnd: int) -> None:
+        state = windows.get(hwnd)
+        if (
+            background_destroy_ms is None
+            or not state
+            or not state.get("background")
+            or not state.get("view")
+            or state.get("background_timer")
+        ):
+            return
+        start_animation_timer(hwnd, BACKGROUND_TIMER_ID, background_destroy_ms)
+        state["background_timer"] = True
+
+    def apply_background_mode(hwnd: int, background: bool) -> None:
+        state = windows.get(hwnd)
+        if not state:
+            return
+        state["background"] = background
+        if not background:
+            cancel_background_destroy(hwnd)
+        view = state.get("view")
+        if view and state.get("view_background") != background:
+            try:
+                native.set_background_mode(view, background)
+            except Exception:  # noqa: BLE001 — visibility is the minimum fallback
+                logger.exception("failed to update WebView2 background mode")
+                try:
+                    native.set_visible(view, not background)
+                except Exception:  # noqa: BLE001
+                    logger.exception("failed to update WebView2 visibility")
+            state["view_background"] = background
+        if background:
+            schedule_background_destroy(hwnd)
+
+    def ensure_webview(hwnd: int) -> None:
+        state = windows.get(hwnd)
+        if (
+            state
+            and not state.get("view")
+            and not state.get("background")
+            and not state.get("webview_starting")
+            and not state.get("webview_queued")
+        ):
+            state["webview_queued"] = True
+            win32gui.PostMessage(hwnd, WM_WEBVIEW_READY, 0, 0)
 
     def inject_bridge(hwnd: int) -> None:
         state = windows.get(hwnd)
@@ -386,12 +454,25 @@ def _run_ui_on_current_thread(app: App) -> None:
             destroy_window(hwnd)
         else:
             app.plugins.window_ready(hwnd)
+            if (
+                windows[hwnd].get("background")
+                or not win32gui.IsWindowVisible(hwnd)
+                or win32gui.IsIconic(hwnd)
+            ):
+                apply_background_mode(hwnd, True)
 
     def start_webview_for(hwnd: int) -> None:
         nonlocal env_ready
         state = windows.get(hwnd)
         if state is None:
             return
+        state["webview_queued"] = False
+        if state.get("view"):
+            apply_background_mode(hwnd, bool(state.get("background")))
+            return
+        if state.get("webview_starting") or state.get("background"):
+            return
+        state["webview_starting"] = True
         options: WindowOptions = state["options"]
         try:
             if not env_ready:
@@ -401,6 +482,9 @@ def _run_ui_on_current_thread(app: App) -> None:
                 _trace("environment-ready")
             view = native.create_webview(hwnd)
             _trace("controller-ready")
+            if hwnd not in windows:
+                native.destroy(view)
+                return
             attach_webview(hwnd, view, options)
         except Exception as exc:  # noqa: BLE001
             logger.exception("WebView2 initialization failed")
@@ -412,6 +496,8 @@ def _run_ui_on_current_thread(app: App) -> None:
                 f"Details:\n{exc}",
             )
             destroy_window(hwnd)
+        finally:
+            state["webview_starting"] = False
 
     def dispose_splash(hwnd: int) -> None:
         state = windows.get(hwnd)
@@ -429,6 +515,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         state = windows.get(hwnd)
         if not state:
             return
+        cancel_background_destroy(hwnd)
         view = state.get("view")
         if view:
             try:
@@ -436,14 +523,23 @@ def _run_ui_on_current_thread(app: App) -> None:
             except Exception:  # noqa: BLE001
                 logger.exception("controller close failed")
         state["view"] = None
+        state["view_background"] = False
+        state["page_ready"] = False
+        release_environment_if_unused()
 
     def show_window_for(hwnd: int) -> None:
+        apply_background_mode(hwnd, False)
         win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
         win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+        ensure_webview(hwnd)
         try:
             win32gui.SetForegroundWindow(hwnd)
         except Exception:  # noqa: BLE001 — Windows often denies focus steals
             logger.debug("SetForegroundWindow denied", exc_info=True)
+
+    def hide_window_for(hwnd: int) -> None:
+        win32gui.ShowWindow(hwnd, win32con.SW_HIDE)
+        apply_background_mode(hwnd, True)
 
     def show_primary() -> None:
         if primary_hwnd and win32gui.IsWindow(primary_hwnd):
@@ -451,7 +547,7 @@ def _run_ui_on_current_thread(app: App) -> None:
 
     def hide_primary() -> None:
         if primary_hwnd and win32gui.IsWindow(primary_hwnd):
-            win32gui.ShowWindow(primary_hwnd, win32con.SW_HIDE)
+            hide_window_for(primary_hwnd)
 
     def destroy_now(hwnd: int) -> None:
         if win32gui.IsWindow(hwnd):
@@ -713,7 +809,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         if op == "show":
             show_window_for(hwnd)
         elif op == "hide":
-            win32gui.ShowWindow(hwnd, win32con.SW_HIDE)
+            hide_window_for(hwnd)
         elif op == "close":
             if payload.get("force"):
                 destroy_now(hwnd)
@@ -786,13 +882,18 @@ def _run_ui_on_current_thread(app: App) -> None:
             return _size_dict(state.get("max_size"))
         elif op == "minimize":
             win32gui.ShowWindow(hwnd, win32con.SW_MINIMIZE)
+            apply_background_mode(hwnd, True)
         elif op == "maximize":
             if not state.get("fullscreen"):
+                apply_background_mode(hwnd, False)
                 win32gui.ShowWindow(hwnd, win32con.SW_MAXIMIZE)
+                ensure_webview(hwnd)
         elif op == "restore":
             if state.get("fullscreen"):
                 _exit_fullscreen(hwnd)
+            apply_background_mode(hwnd, False)
             win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+            ensure_webview(hwnd)
         elif op == "is_minimized":
             return bool(win32gui.IsIconic(hwnd))
         elif op == "is_maximized":
@@ -878,6 +979,20 @@ def _run_ui_on_current_thread(app: App) -> None:
 
             if msg == win32con.WM_SIZE:
                 sync_bounds(hwnd)
+                if wparam == win32con.SIZE_MINIMIZED:
+                    apply_background_mode(hwnd, True)
+                elif win32gui.IsWindowVisible(hwnd):
+                    apply_background_mode(hwnd, False)
+                    ensure_webview(hwnd)
+                return 0
+
+            if msg == win32con.WM_TIMER and wparam == BACKGROUND_TIMER_ID:
+                state = windows.get(hwnd)
+                stop_animation_timer(hwnd, BACKGROUND_TIMER_ID)
+                if state is not None:
+                    state["background_timer"] = False
+                    if state.get("background"):
+                        destroy_webview(hwnd)
                 return 0
 
             if msg == WM_WEBVIEW_READY:
@@ -927,7 +1042,7 @@ def _run_ui_on_current_thread(app: App) -> None:
                     and app.tray is not None
                     and not quitting
                 ):
-                    hide_primary()
+                    hide_window_for(hwnd)
                     return 0
                 if close_requests.is_js_enabled(hwnd) and emit_close_request(hwnd):
                     return 0
@@ -992,6 +1107,11 @@ def _run_ui_on_current_thread(app: App) -> None:
         windows[hwnd] = {
             "view": None,
             "page_ready": False,
+            "background": False,
+            "view_background": False,
+            "background_timer": False,
+            "webview_starting": False,
+            "webview_queued": False,
             "options": options,
             "primary": primary,
             "label": label,
@@ -1049,7 +1169,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         _trace("window-shown")
         if primary and app.splash is not None and app.splash.animation_path is not None:
             start_animation_timer(hwnd, SPLASH_TIMER_ID, app.splash.frame_interval_ms)
-        win32gui.PostMessage(hwnd, WM_WEBVIEW_READY, 0, 0)
+        ensure_webview(hwnd)
         return hwnd
 
     from pywing.platforms.win.capabilities import create_windows_services

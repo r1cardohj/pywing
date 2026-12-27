@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Windows background memory mode: hiding or minimizing a window now hides its
+  WebView2, requests `TrySuspend`, and selects the low memory usage target;
+  showing or restoring reverses those steps while preserving page state.
+  `App(background_destroy_after=seconds)` optionally destroys a background
+  WebView after the delay and releases the shared environment after the last
+  view is destroyed; restoring then recreates the WebView and reloads the page.
+  The default `None` keeps the suspended WebView alive. Older native shims fall
+  back to visibility-only background handling.
 - Real-window E2E testing framework built on automation (`pywing.testing.launch`):
   - `launch(target, ...)` (also `E2ESession` / `E2ETimeoutError` exported from
     `pywing.testing`) starts an app entry script or `pywing.toml` project in an

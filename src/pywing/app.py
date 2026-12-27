@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 from collections.abc import Sequence
 from pathlib import Path
@@ -37,6 +38,7 @@ class App:
         menu: Menu | None = None,
         splash: SplashOptions | bool | None = True,
         background: str | None = None,
+        background_destroy_after: float | None = None,
         plugins: Sequence[Plugin] | None = None,
     ) -> None:
         self.base_dir = Path(base_dir) if base_dir else Path.cwd()
@@ -116,6 +118,16 @@ class App:
         else:
             self.splash = splash
         self.background_rgb = parse_hex_color(background) if background else None
+        if background_destroy_after is not None:
+            background_destroy_after = float(background_destroy_after)
+            if (
+                not math.isfinite(background_destroy_after)
+                or background_destroy_after < 0
+            ):
+                raise ValueError(
+                    "background_destroy_after must be a non-negative finite number"
+                )
+        self.background_destroy_after = background_destroy_after
 
         configured_plugins: list[Plugin] = []
         if project is not None and project.plugins:

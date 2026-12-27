@@ -9,7 +9,8 @@
 ```python
 App(*, title=None, width=None, height=None, url=None, debug=False,
     base_dir=None, registry=None, close_to_tray=False, tray=None,
-    menu=None, splash=True, background=None, plugins=None)
+    menu=None, splash=True, background=None, background_destroy_after=None,
+    plugins=None)
 ```
 
 能找到项目 `pywing.toml` 时，多数参数默认取自 toml 配置。
@@ -27,7 +28,12 @@ App(*, title=None, width=None, height=None, url=None, debug=False,
 | `close_to_tray` | `bool` / `False` | 关闭窗口时隐藏到托盘而不是退出。 |
 | `splash` | `bool \| SplashOptions` / `True` | 启动 Splash，仅显示在**主窗口**直到前端加载完成（二级 `open()` 弹窗不显示）。 |
 | `background` | `str` | 窗口背景色十六进制（如 `"#ffffff"`），减少白屏闪烁。 |
+| `background_destroy_after` | `float \| None` / `None` | Windows：窗口隐藏或最小化后，等待多少秒销毁 WebView。`None` 会挂起 WebView 并保留页面状态；设置延迟可释放更多内存，但恢复时会重新加载页面。 |
 | `registry` | `CommandRegistry` | 自定义命令注册表（默认用全局注册表）。 |
+
+在 Windows 上，窗口隐藏或最小化时会同时隐藏、挂起 WebView2，并切换到低内存目标；
+显示或恢复窗口时恢复运行。启用 `background_destroy_after` 后，恢复窗口会重建
+WebView 并重新加载页面，需要保留的前端状态应由应用自行持久化。
 
 方法：
 - `app.run()`：创建原生窗口并阻塞运行直到退出。

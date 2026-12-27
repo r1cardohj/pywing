@@ -7,6 +7,7 @@
 #include <shlwapi.h>
 #include <windows.h>
 
+#include <memory>
 #include <string>
 
 #include <WebView2.h>
@@ -27,9 +28,17 @@ typedef void(__cdecl* PnResourceHandler)(void* user, void* args);
 typedef int(__cdecl* PnAllowHandler)(void* user, const char* uri);
 typedef void(__cdecl* PnUriHandler)(void* user, const char* uri);
 
+struct PnBackgroundState {
+  bool background = false;
+  bool suspend_pending = false;
+  ICoreWebView2_3* core3 = nullptr;
+};
+
 struct PnWebView {
   ComPtr<ICoreWebView2Controller> controller;
   ComPtr<ICoreWebView2> core;
+  std::shared_ptr<PnBackgroundState> background =
+      std::make_shared<PnBackgroundState>();
   PnMessageHandler on_message = nullptr;
   PnSimpleHandler on_navigation = nullptr;
   PnResourceHandler on_resource = nullptr;
@@ -67,6 +76,22 @@ std::string to_utf8(const wchar_t* wide) {
 
 ICoreWebView2WebResourceRequestedEventArgs* as_args(void* args) {
   return static_cast<ICoreWebView2WebResourceRequestedEventArgs*>(args);
+}
+
+HRESULT set_memory_usage_target(
+    ICoreWebView2* core, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL level) {
+  ComPtr<ICoreWebView2_19> core19;
+  HRESULT hr = core->QueryInterface(IID_PPV_ARGS(&core19));
+  if (FAILED(hr)) return S_OK;
+  return core19->put_MemoryUsageTargetLevel(level);
+}
+
+void complete_suspend(const std::shared_ptr<PnBackgroundState>& state) {
+  state->suspend_pending = false;
+  if (state->background || !state->core3) return;
+  state->core3->Resume();
+  set_memory_usage_target(
+      state->core3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
 }
 
 }  // namespace
@@ -112,6 +137,10 @@ __declspec(dllexport) HRESULT pn_env_create(const wchar_t* user_data,
   if (FAILED(hr)) return hr;
   pump_until(&done);
   return result;
+}
+
+__declspec(dllexport) void pn_env_destroy() {
+  g_env.Reset();
 }
 
 __declspec(dllexport) HRESULT pn_webview_create(void* hwnd, PnWebView** out) {
@@ -433,8 +462,50 @@ __declspec(dllexport) HRESULT pn_set_visible(PnWebView* view, int visible) {
   return view->controller->put_IsVisible(visible ? TRUE : FALSE);
 }
 
+__declspec(dllexport) HRESULT pn_set_background_mode(PnWebView* view, int background) {
+  if (!view) return E_POINTER;
+  view->background->background = background != 0;
+  ComPtr<ICoreWebView2_3> core3;
+  HRESULT core3_hr = view->core->QueryInterface(IID_PPV_ARGS(&core3));
+  if (background) {
+    HRESULT hr = view->controller->put_IsVisible(FALSE);
+    if (FAILED(hr)) return hr;
+    hr = set_memory_usage_target(
+        view->core.Get(), COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+    if (FAILED(hr) || FAILED(core3_hr) || view->background->suspend_pending) {
+      return hr;
+    }
+    BOOL suspended = FALSE;
+    if (SUCCEEDED(core3->get_IsSuspended(&suspended)) && suspended) return S_OK;
+    view->background->suspend_pending = true;
+    auto state = view->background;
+    state->core3 = core3.Get();
+    auto handler = Callback<ICoreWebView2TrySuspendCompletedHandler>(
+        [state](HRESULT, BOOL) -> HRESULT {
+          complete_suspend(state);
+          return S_OK;
+        });
+    hr = core3->TrySuspend(handler.Get());
+    if (FAILED(hr)) state->suspend_pending = false;
+    return hr;
+  }
+
+  HRESULT result = S_OK;
+  if (SUCCEEDED(core3_hr)) {
+    HRESULT hr = core3->Resume();
+    if (FAILED(hr)) result = hr;
+  }
+  HRESULT hr = set_memory_usage_target(
+      view->core.Get(), COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+  if (FAILED(hr)) result = hr;
+  hr = view->controller->put_IsVisible(TRUE);
+  return FAILED(hr) ? hr : result;
+}
+
 __declspec(dllexport) void pn_destroy(PnWebView* view) {
   if (!view) return;
+  view->background->background = true;
+  view->background->core3 = nullptr;
   if (view->controller) view->controller->Close();
   view->core.Reset();
   view->controller.Reset();
