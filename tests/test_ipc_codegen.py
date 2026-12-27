@@ -9,8 +9,8 @@ from typing import Any, Literal
 
 import pytest
 from click.testing import CliRunner
-from pydantic import BaseModel, Field
 
+from pywing import schema
 from pywing.cli import main
 from pywing.ipc_codegen import command_function_name, render_typescript
 from pywing.typed_ipc import TypedIpcError
@@ -21,8 +21,9 @@ class Color(str, Enum):
     BLUE = "blue"
 
 
-class Item(BaseModel):
-    name: str = Field(min_length=1, description="item name")
+@schema
+class Item:
+    name: str = field(metadata={"description": "item name"})
     count: int = 1
 
 
@@ -32,12 +33,13 @@ class Options:
     labels: list[str] = field(default_factory=list)
 
 
-class CreateArgs(BaseModel):
+@schema
+class CreateArgs:
     title: str
     color: Color = Color.RED
     tags: list[str] | None = None
     mode: Literal["a", "b"] = "a"
-    extra: dict[str, int] = Field(default_factory=dict)
+    extra: dict[str, int] = field(default_factory=dict)
 
 
 def read_file(path: str, encoding: str = "utf-8") -> str:
@@ -56,15 +58,11 @@ async def ping() -> None:
     return None
 
 
-class AliasModel(BaseModel):
-    real_name: str = Field(alias="otherName")
+class UnsupportedObject:
+    pass
 
 
-class CustomAliasArgs(BaseModel):
-    value: AliasModel
-
-
-def use_alias(arg: CustomAliasArgs) -> str:
+def use_unsupported(arg: UnsupportedObject) -> str:
     return ""
 
 
@@ -118,13 +116,13 @@ def test_render_typescript_full_contract() -> None:
     assert "export type CreateArgs = {" in code
     assert '"red" | "blue"' in code
     assert '"a" | "b"' in code
-    assert "minLength=1" in code and "item name" in code
+    assert "item name" in code
     assert "PywingCommandMap" in code
 
 
 def test_model_name_collision_and_fn_collision_rejected() -> None:
-    cls1 = type("Dup", (BaseModel,), {"__annotations__": {"a": int}})
-    cls2 = type("Dup", (BaseModel,), {"__annotations__": {"b": int}})
+    cls1 = dataclass(type("Dup", (object,), {"__annotations__": {"a": int}}))
+    cls2 = dataclass(type("Dup", (object,), {"__annotations__": {"b": int}}))
 
     def one(x):
         return x.a
@@ -148,8 +146,8 @@ def test_model_name_collision_and_fn_collision_rejected() -> None:
         render_typescript({"read_file": read_file, "readFile": readFile})
 
 
-def test_alias_varargs_and_unsupported_types_rejected() -> None:
-    for fn in (use_alias, bad_args, wrong_set):
+def test_varargs_and_unsupported_types_rejected() -> None:
+    for fn in (use_unsupported, bad_args, wrong_set):
         with pytest.raises(TypedIpcError) as excinfo:
             render_typescript({fn.__name__: fn})
         assert fn.__name__ in str(excinfo.value)
@@ -167,10 +165,10 @@ def _write_typed_project(root: Path) -> Path:
     )
     entry = entry_dir / "main.py"
     entry.write_text(
-        "from pydantic import BaseModel, Field\n"
-        "from pywing import command\n"
-        "class EchoArgs(BaseModel):\n"
-        "    text: str = Field(min_length=1)\n"
+        "from pywing import command, schema\n"
+        "@schema\n"
+        "class EchoArgs:\n"
+        "    text: str\n"
         "    times: int = 1\n"
         "@command\n"
         "def echo_text(args: EchoArgs, upper: bool = False) -> str:\n"
@@ -303,13 +301,13 @@ void check();
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
-def test_fastbuild_dependency_plan_always_includes_pydantic(tmp_path: Path) -> None:
+def test_fastbuild_dependency_plan_does_not_bundle_pydantic(tmp_path: Path) -> None:
     from pywing.fastbuild.deps import resolve_dependencies
     from pywing.project import load_project
 
     for name, body in (
-        ("with-pyd", "from pydantic import BaseModel\nclass M(BaseModel):\n    x: int\n"),
-        ("without-pyd", "from dataclasses import dataclass\n@dataclass\nclass M:\n    x: int\n"),
+        ("with-schema", "from pywing import schema\n@schema\nclass M:\n    x: int\n"),
+        ("without-schema", "from dataclasses import dataclass\n@dataclass\nclass M:\n    x: int\n"),
         ("scalar-only", "def f(x: int) -> int:\n    return x\n"),
     ):
         src = tmp_path / name
@@ -318,14 +316,14 @@ def test_fastbuild_dependency_plan_always_includes_pydantic(tmp_path: Path) -> N
         project = load_project(src)
         plan = resolve_dependencies(project, log=lambda _msg: None)
         pkg_names = {pkg.name.lower() for pkg in plan.packages}
-        assert "pydantic" in pkg_names
-        assert "pydantic-core" in pkg_names
+        assert "pydantic" not in pkg_names
+        assert "pydantic-core" not in pkg_names
 
 
 def test_render_typescript_with_typed_events_and_shared_models(tmp_path: Path) -> None:
     from pywing.typed_events import TypedEvent
 
-    ProgressPayload = Item  # reuse module-level BaseModel Item
+    ProgressPayload = Item
     source = tmp_path / "events_decl.py"
     source.write_text("# Upload progress payload\nProgress = typed_event('progress', Item)\n", encoding="utf-8")
     ev1 = TypedEvent("progress", ProgressPayload)
@@ -377,9 +375,9 @@ def test_cli_types_collects_typed_events(tmp_path: Path) -> None:
     )
     entry = entry_dir / "main.py"
     base_src = (
-        "from pydantic import BaseModel\n"
-        "from pywing import command, typed_event\n"
-        "class Step(BaseModel):\n"
+        "from pywing import command, schema, typed_event\n"
+        "@schema\n"
+        "class Step:\n"
         "    done: int\n"
         "    total: int\n"
         "# Sent while exporting files\n"
@@ -417,7 +415,8 @@ def test_generated_typescript_events_compile_with_tsc(tmp_path: Path) -> None:
     if node is None or not tsc.is_file():
         pytest.skip("node and local typescript required")
 
-    class ExportProgress(BaseModel):
+    @schema
+    class ExportProgress:
         done: int
         total: int
         name: str

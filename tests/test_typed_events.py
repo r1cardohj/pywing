@@ -6,9 +6,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import BaseModel, Field, ValidationError
 
-import pywing
+from pywing import schema
 from pywing.typed_events import (
     _EVENTS,
     TypedEvent,
@@ -16,11 +15,13 @@ from pywing.typed_events import (
     get_typed_events,
     typed_event,
 )
+from pywing.typed_ipc import CommandValidationError
 
 
-class ProgressPayload(BaseModel):
-    done: int = Field(ge=0)
-    total: int = Field(gt=0)
+@schema
+class ProgressPayload:
+    done: int
+    total: int
     label: str = "work"
 
 
@@ -46,6 +47,8 @@ def isolate_event_registry():
 
 
 def test_top_level_exports() -> None:
+    import pywing
+
     assert pywing.typed_event is typed_event
     assert pywing.TypedEvent is TypedEvent
     assert "typed_event" in pywing.__all__ and "TypedEvent" in pywing.__all__
@@ -66,14 +69,15 @@ def test_duplicate_declaration_idempotent_and_type_conflict_rejected() -> None:
     assert a is b
     assert get_typed_events()["test.progress"] is a
 
-    class Other(BaseModel):
+    @schema
+    class Other:
         x: str
 
     with pytest.raises(TypedIpcError, match="already declared"):
         typed_event("test.progress", Other)
 
 
-def test_emit_validates_and_serializes_payload(monkeypatch) -> None:
+def test_emit_converts_and_serializes_payload(monkeypatch) -> None:
     sent: list[tuple] = []
 
     def fake_emit(name, payload, *, window=None, hwnd=None):
@@ -83,19 +87,16 @@ def test_emit_validates_and_serializes_payload(monkeypatch) -> None:
     monkeypatch.setattr("pywing.typed_events._bridge_emit", fake_emit)
     ev = typed_event("test.progress2", ProgressPayload)
 
-    # Accepts a plain dict and validates/serializes to wire dict.
     assert ev.emit({"done": 3, "total": 10}, window=42) is True
     assert sent[-1] == ("test.progress2", {"done": 3, "total": 10, "label": "work"}, 42, None)
 
-    # Accepts an existing BaseModel instance and broadcasts by default.
     assert ev.broadcast(ProgressPayload(done=10, total=10)) is True
     assert sent[-1][2] is None
     assert sent[-1][1]["done"] == 10
 
-    # Invalid payload raises before anything is sent.
     before = len(sent)
-    with pytest.raises(ValidationError):
-        ev.emit({"done": -5, "total": 10})
+    with pytest.raises(CommandValidationError):
+        ev.emit({"total": 10})
     assert len(sent) == before
 
 
@@ -108,7 +109,7 @@ def test_dataclass_and_any_payload_serialization(monkeypatch) -> None:
 
     ev = typed_event("test.note", NotePayload)
     ok = ev.emit({"note_id": "n1", "title": "hello"})
-    assert ok is False  # underlying _bridge_emit False propagates (no host attached)
+    assert ok is False
     assert sent[-1] == ("test.note", {"note_id": "n1", "title": "hello"}, None)
 
     any_ev = typed_event("test.any", Any)

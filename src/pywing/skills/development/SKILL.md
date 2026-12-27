@@ -1,6 +1,6 @@
 ---
 name: development
-description: Build and modify a pywing desktop app - project layout and pywing.toml, Python @command IPC with automatic type validation, typed events, generated TypeScript clients and event types, windows/menus/tray, built-in plugins, and security boundaries. Read before changing Python commands or the app's IPC surface.
+description: Build and modify a pywing desktop app - project layout and pywing.toml, Python @command IPC with parameter conversion, typed events, generated TypeScript clients and event types, windows/menus/tray, built-in plugins, and security boundaries. Read before changing Python commands or the app's IPC surface.
 ---
 
 # pywing app development
@@ -31,7 +31,7 @@ A scaffolded app has:
   `api` and `events` clients plus shared types. **Never edit this file by
   hand**; regenerate with `pyw types`.
 
-## Python commands (@command) and return validation
+## Python commands (@command) and return serialization
 
 Register commands with `@command` from `pywing` (sync `def` and `async def` are
 both supported; sync handlers run off the main UI thread, async handlers run
@@ -39,18 +39,16 @@ on the async runtime loop). Never block the UI thread with long sleeps or
 heavy I/O in callbacks that run on it; use `async def` with `asyncio` or a
 worker thread.
 
-- Type every parameter and the return value. Parameter types are converted and
-  validated on invoke (`pydantic` is a required pywing dependency, so
-  `BaseModel`, `TypedDict`, dataclasses, unions/literals, and plain Python
-  scalars/containers all work).
-- **Return values are automatically validated and serialized against the
-  return annotation** (FastAPI-style, pywing >= 0.1.4): declare
-  `-> MyModel` or `-> MyTypedDict` and return the instance or a matching dict.
-  Do **not** write boilerplate like `Model.model_validate(...)` just to satisfy
-  the return type. If a command has no return annotation, returned pydantic
-  models / dataclasses are still serialized to JSON-compatible data.
-- Validation failures become structured IPC errors; on the TS side `api.*`
-  rejects with `InvokeError` (from `@pywing/api`).
+- Type every parameter and the return value. Use `@schema` for dataclass-based
+  models. Supported parameter annotations are converted on invoke (`@schema`,
+  dataclasses, `TypedDict`, unions/literals, containers, and standard scalar
+  types). Scalar values are passed through rather than strictly coerced.
+- Return values are serialized to JSON-compatible data and are **not**
+  validated against the return annotation. Use `@schema` instances or
+  dataclasses when returning structured data, and perform business validation
+  explicitly in command bodies when it is required.
+- Structural conversion failures become `validation_error` IPC errors; on the
+  TS side `api.*` rejects with `InvokeError` (from `@pywing/api`).
 - Keep command names `snake_case` in Python; the TS client exposes them in
   `camelCase` (`slow_greet` -> `api.slowGreet`, `app_info` -> `api.appInfo`).
   Parameter object keys keep the Python parameter names.
@@ -58,10 +56,10 @@ worker thread.
 Minimal example:
 
 ```python
-from pydantic import BaseModel
-from pywing import command
+from pywing import command, schema
 
-class NoteOut(BaseModel):
+@schema
+class NoteOut:
     path: str
     mtime: float
 

@@ -3,14 +3,14 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, is_dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypedDict
 
 import pytest
-from pydantic import BaseModel, Field
 
+from pywing import schema
 from pywing.commands import CommandRegistry, prepare_command
 from pywing.ipc import IpcRouter
 from pywing.typed_ipc import CommandValidationError, convert_arguments, to_wire
@@ -26,15 +26,17 @@ class Priority(int, Enum):
     HIGH = 2
 
 
-class SubModel(BaseModel):
-    count: int = Field(gt=0, description="positive count")
+@schema
+class SubModel:
+    count: int
 
 
-class MoveRequest(BaseModel):
-    path: str = Field(min_length=1)
+@schema
+class MoveRequest:
+    path: str
     mode: Color = Color.RED
     sub: SubModel | None = None
-    tags: list[str] = Field(default_factory=list)
+    tags: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -70,7 +72,7 @@ def handler_complex(
     mapping: dict[str, int],
     mode: Literal["fast", "slow"] = "fast",
     maybe: int | None = None,
-    tag: Annotated[int, Field(ge=0, le=10)] = 0,
+    tag: Annotated[int, "non-runtime metadata"] = 0,
 ) -> list[Color]:
     return colors
 
@@ -80,24 +82,39 @@ async def handler_async(order: OrderRequest) -> OrderRequest:
     return order
 
 
-def test_pydantic_model_input_conversion_and_output() -> None:
-    out = convert_arguments(handler_model, {"req": {"path": "abc", "mode": "blue", "sub": {"count": 2}}})
+def test_schema_decorator_and_top_level_export() -> None:
+    import pywing
+
+    assert pywing.schema is schema and "schema" in pywing.__all__
+    assert is_dataclass(MoveRequest) and MoveRequest.__pywing_schema__ is True
+    first = MoveRequest("a")
+    second = MoveRequest("b")
+    first.tags.append("x")
+    assert second.tags == []
+
+
+def test_schema_input_conversion_and_output() -> None:
+    out = convert_arguments(
+        handler_model,
+        {"req": {"path": "abc", "mode": "blue", "sub": {"count": 2}, "extra": True}},
+    )
     req = out["req"]
     assert isinstance(req, MoveRequest)
     assert req.mode is Color.BLUE and req.tags == []
+    assert not hasattr(req, "extra")
 
     wire = to_wire(req)
     assert wire == {"path": "abc", "mode": "blue", "sub": {"count": 2}, "tags": []}
     assert isinstance(wire["mode"], str)
 
 
-def test_pydantic_validation_error_has_field_issue_paths() -> None:
+def test_schema_conversion_error_has_field_issue_paths() -> None:
     with pytest.raises(CommandValidationError) as excinfo:
-        convert_arguments(handler_model, {"req": {"path": "", "sub": {"count": 0}}})
+        convert_arguments(handler_model, {"req": {"path": "ok", "sub": [], "tags": "bad"}})
     issues = excinfo.value.issues
     paths = {tuple(issue["path"]) for issue in issues}
-    assert ("req", "path") in paths
-    assert ("req", "sub", "count") in paths
+    assert ("req", "sub") in paths
+    assert ("req", "tags") in paths
 
 
 def test_dataclass_nested_and_enum_input_conversion() -> None:
@@ -118,41 +135,57 @@ def test_missing_required_field_in_dataclass_rejected() -> None:
     assert any(issue["path"] == ["order", "address"] for issue in excinfo.value.issues)
 
 
-@pytest.mark.parametrize(
-    ("kwargs", "ok"),
-    [
-        ({"name": "a", "count": True}, False),
-        ({"name": "a", "count": "3"}, False),
-        ({"name": "a", "count": 3, "ratio": 2}, True),
-        ({"name": "a", "flag": 1}, False),
-        ({"name": "a", "extra_unknown": "ignored-by-handler-binding"}, True),
-    ],
-)
-def test_strict_primitive_types(kwargs, ok) -> None:
-    filtered = {k: v for k, v in kwargs.items() if k != "extra_unknown"}
-    if ok:
-        out = convert_arguments(handler_primitives, filtered)
-        assert out.get("count", 1) == filtered.get("count", 1)
-    else:
-        with pytest.raises(CommandValidationError):
-            convert_arguments(handler_primitives, filtered)
+def test_scalar_values_pass_through_without_strict_validation() -> None:
+    for values in (
+        {"name": "a", "count": True},
+        {"name": "a", "count": "3"},
+        {"name": "a", "count": 3, "ratio": 2},
+        {"name": "a", "flag": 1},
+    ):
+        out = convert_arguments(handler_primitives, values)
+        assert out == values
 
 
 def test_literal_union_annotated_and_containers() -> None:
     out = convert_arguments(
         handler_complex,
-        {"colors": ["red", "blue"], "mapping": {"a": 1}, "tag": 5, "maybe": None},
+        {"colors": ["red", "blue"], "mapping": {"a": 1}, "tag": 99, "maybe": None},
     )
     assert out["colors"] == [Color.RED, Color.BLUE]
 
     for bad in (
         {"colors": ["green"], "mapping": {"a": 1}},
-        {"colors": [], "mapping": {"a": True}},
-        {"colors": [], "mapping": {}, "tag": 99},
+        {"colors": "red", "mapping": {"a": 1}},
+        {"colors": [], "mapping": []},
         {"colors": [], "mapping": {}, "mode": "medium"},
     ):
         with pytest.raises(CommandValidationError):
             convert_arguments(handler_complex, bad)
+
+
+class Payload(TypedDict):
+    pair: tuple[int, ...]
+    sub: SubModel
+
+
+def test_tuple_and_typed_dict_conversion() -> None:
+    def handler(payload: Payload, fixed: tuple[int, str]) -> Payload:
+        return payload
+
+    out = convert_arguments(
+        handler,
+        {
+            "payload": {"pair": [1, 2], "sub": {"count": 1}, "extra": "kept"},
+            "fixed": [3, "four"],
+        },
+    )
+    assert out["payload"]["sub"] == SubModel(1)
+    assert out["payload"]["pair"] == (1, 2)
+    assert out["fixed"] == (3, "four")
+
+    with pytest.raises(CommandValidationError) as excinfo:
+        convert_arguments(handler, {"payload": {"sub": {"count": 1}}, "fixed": [1]})
+    assert any(issue["path"] == ["payload", "pair"] for issue in excinfo.value.issues)
 
 
 def test_path_datetime_uuid_serialization() -> None:
@@ -180,10 +213,10 @@ def test_prepare_command_and_router_wire_protocol() -> None:
         "result": {"path": "ok", "mode": "red", "sub": None, "tags": []},
     }
 
-    bad = router.handle_message({"id": "2", "cmd": "model", "args": {"req": {"path": ""}}})
+    bad = router.handle_message({"id": "2", "cmd": "model", "args": {"req": {"sub": []}}})
     assert bad["ok"] is False
     assert bad["code"] == "validation_error"
-    assert bad["details"]["issues"][0]["path"] == ["req", "path"]
+    assert any(issue["path"] == ["req", "path"] for issue in bad["details"]["issues"])
 
     async_ok = router.handle_message(
         {"id": "3", "cmd": "async_dc", "args": {"order": {"address": {"city": "Y"}}}}
@@ -205,7 +238,7 @@ def test_prepare_command_and_router_wire_protocol() -> None:
             done.set()
 
         router.dispatch(
-            {"id": "4", "cmd": "model", "args": {"req": {"path": ""}}},
+            {"id": "4", "cmd": "model", "args": {"req": {"sub": []}}},
             runtime=runtime,
             on_done=on_done,
         )
@@ -215,7 +248,7 @@ def test_prepare_command_and_router_wire_protocol() -> None:
         runtime.stop()
 
 
-def test_strict_json_input_deserializes_path_datetime_and_enum() -> None:
+def test_strict_structural_input_deserializes_path_datetime_and_enum() -> None:
     def special(p: Path, at: dt.datetime, color: Color) -> dict:
         return {"p": str(p), "at": at.year, "color": color}
 
@@ -241,13 +274,13 @@ def test_unannotated_and_any_params_passthrough() -> None:
     assert handler(*args, **kwargs) == {"payload": 1, "data": 2}
 
 
-class PublicUser(BaseModel):
+@schema
+class PublicUser:
     name: str
-    tags: list[str] = Field(default_factory=lambda: ["default-tag"])
+    tags: list[str] = field(default_factory=lambda: ["default-tag"])
 
 
 def get_user() -> PublicUser:
-    # Plain dict with extra sensitive field + omitted default field:
     return {"name": "Ada", "password_hash": "secret-hash"}
 
 
@@ -275,7 +308,7 @@ def any_return() -> Any:
     return PublicUser(name="AnyAnnotated")
 
 
-def test_return_model_validation_filters_and_defaults() -> None:
+def test_return_values_are_serialized_without_schema_validation() -> None:
     registry = CommandRegistry()
     registry.register("get_user", get_user)
     registry.register("get_user_ok", get_user_ok)
@@ -286,36 +319,29 @@ def test_return_model_validation_filters_and_defaults() -> None:
     assert out == {
         "id": 1,
         "ok": True,
-        "result": {"name": "Ada", "tags": ["default-tag"]},
+        "result": {"name": "Ada", "password_hash": "secret-hash"},
     }
 
     ok = router.handle_message({"id": 2, "cmd": "get_user_ok", "args": {}})
     assert ok["result"] == {"name": "Ada", "tags": ["x"]}
 
     lst = router.handle_message({"id": 3, "cmd": "list_return", "args": {}})
-    assert lst["result"] == [{"name": "A", "tags": ["default-tag"]}]
+    assert lst["result"] == [{"name": "A", "extra": 1}]
 
 
-def test_response_validation_error_safety_and_debug_details() -> None:
+def test_return_annotations_do_not_enable_runtime_validation() -> None:
     registry = CommandRegistry()
     registry.register("bad_return", bad_return)
     registry.register("wrong_prim", wrong_primitive_return)
+    router = IpcRouter(registry, debug=False)
 
-    prod = IpcRouter(registry, debug=False)
-    for cid, cmd in (("1", "bad_return"), ("2", "wrong_prim")):
-        res = prod.handle_message({"id": cid, "cmd": cmd, "args": {}})
-        assert res["ok"] is False
-        assert res["code"] == "response_validation_error"
-        assert res["error"] == "command returned an invalid response"
-        assert "details" not in res
-
-    dev = IpcRouter(registry, debug=True)
-    dbg = dev.handle_message({"id": "3", "cmd": "bad_return", "args": {}})
-    assert dbg["code"] == "response_validation_error"
-    assert "details" in dbg and dbg["details"]["issues"]
+    bad = router.handle_message({"id": "1", "cmd": "bad_return", "args": {}})
+    wrong = router.handle_message({"id": "2", "cmd": "wrong_prim", "args": {}})
+    assert bad == {"id": "1", "ok": True, "result": {"tags": "not-a-list"}}
+    assert wrong == {"id": "2", "ok": True, "result": {"not": "a string"}}
 
 
-def test_unannotated_and_any_return_still_serialize_models_cleanly() -> None:
+def test_unannotated_and_any_return_still_serialize_dataclasses_cleanly() -> None:
     registry = CommandRegistry()
     registry.register("unann", unannotated_model_return)
     registry.register("anyret", any_return)
@@ -328,3 +354,35 @@ def test_unannotated_and_any_return_still_serialize_models_cleanly() -> None:
         "name": "AnyAnnotated",
         "tags": ["default-tag"],
     }
+
+
+def test_core_schema_runtime_does_not_import_pydantic() -> None:
+    import os
+    import subprocess
+    import sys
+
+    script = r'''
+import sys
+class BlockPydantic:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "pydantic" or fullname.startswith("pydantic."):
+            raise ModuleNotFoundError("pydantic disabled")
+        return None
+sys.meta_path.insert(0, BlockPydantic())
+from pywing import command, schema
+from pywing.ipc import IpcRouter
+from pywing.commands import get_global_registry
+@schema
+class Item:
+    name: str
+@command
+def make(item: Item) -> Item:
+    assert isinstance(item, Item)
+    return item
+result = IpcRouter(get_global_registry()).handle_message({"id": 1, "cmd": "make", "args": {"item": {"name": "ok"}}})
+assert result == {"id": 1, "ok": True, "result": {"name": "ok"}}, result
+'''
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(Path(__file__).parents[1] / "src")
+    proc = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr

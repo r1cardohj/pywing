@@ -74,7 +74,7 @@ async def fetch_data(url: str): ...
 - Input from `invoke(cmd, args)` is bound by parameter name from the `args` dict. If exactly one parameter is unfilled and `args` is a non-empty dict, the whole `args` dict is passed to that parameter (convenient for `def create(item: dict)`).
 - `async def` runs on the host asyncio loop; plain `def` runs on a worker thread.
 - Raising an exception rejects frontend `invoke()` with a plain `Error` carrying `str(exc)` (plus `traceback` field only when `App(debug=True)`). Avoid leaking sensitive internals in exception messages.
-- With typed annotations (supported primitive/container/`Union`/`Literal`/`Enum` types, `@dataclass`, `TypedDict`, or Pydantic `BaseModel`), arguments are validated and converted at the IPC boundary before the handler runs; mismatches reject with `InvokeError` (`code: "validation_error"`, structured field issues in `details.issues`). Returned models/dataclasses/Enums are serialized cleanly to JSON. See **Typed IPC and code generation (Experimental)** below.
+- With supported parameter annotations (primitive/container/`Union`/`Literal`/`Enum` types, `@schema`/`@dataclass`, or `TypedDict`), arguments are converted at the IPC boundary before the handler runs; conversion failures reject with `InvokeError` (`code: "validation_error"`, structured field issues in `details.issues`). Return values are serialized to JSON without return-schema validation. See **Typed IPC and code generation (Experimental)** below.
 
 ### `emit(event, payload=None, *, window=None, hwnd=None) -> bool`
 
@@ -200,7 +200,7 @@ Import everything from `@pywing/api` (subpath imports `@pywing/api/core`, `/even
 | `event` (Experimental) | `event<T>(name: string): { name: string; on(cb: (payload: T) => void): () => void; once(cb: (payload: T) => void): () => void }` | Typed event handle (used by generated `events` object, or usable directly): `on`/`once` pass `payload` directly and return unsubscribe functions. |
 | `whenBridgeReady` | `whenBridgeReady(timeoutMs = 5000): Promise<void>` | Resolves once the native bridge is injected; rejects with `InvokeError` (`"bridge_unavailable"` or `"timeout"`). |
 | `isBridgeAvailable` | `isBridgeAvailable(): boolean` | Sync check for native bridge presence (false in a plain browser). |
-| `InvokeError` | `class InvokeError extends Error { code: string; details?: unknown }` | Thrown by `whenBridgeReady`/version checks and typed IPC parameter validation failures (`code: "validation_error"`) or return-type violations (`code: "response_validation_error"`). Other Python command failures reject with a plain `Error`. |
+| `InvokeError` | `class InvokeError extends Error { code: string; details?: unknown }` | Thrown by `whenBridgeReady`/version checks and typed IPC parameter conversion failures (`code: "validation_error"`). Other Python command failures reject with a plain `Error`. |
 
 ### Typed IPC and code generation (Experimental)
 
@@ -209,20 +209,22 @@ Import everything from `@pywing/api` (subpath imports `@pywing/api/core`, `/even
 1. Write typed Python commands:
 
 ```python
-from pydantic import BaseModel, Field
-from pywing import command
+from dataclasses import field
+from pywing import command, schema
 
-class MoveArgs(BaseModel):
-    path: str = Field(min_length=1, description="Target path")
+@schema
+class MoveArgs:
+    path: str = field(metadata={"description": "Target path"})
     dry_run: bool = False
 
-class MoveResult(BaseModel):
+@schema
+class MoveResult:
     ok: bool
     message: str
 
 @command
 def move_file(args: MoveArgs) -> MoveResult:
-    # Inside the handler, args is a real MoveArgs instance (validated by Pydantic).
+    # Inside the handler, args is a real MoveArgs dataclass instance.
     return MoveResult(ok=True, message=f"checked {args.path}")
 ```
 
@@ -251,25 +253,26 @@ const result = await api.moveFile({ args: { path: "a.txt", dry_run: true } });
 - **Discovery**: `pyw types` loads `pywing.toml`'s `[app].entry` (with the entry's parent directory on `sys.path`) plus any `--module` arguments in a fresh subprocess, then collects `@command` handlers whose source file lives inside the project root (built-in window/menu/plugin commands and `plugin:...` names are excluded). Avoid top-level side effects in modules outside `if __name__ == "__main__":` guards. Generated files use LF line endings so `--check` works across Windows/Linux.
 - **Supported type subset** (shared by the TS generator and runtime converter):
   - `str`/`int`/`float`/`bool`/`None` → `string`/`number`/`number`/`boolean`/`null`; parameters with Python defaults become optional TS properties (`foo?: T`).
-  - `list[T]` → `Array<T>`, `dict[str, V]` → `Record<string, V>`, tuples, `Union` / `T | None`, `Literal[...]`, string/int `Enum`, `@dataclass` (defaults/default factories supported), `TypedDict` (honors `__required_keys__`).
-  - Pydantic `BaseModel` (`model_fields` defaults, requiredness, `description`, `min_length`/`max_length`/`ge`/`le`/`gt`/`lt`/`pattern` constraints — constraints emitted as JSDoc hints) and `Annotated` Pydantic field constraints.
+  - `list[T]` → `Array<T>`, `dict[str, V]` → `Record<string, V>`, tuples, `Union` / `T | None`, `Literal[...]`, string/int `Enum`, `@schema`/`@dataclass` (defaults and default factories supported), and `TypedDict` (honors `__required_keys__`). `Annotated[T, ...]` renders as `T`; metadata does not add runtime constraints.
   - `Path`, `datetime`, `date`, `UUID` → `string` on the wire. Explicit `Any` maps to `unknown` (never `any`).
-  - **Explicit errors instead of silent `any`**: custom `Field(alias=...)` differing from the field name, unsupported annotations (e.g. `set[T]`, arbitrary custom classes), `*args`/`**kwargs` command parameters, non-string/int enum values, duplicate camelCase function names, and duplicate model class names fail generation with an error naming the offending command/field. Untyped parameters map to `unknown`.
+  - **Explicit errors instead of silent `any`**: unsupported annotations (e.g. `set[T]` or arbitrary custom classes), `*args`/`**kwargs` command parameters, non-string/int enum values, duplicate camelCase function names, and duplicate model class names fail generation with an error naming the offending command. Untyped parameters map to `unknown`.
+  - Schema classes can use `field(metadata={"description": "..."})`; the description is emitted as JSDoc. `@schema` itself is a standard dataclass decorator with a PyWing marker, so no model base class or extra dependency is needed.
 - **Runtime conversion & serialization**:
-  - After signature binding and `apply_defaults()`, all supported parameter annotations are validated through cached `pydantic.TypeAdapter` schemas using **strict JSON validation** (`validate_json(raw, strict=True)`): numeric strings like `"3"` and booleans are rejected for `int`/`float`/`bool` fields (and `bool` is rejected for `int`), while JSON string forms of `Path`, `datetime`, `date`, `UUID`, and string/int `Enum` values deserialize into real Python objects. `BaseModel`, `@dataclass` (defaults and factories), `Literal`, `Union`, `list`/`dict`/`tuple`, and `Field` constraints are all handled by Pydantic on one unified path, applying defaults. Annotations without a Pydantic schema and `Any` pass through untouched for backward compatibility (internally passed non-JSON Python objects fall back to `validate_python`).
-  - On failure, `IpcRouter` returns `code: "validation_error"` and `details: { issues: [{ path: [...], message: "..." }] }`. Raw `window.pywing.invoke` rejects with an `Error` carrying `.code`/`.details`; `@pywing/api`'s `invoke` wraps those into an `InvokeError` (`instanceof InvokeError` works). Non-validation command exceptions keep rejecting with plain `Error` (or `InvokeError` only when `code` is present) as before.
-  - **Return values (FastAPI `response_model` style via `serialize_return`)**: if the handler declares a concrete return annotation (`-> WriteResult`) and Pydantic has a schema for it, the return value is validated via cached `TypeAdapter.validate_python` (accepts either a model instance or a plain dict, fills model defaults, filters out extra fields according to the model's `extra` config — preventing accidental field leaks) and serialized with `dump_python(mode="json")` — **no manual `Model.model_validate(...)` needed in command bodies**. If the return value violates its annotation, it fails with `code: "response_validation_error"`: non-debug `IpcRouter` (`App(debug=False)`) returns a generic `"command returned an invalid response"` error message with no `details` leak (full issues are logged on the Python backend, like FastAPI's 500 hiding schema internals), while debug mode (`App(debug=True)`) includes `error` detail and `details.issues` field paths. If there is **no return annotation (or `-> Any`)**, no schema validation is applied — values are simply encoded to clean JSON via `to_wire` (equivalent to FastAPI's `jsonable_encoder`: `BaseModel` via `model_dump(mode="json")`, dataclasses, `Enum` `.value`, dicts, lists/tuples/sets, `Path`, `datetime`/`date`, `UUID`).
-- **Pydantic dependency & packaging (strong binding)**: `pydantic>=2.10,<3` is a core dependency of `pywing` (`pip install pywing` installs it) **and** is included in fastbuild's `RUNTIME_DEPENDENCIES` on every platform — every packaged app bundles `pydantic` and its dependency tree (including the `pydantic_core` native `.pyd`) automatically with no `include_packages` setup. All annotated commands share the same Pydantic validation path (no separate stdlib validator to diverge). Trade-off: every built app carries Pydantic at runtime, adding roughly ~8 MB uncompressed (measured ~8.8 MB on Windows dir bundles) or ~3–4 MB in compressed Inno installers.
+  - After signature binding and `apply_defaults()`, supported parameters are converted structurally using Python type annotations. Dictionaries become `@schema`/`@dataclass` instances, nested containers are converted recursively, and `Enum`, `Path`, `datetime`, `date`, and `UUID` values are materialized. Missing required dataclass fields and malformed container/model shapes produce conversion errors. Defaults and default factories are applied by the dataclass constructor, and extra input keys are ignored for dataclass fields.
+  - Scalars (`str`/`int`/`float`/`bool`) pass through without strict runtime type checking or string-to-number coercion. `Literal` values are matched, `TypedDict` remains a dict while known fields are converted and required keys are checked, and unions use the first matching conversion branch. `Any`, unannotated values, and annotations outside the converter subset pass through unchanged.
+  - On conversion failure, `IpcRouter` returns `code: "validation_error"` and `details: { issues: [{ path: [...], message: "..." }] }`. Raw `window.pywing.invoke` rejects with an `Error` carrying `.code`/`.details`; `@pywing/api`'s `invoke` wraps those into an `InvokeError` (`instanceof InvokeError` works). Other command exceptions keep rejecting with plain `Error` (or `InvokeError` only when `code` is present).
+  - **Return values are serialized, not schema-validated**: every result is passed through `to_wire()` (dataclasses, `Enum` `.value`, dicts, lists/tuples/sets, `Path`, `datetime`/`date`, and `UUID` are encoded to JSON-compatible structures). Return annotations are used by TypeScript generation only; defaults are not added to returned dicts, and extra keys are not filtered out. Return only fields that are safe to expose.
+  - **Dependencies and packaging**: typed IPC uses only Python's standard library. Neither `pywing` nor fastbuild installs or bundles a third-party model/validation runtime for typed commands or events. Business-specific validation belongs in command code.
 **Typed events (`typed_event` + `events`)** — modeled on mygo's `NewEvent[T]` (Experimental):
 
 1. Declare events at module top level with a payload type and emit through the typed event object:
 
 ```python
 # events.py (or directly in main.py)
-from pydantic import BaseModel
-from pywing import typed_event
+from pywing import schema, typed_event
 
-class ProgressInfo(BaseModel):
+@schema
+class ProgressInfo:
     done: int
     total: int
     name: str = ""
@@ -277,7 +280,7 @@ class ProgressInfo(BaseModel):
 # Sent while exporting files (this comment becomes JSDoc in the generated TS)
 ExportProgress = typed_event("export-progress", ProgressInfo)
 
-# Broadcast to all windows (payload validated and serialized first):
+# Broadcast to all windows (payload converted and serialized first):
 ExportProgress.broadcast({"done": 1, "total": 10, "name": "a.txt"})
 # Or target one window:
 ExportProgress.emit(ProgressInfo(done=5, total=10), window=window_id)
@@ -299,11 +302,11 @@ off();
 ```
 
 - **Declaration rules & validation**: `typed_event(name, payload_type)` registers into a global event registry and returns a `TypedEvent` object. Names must be trimmed non-empty strings without control characters; `"pywing:"` prefix and pywing built-in event names (`close-requested`, `updater-event`, `second-instance`, `pywing-ready`) are reserved and rejected. Declaring the **same name with a different payload type raises `TypedIpcError`**; re-declaring the same name with the same payload type (including after a Python module reload, compared by module + class qualname) is **idempotent** and returns the existing `TypedEvent` instance.
-- **Source-side payload validation**: `TypedEvent.emit(payload, *, window=None, hwnd=None)` validates and serializes payload via cached `pydantic.TypeAdapter` (`validate_python` then `dump_python(mode="json")`) before calling `pywing.emit` — invalid payloads raise `ValidationError` **in the backend before anything is sent to any window**. Already-valid `BaseModel` instances and matching plain dicts are both accepted; `Any` payloads fall back to `to_wire`. Return value is `bool` (`False` if no window host is attached, matching `pywing.emit`). `broadcast(payload)` is a convenience alias for broadcasting to all windows.
+- **Source-side payload conversion**: `TypedEvent.emit(payload, *, window=None, hwnd=None)` converts the payload with the same annotation converter used for command parameters and then serializes it with `to_wire()` before calling `pywing.emit`. Matching plain dicts become schema/dataclass instances, existing instances are accepted, and `Any` payloads only go through `to_wire`. Payloads whose structure cannot be converted raise `CommandValidationError` **in the backend before anything is sent**; scalar values otherwise follow the parameter pass-through rules. Return value is `bool` (`False` if no window host is attached, matching `pywing.emit`). `broadcast(payload)` is an alias that sends to all windows.
 - **Generated `events` object**: event keys are camelCase (`export-progress` / `export_progress` / `export:progress` → `exportProgress`; separator characters `_`, `:`, `-`, spaces etc. all act as word boundaries); two event names mapping to the same key fail generation with `TypedIpcError`. Payload types use the same model `type` aliases and type mapping as commands (a model shared by a command and an event is emitted only once). Adjacent `#` comments directly above the declaration are extracted as JSDoc. Only `typed_event` declarations made inside project-root files are collected (same discovery process as `@command`); use `--module` to import additional declaration modules if they are not imported by your entry module. `events` is omitted from the generated file (and `event` not imported) when no typed events exist.
 - **`@pywing/api` `event<T>(name)` helper**: returns `{ name, on, once }` on top of normal bridge `listen` (so it works with `@pywing/api/mocks` `mockInvoke`'s `handle.emit` out of the box). `on(cb)` passes `ev.payload` directly and returns an `Unlisten`; `once(cb)` unsubscribes after its first delivery and also returns an `Unlisten` that can cancel before it fires. `event` is exported from the top-level package and `@pywing/api/event` under Experimental.
 
-- **Notes & limits**: custom Pydantic `Field(alias=...)` and TS branded value types are not in this slice (constraints shown in JSDoc only). `pyw types` generates `api` for `@command` and `events` for `typed_event()`; `plugin:...` namespaced plugin types and streaming channels are follow-up slices. Early events emitted before page DOM readiness are buffered and delivered on page ready (see `emit` section).
+- **Notes & limits**: custom field aliases, runtime constraint metadata, and TS branded value types are not in this slice. `pyw types` generates `api` for `@command` and `events` for `typed_event()`; `plugin:...` namespaced plugin types and streaming channels are follow-up slices. Early events emitted before page DOM readiness are buffered and delivered on page ready (see `emit` section).
 
 ### Windows
 

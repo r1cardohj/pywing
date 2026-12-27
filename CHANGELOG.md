@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Breaking: typed IPC now uses dependency-free `@schema` declarations based on
+  standard dataclasses and no longer depends on or bundles Pydantic. Replace
+  `BaseModel` with `@schema` and Pydantic `Field` with `dataclasses.field` (field
+  `description` metadata is emitted as JSDoc). Parameters are converted into
+  dataclass/schema instances at runtime; return values are serialized with
+  `to_wire()` without schema validation, and `response_validation_error` is no
+  longer emitted. Typed events use the same parameter conversion and
+  serialization helpers. Pydantic validators and field constraints are no
+  longer executed by pywing.
 - Windows background memory mode: hiding or minimizing a window now hides its
   WebView2, requests `TrySuspend`, and selects the low memory usage target;
   showing or restoring reverses those steps while preserving page state.

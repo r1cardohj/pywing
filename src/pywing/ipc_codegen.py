@@ -30,7 +30,7 @@ from typing import (
     is_typeddict,
 )
 
-from pywing.typed_ipc import TypedIpcError, _is_base_model_class
+from pywing.typed_ipc import TypedIpcError
 
 DEFAULT_TYPES_OUT = "src/generated/pywing.ts"
 _IDENT_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
@@ -158,12 +158,9 @@ class _TSBuilder:
         if isinstance(tp, type) and dataclasses.is_dataclass(tp):
             return self._emit_dataclass(tp)
 
-        if _is_base_model_class(tp):
-            return self._emit_model(tp)
-
         raise TypedIpcError(
             f"unsupported command type annotation {tp!r}; use str/int/float/bool/None, "
-            "list/dict, Union/Literal, Enum, dataclass, TypedDict, or Pydantic BaseModel"
+            "list/dict, Union/Literal, Enum, @schema/dataclass, or TypedDict"
         )
 
     def _emit_typed_dict(self, cls: type) -> str:
@@ -196,34 +193,6 @@ class _TSBuilder:
                 if note:
                     lines.append(f"  /** {_jsdoc_safe(str(note))} */")
                 lines.append(f"  {_ts_prop(field.name)}{optional}: {self.render(field_tp)};")
-            lines.append("}")
-            return "\n".join(lines)
-
-        return self._type_ref(cls, body)
-
-    def _emit_model(self, cls: Any) -> str:
-        model_fields = cls.model_fields
-
-        def body() -> str:
-            lines = ["{"]
-            for name, info in model_fields.items():
-                alias = getattr(info, "alias", None)
-                if alias is not None and alias != name:
-                    raise TypedIpcError(
-                        f"{cls.__name__}.{name} defines custom alias {alias!r}; "
-                        "custom field aliases are not supported by typed IPC yet — use field names"
-                    )
-                optional = "" if info.is_required() else "?"
-                doc_parts: list[str] = []
-                if info.description:
-                    doc_parts.append(str(info.description))
-                constraints = _model_constraints(info)
-                if constraints:
-                    doc_parts.append(constraints)
-                if doc_parts:
-                    lines.append(f"  /** {_jsdoc_safe(' — '.join(doc_parts))} */")
-                field_type = self.render(info.annotation)
-                lines.append(f"  {_ts_prop(name)}{optional}: {field_type};")
             lines.append("}")
             return "\n".join(lines)
 
@@ -263,24 +232,6 @@ class _TSBuilder:
 
 def _jsdoc_safe(text: str) -> str:
     return text.replace("*/", "* /").replace("\r\n", "\n").replace("\n", " ")
-
-
-def _model_constraints(info: Any) -> str:
-    parts: list[str] = []
-    for item in getattr(info, "metadata", ()) or ():
-        for attr, label in (
-            ("gt", ">"),
-            ("ge", ">="),
-            ("lt", "<"),
-            ("le", "<="),
-            ("min_length", "minLength="),
-            ("max_length", "maxLength="),
-            ("pattern", "pattern="),
-        ):
-            value = getattr(item, attr, None)
-            if value is not None:
-                parts.append(f"{label}{value}")
-    return ", ".join(parts)
 
 
 def _ts_literal(value: Any) -> str:

@@ -10,11 +10,7 @@ from typing import Any
 
 from pywing.async_runtime import AsyncRuntime
 from pywing.commands import CommandRegistry, call_command, run_command
-from pywing.typed_ipc import (
-    CommandValidationError,
-    ResponseValidationError,
-    serialize_return,
-)
+from pywing.typed_ipc import CommandValidationError, serialize_return
 
 logger = logging.getLogger("pywing.ipc")
 
@@ -37,15 +33,6 @@ class IpcRouter:
         if isinstance(exc, CommandValidationError):
             payload["code"] = "validation_error"
             payload["details"] = {"issues": exc.issues}
-        elif isinstance(exc, ResponseValidationError):
-            # Like FastAPI response_model errors: surface a generic failure in
-            # non-debug mode (issues logged on backend), field details in debug.
-            payload["code"] = "response_validation_error"
-            payload["error"] = (
-                f"{exc}" if self.debug else "command returned an invalid response"
-            )
-            if self.debug:
-                payload["details"] = {"issues": exc.issues}
         if self.debug:
             payload["traceback"] = traceback.format_exc()
         return payload
