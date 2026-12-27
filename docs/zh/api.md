@@ -70,7 +70,7 @@ async def fetch_data(url: str): ...
 - 前端 `invoke(cmd, args)` 传来的 `args`（dict）**按参数名绑定**给函数参数，未传的用默认值。若恰好只差一个参数且 `args` 非空，会把整个 `args` dict 传给该参数（适合 `def create(item: dict)`）。
 - `async def` 在 asyncio 事件循环执行；普通 `def` 在工作线程执行。
 - 函数抛异常时，前端 `invoke()` 会以普通 `Error` 拒绝，message 为 `str(exc)`（仅 `App(debug=True)` 时附带 `traceback` 字段）。注意不要在异常信息里泄露敏感内部细节。
-- 参数或返回注解属于类型安全子集（基础类型/容器/`Union`/`Literal`/`Enum`、`@dataclass`、`TypedDict` 或 Pydantic `BaseModel`）时，参数会在进 handler 前自动校验并转换，类型不匹配时 `invoke` 以 `InvokeError` 拒绝（`code: "validation_error"`，字段错误详情在 `details.issues`）；返回的模型/dataclass/枚举会被干净地序列化为 JSON。详见下文「类型安全 IPC 与代码生成（Experimental）」。
+- 参数注解属于支持的类型子集（基础类型/容器/`Union`/`Literal`/`Enum`、`@schema`/`@dataclass` 或 `TypedDict`）时，参数会在进入 handler 前转换；结构转换失败时 `invoke` 以 `InvokeError` 拒绝（`code: "validation_error"`，字段错误详情在 `details.issues`）。返回值统一序列化为 JSON，不按返回注解做运行时校验。详见下文「类型安全 IPC 与代码生成（Experimental）」。
 
 ### `emit(event, payload=None, *, window=None, hwnd=None) -> bool`
 
@@ -196,7 +196,7 @@ picked = popup_menu(
 | `event`（Experimental） | `event<T>(name: string): { name, on(cb), once(cb) }` | 类型化事件句柄（供生成的 `events` 对象使用，也可直接调用）：`on`/`once` 的回调参数直接是 `payload`，均返回取消订阅函数。 |
 | `whenBridgeReady` | `whenBridgeReady(timeoutMs = 5000): Promise<void>` | 原生 bridge 注入后 resolve；失败抛 `InvokeError`（code 为 `"bridge_unavailable"` 或 `"timeout"`）。 |
 | `isBridgeAvailable` | `isBridgeAvailable(): boolean` | 同步判断是否在原生 WebView bridge 环境中。 |
-| `InvokeError` | `class InvokeError extends Error { code: string; details?: unknown }` | bridge/版本检查错误、类型安全 IPC 参数校验失败（`code: "validation_error"`）或返回值不符返回注解（`code: "response_validation_error"`）时抛出此类；其他 Python 命令异常仍 reject 普通 `Error`。 |
+| `InvokeError` | `class InvokeError extends Error { code: string; details?: unknown }` | bridge/版本检查错误、类型安全 IPC 参数转换失败（`code: "validation_error"`）时抛出此类；其他 Python 命令异常仍 reject 普通 `Error`。 |
 
 ### 类型安全 IPC 与代码生成（Experimental）
 
@@ -205,20 +205,22 @@ picked = popup_menu(
 1. 写带类型注解的 Python 命令：
 
 ```python
-from pydantic import BaseModel, Field
-from pywing import command
+from dataclasses import field
+from pywing import command, schema
 
-class MoveArgs(BaseModel):
-    path: str = Field(min_length=1, description="目标路径")
+@schema
+class MoveArgs:
+    path: str = field(metadata={"description": "目标路径"})
     dry_run: bool = False
 
-class MoveResult(BaseModel):
+@schema
+class MoveResult:
     ok: bool
     message: str
 
 @command
 def move_file(args: MoveArgs) -> MoveResult:
-    # handler 里拿到的 args 是已经通过校验的真实 MoveArgs 实例
+    # handler 里拿到的 args 是已经转换好的真实 MoveArgs dataclass 实例
     return MoveResult(ok=True, message=f"checked {args.path}")
 ```
 
@@ -245,27 +247,28 @@ const result = await api.moveFile({ args: { path: "a.txt", dry_run: true } });
   - `pyw build` 会在执行 `before_build_command`（Vite 构建）**之前**重新生成，保证打进前端包的 TS 是最新的；生成失败或 `[ipc]` 配置写错会直接中止构建并报清晰错误提示（可传 `--no-types` 跳过），不会把过期类型悄悄打包进应用。
 - **命名规则**：客户端函数名为 **camelCase**（`read_file` → `api.readFile`；本身已是驼峰的保持原样）；**参数键严格保持 Python 形参名**（通常是 snake_case，如 `max_results`），因为 Python 按形参名绑关键字参数。模型类型名取 Python 类名（`export type MoveArgs = { ... }`）。同步 `def` 和 `async def` 统一生成返回 `Promise<R>` 的函数；`-> None` 映射为 `Promise<void>`。
 - **命令发现**：在子进程里把 `pywing.toml` 的 `[app].entry` 所在目录加入 `sys.path` 并加载入口模块（加上 `--module` 指定的额外模块），筛选源码文件位于项目根目录内的 `@command` 函数（排除框架内建窗口/菜单命令、`plugin:...` 插件命令）。模块顶层副作用与 `pyw dev` 导入时一致，因此业务逻辑请放在 `if __name__ == "__main__":` 保护块内。生成文件统一 LF 换行，Windows/Linux 跑 `--check` 结果一致。
-- **支持的类型子集**（TS 生成与运行时校验共用一套规则）：
+- **支持的类型子集**（TS 生成与运行时转换共用一套规则）：
   - `str`/`int`/`float`/`bool`/`None` → `string`/`number`/`number`/`boolean`/`null`；有默认值的参数映射为可选属性（`foo?: T`）。
-  - `list[T]` → `Array<T>`、`dict[str, V]` → `Record<string, V>`、定长/变长 tuple、`Union` / `T | None`、`Literal[...]`、字符串或整数 `Enum`、`@dataclass`（支持默认值和 `default_factory`）、`TypedDict`（区分必填/可选键）。
-  - Pydantic `BaseModel`（按 `model_fields` 判断必填/可选，读取 `description` 和 `min_length`/`max_length`/`ge`/`le`/`gt`/`lt`/`pattern` 约束——约束以 JSDoc 提示生成）以及带约束的 `Annotated` 字段类型。
+  - `list[T]` → `Array<T>`、`dict[str, V]` → `Record<string, V>`、定长/变长 tuple、`Union` / `T | None`、`Literal[...]`、字符串或整数 `Enum`、`@schema`/`@dataclass`（支持默认值和 `default_factory`）以及 `TypedDict`（区分必填/可选键）。`Annotated[T, ...]` 渲染为 `T`，metadata 不增加运行时约束。
   - `Path`、`datetime`、`date`、`UUID` 在传输层为 `string`。显式 `Any` 映射为 `unknown`（绝不生成 `any`）。
-  - **宁可显式报错也不静默降级**：自定义 `Field(alias=...)`（与字段名不一致）、不支持的注解（如 `set[T]`、普通未支持自定义类）、参数里的 `*args`/`**kwargs`、非字符串/整数值的枚举、冲突的 camelCase 函数名或同名不同类模型都会报错并指明具体命令/字段。未标注类型的参数映射为 `unknown`。
+  - **宁可显式报错也不静默降级**：不支持的注解（如 `set[T]` 或任意自定义类）、参数里的 `*args`/`**kwargs`、非字符串/整数值的枚举、冲突的 camelCase 函数名或同名不同类模型都会报错并指明具体命令。未标注类型的参数映射为 `unknown`。
+  - schema 类可以使用 `field(metadata={"description": "..."})`，description 会输出为 JSDoc。`@schema` 本身是带 PyWing 标记的标准 dataclass 装饰器，不需要模型基类或额外依赖。
 - **运行时转换与序列化**：
-  - 按签名绑定并 `apply_defaults()` 后，带注解的参数统一通过缓存的 `pydantic.TypeAdapter` 做**严格 JSON 校验**（`validate_json(raw, strict=True)`）：`"3"` 这类字符串和布尔值传给 `int`/`float`/`bool` 会被拒绝（`bool` 也不会当成 `int` 放行），而 `Path`、`datetime`、`date`、`UUID` 和字符串/整数 `Enum` 会以 JSON 字符串形式正确接收并还原成真实的 Python 对象。`BaseModel`、`@dataclass`（默认值和 `default_factory`）、`Literal`、`Union`、容器和 `Field` 约束全部由 Pydantic 这一条路径处理并应用默认值。没有对应 Pydantic schema 的自定义注解和 `Any` 原样透传，保证旧代码兼容（内部直接传非 JSON 可序列化的 Python 对象时回退用 `validate_python`）。
-  - 校验失败时 `IpcRouter` 返回 `code: "validation_error"` 和 `details: { issues: [{ path, message }] }`：原生 `window.pywing.invoke` reject 带 `.code`/`.details` 的 `Error`；`@pywing/api` 的 `invoke` 会把它们包装成 `InvokeError`（可用 `instanceof InvokeError` 判断）。非校验错误的普通异常仍按原样 reject 普通 `Error`。
-  - **返回值自动按返回注解校验与序列化（仿 FastAPI `response_model`，经 `serialize_return`）**：只要 handler 写了具体的返回注解（如 `-> WriteResult`）且 Pydantic 能为它建 schema，框架就会用缓存的 `TypeAdapter.validate_python` 校验返回值（既接受模型实例也接受普通 dict，自动补齐模型默认值，并按模型的 `extra` 策略**剔除多余字段**，避免意外泄露内部字段）再用 `dump_python(mode="json")` 干净序列化——**命令函数里不需要自己手写 `Model.model_validate(...)`**。返回值不符合返回注解时返回 `code: "response_validation_error"`：非 debug 模式（`App(debug=False)`）只给通用报错 `"command returned an invalid response"` 且不附带 `details`（具体字段问题记录在后端日志，仿 FastAPI 500 不泄露内部结构），debug 模式（`App(debug=True)`）才在错误信息和 `details.issues` 里给出详细字段路径。**未写返回注解或写 `Any`** 时不做 schema 校验，直接用 `to_wire` 做干净的 JSON 编码（对应 FastAPI 的 `jsonable_encoder`：`BaseModel` 走 `model_dump(mode="json")`，dataclass、`Enum`（取 `.value`）、dict、list/tuple/set、`Path`、`datetime`/`date`、`UUID` 都会正确转成 JSON 结构，而不是之前 `default=str` 产生的 repr 字符串）。
-- **Pydantic 依赖与打包策略（强绑定）**：`pydantic>=2.10,<3` 是 pywing 的核心依赖（`pip install pywing` 自动安装），同时也加入了 fastbuild 所有平台的 `RUNTIME_DEPENDENCIES`——**每个打包出来的应用都会默认带上 `pydantic` 及其依赖树（含 `pydantic_core` 原生 `.pyd`）**，不需要手动配置 `include_packages`。所有带注解的命令共用同一套 Pydantic 校验路径，不再维护两套校验器。代价是每个打包应用都会携带 Pydantic 运行时：目录包未压缩增加约 8 MB（Windows 实测约 8.8 MB），Inno 压缩进安装器后约增加 3～4 MB。
+  - 按签名绑定并 `apply_defaults()` 后，根据 Python 类型注解对支持的参数做结构转换：字典转为 `@schema`/`@dataclass` 实例，嵌套容器递归转换，`Enum`、`Path`、`datetime`、`date`、`UUID` 还原为对应对象。缺少必填 dataclass 字段或模型/容器结构不合法时会产生转换错误。默认值和 `default_factory` 由 dataclass 构造器处理，dataclass 输入中的额外字段会被忽略。
+  - 标量（`str`/`int`/`float`/`bool`）原样传递，不做严格类型检查或字符串到数字的强制转换。`Literal` 会匹配字面值；`TypedDict` 保持字典，只递归转换已知字段并检查必填键；union 采用第一个转换成功的分支。`Any`、未标注参数以及转换器子集之外的注解原样透传。
+  - 转换失败时 `IpcRouter` 返回 `code: "validation_error"` 和 `details: { issues: [{ path, message }] }`：原生 `window.pywing.invoke` reject 带 `.code`/`.details` 的 `Error`；`@pywing/api` 的 `invoke` 会把它们包装成 `InvokeError`（可用 `instanceof InvokeError` 判断）。其他命令异常仍按原样 reject 普通 `Error`（除非带有 `code`）。
+  - **返回值只序列化、不做 schema 校验**：所有返回值都交给 `to_wire()`，将 dataclass、`Enum.value`、dict、list/tuple/set、`Path`、`datetime`/`date`、`UUID` 转成 JSON 兼容结构。返回注解只用于 TypeScript 类型生成，不会为返回字典补默认值，也不会过滤多余字段；请只返回适合暴露给前端的字段。
+  - **依赖与打包**：typed IPC 只使用 Python 标准库。`pywing` 和 fastbuild 都不会为了类型化命令或事件安装、打包第三方模型/校验运行时；业务相关的校验由命令代码显式执行。
 **类型化事件（`typed_event` + `events`）**——参考 mygo 的 `NewEvent[T]`（Experimental）：
 
 1. 在模块顶层用 payload 类型声明事件，发送时直接调事件对象方法：
 
 ```python
 # events.py（或直接放在 main.py 顶层）
-from pydantic import BaseModel
-from pywing import typed_event
+from pywing import schema, typed_event
 
-class ProgressInfo(BaseModel):
+@schema
+class ProgressInfo:
     done: int
     total: int
     name: str = ""
@@ -273,7 +276,7 @@ class ProgressInfo(BaseModel):
 # 导出文件时发送（这行注释会被提取成生成 TS 里的 JSDoc）
 ExportProgress = typed_event("export-progress", ProgressInfo)
 
-# 广播到所有窗口（先校验并序列化 payload）：
+# 广播到所有窗口（先转换并序列化 payload）：
 ExportProgress.broadcast({"done": 1, "total": 10, "name": "a.txt"})
 # 或定向发到指定窗口：
 ExportProgress.emit(ProgressInfo(done=5, total=10), window=window_id)
@@ -295,11 +298,11 @@ off();
 ```
 
 - **声明规则与重名处理**：`typed_event(name, payload_type)` 把事件注册进全局事件表并返回 `TypedEvent` 对象。名称必须是无首尾空白和控制字符的非空字符串；`"pywing:"` 前缀以及框架内建事件名（`close-requested`、`updater-event`、`second-instance`、`pywing-ready`）保留禁用。**同名但 payload 类型不同会直接抛 `TypedIpcError`**；同名且 payload 类型一致时**幂等复用**返回已有实例（按模块名 + 类限定名比较，Python 模块 `reload` 或测试重复加载模块不会误报冲突）。
-- **源头校验 payload**：`TypedEvent.emit(payload, *, window=None, hwnd=None)` 先用缓存的 `pydantic.TypeAdapter` 做 `validate_python` 再 `dump_python(mode="json")`，然后才调用底层 `pywing.emit`——**后端发错 payload 会在源头直接抛 `ValidationError`，不会把脏数据广播给任何窗口**。传 `BaseModel` 实例或匹配的普通 dict 都可以；`payload_type=Any` 时退回 `to_wire` 通用序列化。返回值是 `bool`（未挂载窗口宿主时为 `False`，与 `pywing.emit` 一致）。`broadcast(payload)` 等价于广播调用 `emit(payload)`。
+- **源头转换 payload**：`TypedEvent.emit(payload, *, window=None, hwnd=None)` 使用与命令参数相同的注解转换器转换 payload，再用 `to_wire()` 序列化，最后才调用底层 `pywing.emit`。匹配的普通 dict 会变成 schema/dataclass 实例，已有实例可直接传入；`payload_type=Any` 时只做 `to_wire` 序列化。结构无法转换的 payload 会**在后端抛出 `CommandValidationError`，不会发送到任何窗口**；标量则遵循参数的原样透传规则。返回值是 `bool`（未挂载窗口宿主时为 `False`，与 `pywing.emit` 一致）。`broadcast(payload)` 等价于向所有窗口广播。
 - **生成的 `events` 对象**：key 为 camelCase（`export-progress`、`export_progress`、`export:progress` 都会生成 `exportProgress`；`_`、`-`、`:`、空格等分隔符都视作单词边界），两个事件名映射到同一个 key 会在生成时报错。payload 类型复用与命令相同的模型 `type` 别名和映射规则（同一模型同时用于命令和事件只生成一次定义）。声明语句上方紧邻的 `#` 注释会被提取为 JSDoc。只收集位于项目根目录内源码文件声明的事件（发现机制与 `@command` 相同），若声明在其他模块且入口未导入可传 `--module`。没有声明任何类型化事件时，生成文件不包含 `events` 块，也不会 import `event`。
 - **`@pywing/api` 的 `event<T>(name)` 工具**：基于底层 `listen` 返回 `{ name, on, once }`（因此也能直接配合 `@pywing/api/mocks` 的 `mockInvoke` handle `.emit` 写测试）。`on(cb)` 直接把 `payload` 传给回调并返回 `Unlisten`；`once(cb)` 第一次收到后自动退订，也返回可在触发前提前取消的 `Unlisten`。已从顶层包和 `@pywing/api/event` 子路径导出（Experimental）。
 
-- **当前边界**：自定义 `Field(alias=...)` 和 TS 值域 branded 类型暂不支持（约束只写进 JSDoc）；`pyw types` 已为 `@command` 生成 `api`、为 `typed_event` 生成 `events`，`plugin:...` 插件命名空间类型与流式通道属于后续 Slice。页面 DOM 就绪前发出的早期事件现在已由 host 与 bridge 两层缓存并在页面就绪时投递（见 `emit` 小节），DOM ready 之后未监听事件仍按原语义丢弃。
+- **当前边界**：自定义字段别名、运行时约束 metadata 和 TS 值域 branded 类型暂不支持；`pyw types` 已为 `@command` 生成 `api`、为 `typed_event` 生成 `events`，`plugin:...` 插件命名空间类型与流式通道属于后续 Slice。页面 DOM 就绪前发出的早期事件现在已由 host 与 bridge 两层缓存并在页面就绪时投递（见 `emit` 小节），DOM ready 之后未监听事件仍按原语义丢弃。
 
 ### 窗口 API
 

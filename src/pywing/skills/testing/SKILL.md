@@ -145,8 +145,8 @@ Notes and gotchas:
 - `MockRuntime` runs `async def` handlers to completion via its async
   runtime, so tests of async commands stay synchronous test functions.
 - Verify typed parameter conversion too: passing wire-compatible values
-  (e.g. dicts for `BaseModel` / `TypedDict` parameters) exercises the real
-  validation path.
+  (e.g. dicts for `@schema` / `TypedDict` parameters) exercises the real
+  conversion path.
 
 ## Frontend: typed client with mocks
 
