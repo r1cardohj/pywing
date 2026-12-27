@@ -5,13 +5,14 @@ Trust-root public key, feed URL and channel are configured in
 worker threads (never on the UI thread) and report progress through the
 ``updater-event`` event and status snapshots returned to IPC callers.
 
-Stage 1 signed Windows Inno installer manifests; stage 2 adds signed-feed
-checking, hash-verified streaming downloads with cancellation, rollback and
-replay protection, skip-version / automatic-check preferences, and a bundled
-default update window served at ``pywing://localhost/__pywing_updater__/``.
-Windows installs use Inno Setup in-place silent upgrade after the old app
-process exits, driven by an external PowerShell helper so runtime files are
-never locked by the running interpreter.
+Signed manifest builds, feed checking, hash-verified streaming downloads with
+cancellation, rollback and replay protection, skip-version / automatic-check
+preferences, and a bundled default update window served at
+``pywing://localhost/__pywing_updater__/``. In-place installation supports
+Windows Inno Setup installers (via an external PowerShell helper) and macOS
+``.app`` ZIP bundles (via an external ``ditto`` + rename-swap shell helper)
+after the old app process exits, so runtime files are never locked or mutated
+by the running interpreter.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import base64
 import hashlib
 import json
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -66,15 +68,16 @@ UPDATER_EVENT = "updater-event"
 MAX_MANIFEST_BYTES = 1024 * 1024
 _CHUNK_BYTES = 256 * 1024
 _UPDATER_STATUS_HEIGHTS = {
-    "idle": 138,
-    "checking": 138,
-    "up-to-date": 148,
-    "cancelled": 138,
-    "downloading": 152,
-    "installing": 138,
-    "error": 158,
-    "downloaded": 152,
+    "idle": 156,
+    "checking": 156,
+    "up-to-date": 172,
+    "cancelled": 156,
+    "downloading": 176,
+    "installing": 156,
+    "error": 192,
+    "downloaded": 176,
 }
+_MACOS_TITLEBAR_HEIGHT = 28
 
 
 class _DownloadCancelled(Exception):
@@ -448,15 +451,15 @@ class UpdaterPlugin(Plugin):
             window_id = self._ui_window_id
         if not window_id:
             return
-        target_w = 620 if (
+        target_w = 640 if (
             snapshot.get("state") == "available" and snapshot.get("notes")
-        ) else 480
-        if target_w == 620:
-            target_h = 440
+        ) else 520
+        if target_w == 640:
+            target_h = 480
         elif snapshot.get("state") == "available":
-            target_h = 176
+            target_h = 224
         else:
-            target_h = _UPDATER_STATUS_HEIGHTS.get(snapshot.get("state"), 138)
+            target_h = _UPDATER_STATUS_HEIGHTS.get(snapshot.get("state"), 156)
         try:
             from pywing.window_api import get_window
 
@@ -474,6 +477,10 @@ class UpdaterPlugin(Plugin):
 
     @staticmethod
     def _client_to_outer(window_id: int, target_cw: int, target_ch: int) -> tuple[int, int]:
+        # macOS set_size/setFrame measures the outer frame, whereas target heights
+        # here are content (webview) heights; add the standard title bar height.
+        if sys.platform == "darwin":
+            return target_cw, target_ch + _MACOS_TITLEBAR_HEIGHT
         if sys.platform != "win32":
             return target_cw, target_ch
         try:
@@ -505,11 +512,17 @@ class UpdaterPlugin(Plugin):
         return self._set_status(state="error", error=message, progress=None)
 
     def _can_install(self) -> bool:
-        return (
-            sys.platform == "win32"
-            and self._platform == "windows"
-            and bool(self._bundle_info.get("launcher"))
-        )
+        if not self._bundle_info.get("launcher"):
+            return False
+        if sys.platform == "win32" and self._platform == "windows":
+            return True
+        if sys.platform == "darwin" and self._platform == "macos":
+            try:
+                self._installed_macos_app_path()
+            except (OSError, RuntimeError, ValueError):
+                return False
+            return True
+        return False
 
     def _begin_busy(self, op: str) -> bool:
         with self._lock:
@@ -741,8 +754,11 @@ class UpdaterPlugin(Plugin):
         name = Path(raw_path).name
         if not name or name in {".", ".."} or any(ch in name for ch in ("/", "\\", "\x00")):
             raise UpdateManifestError(f"unsafe asset filename: {name!r}")
-        if manifest.get("kind") == "inno-installer" and not name.lower().endswith(".exe"):
+        kind = manifest.get("kind")
+        if kind == "inno-installer" and not name.lower().endswith(".exe"):
             raise UpdateManifestError("inno-installer asset must have an .exe filename")
+        if kind == "macos-app-zip" and not name.lower().endswith(".zip"):
+            raise UpdateManifestError("macos-app-zip asset must have a .zip filename")
         return name
 
     # ------------------------------------------------------------------ install
@@ -757,6 +773,7 @@ class UpdaterPlugin(Plugin):
         if version is not None and str(version) != manifest["version"]:
             return self._fail(f"downloaded version {manifest['version']!r} does not match {version!r}")
 
+        kind = manifest.get("kind")
         try:
             if path.stat().st_size != manifest["size"] or sha256_file(path)[0] != manifest["sha256"]:
                 with self._lock:
@@ -764,7 +781,18 @@ class UpdaterPlugin(Plugin):
                     self._downloaded_manifest = None
                 return self._fail("downloaded installer failed pre-install integrity check")
 
-            target_launcher = self._installed_launcher_path()
+            if kind == "inno-installer":
+                target = self._installed_launcher_path()
+            elif kind == "macos-app-zip":
+                target = self._installed_macos_app_path()
+                bundle_id = self._macos_bundle_identifier(target)
+                if bundle_id != manifest["app_id"]:
+                    raise RuntimeError(
+                        f"installed bundle identifier {bundle_id!r} does not match "
+                        f"update app_id {manifest['app_id']!r}"
+                    )
+            else:
+                return self._fail(f"unsupported update artifact kind: {kind!r}")
         except Exception as exc:  # noqa: BLE001
             return self._fail(_safe_error(exc))
 
@@ -772,7 +800,10 @@ class UpdaterPlugin(Plugin):
             return self.info()
         try:
             self._set_status(state="installing", error=None, progress=1.0)
-            self._launch_inno_update(path, target_launcher)
+            if kind == "inno-installer":
+                self._launch_inno_update(path, target)
+            else:
+                self._launch_macos_update(path, target, bundle_id)
             self._schedule_app_quit()
             return self.info()
         except Exception as exc:  # noqa: BLE001
@@ -846,6 +877,85 @@ class UpdaterPlugin(Plugin):
             close_fds=True,
             creationflags=flags,
         )
+
+    def _installed_macos_app_path(self) -> Path:
+        launcher_name = self._bundle_info.get("launcher")
+        if not isinstance(launcher_name, str) or Path(launcher_name).name != launcher_name:
+            raise RuntimeError("bundle launcher filename is missing or invalid")
+        base = Path(self._base_dir or Path.cwd()).resolve()
+        if (base / "launcher.conf").is_file():
+            resources_dir = base
+        elif (base.parent / "launcher.conf").is_file():
+            resources_dir = base.parent
+        else:
+            raise RuntimeError("launcher.conf not found next to app resources")
+        contents_dir = resources_dir.parent
+        app_bundle = contents_dir.parent
+        if (
+            contents_dir.name != "Contents"
+            or not app_bundle.name.endswith(".app")
+            or not app_bundle.is_dir()
+            or not (contents_dir / "Info.plist").is_file()
+            or not (contents_dir / "MacOS" / launcher_name).is_file()
+        ):
+            raise RuntimeError(
+                "in-place updates require a packaged macOS .app bundle layout"
+            )
+        if not os.access(app_bundle.parent, os.W_OK):
+            raise RuntimeError(
+                f"application directory is not writable: {app_bundle.parent}; "
+                "move the .app to a writable location to enable in-place updates"
+            )
+        return app_bundle
+
+    @staticmethod
+    def _macos_bundle_identifier(app_bundle: Path) -> str:
+        try:
+            info = plistlib.loads((app_bundle / "Contents" / "Info.plist").read_bytes())
+        except (OSError, plistlib.InvalidFileException) as exc:
+            raise RuntimeError(f"could not read installed Info.plist: {exc}") from exc
+        bundle_id = info.get("CFBundleIdentifier") if isinstance(info, dict) else None
+        if not isinstance(bundle_id, str) or not bundle_id.strip():
+            raise RuntimeError("installed app Info.plist is missing CFBundleIdentifier")
+        return bundle_id.strip()
+
+    def _launch_macos_update(
+        self, zip_path: Path, target_app: Path, bundle_id: str
+    ) -> None:
+        if sys.platform != "darwin":
+            raise RuntimeError("macos-app-zip updates are only supported on macOS")
+        work_dir = Path(
+            tempfile.mkdtemp(prefix=".pywing-mac-update-", dir=str(target_app.parent))
+        )
+        try:
+            result_log = zip_path.parent / "install-result.log"
+            install_log = zip_path.parent / "macos-install.log"
+            result_log.unlink(missing_ok=True)
+            script_path = work_dir / "install-macos.sh"
+            script_path.write_text(_MACOS_INSTALL_SCRIPT, encoding="utf-8", newline="\n")
+            script_path.chmod(0o755)
+            subprocess.Popen(
+                [
+                    "/bin/sh",
+                    str(script_path),
+                    str(os.getpid()),
+                    str(zip_path),
+                    str(target_app),
+                    str(work_dir),
+                    bundle_id,
+                    str(result_log),
+                    str(install_log),
+                ],
+                cwd=str(work_dir),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                start_new_session=True,
+            )
+        except BaseException:
+            shutil.rmtree(work_dir, ignore_errors=True)
+            raise
 
     def _schedule_app_quit(self) -> None:
         timer = threading.Timer(0.6, self._quit_for_update)
@@ -947,9 +1057,9 @@ class UpdaterPlugin(Plugin):
             new_id = int(
                 get_window().open(
                     title=self._strings["title"],
-                    # Start in the compact status size (client ~480x148 on Windows)
-                    # and auto-fit to release size once info/check returns, avoiding
-                    # a large 636x480 window flashing and immediately shrinking.
+                    # Start near the compact status size and auto-fit once
+                    # info/check returns so a large release-notes window does
+                    # not flash and immediately shrink.
                     width=496,
                     height=187,
                     url=url,
@@ -963,6 +1073,116 @@ class UpdaterPlugin(Plugin):
 
 def _ps_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
+
+
+_MACOS_INSTALL_SCRIPT = r"""#!/bin/sh
+# Positional args: $1=app_pid $2=zip_path $3=target_app $4=work_dir $5=bundle_id $6=result_log $7=install_log
+APP_PID="$1"
+ZIP_PATH="$2"
+TARGET_APP="$3"
+WORK_DIR="$4"
+BUNDLE_ID="$5"
+RESULT_LOG="$6"
+INSTALL_LOG="$7"
+OPEN_BIN="${PYWING_UPDATE_OPEN_BIN:-/usr/bin/open}"
+
+exec >>"$INSTALL_LOG" 2>&1
+echo "[pywing-updater] starting macOS update at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+write_result() {
+  printf '%s\n' "$1" > "$RESULT_LOG"
+}
+
+fail_and_relaunch() {
+  write_result "$1"
+  if [ -d "$TARGET_APP" ]; then
+    "$OPEN_BIN" "$TARGET_APP" || true
+  fi
+  rm -rf "$WORK_DIR"
+  exit "$2"
+}
+
+is_app_running() {
+  if ! kill -0 "$APP_PID" 2>/dev/null; then
+    return 1
+  fi
+  proc_stat=$(/bin/ps -o stat= -p "$APP_PID" 2>/dev/null || true)
+  case "$proc_stat" in
+    *Z*) return 1 ;;
+  esac
+  return 0
+}
+
+MAX_TICKS="${PYWING_UPDATE_WAIT_TICKS:-600}"
+i=0
+while [ "$i" -lt "$MAX_TICKS" ]; do
+  if ! is_app_running; then
+    break
+  fi
+  sleep 0.1
+  i=$((i + 1))
+done
+if is_app_running; then
+  write_result "app-still-running"
+  rm -rf "$WORK_DIR"
+  exit 2
+fi
+
+EXTRACT_DIR="$WORK_DIR/extracted"
+mkdir -p "$EXTRACT_DIR"
+if ! /usr/bin/ditto -x -k "$ZIP_PATH" "$EXTRACT_DIR"; then
+  fail_and_relaunch "extract-failed" 3
+fi
+
+NEW_APP=""
+for candidate in "$EXTRACT_DIR"/*.app; do
+  if [ -d "$candidate" ]; then
+    if [ -n "$NEW_APP" ]; then
+      fail_and_relaunch "multiple-apps-in-archive" 3
+    fi
+    NEW_APP="$candidate"
+  fi
+done
+if [ -z "$NEW_APP" ]; then
+  fail_and_relaunch "app-bundle-missing-in-archive" 3
+fi
+
+ACTUAL_BID=$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$NEW_APP/Contents/Info.plist" 2>/dev/null || true)
+if [ -z "$ACTUAL_BID" ] || [ "$ACTUAL_BID" != "$BUNDLE_ID" ]; then
+  echo "[pywing-updater] bundle id mismatch: '$ACTUAL_BID' != '$BUNDLE_ID'"
+  fail_and_relaunch "bundle-id-mismatch" 4
+fi
+
+if [ -d "$NEW_APP/Contents/_CodeSignature" ]; then
+  if ! /usr/bin/codesign --verify --deep --strict "$NEW_APP"; then
+    fail_and_relaunch "codesign-verification-failed" 5
+  fi
+fi
+
+/usr/bin/xattr -dr com.apple.quarantine "$NEW_APP" 2>/dev/null || true
+
+BACKUP_APP="$WORK_DIR/backup.app"
+if ! mv "$TARGET_APP" "$BACKUP_APP"; then
+  fail_and_relaunch "backup-move-failed" 6
+fi
+if ! mv "$NEW_APP" "$TARGET_APP"; then
+  mv "$BACKUP_APP" "$TARGET_APP" || true
+  fail_and_relaunch "install-move-failed" 7
+fi
+
+if "$OPEN_BIN" "$TARGET_APP"; then
+  write_result "0"
+  rm -rf "$WORK_DIR"
+  exit 0
+fi
+
+mv "$TARGET_APP" "$WORK_DIR/failed-new.app" || true
+if mv "$BACKUP_APP" "$TARGET_APP"; then
+  fail_and_relaunch "relaunch-failed-restored" 8
+fi
+write_result "relaunch-failed"
+exit 8
+"""
 
 
 def updater(
