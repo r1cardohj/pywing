@@ -904,6 +904,7 @@ def test_mac_host_buffers_events_until_page_ready() -> None:
         evaluateJavaScript_completionHandler_=lambda script, *_args: scripts.append(script)
     )
     host = object.__new__(MacHost)
+    host.app = SimpleNamespace(router=None)
     host._early_events = EarlyEventBuffer()
     host.windows = {3: SimpleNamespace(webview=fake_wv, page_ready=False)}
 

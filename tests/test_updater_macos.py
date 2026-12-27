@@ -178,6 +178,7 @@ def test_macos_can_install_requires_app_bundle_and_writable_parent(
     monkeypatch.setattr(updater_mod, "sys", SimpleNamespace(platform="darwin"))
     plugin = updater(public_key=keypair[1], url="https://example.com/feed")
     plugin._base_dir = base_dir
+    plugin._platform = "macos"
     plugin._bundle_info = {"launcher": "demo", "platform": "macos"}
 
     assert plugin._installed_macos_app_path() == app.resolve()
