@@ -7,12 +7,11 @@ from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
 
-from pydantic import BaseModel
-
 from pywing import (
     CancellationToken,
     CommandContext,
     current_command_ctx,
+    schema,
 )
 from pywing.async_runtime import AsyncRuntime
 from pywing.commands import CommandRegistry, run_command
@@ -24,7 +23,8 @@ from pywing.ipc import (
 )
 
 
-class Chunk(BaseModel):
+@schema
+class Chunk:
     index: int
     text: str
 
@@ -341,36 +341,48 @@ def test_cross_window_control_messages_cannot_cancel_other_window() -> None:
         runtime.stop()
 
 
-def test_stream_errors_have_codes_and_bad_item_response() -> None:
+def test_stream_items_serialize_without_schema_and_non_stream_errors() -> None:
     registry = CommandRegistry()
 
-    async def bad_item() -> AsyncIterator[Chunk]:
-        yield {"index": "wrong", "text": "bad"}  # type: ignore[misc]
+    async def raw_item() -> AsyncIterator[Chunk]:
+        yield {"index": "raw", "extra": True}  # type: ignore[misc]
+
+    async def failing_stream() -> AsyncIterator[str]:
+        yield "before-error"
+        raise RuntimeError("stream boom")
 
     async def non_stream() -> str:
         return "not a stream"
 
-    registry.register("bad_item", bad_item)
+    registry.register("raw_item", raw_item)
+    registry.register("failing_stream", failing_stream)
     registry.register("non_stream", non_stream)
     runtime = AsyncRuntime()
     runtime.start()
     router = IpcRouter(registry, debug=False)
     messages: list[dict[str, Any]] = []
     try:
-        for msg_id, cmd in (("bad", "bad_item"), ("plain", "non_stream")):
+        for msg_id, cmd in (
+            ("raw", "raw_item"),
+            ("failing", "failing_stream"),
+            ("plain", "non_stream"),
+        ):
             router.dispatch(
                 {"id": msg_id, "cmd": cmd, "args": {}, "stream": True},
                 runtime=runtime,
                 on_done=messages.append,
             )
-        wait_until(lambda: len(messages) == 2)
-        by_id = {m["id"]: m for m in messages}
-        assert by_id["bad"]["type"] == "pywing.stream"
-        assert by_id["bad"]["event"] == "error"
-        assert by_id["bad"]["code"] == "response_validation_error"
-        assert by_id["bad"]["error"] == "command returned an invalid response"
-        assert by_id["plain"]["event"] == "error"
-        assert "async iterator" in by_id["plain"]["error"]
+        wait_until(lambda: sum(m.get("event") in ("end", "error") for m in messages) == 3)
+        by_id: dict[str, list[dict[str, Any]]] = {}
+        for message in messages:
+            by_id.setdefault(str(message.get("id")), []).append(message)
+        assert [m["event"] for m in by_id["raw"]] == ["next", "end"]
+        assert by_id["raw"][0]["value"] == {"index": "raw", "extra": True}
+        assert [m["event"] for m in by_id["failing"]] == ["next", "error"]
+        assert by_id["failing"][-1]["error"] == "stream boom"
+        assert "code" not in by_id["failing"][-1]
+        assert by_id["plain"][-1]["event"] == "error"
+        assert "async iterator" in by_id["plain"][-1]["error"]
     finally:
         router.cancel_all()
         runtime.stop()

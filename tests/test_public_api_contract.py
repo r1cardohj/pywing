@@ -36,6 +36,7 @@ EXPERIMENTAL_TOP_LEVEL = {
     "WindowOptions",
     "current_command_ctx",
     "middleware",
+    "schema",
     "typed_event",
 }
 

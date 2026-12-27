@@ -1,10 +1,9 @@
 """Typed event declarations for Python-to-frontend events (``typed_event``).
 
 A ``TypedEvent`` pairs an event name with a payload annotation. Calling
-``Event.emit(payload)`` validates and serializes the payload with a cached
-Pydantic ``TypeAdapter`` before handing it to the normal ``pywing.emit``
-transport, and ``pyw types`` collects declared events to generate a typed
-``events`` object on the frontend.
+``TypedEvent.emit(payload)`` converts and serializes the payload before handing
+it to the normal ``pywing.emit`` transport, and ``pyw types`` collects declared
+events to generate a typed ``events`` object on the frontend.
 """
 
 from __future__ import annotations
@@ -15,7 +14,8 @@ from pathlib import Path
 from typing import Any, Generic, TypeVar
 
 from pywing.events import emit as _bridge_emit
-from pywing.typed_ipc import TypedIpcError, _type_adapter, to_wire
+from pywing.type_rules import TypedIpcError, prepare_type_hints
+from pywing.typed_ipc import convert_value, to_wire
 
 T = TypeVar("T")
 
@@ -71,9 +71,7 @@ def _caller_location() -> tuple[str, int] | tuple[None, None]:
 def _serialize_payload(tp: Any, payload: Any) -> Any:
     if tp is Any or tp is inspect.Parameter.empty:
         return to_wire(payload)
-    ta = _type_adapter(tp)
-    validated = ta.validate_python(payload)
-    return ta.dump_python(validated, mode="json")
+    return to_wire(convert_value(tp, payload))
 
 
 class TypedEvent(Generic[T]):
@@ -102,8 +100,8 @@ class TypedEvent(Generic[T]):
         """Validate/serialize payload and send to one window or all windows.
 
         Returns ``False`` when no window host is attached (same contract as
-        ``pywing.emit``); invalid payloads raise Pydantic ``ValidationError``
-        before anything is sent.
+        ``pywing.emit``); payloads that cannot be converted raise
+        ``CommandValidationError`` before anything is sent.
         """
         wire_payload = _serialize_payload(self._payload_type, payload)
         return _bridge_emit(self._name, wire_payload, window=window, hwnd=hwnd)
@@ -121,6 +119,10 @@ def typed_event(name: str, payload_type: Any = Any) -> TypedEvent[Any]:
     not fail; declaring it with a different payload type raises ``TypedIpcError``.
     """
     checked = _validate_event_name(name)
+    current_frame = inspect.currentframe()
+    frame = current_frame.f_back if current_frame is not None else None
+    localns = dict(frame.f_locals) if frame is not None else {}
+    prepare_type_hints(payload_type, localns=localns)
     key = _type_key(payload_type)
     with _EVENTS_LOCK:
         existing = _EVENTS.get(checked)

@@ -4,22 +4,47 @@
 
 - Experimental cancellable IPC, typed async streams, command context, and middleware:
   - `invoke` (raw and generated clients) accepts `{ signal }` via `InvokeOptions`;
-    cancellation immediately settles the frontend, cancels Python asyncio tasks or
-    invokes cooperative `CancellationToken` signals, and also runs on page
-    navigation/`pagehide` and window close across Windows/macOS/Linux hosts.
+    cancellation settles the frontend immediately and cancels Python asyncio
+    tasks or cooperative `CancellationToken` work on navigation/`pagehide`,
+    window close, and app shutdown across Windows, macOS, and Linux hosts.
   - Async generator `@command` functions annotated `AsyncIterator[T]`,
-    `AsyncIterable[T]`, or `AsyncGenerator[T, S]` generate `api` functions returning
-    `AsyncIterable<T>` and work through `invokeStream` / raw bridge. Each item is
-    validated against `T`; delivery is ordered and credit-flow-controlled (32 initial
-    credits, at most one prefetched item). Early `break`, `return()`, abort, navigation,
-    and window close close the generator and cancel the backend.
-  - Flask-style `current_command_ctx` (`ContextVar`-backed, propagated to sync worker
-    threads) exposes `window_id`, `call_id`, `cancellation_token` and cancellation
-    helpers; outside a command it raises `RuntimeError`. Middleware registers via
-    `@app.middleware`, global `@middleware`, `registry.middleware`, or `registry.use`,
-    receives `next_call` (callable at most once) and can read `current_command_ctx`.
-  - `mockInvoke` supports async iterable streams and exposes `helpers.signal`; new
-    scaffolds include an interactive typed `stream_tokens` stream/cancel demo.
+    `AsyncIterable[T]`, or `AsyncGenerator[T, S]` generate `AsyncIterable<T>`
+    clients through `invokeStream`. Item annotations drive TypeScript types;
+    emitted items use `to_wire()` without return-schema validation. Delivery is
+    ordered and credit-flow-controlled (32 initial credits, at most one
+    prefetched item), and early `break`, `return()`, abort, navigation, or window
+    close closes the generator and cancels the backend.
+  - Flask-style `current_command_ctx` exposes `window_id`, `call_id`,
+    `cancellation_token` and cancellation helpers, with context propagation to
+    sync worker threads. Middleware is available through `@app.middleware`,
+    global `@middleware`, `registry.middleware`, and `registry.use`, with a
+    once-only guarded `next_call`.
+  - `mockInvoke` supports async iterables and `helpers.signal`, and new scaffolds
+    include an interactive stream/cancel demo.
+- Breaking: typed IPC now uses dependency-free `@schema` declarations based on
+  standard dataclasses and no longer depends on or bundles Pydantic. Replace
+  `BaseModel` with `@schema` and Pydantic `Field` with `dataclasses.field` (field
+  `description` metadata is emitted as JSDoc). Parameters are converted into
+  dataclass/schema instances at runtime; return values are serialized with
+  `to_wire()` without schema validation, and `response_validation_error` is no
+  longer emitted. Typed events use the same parameter conversion and
+  serialization helpers. Pydantic validators and field constraints are no
+  longer executed by pywing.
+- Harden schema IPC conversion: pre-resolve and cache local and recursive type
+  hints at `@command`/`typed_event` declaration time with explicit resolution
+  errors; make unions deterministic with exact-match priorities and explicit
+  ambiguity errors; support dataclass options through `@schema(...)`; align
+  `init=False`, extra-key, dict-key, Enum, Literal, and `Annotated` behavior with
+  codegen; support bare `dict`/`list` as `dict[str, Any]`/`list[Any]`; enforce a
+  conversion depth limit of 64.
+- Windows background memory mode: hiding or minimizing a window now hides its
+  WebView2, requests `TrySuspend`, and selects the low memory usage target;
+  showing or restoring reverses those steps while preserving page state.
+  `App(background_destroy_after=seconds)` optionally destroys a background
+  WebView after the delay and releases the shared environment after the last
+  view is destroyed; restoring then recreates the WebView and reloads the page.
+  The default `None` keeps the suspended WebView alive. Older native shims fall
+  back to visibility-only background handling.
 - Real-window E2E testing framework built on automation (`pywing.testing.launch`):
   - `launch(target, ...)` (also `E2ESession` / `E2ETimeoutError` exported from
     `pywing.testing`) starts an app entry script or `pywing.toml` project in an

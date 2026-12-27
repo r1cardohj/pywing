@@ -96,9 +96,8 @@ import threading
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
-from pydantic import BaseModel
 
-from pywing import App, command, current_command_ctx, emit, get_window
+from pywing import App, command, current_command_ctx, emit, get_window, schema
 from pywing.events import EMITTER
 from pywing.project import resolve_app_root
 
@@ -136,7 +135,8 @@ def emit_late() -> str:
     return "ok"
 
 
-class StreamItem(BaseModel):
+@schema
+class StreamItem:
     index: int
     windowId: int
 

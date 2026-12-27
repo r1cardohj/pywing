@@ -9,7 +9,8 @@
 ```python
 App(*, title=None, width=None, height=None, url=None, debug=False,
     base_dir=None, registry=None, close_to_tray=False, tray=None,
-    menu=None, splash=True, background=None, plugins=None)
+    menu=None, splash=True, background=None, background_destroy_after=None,
+    plugins=None)
 ```
 
 能找到项目 `pywing.toml` 时，多数参数默认取自 toml 配置。
@@ -27,7 +28,12 @@ App(*, title=None, width=None, height=None, url=None, debug=False,
 | `close_to_tray` | `bool` / `False` | 关闭窗口时隐藏到托盘而不是退出。 |
 | `splash` | `bool \| SplashOptions` / `True` | 启动 Splash，仅显示在**主窗口**直到前端加载完成（二级 `open()` 弹窗不显示）。 |
 | `background` | `str` | 窗口背景色十六进制（如 `"#ffffff"`），减少白屏闪烁。 |
+| `background_destroy_after` | `float \| None` / `None` | Windows：窗口隐藏或最小化后，等待多少秒销毁 WebView。`None` 会挂起 WebView 并保留页面状态；设置延迟可释放更多内存，但恢复时会重新加载页面。 |
 | `registry` | `CommandRegistry` | 自定义命令注册表（默认用全局注册表）。 |
+
+在 Windows 上，窗口隐藏或最小化时会同时隐藏、挂起 WebView2，并切换到低内存目标；
+显示或恢复窗口时恢复运行。启用 `background_destroy_after` 后，恢复窗口会重建
+WebView 并重新加载页面，需要保留的前端状态应由应用自行持久化。
 
 方法：
 - `app.run()`：创建原生窗口并阻塞运行直到退出。
@@ -64,7 +70,7 @@ async def fetch_data(url: str): ...
 - 前端 `invoke(cmd, args)` 传来的 `args`（dict）**按参数名绑定**给函数参数，未传的用默认值。若恰好只差一个参数且 `args` 非空，会把整个 `args` dict 传给该参数（适合 `def create(item: dict)`）。
 - `async def` 在 asyncio 事件循环执行；普通 `def` 在工作线程执行。
 - 函数抛异常时，前端 `invoke()` 会以普通 `Error` 拒绝，message 为 `str(exc)`（仅 `App(debug=True)` 时附带 `traceback` 字段）。注意不要在异常信息里泄露敏感内部细节。
-- 参数或返回注解属于类型安全子集（基础类型/容器/`Union`/`Literal`/`Enum`、`@dataclass`、`TypedDict` 或 Pydantic `BaseModel`）时，参数会在进 handler 前自动校验并转换，类型不匹配时 `invoke` 以 `InvokeError` 拒绝（`code: "validation_error"`，字段错误详情在 `details.issues`）；返回的模型/dataclass/枚举会被干净地序列化为 JSON。详见下文「类型安全 IPC 与代码生成（Experimental）」。
+- 参数注解属于支持的类型子集（基础类型/容器/`Union`/`Literal`/`Enum`、`@schema`/`@dataclass` 或 `TypedDict`）时，参数会在进入 handler 前转换；结构转换失败时 `invoke` 以 `InvokeError` 拒绝（`code: "validation_error"`，字段错误详情在 `details.issues`）。返回值统一序列化为 JSON，不按返回注解做运行时校验。详见下文「类型安全 IPC 与代码生成（Experimental）」。
 
 ### `emit(event, payload=None, *, window=None, hwnd=None) -> bool`
 
@@ -185,13 +191,12 @@ picked = popup_menu(
 
 | 导出 | 签名 | 说明 |
 | --- | --- | --- |
-| `invoke` | `invoke<T>(cmd: string, args?: object, options?: InvokeOptions): Promise<T>` | 调用 Python `@command` 或插件方法；`{ signal }` 可取消调用。 |
-| `invokeStream`（Experimental） | `invokeStream<T>(cmd: string, args?: object, options?: InvokeOptions): AsyncIterable<T>` | 调用异步生成器命令并迭代类型化结果。 |
+| `invoke` | `invoke<T>(cmd: string, args?: object): Promise<T>` | 调用 Python `@command` 或 `plugin:<name>\|<method>`。 |
 | `listen` | `listen<T>(event, cb): () => void`（`"close-requested"` 有专用重载） | `cb` 收到 `{ event, payload }`；返回取消监听函数。关闭事件用法见下文。 |
 | `event`（Experimental） | `event<T>(name: string): { name, on(cb), once(cb) }` | 类型化事件句柄（供生成的 `events` 对象使用，也可直接调用）：`on`/`once` 的回调参数直接是 `payload`，均返回取消订阅函数。 |
 | `whenBridgeReady` | `whenBridgeReady(timeoutMs = 5000): Promise<void>` | 原生 bridge 注入后 resolve；失败抛 `InvokeError`（code 为 `"bridge_unavailable"` 或 `"timeout"`）。 |
 | `isBridgeAvailable` | `isBridgeAvailable(): boolean` | 同步判断是否在原生 WebView bridge 环境中。 |
-| `InvokeError` | `class InvokeError extends Error { code: string; details?: unknown }` | bridge/版本检查错误、类型安全 IPC 参数校验失败（`code: "validation_error"`）或返回值不符返回注解（`code: "response_validation_error"`）时抛出此类；其他 Python 命令异常仍 reject 普通 `Error`。 |
+| `InvokeError` | `class InvokeError extends Error { code: string; details?: unknown }` | bridge/版本检查错误、类型安全 IPC 参数转换失败（`code: "validation_error"`）时抛出此类；其他 Python 命令异常仍 reject 普通 `Error`。 |
 
 ### 类型安全 IPC 与代码生成（Experimental）
 
@@ -200,20 +205,22 @@ picked = popup_menu(
 1. 写带类型注解的 Python 命令：
 
 ```python
-from pydantic import BaseModel, Field
-from pywing import command
+from dataclasses import field
+from pywing import command, schema
 
-class MoveArgs(BaseModel):
-    path: str = Field(min_length=1, description="目标路径")
+@schema
+class MoveArgs:
+    path: str = field(metadata={"description": "目标路径"})
     dry_run: bool = False
 
-class MoveResult(BaseModel):
+@schema
+class MoveResult:
     ok: bool
     message: str
 
 @command
 def move_file(args: MoveArgs) -> MoveResult:
-    # handler 里拿到的 args 是已经通过校验的真实 MoveArgs 实例
+    # handler 里拿到的 args 是已经转换好的真实 MoveArgs dataclass 实例
     return MoveResult(ok=True, message=f"checked {args.path}")
 ```
 
@@ -238,29 +245,32 @@ const result = await api.moveFile({ args: { path: "a.txt", dry_run: true } });
 - **`pyw dev` 与 `pyw build` 自动生成**：只要生成目标文件已经存在（也就是你至少手动跑过一次 `pyw types`），或者在 `pywing.toml` 里显式配置了 `[ipc].auto_generate = true`，`pyw dev` 和 `pyw build` 就会自动重新生成。配置 `auto_generate = false` 或给命令加 `--no-types` 可临时关闭。没有生成文件也没配置开启的普通应用完全不受影响。
   - `pyw dev` 在启动时先跑一次（`--reload` 和 `--no-reload` 都会），随后在后端 Python 源码变更触发重启前先重新生成；**只有生成内容有变化时才写文件**（LF 换行），避免没变的类型文件反复触发前端 Vite 刷新。开发期遇到临时写坏的注解或类型错误只打印警告日志（`types generation skipped` / `python-change hook failed`），保留上一次的 `.ts` 文件并继续 dev 会话不中断。`--no-reload` 模式没有监听循环，只在启动时生成一次。
   - `pyw build` 会在执行 `before_build_command`（Vite 构建）**之前**重新生成，保证打进前端包的 TS 是最新的；生成失败或 `[ipc]` 配置写错会直接中止构建并报清晰错误提示（可传 `--no-types` 跳过），不会把过期类型悄悄打包进应用。
-- **命名规则**：客户端函数名为 **camelCase**（`read_file` → `api.readFile`；本身已是驼峰的保持原样）；**参数键严格保持 Python 形参名**（通常是 snake_case，如 `max_results`），因为 Python 按形参名绑关键字参数。模型类型名取 Python 类名（`export type MoveArgs = { ... }`）。同步 `def` 和 `async def` 生成返回 `Promise<R>` 的函数（`-> None` 为 `Promise<void>`），并带末尾可选 `options?: InvokeOptions`；返回 `AsyncIterator<T>` / `AsyncIterable<T>` / `AsyncGenerator[T, S]` 的异步生成器命令生成返回 `AsyncIterable<T>`、内部调用 `invokeStream<T>` 的函数。
+- **命名规则**：客户端函数名为 **camelCase**（`read_file` → `api.readFile`；本身已是驼峰的保持原样）；**参数键严格保持 Python 形参名**（通常是 snake_case，如 `max_results`），因为 Python 按形参名绑关键字参数。模型类型名取 Python 类名（`export type MoveArgs = { ... }`）。同步 `def` 和 `async def` 统一生成返回 `Promise<R>` 的函数；`-> None` 映射为 `Promise<void>`。
 - **命令发现**：在子进程里把 `pywing.toml` 的 `[app].entry` 所在目录加入 `sys.path` 并加载入口模块（加上 `--module` 指定的额外模块），筛选源码文件位于项目根目录内的 `@command` 函数（排除框架内建窗口/菜单命令、`plugin:...` 插件命令）。模块顶层副作用与 `pyw dev` 导入时一致，因此业务逻辑请放在 `if __name__ == "__main__":` 保护块内。生成文件统一 LF 换行，Windows/Linux 跑 `--check` 结果一致。
-- **支持的类型子集**（TS 生成与运行时校验共用一套规则）：
+- **支持的类型子集**（TS 生成与运行时转换共用一套规则）：
   - `str`/`int`/`float`/`bool`/`None` → `string`/`number`/`number`/`boolean`/`null`；有默认值的参数映射为可选属性（`foo?: T`）。
-  - `list[T]` → `Array<T>`、`dict[str, V]` → `Record<string, V>`、定长/变长 tuple、`Union` / `T | None`、`Literal[...]`、字符串或整数 `Enum`、`@dataclass`（支持默认值和 `default_factory`）、`TypedDict`（区分必填/可选键）。
-  - Pydantic `BaseModel`（按 `model_fields` 判断必填/可选，读取 `description` 和 `min_length`/`max_length`/`ge`/`le`/`gt`/`lt`/`pattern` 约束——约束以 JSDoc 提示生成）以及带约束的 `Annotated` 字段类型。
+  - `list[T]` → `Array<T>`（裸 `list` → `Array<unknown>`）、`dict[str, V]` → `Record<string, V>`（裸 `dict` → `Record<string, unknown>`）、定长/变长 tuple、`Union` / `T | None`、`Literal[...]`、字符串或整数 `Enum`、`@schema`/`@dataclass`（支持默认值和 `default_factory`）以及 `TypedDict`（区分必填/可选键）。`Annotated[T, ...]` 渲染为 `T`，metadata 不增加运行时约束。
   - `Path`、`datetime`、`date`、`UUID` 在传输层为 `string`。显式 `Any` 映射为 `unknown`（绝不生成 `any`）。
-  - **宁可显式报错也不静默降级**：自定义 `Field(alias=...)`（与字段名不一致）、不支持的注解（如 `set[T]`、普通未支持自定义类）、参数里的 `*args`/`**kwargs`、非字符串/整数值的枚举、冲突的 camelCase 函数名或同名不同类模型都会报错并指明具体命令/字段。未标注类型的参数映射为 `unknown`。
+  - **宁可显式报错也不静默降级**：不支持的注解（如 `set[T]` 或任意自定义类）、参数里的 `*args`/`**kwargs`、非字符串/整数值的枚举、冲突的 camelCase 函数名或同名不同类模型都会报错并指明具体命令。未标注类型的参数映射为 `unknown`。
+  - schema 类可以使用 `field(metadata={"description": "..."})`，description 会输出为 JSDoc。`@schema` 是带 PyWing 标记的标准 dataclass 装饰器，不需要模型基类或额外依赖。同时支持 `@schema` 和 `@schema(...)`，后者将 `slots=True`、`kw_only=True`、`frozen=True` 等关键字参数透传给 `dataclasses.dataclass`。`init=False` 字段在生成的 TypeScript 中为可选。
+- **前向引用解析**：`@command` 和 `typed_event` 在声明执行、局部名称仍在作用域内时解析并缓存参数/payload 及嵌套模型的字段注解。支持同一作用域内的局部类型、自引用和互相引用模型。无法解析的注解会抛出包含字段名的 `TypedIpcError`，不会退回原始字符串或静默跳过转换。
 - **运行时转换与序列化**：
-  - 按签名绑定并 `apply_defaults()` 后，带注解的参数统一通过缓存的 `pydantic.TypeAdapter` 做**严格 JSON 校验**（`validate_json(raw, strict=True)`）：`"3"` 这类字符串和布尔值传给 `int`/`float`/`bool` 会被拒绝（`bool` 也不会当成 `int` 放行），而 `Path`、`datetime`、`date`、`UUID` 和字符串/整数 `Enum` 会以 JSON 字符串形式正确接收并还原成真实的 Python 对象。`BaseModel`、`@dataclass`（默认值和 `default_factory`）、`Literal`、`Union`、容器和 `Field` 约束全部由 Pydantic 这一条路径处理并应用默认值。没有对应 Pydantic schema 的自定义注解和 `Any` 原样透传，保证旧代码兼容（内部直接传非 JSON 可序列化的 Python 对象时回退用 `validate_python`）。
-  - 校验失败时 `IpcRouter` 返回 `code: "validation_error"` 和 `details: { issues: [{ path, message }] }`：原生 `window.pywing.invoke` reject 带 `.code`/`.details` 的 `Error`；`@pywing/api` 的 `invoke` 会把它们包装成 `InvokeError`（可用 `instanceof InvokeError` 判断）。非校验错误的普通异常仍按原样 reject 普通 `Error`。
-  - **返回值自动按返回注解校验与序列化（仿 FastAPI `response_model`，经 `serialize_return`）**：只要 handler 写了具体的返回注解（如 `-> WriteResult`）且 Pydantic 能为它建 schema，框架就会用缓存的 `TypeAdapter.validate_python` 校验返回值（既接受模型实例也接受普通 dict，自动补齐模型默认值，并按模型的 `extra` 策略**剔除多余字段**，避免意外泄露内部字段）再用 `dump_python(mode="json")` 干净序列化——**命令函数里不需要自己手写 `Model.model_validate(...)`**。返回值不符合返回注解时返回 `code: "response_validation_error"`：非 debug 模式（`App(debug=False)`）只给通用报错 `"command returned an invalid response"` 且不附带 `details`（具体字段问题记录在后端日志，仿 FastAPI 500 不泄露内部结构），debug 模式（`App(debug=True)`）才在错误信息和 `details.issues` 里给出详细字段路径。**未写返回注解或写 `Any`** 时不做 schema 校验，直接用 `to_wire` 做干净的 JSON 编码（对应 FastAPI 的 `jsonable_encoder`：`BaseModel` 走 `model_dump(mode="json")`，dataclass、`Enum`（取 `.value`）、dict、list/tuple/set、`Path`、`datetime`/`date`、`UUID` 都会正确转成 JSON 结构，而不是之前 `default=str` 产生的 repr 字符串）。
-- **Pydantic 依赖与打包策略（强绑定）**：`pydantic>=2.10,<3` 是 pywing 的核心依赖（`pip install pywing` 自动安装），同时也加入了 fastbuild 所有平台的 `RUNTIME_DEPENDENCIES`——**每个打包出来的应用都会默认带上 `pydantic` 及其依赖树（含 `pydantic_core` 原生 `.pyd`）**，不需要手动配置 `include_packages`。所有带注解的命令共用同一套 Pydantic 校验路径，不再维护两套校验器。代价是每个打包应用都会携带 Pydantic 运行时：目录包未压缩增加约 8 MB（Windows 实测约 8.8 MB），Inno 压缩进安装器后约增加 3～4 MB。
+  - 按签名绑定并 `apply_defaults()` 后，根据 Python 类型注解对支持的参数做结构转换：字典转为 `@schema`/`@dataclass` 实例，嵌套容器递归转换，`Enum`、`Path`、`datetime`、`date`、`UUID` 还原为对应对象。缺少必填 dataclass 字段或模型/容器结构不合法时会产生转换错误。默认值和 `default_factory` 由 dataclass 构造器处理，dataclass 和 `TypedDict` 输入中的额外字段都会被忽略。`init=False` 字段在输入时忽略，输出经 `to_wire()` 时仍会包含。转换最大深度为 64，超过后返回结构化错误。
+  - 标量（`str`/`int`/`float`/`bool`）原样传递，不做严格类型检查或字符串到数字的强制转换。`Literal` 会匹配字面值；`TypedDict` 保持字典，只递归转换已知字段并检查必填键。Union 优先采用精确匹配（None、字面量、已有模型实例、精确标量类型），再做结构转换，并在容器等兜底分支之前优先选择 schema/dataclass 分支。最高优先级仍有多个不同分支同时匹配时，返回 `ambiguous union value` 错误，不再静默选择第一个。`Any` 和未标注参数原样透传；`set[T]`、`dict[int, ...]` 等不支持的注解会产生转换错误。
+  - codegen 与运行时共用注解值范围：`dict` 键必须是 `str`，`Enum` 的值必须全为 `str` 或全为 `int`（不能为布尔），`Literal` 值只能是 `str`/`int`/`bool`。`Annotated[T, ...]` 始终按 `T` 转换并忽略 metadata。
+  - 转换失败时 `IpcRouter` 返回 `code: "validation_error"` 和 `details: { issues: [{ path, message }] }`：原生 `window.pywing.invoke` reject 带 `.code`/`.details` 的 `Error`；`@pywing/api` 的 `invoke` 会把它们包装成 `InvokeError`（可用 `instanceof InvokeError` 判断）。其他命令异常仍按原样 reject 普通 `Error`（除非带有 `code`）。
+  - **返回值只序列化、不做 schema 校验**：所有返回值都交给 `to_wire()`，将 dataclass、`Enum.value`、dict、list/tuple/set、`Path`、`datetime`/`date`、`UUID` 转成 JSON 兼容结构。返回注解只用于 TypeScript 类型生成，不会为返回字典补默认值，也不会过滤多余字段；请只返回适合暴露给前端的字段。
+  - **依赖与打包**：typed IPC 只使用 Python 标准库。`pywing` 和 fastbuild 都不会为了类型化命令或事件安装、打包第三方模型/校验运行时；业务相关的校验由命令代码显式执行。
 **类型化事件（`typed_event` + `events`）**——参考 mygo 的 `NewEvent[T]`（Experimental）：
 
 1. 在模块顶层用 payload 类型声明事件，发送时直接调事件对象方法：
 
 ```python
 # events.py（或直接放在 main.py 顶层）
-from pydantic import BaseModel
-from pywing import typed_event
+from pywing import schema, typed_event
 
-class ProgressInfo(BaseModel):
+@schema
+class ProgressInfo:
     done: int
     total: int
     name: str = ""
@@ -268,7 +278,7 @@ class ProgressInfo(BaseModel):
 # 导出文件时发送（这行注释会被提取成生成 TS 里的 JSDoc）
 ExportProgress = typed_event("export-progress", ProgressInfo)
 
-# 广播到所有窗口（先校验并序列化 payload）：
+# 广播到所有窗口（先转换并序列化 payload）：
 ExportProgress.broadcast({"done": 1, "total": 10, "name": "a.txt"})
 # 或定向发到指定窗口：
 ExportProgress.emit(ProgressInfo(done=5, total=10), window=window_id)
@@ -290,15 +300,15 @@ off();
 ```
 
 - **声明规则与重名处理**：`typed_event(name, payload_type)` 把事件注册进全局事件表并返回 `TypedEvent` 对象。名称必须是无首尾空白和控制字符的非空字符串；`"pywing:"` 前缀以及框架内建事件名（`close-requested`、`updater-event`、`second-instance`、`pywing-ready`）保留禁用。**同名但 payload 类型不同会直接抛 `TypedIpcError`**；同名且 payload 类型一致时**幂等复用**返回已有实例（按模块名 + 类限定名比较，Python 模块 `reload` 或测试重复加载模块不会误报冲突）。
-- **源头校验 payload**：`TypedEvent.emit(payload, *, window=None, hwnd=None)` 先用缓存的 `pydantic.TypeAdapter` 做 `validate_python` 再 `dump_python(mode="json")`，然后才调用底层 `pywing.emit`——**后端发错 payload 会在源头直接抛 `ValidationError`，不会把脏数据广播给任何窗口**。传 `BaseModel` 实例或匹配的普通 dict 都可以；`payload_type=Any` 时退回 `to_wire` 通用序列化。返回值是 `bool`（未挂载窗口宿主时为 `False`，与 `pywing.emit` 一致）。`broadcast(payload)` 等价于广播调用 `emit(payload)`。
+- **源头转换 payload**：`TypedEvent.emit(payload, *, window=None, hwnd=None)` 使用与命令参数相同的注解转换器转换 payload，再用 `to_wire()` 序列化，最后才调用底层 `pywing.emit`。匹配的普通 dict 会变成 schema/dataclass 实例，已有实例可直接传入；`payload_type=Any` 时只做 `to_wire` 序列化。结构无法转换的 payload 会**在后端抛出 `CommandValidationError`，不会发送到任何窗口**；标量则遵循参数的原样透传规则。返回值是 `bool`（未挂载窗口宿主时为 `False`，与 `pywing.emit` 一致）。`broadcast(payload)` 等价于向所有窗口广播。
 - **生成的 `events` 对象**：key 为 camelCase（`export-progress`、`export_progress`、`export:progress` 都会生成 `exportProgress`；`_`、`-`、`:`、空格等分隔符都视作单词边界），两个事件名映射到同一个 key 会在生成时报错。payload 类型复用与命令相同的模型 `type` 别名和映射规则（同一模型同时用于命令和事件只生成一次定义）。声明语句上方紧邻的 `#` 注释会被提取为 JSDoc。只收集位于项目根目录内源码文件声明的事件（发现机制与 `@command` 相同），若声明在其他模块且入口未导入可传 `--module`。没有声明任何类型化事件时，生成文件不包含 `events` 块，也不会 import `event`。
 - **`@pywing/api` 的 `event<T>(name)` 工具**：基于底层 `listen` 返回 `{ name, on, once }`（因此也能直接配合 `@pywing/api/mocks` 的 `mockInvoke` handle `.emit` 写测试）。`on(cb)` 直接把 `payload` 传给回调并返回 `Unlisten`；`once(cb)` 第一次收到后自动退订，也返回可在触发前提前取消的 `Unlisten`。已从顶层包和 `@pywing/api/event` 子路径导出（Experimental）。
 
-- **当前边界**：自定义 `Field(alias=...)` 和 TS 值域 branded 类型暂不支持（约束只写进 JSDoc）；`pyw types` 已为 `@command`（含 `AsyncIterator` / `AsyncIterable` / `AsyncGenerator` 异步流）生成 `api`、为 `typed_event` 生成 `events`；`plugin:...` 插件命名空间类型和前端到后端的上行流属于后续 Slice。页面 DOM 就绪前发出的早期事件现在已由 host 与 bridge 两层缓存并在页面就绪时投递（见 `emit` 小节），DOM ready 之后未监听事件仍按原语义丢弃。
+- **当前边界**：自定义字段别名、运行时约束 metadata 和 TS 值域 branded 类型暂不支持；`pyw types` 已为 `@command`（含类型化异步流）生成 `api`、为 `typed_event` 生成 `events`；`plugin:...` 插件命名空间类型与前端到后端的源流属于后续工作。页面 DOM 就绪前发出的早期事件现在已由 host 与 bridge 两层缓存并在页面就绪时投递（见 `emit` 小节），DOM ready 之后未监听事件仍按原语义丢弃。
 
 ### 可取消调用、类型化异步流、命令上下文与中间件（Experimental）
 
-普通命令生成的 TS 客户端现在都有末尾可选参数 `options?: InvokeOptions`（无业务参数的命令则只有一个 `options?`），可传入 `{ signal }` 取消：
+生成的客户端函数接受末尾可选参数 `options?: InvokeOptions`（无业务参数的命令只有 `options?`），可传 `{ signal }` 取消：
 
 ```ts
 const ac = new AbortController();
@@ -307,16 +317,16 @@ ac.abort();
 await pending; // 抛出 signal.reason（默认是 AbortError）
 ```
 
-原始 `invoke(cmd, args, { signal })` 行为相同。取消会立即通知 Python 并移除前端 pending 项，迟到回复会被忽略。页面导航/卸载（`pagehide`）和关闭窗口也会取消该窗口发起的调用。来自其他窗口的 cancel/credit 控制消息不能取消或推进当前窗口的调用。
+原始 `invoke(cmd, args, { signal })` 行为相同。取消会立即移除前端 pending 项并忽略迟到回复。页面导航、`pagehide`、关闭窗口和应用关闭也会取消后端工作。cancel 和 credit 消息只能操作发送窗口自己拥有的调用。
 
-后端命令写成**异步生成器**，并标注 `AsyncIterator[T]`、`AsyncIterable[T]` 或 `AsyncGenerator[T, S]` 返回类型，就是一个类型化流。每个元素发出前都会按 `T` 做 Pydantic 校验与序列化。未写返回注解的异步生成器会被 `pyw types` 明确拒绝：
+后端**异步生成器**命令标注 `AsyncIterator[T]`、`AsyncIterable[T]` 或 `AsyncGenerator[T, S]` 返回类型后就是类型化流。`T` 用于 TypeScript 生成；发送时与普通返回值一样通过 `to_wire()` 序列化，不做运行时 schema 校验。未写返回注解的异步生成器会被 `pyw types` 拒绝。
 
 ```python
 from collections.abc import AsyncIterator
-from pydantic import BaseModel
-from pywing import command, current_command_ctx
+from pywing import command, current_command_ctx, schema
 
-class Token(BaseModel):
+@schema
+class Token:
     text: str
     done: bool = False
 
@@ -328,36 +338,29 @@ async def generate(text: str) -> AsyncIterator[Token]:
 ```
 
 ```ts
-import { api } from "./generated/pywing";
-
 const ac = new AbortController();
 let output = "";
 for await (const token of api.generate({ text: "typed streams" }, { signal: ac.signal })) {
   output += token.text;
-  // 提前 break 会调用 iterator.return()，同时取消 Python 生成器。
-  if (output.length > 100) break;
+  if (output.length > 100) break; // 取消并关闭 Python 生成器
 }
 ```
 
-不生成类型时也可直接用 `invokeStream<T>(cmd, args, { signal })`。配合 `mockInvoke` 测试时，mock handler 返回一个 `AsyncIterable`（例如异步生成器）即可，handler 的第三个 `helpers` 参数中也带有 `signal`。
+也可以直接调用 `invokeStream<T>(cmd, args, { signal })`。使用 `mockInvoke` 时让 mock handler 返回 `AsyncIterable`，并提供 `helpers.signal`。
 
-流的传输与清理语义：
+流的规则：
 
-- 单次调用的元素严格保序，与同窗口其他流或 `emit()` 事件互不混淆；全部元素投递后再收到流结束。生成器完成会自动结束 `for await`。
-- 采用 credit 背压：前端初始给 32 个 credit，消费者每取走一项补一个。后端只在有 credit 时发送，并最多额外预取 1 个未发送项以便及时发现生成器结束。因此慢消费者不会让任一端队列无限增长。
-- `break`、`iterator.return()`、`AbortSignal`、页面导航/卸载、窗口关闭都会取消调用并关闭异步生成器；清理代码写在生成器的 `try/finally` 中。用户本地取消不会收到重复的错误消息，前端中止时抛出 `signal.reason`。
-- 迭代前后的异常都会使流失败：参数校验错误是 `InvokeError`（`code: "validation_error"`）；流元素不符合 `T` 时是 `code: "response_validation_error"`（详情仅 debug 模式附带），与普通返回值校验一致。
-- 普通调用如果返回异步迭代器，会报错提示改用 `invokeStream`；`invokeStream` 调到的命令不是异步迭代器时，流会以清晰错误结束。
+- 元素按顺序且按调用隔离投递，不与 `emit()` 事件或其他流混淆。全部元素之后发送 `end`。
+- 使用 credit 背压：bridge 初始有 32 个 credit，每消费一项补一个。后端只按可用 credit 发送，最多额外预取 1 个元素用于结束检测。
+- `break`、`iterator.return()`、`AbortSignal`、导航/卸载和关闭窗口都会取消并关闭生成器。本地取消不发重复错误；外部中止抛出 `signal.reason`。
+- 参数转换失败返回 `code: "validation_error"`。生成器自身异常以普通错误消息结束流，没有单独的流元素 schema 校验错误码。
+- 普通调用返回异步迭代器会提示改用 `invokeStream`；用 `invokeStream` 调用非迭代器命令会以明确错误结束流。
 
-`current_command_ctx` 是 Flask 风格的上下文代理，不会出现在业务函数参数或生成的 TS 参数里；在命令处理之外访问属性会抛 `RuntimeError`：
+`current_command_ctx` 是上下文代理，不占命令参数；在命令处理之外访问会抛 `RuntimeError`。它提供 `window_id`、`call_id`、`cancellation_token`、`metadata`、`cancelled`、`cancel()`、`raise_if_cancelled()`、`wait_cancelled()`。`CancellationToken` 提供 `is_cancelled`、`cancel()`、`raise_if_cancelled()`、`await wait_cancelled()`。
 
-- `window_id`：调用方窗口 id（Windows 为 HWND），无窗口上下文时为 `None`；`call_id`：本次调用 id。
-- `cancellation_token`：`CancellationToken`，提供 `is_cancelled`、`cancel()`、`raise_if_cancelled()`、`await wait_cancelled()`。
-- 便捷属性和方法：`cancelled`、`cancel()`、`raise_if_cancelled()`、`wait_cancelled()`，以及可自由读写的 `metadata` dict。
+`async def` 通过取消 asyncio task 来取消。普通 `def` 在工作线程运行，Python 无法强杀线程：前端立即结束，业务代码需自行检查 token 并退出。`contextvars` 上下文会传入工作线程。
 
-`async def` 取消会取消对应 asyncio task，取消可传播到 `await` 点。普通 `def` 在工作线程运行，Python 无法强杀线程：前端 promise 会立即按取消结束，但协作式同步任务需要自己周期性检查 `current_command_ctx.cancellation_token`（或 `current_command_ctx.cancelled`）后退出。`contextvars`（包括 `current_command_ctx`）会显式复制到工作线程。
-
-中间件按 `CommandRegistry` 或 `App` 注册，参数是 `next_call` 异步函数，本身可用 `def` 或 `async def`；同一个中间件的 `next_call` 最多调用一次，重复调用会使本次命令以 `RuntimeError` 失败：
+中间件可按 registry 或 App 注册，支持 `def` 或 `async def`，接收一个最多调用一次的 `next_call`；重复调用会抛出 `RuntimeError`：
 
 ```python
 import time
@@ -374,7 +377,7 @@ async def timing(next_call):
         print(current_command_ctx.call_id, time.perf_counter() - started)
 ```
 
-也可使用全局 `@middleware` 装饰器（注册到全局 registry）、`registry.middleware(...)` 或 `registry.use(...)`。中间件位于参数绑定和类型转换之后，覆盖同一 registry 下的用户命令、插件命令和内建命令。对流来说 `next_call()` 只执行到拿到异步迭代器，不包含后续元素消费；流的完整生命周期清理请写在生成器 `try/finally` 中。生成器整个生命周期内 `current_command_ctx` 都保持有效。
+也可使用全局 `@middleware`（或 `middleware(fn)`）、`registry.middleware(...)`、`registry.use(...)`。中间件在参数转换后执行，覆盖同一 registry 的命令。对流来说 `next_call()` 拿到异步迭代器后即返回；生成器生命周期的清理放在 `try/finally` 中，`current_command_ctx` 在整个生成器期间有效。
 
 ### 窗口 API
 

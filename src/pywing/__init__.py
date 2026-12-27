@@ -11,6 +11,7 @@ from pywing.commands import command, middleware
 from pywing.events import emit
 from pywing.menu import Menu, MenuItem
 from pywing.project import resources_path
+from pywing.schema import schema
 from pywing.splash import SplashOptions
 from pywing.tray import TrayOptions
 from pywing.typed_events import TypedEvent, typed_event
@@ -35,6 +36,7 @@ __all__ = [
     "middleware",
     "get_window",
     "resources_path",
+    "schema",
     "typed_event",
     "__version__",
 ]

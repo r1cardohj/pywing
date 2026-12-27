@@ -32,7 +32,7 @@ test("invoke forwards InvokeOptions and normalizes coded stream errors", async (
     },
     invokeStream: () => ({
       async *[Symbol.asyncIterator]() {
-        throw Object.assign(new Error("invalid item"), { code: "response_validation_error" });
+        throw Object.assign(new Error("invalid item"), { code: "stream_error" });
       },
     }),
   });
@@ -40,7 +40,7 @@ test("invoke forwards InvokeOptions and normalizes coded stream errors", async (
   assert.deepEqual(received, { cmd: "add", args: { a: 1 }, options: { signal } });
   await assert.rejects(async () => {
     for await (const _ of invokeStream("bad")) void _;
-  }, (err) => err instanceof InvokeError && err.code === "response_validation_error");
+  }, (err) => err instanceof InvokeError && err.code === "stream_error");
 });
 
 test("mockInvoke supports async generator streams and closes on early break", async () => {

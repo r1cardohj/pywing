@@ -21,7 +21,6 @@ from pywing.command_context import (
 from pywing.commands import CommandRegistry, run_command
 from pywing.typed_ipc import (
     CommandValidationError,
-    ResponseValidationError,
     serialize_return,
     serialize_stream_item,
 )
@@ -112,13 +111,6 @@ class IpcRouter:
         elif isinstance(exc, CommandValidationError):
             payload["code"] = "validation_error"
             payload["details"] = {"issues": exc.issues}
-        elif isinstance(exc, ResponseValidationError):
-            payload["code"] = "response_validation_error"
-            payload["error"] = (
-                f"{exc}" if self.debug else "command returned an invalid response"
-            )
-            if self.debug:
-                payload["details"] = {"issues": exc.issues}
         if self.debug and not isinstance(exc, CommandCancelledError):
             payload["traceback"] = traceback.format_exc()
         return payload
@@ -322,7 +314,7 @@ class IpcRouter:
             if not active.locally_cancelled:
                 self._complete_stream_or_error(active, exc)
         except Exception as exc:  # noqa: BLE001 — surface to frontend
-            if not isinstance(exc, (CommandValidationError, ResponseValidationError)):
+            if not isinstance(exc, CommandValidationError):
                 logger.exception("command failed: %s", cmd)
             self._complete_stream_or_error(active, exc)
         finally:
