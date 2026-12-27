@@ -11,6 +11,13 @@
   longer emitted. Typed events use the same parameter conversion and
   serialization helpers. Pydantic validators and field constraints are no
   longer executed by pywing.
+- Harden schema IPC conversion: pre-resolve and cache local and recursive type
+  hints at `@command`/`typed_event` declaration time with explicit resolution
+  errors; make unions deterministic with exact-match priorities and explicit
+  ambiguity errors; support dataclass options through `@schema(...)`; align
+  `init=False`, extra-key, dict-key, Enum, Literal, and `Annotated` behavior with
+  codegen; support bare `dict`/`list` as `dict[str, Any]`/`list[Any]`; enforce a
+  conversion depth limit of 64.
 - Windows background memory mode: hiding or minimizing a window now hides its
   WebView2, requests `TrySuspend`, and selects the low memory usage target;
   showing or restoring reverses those steps while preserving page state.

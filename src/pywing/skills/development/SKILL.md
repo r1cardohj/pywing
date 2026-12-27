@@ -48,7 +48,10 @@ worker thread.
   dataclasses when returning structured data, and perform business validation
   explicitly in command bodies when it is required.
 - Structural conversion failures become `validation_error` IPC errors; on the
-  TS side `api.*` rejects with `InvokeError` (from `@pywing/api`).
+  TS side `api.*` rejects with `InvokeError` (from `@pywing/api`). Unions fail on
+  ambiguous structural matches; only `Any` and unannotated parameters skip
+  annotation-driven conversion entirely. Local and recursive annotations are
+  resolved at `@command` / `typed_event` declaration time.
 - Keep command names `snake_case` in Python; the TS client exposes them in
   `camelCase` (`slow_greet` -> `api.slowGreet`, `app_info` -> `api.appInfo`).
   Parameter object keys keep the Python parameter names.

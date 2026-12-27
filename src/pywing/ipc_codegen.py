@@ -26,11 +26,16 @@ from typing import (
     cast,
     get_args,
     get_origin,
-    get_type_hints,
     is_typeddict,
 )
 
-from pywing.typed_ipc import TypedIpcError
+from pywing.type_rules import (
+    TypedIpcError,
+    enum_values,
+    literal_values,
+    type_hints_for,
+    validate_supported_annotation,
+)
 
 DEFAULT_TYPES_OUT = "src/generated/pywing.ts"
 _IDENT_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
@@ -62,13 +67,7 @@ def _ts_prop(name: str) -> str:
 
 
 def _safe_type_hints(obj: Any) -> dict[str, Any]:
-    globalns = getattr(obj, "__globals__", None)
-    try:
-        if globalns is not None:
-            return get_type_hints(obj, globalns=globalns, include_extras=True)
-        return get_type_hints(obj, include_extras=True)
-    except (NameError, TypeError) as exc:
-        raise TypedIpcError(f"could not resolve type annotations for {obj!r}: {exc}") from exc
+    return type_hints_for(obj)
 
 
 class _TSBuilder:
@@ -98,6 +97,7 @@ class _TSBuilder:
         return name
 
     def render(self, tp: Any) -> str:
+        validate_supported_annotation(tp)
         if tp is inspect.Parameter.empty or tp is Any:
             return "unknown"
         origin = get_origin(tp)
@@ -124,19 +124,15 @@ class _TSBuilder:
             return " | ".join(rendered)
 
         if origin is Literal:
-            return " | ".join(_ts_literal(arg) for arg in get_args(tp))
+            return " | ".join(_ts_literal(arg) for arg in literal_values(tp))
 
         if isinstance(tp, type) and issubclass(tp, Enum):
-            values = [member.value for member in tp]
-            if all(isinstance(v, str) for v in values):
-                return " | ".join(_ts_string(v) for v in values) or "never"
-            if all(isinstance(v, int) and not isinstance(v, bool) for v in values):
-                return " | ".join(str(v) for v in values) or "never"
-            raise TypedIpcError(
-                f"enum {tp.__name__} has non-string/non-int values which typed IPC cannot map"
-            )
+            values = enum_values(tp)
+            if all(type(v) is str for v in values):
+                return " | ".join(_ts_string(v) for v in values)
+            return " | ".join(str(v) for v in values)
 
-        if origin is list:
+        if tp is list or origin is list:
             (item,) = get_args(tp) or (Any,)
             return f"Array<{self.render(item)}>"
 
@@ -146,7 +142,7 @@ class _TSBuilder:
                 return f"Array<{self.render(args[0])}>"
             return "[" + ", ".join(self.render(a) for a in args) + "]"
 
-        if origin is dict:
+        if tp is dict or origin is dict:
             args = get_args(tp) or (str, Any)
             if args[0] is not str:
                 raise TypedIpcError(f"dict key type {args[0]!r} is not str (JSON object keys are strings)")
@@ -183,7 +179,7 @@ class _TSBuilder:
         def body() -> str:
             lines = ["{"]
             for field in dataclasses.fields(cast(Any, cls)):
-                required = (
+                required = field.init and (
                     field.default is dataclasses.MISSING
                     and field.default_factory is dataclasses.MISSING
                 )
