@@ -11,6 +11,7 @@ set "OUT=%ROOT%\src\pywing\platforms\win\bin\pywing-launcher.exe"
 rem Expand optional args to absolute paths before cd'ing into BUILD_DIR.
 if not "%~1"=="" set "OUT=%~f1"
 set "RC="
+set "DEFAULT_ICON="
 if not "%~2"=="" set "RC=%~f2"
 set "BUILD_DIR=%ROOT%\native\build"
 if not "%~3"=="" set "BUILD_DIR=%~f3"
@@ -31,6 +32,15 @@ if not exist "%VCVARS%" (
 call "%VCVARS%" >nul || exit /b 1
 
 cd /d "%BUILD_DIR%"
+if not defined RC (
+  set "DEFAULT_ICON=%ROOT%\src\pywing\assets\icon.ico"
+  set "RC=%BUILD_DIR%\default-launcher.rc"
+)
+if defined DEFAULT_ICON (
+  setlocal EnableDelayedExpansion
+  >"%RC%" echo 1 ICON "!DEFAULT_ICON:\=/!"
+  endlocal
+)
 if defined RC (
   rc /nologo /fo "%BUILD_DIR%\launcher.res" "%RC%" || exit /b 1
   cl /nologo /std:c++17 /EHsc /O2 /MT /DUNICODE /D_UNICODE "%SRC%" "%BUILD_DIR%\launcher.res" /Fe:"%OUT%" /link /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup shell32.lib user32.lib || exit /b 1

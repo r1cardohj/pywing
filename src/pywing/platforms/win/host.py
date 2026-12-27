@@ -123,6 +123,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         apply_window_icon,
         center_window,
         create_main_window,
+        default_window_icon,
         desired_style,
         destroy_icon,
         destroy_window,
@@ -710,15 +711,20 @@ def _run_ui_on_current_thread(app: App) -> None:
 
     def _apply_window_icon(hwnd: int, icon) -> None:
         state = windows[hwnd]
-        old = state.pop("hicon", None)
+        explicit = icon is not None
         if icon is None:
-            try:
-                apply_window_icon(hwnd, 0)
-            except Exception:  # noqa: BLE001
-                pass
-            destroy_icon(old)
-            state["icon"] = None
-            return
+            default_icon = default_window_icon()
+            if default_icon.is_file():
+                icon = default_icon
+            else:
+                old = state.pop("hicon", None)
+                try:
+                    apply_window_icon(hwnd, 0)
+                except Exception:  # noqa: BLE001
+                    pass
+                destroy_icon(old)
+                state["icon"] = None
+                return
         icon_path = Path(icon).expanduser()
         if not icon_path.is_absolute():
             icon_path = app.base_dir / icon_path
@@ -727,9 +733,10 @@ def _run_ui_on_current_thread(app: App) -> None:
         except Exception as exc:  # noqa: BLE001
             raise ValueError(f"window icon could not be loaded: {icon}") from exc
         apply_window_icon(hwnd, hicon)
+        old = state.pop("hicon", None)
         destroy_icon(old)
         state["hicon"] = hicon
-        state["icon"] = str(icon)
+        state["icon"] = str(icon) if explicit else None
 
     def window_info(hwnd: int) -> dict[str, Any]:
         state = windows[hwnd]
@@ -1147,11 +1154,15 @@ def _run_ui_on_current_thread(app: App) -> None:
             set_always_on_top(hwnd, True)
         if theme != "system":
             _apply_window_theme(hwnd)
-        if options.icon is not None:
-            try:
-                _apply_window_icon(hwnd, options.icon)
-            except ValueError:
-                logger.warning("window icon could not be loaded: %s", options.icon)
+        try:
+            _apply_window_icon(hwnd, options.icon)
+        except ValueError:
+            logger.warning("window icon could not be loaded: %s", options.icon)
+            if options.icon is not None:
+                try:
+                    _apply_window_icon(hwnd, None)
+                except ValueError:
+                    logger.warning("default window icon could not be loaded")
 
         if primary:
             primary_hwnd = hwnd
@@ -1167,7 +1178,11 @@ def _run_ui_on_current_thread(app: App) -> None:
                 add_tray_icon(
                     hwnd,
                     tooltip=tip,
-                    icon_path=app.tray.icon,
+                    icon_path=(
+                        app.tray.icon
+                        if app.tray.icon is not None
+                        else default_window_icon()
+                    ),
                 )
 
         show_window(hwnd)

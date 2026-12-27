@@ -20,7 +20,12 @@ from pathlib import Path
 from pywing.project import FastBuildOptions, PywingProject
 
 from .runtime import LogFn, cache_root, say
-from .winapp import render_resource_script, validate_windows_icon, windows_version_info
+from .winapp import (
+    default_windows_icon,
+    render_resource_script,
+    validate_windows_icon,
+    windows_version_info,
+)
 
 
 def launcher_filename(project_name: str) -> str:
@@ -217,15 +222,18 @@ def _compile_windows_launcher(
         raise RuntimeError(f"Windows launcher build script missing: {script}")
 
     icon = validate_windows_icon(options)
+    resource_icon = icon if icon is not None else default_windows_icon()
+    if not resource_icon.is_file():
+        resource_icon = None
     info = windows_version_info(project, options, launcher_name=target.name)
-    rc_text = render_resource_script(info, icon)
+    rc_text = render_resource_script(info, resource_icon)
     digest = hashlib.sha256()
     digest.update(source.read_bytes())
     digest.update(b"\0")
     digest.update(rc_text.encode("utf-8"))
-    if icon is not None:
+    if resource_icon is not None:
         digest.update(b"\0")
-        digest.update(icon.read_bytes())
+        digest.update(resource_icon.read_bytes())
     key = digest.hexdigest()[:16]
     cache_dir = cache_root() / "launchers"
     cached = cache_dir / f"windows-{key}.exe"

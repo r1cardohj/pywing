@@ -41,6 +41,9 @@ Methods:
 - `app.register_plugin(plugin)` — add a `Plugin` before `run()`.
 
 `app.options` is a `WindowOptions` instance (experimental, frozen dataclass).
+On Windows, windows and default tray icons use the bundled pywing logo unless
+`icon` / `setIcon` specifies another `.ico`; `setIcon(null)` restores the default.
+Packaged `.exe` files embed the same logo by default (custom `[build].icon` overrides it).
 On Windows, `WindowOptions.browser_accelerator_keys` defaults to `False` outside
 debug mode: browser-chrome shortcuts (`Ctrl+P`, `Ctrl+F`, `F5`, etc.) do not
 trigger native print/find/reload while DOM `keydown` still reaches JavaScript.

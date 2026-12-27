@@ -32,3 +32,19 @@ def test_win32gui_and_win32con_names_exist() -> None:
                 if not hasattr(module, name):
                     missing.append(f"{path.name}: {module_name}.{name}")
     assert not missing, "Missing pywin32 attributes:\n" + "\n".join(missing)
+
+
+def test_default_window_icon_is_valid_ico() -> None:
+    from pywing.fastbuild.winapp import default_windows_icon
+    from pywing.platforms.win.win32_window import (
+        default_window_icon,
+        destroy_icon,
+        load_window_icon,
+    )
+
+    icon = default_window_icon()
+    assert icon.is_file()
+    assert icon == default_windows_icon()
+    hicon = load_window_icon(icon)
+    assert hicon
+    destroy_icon(hicon)

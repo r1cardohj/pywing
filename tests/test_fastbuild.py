@@ -3444,6 +3444,35 @@ def test_build_windows_launcher_compiles_and_reuses_cache(
 
 
 @windows_only
+def test_compile_windows_launcher_embeds_default_icon(
+    tmp_path: Path, monkeypatch
+) -> None:
+    project_dir = _demo_project(tmp_path)
+    project = load_project(project_dir)
+    default_icon = winapp.default_windows_icon()
+    assert default_icon.is_file()
+    monkeypatch.setenv("PYWING_CACHE_DIR", str(tmp_path / "cache"))
+    captured: list[str] = []
+
+    def fake_run(command, **kwargs):
+        rc_path = Path(command[4])
+        captured.append(rc_path.read_text(encoding="utf-8-sig"))
+        output = Path(command[3])
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"PE-DEFAULT-ICON")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(launcher.subprocess, "run", fake_run)
+    target = tmp_path / "out" / "demo.exe"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    launcher._compile_windows_launcher(target, project, project.fast_options)
+    assert target.read_bytes() == b"PE-DEFAULT-ICON"
+    assert len(captured) == 1
+    assert str(default_icon.resolve()).replace("\\", "\\\\") in captured[0]
+    assert "1 ICON" in captured[0]
+
+
+@windows_only
 def test_build_windows_launcher_reports_compiler_failure(
     tmp_path: Path, monkeypatch
 ) -> None:

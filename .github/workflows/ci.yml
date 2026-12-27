@@ -104,6 +104,7 @@ jobs:
             'scripts/build_launcher.bat' \
             'scripts/build_launcher.sh' \
             'scripts/smoke_fastbuild.py' \
+            'src/pywing/assets/icon.ico' \
             'src/pywing/cli.py' \
             'src/pywing/fastbuild/**' \
             'src/pywing/platforms/**' \
