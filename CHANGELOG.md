@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.7
+
 - Experimental cancellable IPC, typed async streams, command context, and middleware:
   - `invoke` (raw and generated clients) accepts `{ signal }` via `InvokeOptions`;
     cancellation settles the frontend immediately and cancels Python asyncio

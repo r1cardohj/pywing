@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@pywing/api": "0.1.6"
+    "@pywing/api": "0.1.7"
   },
   "devDependencies": {
     "typescript": "^7.1.2",
