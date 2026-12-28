@@ -216,6 +216,7 @@ void Win32Renderer::set_brush(const Color& color) {
 }
 
 PnStatus Win32Renderer::begin_frame() {
+  clip_depth_ = 0;
   if (!target_) {
     PnStatus status = create_target();
     if (status < 0) return status;
@@ -262,7 +263,20 @@ void Win32Renderer::draw_text(const std::string& text, const Rect& rect,
                                D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
+void Win32Renderer::push_clip(const Rect& rect) {
+  d2d_context_->PushAxisAlignedClip(d2d_rect(rect), D2D1_ANTIALIAS_MODE_ALIASED);
+  ++clip_depth_;
+}
+
+void Win32Renderer::pop_clip() {
+  if (clip_depth_ > 0) {
+    d2d_context_->PopAxisAlignedClip();
+    --clip_depth_;
+  }
+}
+
 PnStatus Win32Renderer::end_frame() {
+  while (clip_depth_ > 0) pop_clip();
   HRESULT hr = d2d_context_->EndDraw();
   if (hr == kRecreateTarget) {
     target_.Reset();

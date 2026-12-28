@@ -95,6 +95,8 @@ struct DrawOp {
   enum Kind { kRect, kText } kind = kRect;
   pywing::ui::Rect rect;
   pywing::ui::Color color;
+  pywing::ui::Rect clip;
+  bool has_clip = false;
   float radius = 0;
   float font_size = 0;
   bool centered = false;
@@ -632,6 +634,7 @@ struct pywing::ui::MetalRenderer::Impl {
   uint32_t height_px = 1;
   float scale = 1;
   std::vector<DrawOp> ops;
+  std::vector<pywing::ui::Rect> clip_stack;
   pywing::ui::Color clear_color{1, 1, 1, 1};
   bool frame_skipped = false;
   __strong id<CAMetalDrawable> drawable = nil;
@@ -744,6 +747,30 @@ struct pywing::ui::MetalRenderer::Impl {
     return &inserted->second;
   }
 
+  bool current_clip(pywing::ui::Rect& out) const {
+    if (clip_stack.empty()) return false;
+    out = clip_stack[0];
+    for (size_t i = 1; i < clip_stack.size(); ++i) {
+      float x0 = std::max(out.x, clip_stack[i].x);
+      float y0 = std::max(out.y, clip_stack[i].y);
+      float x1 = std::min(out.x + out.width, clip_stack[i].x + clip_stack[i].width);
+      float y1 = std::min(out.y + out.height, clip_stack[i].y + clip_stack[i].height);
+      out = pywing::ui::Rect{x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
+    }
+    return true;
+  }
+
+  MTLScissorRect to_scissor(const pywing::ui::Rect& rect) const {
+    float x0 = std::clamp(std::floor(rect.x * scale), 0.0f, static_cast<float>(width_px));
+    float y0 = std::clamp(std::floor(rect.y * scale), 0.0f, static_cast<float>(height_px));
+    float x1 = std::clamp(std::ceil((rect.x + rect.width) * scale), 0.0f, static_cast<float>(width_px));
+    float y1 =
+        std::clamp(std::ceil((rect.y + rect.height) * scale), 0.0f, static_cast<float>(height_px));
+    return MTLScissorRect{static_cast<NSUInteger>(x0), static_cast<NSUInteger>(y0),
+                          static_cast<NSUInteger>(std::max(0.0f, x1 - x0)),
+                          static_cast<NSUInteger>(std::max(0.0f, y1 - y0))};
+  }
+
   void render_to(id<MTLTexture> target, bool present) {
     if (!target || !queue) return;
     id<MTLCommandBuffer> command_buffer = [queue commandBuffer];
@@ -766,7 +793,7 @@ struct pywing::ui::MetalRenderer::Impl {
                              op.radius,
                              1.0f / scale};
         [encoder setRenderPipelineState:rect_pipeline];
-        [encoder setScissorRect:full_scissor];
+        [encoder setScissorRect:op.has_clip ? to_scissor(op.clip) : full_scissor];
         [encoder setVertexBytes:&uniforms length:sizeof(uniforms) atIndex:0];
         [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
@@ -790,15 +817,14 @@ struct pywing::ui::MetalRenderer::Impl {
         TextUniform uniforms{{x, y, entry->logical_width, entry->logical_height},
                              {op.color.r, op.color.g, op.color.b, op.color.a},
                              {viewport[0], viewport[1]}};
-        const float pad_y = 4.0f;
-        MTLScissorRect scissor{static_cast<NSUInteger>(std::max(0.0f, op.rect.x * scale)),
-                               static_cast<NSUInteger>(std::max(0.0f, op.rect.y * scale - pad_y)),
-                               static_cast<NSUInteger>(std::max(0.0f, op.rect.width * scale)),
-                               static_cast<NSUInteger>(std::max(0.0f, op.rect.height * scale + pad_y * 2))};
-        scissor.x = std::min(scissor.x, static_cast<NSUInteger>(width_px));
-        scissor.y = std::min(scissor.y, static_cast<NSUInteger>(height_px));
-        scissor.width = std::min(scissor.width, static_cast<NSUInteger>(width_px) - scissor.x);
-        scissor.height = std::min(scissor.height, static_cast<NSUInteger>(height_px) - scissor.y);
+        pywing::ui::Rect clip_rect = op.rect;
+        if (op.has_clip) {
+          clip_rect = op.clip;
+        } else {
+          clip_rect.y -= 4.0f;
+          clip_rect.height += 8.0f;
+        }
+        MTLScissorRect scissor = to_scissor(clip_rect);
         [encoder setRenderPipelineState:text_pipeline];
         [encoder setScissorRect:scissor];
         [encoder setVertexBytes:&uniforms length:sizeof(uniforms) atIndex:0];
@@ -898,6 +924,7 @@ Size MetalRenderer::measure_text(const std::string& text, float font_size, float
 
 PnStatus MetalRenderer::begin_frame() {
   impl_->ops.clear();
+  impl_->clip_stack.clear();
   impl_->frame_skipped = false;
   impl_->drawable = nil;
   if (!impl_->queue || impl_->width_px == 0 || impl_->height_px == 0) {
@@ -921,6 +948,7 @@ void MetalRenderer::fill_rect(const Rect& rect, const Color& color, float radius
   op.rect = rect;
   op.color = color;
   op.radius = radius;
+  op.has_clip = impl_->current_clip(op.clip);
   impl_->ops.push_back(std::move(op));
 }
 
@@ -934,7 +962,16 @@ void MetalRenderer::draw_text(const std::string& text, const Rect& rect, float f
   op.font_size = font_size;
   op.color = color;
   op.centered = centered;
+  op.has_clip = impl_->current_clip(op.clip);
   impl_->ops.push_back(std::move(op));
+}
+
+void MetalRenderer::push_clip(const Rect& rect) {
+  impl_->clip_stack.push_back(rect);
+}
+
+void MetalRenderer::pop_clip() {
+  if (!impl_->clip_stack.empty()) impl_->clip_stack.pop_back();
 }
 
 PnStatus MetalRenderer::end_frame() {

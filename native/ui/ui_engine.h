@@ -64,6 +64,7 @@ struct Node {
   size_t anchor = 0;
   std::string composition;
   size_t composition_cursor = 0;
+  float text_scroll = 0;
   Rect bounds;
   Size measured;
 };
@@ -82,6 +83,8 @@ class Renderer {
   virtual void fill_rect(const Rect& rect, const Color& color, float radius) = 0;
   virtual void draw_text(const std::string& text, const Rect& rect, float font_size,
                          const Color& color, bool centered) = 0;
+  virtual void push_clip(const Rect& rect) { (void)rect; }
+  virtual void pop_clip() {}
   virtual PnStatus end_frame() = 0;
   virtual PnStatus capture_png(const char* path) = 0;
   virtual void request_redraw() {}
@@ -136,6 +139,7 @@ class Engine {
   void queue_key(Node& node, uint32_t key, uint32_t modifiers, PnUiFeedback* feedback);
   void insert_text(Node& node, const std::string& text, PnUiFeedback* feedback);
   void emit_change(Node& node);
+  void update_text_scroll(Node& node, const std::string& visible_text, float font_size);
   void set_caret_from_x(Node& node, float x);
   void collect_subtree(PnNodeId id, std::vector<PnNodeId>* ids) const;
 

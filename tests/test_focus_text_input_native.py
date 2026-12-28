@@ -119,3 +119,52 @@ def test_focus_navigation_keyboard_activation_and_text_input_editing() -> None:
             context.frame()
         finally:
             builder.close()
+
+
+def test_text_input_scrolls_horizontally_to_keep_caret_visible() -> None:
+    value = Signal("")
+    editor = TextInput(value, width=160, font_size=16)
+    with native_window_context(300, 120) as (context, _window):
+        builder = UiBuilder(context, post=lambda fn: fn(), changed=lambda: None)
+        try:
+            builder.attach(NativeView(lambda: editor))
+            context.frame()
+            box = context.node_bounds(next(iter(builder._elements)))
+            inner_left = box["x"] + 8
+            inner_right = box["x"] + box["width"] - 8
+
+            context.pointer(POINTER_DOWN, inner_left + 5, box["y"] + box["height"] / 2, 1)
+            context.pointer(POINTER_UP, inner_left + 5, box["y"] + box["height"] / 2, 1)
+            drain(context, builder)
+
+            context.text("0123456789" * 12)
+            context.frame()
+            caret = context.caret_rect(next(iter(builder._elements)))
+            assert inner_left - 0.1 <= caret["x"] <= inner_right + 0.1
+
+            context.key(36)
+            context.frame()
+            home_caret = context.caret_rect(next(iter(builder._elements)))
+            assert abs(home_caret["x"] - inner_left) < 1.5
+
+            context.key(35)
+            context.frame()
+            end_caret = context.caret_rect(next(iter(builder._elements)))
+            assert end_caret["x"] >= home_caret["x"] + 50
+            assert end_caret["x"] <= inner_right + 0.1
+
+            context.composition("nihao", 5)
+            context.frame()
+            ime_caret = context.caret_rect(next(iter(builder._elements)))
+            assert inner_left - 0.1 <= ime_caret["x"] <= inner_right + 0.1
+            context.composition("", 0)
+
+            click_x = inner_left + 30
+            context.pointer(POINTER_DOWN, click_x, box["y"] + box["height"] / 2, 1)
+            context.pointer(POINTER_UP, click_x, box["y"] + box["height"] / 2, 1)
+            drain(context, builder)
+            context.frame()
+            click_caret = context.caret_rect(next(iter(builder._elements)))
+            assert abs(click_caret["x"] - click_x) < 14.0
+        finally:
+            builder.close()

@@ -23,6 +23,8 @@ class MetalRenderer final : public Renderer {
   void fill_rect(const Rect& rect, const Color& color, float radius) override;
   void draw_text(const std::string& text, const Rect& rect, float font_size,
                  const Color& color, bool centered) override;
+  void push_clip(const Rect& rect) override;
+  void pop_clip() override;
   PnStatus end_frame() override;
   PnStatus capture_png(const char* path) override;
   void request_redraw() override;

@@ -30,6 +30,8 @@ class Win32Renderer final : public Renderer {
   void fill_rect(const Rect& rect, const Color& color, float radius) override;
   void draw_text(const std::string& text, const Rect& rect, float font_size,
                  const Color& color, bool centered) override;
+  void push_clip(const Rect& rect) override;
+  void pop_clip() override;
   PnStatus end_frame() override;
   PnStatus capture_png(const char* path) override;
   void request_redraw() override;
@@ -41,6 +43,7 @@ class Win32Renderer final : public Renderer {
   void set_brush(const Color& color);
 
   HWND hwnd_;
+  int clip_depth_ = 0;
   uint32_t width_px_ = 1;
   uint32_t height_px_ = 1;
   float scale_ = 1;

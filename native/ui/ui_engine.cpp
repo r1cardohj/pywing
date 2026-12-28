@@ -885,43 +885,51 @@ void Engine::paint(Node& node) {
                          background, 5);
     float text_y = node.bounds.y + std::max(4.0f, (node.bounds.height - font_size * 1.2f) / 2);
     float text_h = font_size * 1.25f;
+    float inner_x = node.bounds.x + 8.0f;
+    float visible_w = std::max(1.0f, node.bounds.width - 16.0f);
+    if (!focused) node.text_scroll = 0.0f;
     CompositionDisplay display = composition_display(node);
+    update_text_scroll(node, display.text, font_size);
+    float scroll = node.text_scroll;
     bool has_composition = !node.composition.empty();
+    renderer_->push_clip(Rect{inner_x, node.bounds.y + 2.0f, visible_w,
+                              std::max(1.0f, node.bounds.height - 4.0f)});
     if (has_selection(node) && !has_composition && !display.text.empty()) {
       size_t start = std::min(node.caret, node.anchor);
       size_t end = std::max(node.caret, node.anchor);
-      Size before = renderer_->measure_text(display.text.substr(0, start), font_size, 10000);
-      Size selected = renderer_->measure_text(display.text.substr(start, end - start), font_size, 10000);
-      renderer_->fill_rect(Rect{node.bounds.x + 8 + before.width, text_y, selected.width, text_h},
+      Size before = renderer_->measure_text(display.text.substr(0, start), font_size, 100000);
+      Size selected = renderer_->measure_text(display.text.substr(start, end - start), font_size, 100000);
+      renderer_->fill_rect(Rect{inner_x - scroll + before.width, text_y, selected.width, text_h},
                            Color{0.75f, 0.86f, 1, 1}, 0);
     }
     if (!display.text.empty()) {
+      Size full = renderer_->measure_text(display.text, font_size, 1000000);
       renderer_->draw_text(display.text,
-                           Rect{node.bounds.x + 8, text_y, node.bounds.width - 16, text_h},
+                           Rect{inner_x - scroll, text_y, std::max(visible_w, full.width + 32.0f), text_h},
                            font_size, color(node, kPropColor, Color{0.06f, 0.09f, 0.16f, 1}), false);
     } else {
       renderer_->draw_text(placeholder(node),
-                           Rect{node.bounds.x + 8, text_y, node.bounds.width - 16, text_h},
+                           Rect{inner_x, text_y, visible_w, text_h},
                            font_size, Color{0.58f, 0.64f, 0.72f, 1}, false);
     }
     if (has_composition) {
       Size underline_before = renderer_->measure_text(
-          display.text.substr(0, display.underline_start), font_size, 10000);
+          display.text.substr(0, display.underline_start), font_size, 100000);
       Size underline = renderer_->measure_text(
           display.text.substr(display.underline_start,
                               display.underline_end - display.underline_start),
-          font_size, 10000);
+          font_size, 100000);
       renderer_->fill_rect(
-          Rect{node.bounds.x + 8 + underline_before.width, text_y + text_h - 1,
+          Rect{inner_x - scroll + underline_before.width, text_y + text_h - 1,
                underline.width, 1.2f},
           Color{0.15f, 0.39f, 0.92f, 1}, 0);
     }
     if (focused && (has_composition || !has_selection(node))) {
-      Size before = renderer_->measure_text(display.text.substr(0, display.caret), font_size, 10000);
-      float x = std::min(node.bounds.x + node.bounds.width - 10.0f,
-                         node.bounds.x + 8.0f + before.width);
+      Size before = renderer_->measure_text(display.text.substr(0, display.caret), font_size, 100000);
+      float x = std::clamp(inner_x - scroll + before.width, inner_x, inner_x + visible_w - 1.5f);
       renderer_->fill_rect(Rect{x, text_y, 1.5f, text_h}, Color{0.15f, 0.39f, 0.92f, 1}, 0);
     }
+    renderer_->pop_clip();
   } else if (node.kind == kText) {
     renderer_->draw_text(text(node), node.bounds,
                          static_cast<float>(number(node, kPropFontSize, 16)),
@@ -1121,22 +1129,45 @@ void Engine::queue_key(Node& node, uint32_t key, uint32_t modifiers,
   }
 }
 
+void Engine::update_text_scroll(Node& node, const std::string& visible_text, float font_size) {
+  float visible_w = std::max(1.0f, node.bounds.width - 16.0f);
+  size_t caret_offset = std::min(node.caret, visible_text.size());
+  if (!node.composition.empty()) {
+    CompositionDisplay display = composition_display(node);
+    caret_offset = std::min(display.caret, visible_text.size());
+  }
+  float caret_px =
+      renderer_->measure_text(visible_text.substr(0, caret_offset), font_size, 1000000).width;
+  float text_px = renderer_->measure_text(visible_text, font_size, 1000000).width;
+  float max_scroll = std::max(0.0f, text_px - visible_w);
+  node.text_scroll = std::clamp(node.text_scroll, 0.0f, max_scroll);
+  if (caret_px - node.text_scroll > visible_w - 2.0f) {
+    node.text_scroll = std::min(max_scroll, caret_px - visible_w + 4.0f);
+  } else if (caret_px - node.text_scroll < 0.0f) {
+    node.text_scroll = std::clamp(std::max(0.0f, caret_px - 4.0f), 0.0f, max_scroll);
+  }
+}
+
 void Engine::set_caret_from_x(Node& node, float x) {
   if (node.kind != kTextInput) return;
   const std::string content = text(node);
+  const std::string visible_text = composition_display(node).text;
   float font_size = static_cast<float>(number(node, kPropFontSize, 16));
-  float target_x = x - (node.bounds.x + 8.0f);
+  update_text_scroll(node, visible_text, font_size);
+  float target_x = x - (node.bounds.x + 8.0f - node.text_scroll);
   size_t best = 0;
   float best_distance = std::numeric_limits<float>::infinity();
-  for (size_t offset = 0;; offset = next_utf8(content, offset)) {
-    float width = renderer_->measure_text(content.substr(0, offset), font_size, 100000).width;
+  for (size_t offset = 0;; offset = next_utf8(visible_text, offset)) {
+    float width =
+        renderer_->measure_text(visible_text.substr(0, offset), font_size, 1000000).width;
     float distance = std::abs(width - target_x);
     if (distance < best_distance) {
       best_distance = distance;
       best = offset;
     }
-    if (offset >= content.size()) break;
+    if (offset >= visible_text.size()) break;
   }
+  best = std::min(best, content.size());
   node.caret = node.anchor = best;
   paint_dirty_ = true;
 }
@@ -1340,16 +1371,18 @@ std::string Engine::snapshot_json(bool full) {
 PnStatus Engine::caret_rect(PnNodeId id, PnUiRect* out, PnUiError* error) {
   if (!out) return fail(error, PN_E_INVALID_ARGUMENT, 0, "missing caret output");
   layout();
-  const Node* node = find(id);
+  Node* node = find(id);
   if (!node || node->kind != kTextInput) {
     return fail(error, PN_E_INVALID_ARGUMENT, 0, "node is not a text input");
   }
   float font_size = static_cast<float>(number(*node, kPropFontSize, 16));
   CompositionDisplay display = composition_display(*node);
-  float offset = renderer_->measure_text(display.text.substr(0, display.caret), font_size, 100000).width;
+  update_text_scroll(*node, display.text, font_size);
+  float offset = renderer_->measure_text(display.text.substr(0, display.caret), font_size, 1000000).width;
   float y = node->bounds.y + std::max(4.0f, (node->bounds.height - font_size * 1.2f) / 2);
-  out->x = std::min(node->bounds.x + node->bounds.width - 10.0f,
-                    node->bounds.x + 8.0f + offset);
+  float inner_x = node->bounds.x + 8.0f;
+  float visible_w = std::max(1.0f, node->bounds.width - 16.0f);
+  out->x = std::clamp(inner_x + offset - node->text_scroll, inner_x, inner_x + visible_w - 2.0f);
   out->y = y;
   out->width = 2;
   out->height = font_size * 1.25f;
