@@ -6,13 +6,29 @@ import ctypes
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
+import pywing
 from pywing.ui.native import NativeUi, NativeUiContext
 
 if sys.platform == "win32":
-    from pywing.platforms.win.native import DLL_PATH as NATIVE_LIB_PATH
+    NATIVE_LIB_PATH = (
+        Path(pywing.__file__).resolve().parent
+        / "platforms"
+        / "win"
+        / "bin"
+        / "pywing_native.dll"
+    )
+elif sys.platform == "darwin":
+    NATIVE_LIB_PATH = (
+        Path(pywing.__file__).resolve().parent
+        / "platforms"
+        / "mac"
+        / "bin"
+        / "pywing_native.dylib"
+    )
 else:
-    from pywing.platforms.mac.native_ui import DYLIB_PATH as NATIVE_LIB_PATH
+    NATIVE_LIB_PATH = Path("/nonexistent/pywing-native-ui")
 
 NATIVE_UI_AVAILABLE = sys.platform in ("win32", "darwin") and NATIVE_LIB_PATH.is_file()
 

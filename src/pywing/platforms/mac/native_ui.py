@@ -13,8 +13,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import objc
-
 from pywing.automation_driver import (
     register_automation_driver,
     unregister_automation_driver,
@@ -86,6 +84,8 @@ class NativeUiBackend:
         self.scale = scale
         self.context: NativeUiContext | None = None
         self._callback: Any = None
+        import objc
+
         _trace("mac-native-backend-create-context-begin")
         self.context = load_native_ui().create(
             objc.pyobjc_id(window), max(1, width), max(1, height), scale
