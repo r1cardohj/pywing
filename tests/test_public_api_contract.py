@@ -40,6 +40,7 @@ EXPERIMENTAL_TOP_LEVEL = {
     "For",
     "NativeView",
     "Row",
+    "Scroll",
     "Show",
     "Signal",
     "SplashOptions",

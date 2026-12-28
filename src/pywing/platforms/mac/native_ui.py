@@ -35,6 +35,7 @@ from pywing.ui.native import (
     VIEW_POINTER_UP,
     VIEW_RESIZE,
     VIEW_TEXT,
+    VIEW_WHEEL,
     NativeUi,
     NativeUiContext,
     NativeUiError,
@@ -164,6 +165,8 @@ class NativeUiBackend:
             feedback = self.context.composition(
                 self._decode_text(text_pointer, text_size), key
             )
+        elif event_type == VIEW_WHEEL:
+            feedback = self.context.wheel(x, y, w, h, modifiers)
         else:
             return
         self.drain_events()

@@ -52,6 +52,8 @@ class WindowFactoryMixin:
                 win32con.WM_LBUTTONDOWN,
                 win32con.WM_LBUTTONUP,
                 win32con.WM_CAPTURECHANGED,
+                win32con.WM_MOUSEWHEEL,
+                win32con.WM_MOUSEHWHEEL,
                 win32con.WM_KEYDOWN,
                 win32con.WM_KEYUP,
                 win32con.WM_CHAR,

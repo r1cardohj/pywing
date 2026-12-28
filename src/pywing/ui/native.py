@@ -30,6 +30,7 @@ FEEDBACK_RELEASE_POINTER = 1 << 4
 
 FEATURE_CLIPBOARD = 1 << 0
 FEATURE_UNDO = 1 << 1
+FEATURE_SCROLL = 1 << 2
 
 VIEW_DRAW = 1
 VIEW_RESIZE = 2
@@ -262,6 +263,21 @@ class NativeUiContext:
             text=PnUiString(c.addressof(buffer), len(encoded)),
         )
         return self._send_input(event, "UI text input")
+
+    def wheel(
+        self, x: float, y: float, delta_x: float, delta_y: float, modifiers: int = 0
+    ) -> PnUiFeedback:
+        event = PnUiInputEvent(
+            struct_size=c.sizeof(PnUiInputEvent),
+            type=5,  # PN_INPUT_WHEEL
+            timestamp_ns=time.monotonic_ns(),
+            x=x,
+            y=y,
+            delta_x=delta_x,
+            delta_y=delta_y,
+            modifiers=modifiers,
+        )
+        return self._send_input(event, "UI wheel input")
 
     def composition(self, text: str, cursor: int) -> PnUiFeedback:
         encoded = text.encode("utf-8")
@@ -529,6 +545,7 @@ class NativeUi:
 
 __all__ = [
     "FEATURE_CLIPBOARD",
+    "FEATURE_SCROLL",
     "FEATURE_UNDO",
     "FEEDBACK_CAPTURE_POINTER",
     "FEEDBACK_HANDLED",

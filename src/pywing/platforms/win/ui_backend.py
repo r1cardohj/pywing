@@ -135,6 +135,27 @@ class NativeUiBackend:
             feedback = self.context.key(
                 int(wparam), modifiers, down=message == win32con.WM_KEYDOWN
             )
+        elif message in (win32con.WM_MOUSEWHEEL, win32con.WM_MOUSEHWHEEL):
+            point = win32gui.ScreenToClient(
+                self.hwnd, (_coordinate(lparam), _coordinate(lparam >> 16))
+            )
+            wheel_delta = _coordinate(int(wparam) >> 16)
+            if message == win32con.WM_MOUSEWHEEL:
+                feedback = self.context.wheel(
+                    point[0] / self.scale,
+                    point[1] / self.scale,
+                    0.0,
+                    -wheel_delta * 0.4,
+                    self._modifiers(),
+                )
+            else:
+                feedback = self.context.wheel(
+                    point[0] / self.scale,
+                    point[1] / self.scale,
+                    wheel_delta * 0.4,
+                    0.0,
+                    self._modifiers(),
+                )
         elif message == win32con.WM_CHAR:
             unit = int(wparam)
             if unit < 32 or unit == 127:

@@ -1,4 +1,4 @@
-from pywing.ui.elements import Button, Column, Element, Row, Text, TextInput
+from pywing.ui.elements import Button, Column, Element, Row, Scroll, Text, TextInput
 from pywing.ui.signal import Binding, Signal
 from pywing.ui.structure import For, Show
 from pywing.ui.view import NativeView
@@ -11,6 +11,7 @@ __all__ = [
     "For",
     "NativeView",
     "Row",
+    "Scroll",
     "Show",
     "Signal",
     "Text",

@@ -21,6 +21,7 @@ _EXPORTS = {
     "MenuItem": ("pywing.menu", "MenuItem"),
     "NativeView": ("pywing.ui", "NativeView"),
     "Row": ("pywing.ui", "Row"),
+    "Scroll": ("pywing.ui", "Scroll"),
     "Show": ("pywing.ui", "Show"),
     "Signal": ("pywing.ui", "Signal"),
     "SplashOptions": ("pywing.splash", "SplashOptions"),

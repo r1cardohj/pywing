@@ -31,6 +31,7 @@ typedef uint64_t PnNodeId;
 
 #define PN_UI_FEATURE_CLIPBOARD (1u << 0)
 #define PN_UI_FEATURE_UNDO (1u << 1)
+#define PN_UI_FEATURE_SCROLL (1u << 2)
 
 #define PN_FEEDBACK_HANDLED (1u << 0)
 #define PN_FEEDBACK_NEEDS_FRAME (1u << 1)

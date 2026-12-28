@@ -15,6 +15,7 @@ constexpr uint32_t kColumn = 1;
 constexpr uint32_t kText = 2;
 constexpr uint32_t kButton = 3;
 constexpr uint32_t kTextInput = 4;
+constexpr uint32_t kScroll = 5;
 constexpr uint32_t kEventClick = 1 << 0;
 constexpr uint32_t kEventChange = 1 << 1;
 constexpr uint32_t kEventSubmit = 1 << 2;
@@ -52,6 +53,8 @@ constexpr uint32_t kPropFontSize = 0x0301;
 constexpr uint32_t kPropPlaceholder = 0x0302;
 constexpr uint32_t kPropFocusable = 0x0501;
 constexpr uint32_t kPropReadOnly = 0x0502;
+constexpr uint32_t kPropScrollAxis = 0x0600;
+constexpr uint32_t kPropShowScrollbar = 0x0601;
 
 constexpr uint32_t kAlignStart = 0;
 constexpr uint32_t kAlignCenter = 1;
@@ -331,6 +334,14 @@ bool contains(const Rect& rect, float x, float y) {
          y < rect.y + rect.height;
 }
 
+Rect intersect_rect(const Rect& a, const Rect& b) {
+  float x0 = std::max(a.x, b.x);
+  float y0 = std::max(a.y, b.y);
+  float x1 = std::min(a.x + a.width, b.x + b.width);
+  float y1 = std::min(a.y + a.height, b.y + b.height);
+  return Rect{x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
+}
+
 Color shade(Color value, float multiplier) {
   value.r = std::clamp(value.r * multiplier, 0.0f, 1.0f);
   value.g = std::clamp(value.g * multiplier, 0.0f, 1.0f);
@@ -456,7 +467,8 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
     const Operation& op = operations[index];
     if (op.opcode == 1) {
       if (op.node <= PN_UI_ROOT_ID || alive.count(op.node) ||
-          (op.kind != kColumn && op.kind != kText && op.kind != kButton && op.kind != kTextInput)) {
+          (op.kind != kColumn && op.kind != kText && op.kind != kButton &&
+           op.kind != kTextInput && op.kind != kScroll)) {
         return fail(error, PN_E_INVALID_TRANSACTION, static_cast<uint32_t>(index),
                     "invalid node creation");
       }
@@ -597,6 +609,13 @@ Size Engine::measure(Node& node, float available_width, float available_height) 
       desired.width = std::max(180.0f, desired.width + 32);
       desired.height = std::max(36.0f, desired.height + 16);
     }
+  } else if (node.kind == kScroll) {
+    Insets padding = insets(node, kPropPadding);
+    float inner_w = std::max(0.0f, available_width - padding.left - padding.right);
+    float inner_h = std::max(0.0f, available_height - padding.top - padding.bottom);
+    Size content = measure_scroll_content(node, inner_w, inner_h);
+    desired.width = content.width + padding.left + padding.right;
+    desired.height = content.height + padding.top + padding.bottom;
   } else {
     uint32_t direction = enumeration(node, kPropDirection, 0);
     bool horizontal = direction == 1 || direction == 3;
@@ -635,6 +654,10 @@ Size Engine::measure(Node& node, float available_width, float available_height) 
 
 void Engine::arrange(Node& node, const Rect& bounds) {
   node.bounds = bounds;
+  if (node.kind == kScroll) {
+    arrange_scroll(node, bounds);
+    return;
+  }
   if (node.kind != kColumn) return;
   uint32_t direction = enumeration(node, kPropDirection, 0);
   bool horizontal = direction == 1 || direction == 3;
@@ -858,9 +881,159 @@ void Engine::layout() {
   layout_dirty_ = false;
 }
 
+Size Engine::measure_scroll_content(Node& node, float viewport_w, float viewport_h) {
+  uint32_t axis = enumeration(node, kPropScrollAxis, 0);
+  bool horizontal = axis == 1;
+  float child_aw = axis == 0 ? viewport_w : 1000000.0f;
+  float child_ah = axis == 1 ? viewport_h : 1000000.0f;
+  float total_w = 0, total_h = 0;
+  for (PnNodeId id : node.children) {
+    Node* child = find(id);
+    if (!child || !boolean(*child, kPropVisible, true)) continue;
+    Size s = measure(*child, child_aw, child_ah);
+    Insets m = insets(*child, kPropMargin);
+    if (horizontal) {
+      total_w += s.width + m.left + m.right;
+      total_h = std::max(total_h, s.height + m.top + m.bottom);
+    } else {
+      total_w = std::max(total_w, s.width + m.left + m.right);
+      total_h += s.height + m.top + m.bottom;
+    }
+  }
+  return Size{total_w, total_h};
+}
+
+void Engine::arrange_scroll(Node& node, const Rect& bounds) {
+  node.bounds = bounds;
+  uint32_t axis = enumeration(node, kPropScrollAxis, 0);
+  bool horizontal = axis == 1;
+  Insets padding = insets(node, kPropPadding);
+  Rect inner{bounds.x + padding.left, bounds.y + padding.top,
+             std::max(0.0f, bounds.width - padding.left - padding.right),
+             std::max(0.0f, bounds.height - padding.top - padding.bottom)};
+
+  struct Placed {
+    Node* node;
+    float x, y, w, h;
+  };
+  std::vector<Placed> placed;
+  float content_w = 0, content_h = 0, cursor = 0;
+  for (PnNodeId id : node.children) {
+    Node* child = find(id);
+    if (!child || !boolean(*child, kPropVisible, true)) continue;
+    Length wl = length(*child, kPropWidth);
+    Length hl = length(*child, kPropHeight);
+    float w = child->measured.width, h = child->measured.height;
+    Insets m = insets(*child, kPropMargin);
+    if (horizontal) {
+      if (hl.kind == 0 || hl.kind == 3) {
+        h = constrain_size(*child, inner.height - m.top - m.bottom, inner.height,
+                           kPropMinHeight, kPropMaxHeight);
+      }
+      content_w += w + m.left + m.right;
+      content_h = std::max(content_h, h + m.top + m.bottom);
+      placed.push_back(Placed{child, inner.x + m.left + cursor, inner.y + m.top, w, h});
+      cursor += w + m.left + m.right;
+    } else {
+      if (wl.kind == 0 || wl.kind == 3) {
+        w = constrain_size(*child, inner.width - m.left - m.right, inner.width,
+                           kPropMinWidth, kPropMaxWidth);
+      }
+      content_w = std::max(content_w, w + m.left + m.right);
+      content_h += h + m.top + m.bottom;
+      placed.push_back(Placed{child, inner.x + m.left, inner.y + m.top + cursor, w, h});
+      cursor += h + m.top + m.bottom;
+    }
+  }
+
+  node.content_size = Size{content_w, content_h};
+  float max_sx = std::max(0.0f, content_w - inner.width);
+  float max_sy = std::max(0.0f, content_h - inner.height);
+  node.scroll_x = std::clamp(node.scroll_x, 0.0f, max_sx);
+  node.scroll_y = std::clamp(node.scroll_y, 0.0f, max_sy);
+
+  for (const Placed& item : placed) {
+    arrange(*item.node, Rect{item.x - node.scroll_x, item.y - node.scroll_y, item.w, item.h});
+  }
+}
+
+void Engine::paint_scrollbars(Node& node, const Rect& inner) {
+  if (!boolean(node, kPropShowScrollbar, true)) return;
+  Color thumb{0.45f, 0.48f, 0.52f, 0.55f};
+  if (node.content_size.height > inner.height + 1.0f && inner.height > 8.0f) {
+    float max_s = std::max(0.0f, node.content_size.height - inner.height);
+    float thumb_h = std::max(24.0f, inner.height * inner.height / node.content_size.height);
+    float frac = max_s > 0.0f ? std::clamp(node.scroll_y / max_s, 0.0f, 1.0f) : 0.0f;
+    float x = inner.x + inner.width - 6.0f;
+    float y = inner.y + (inner.height - thumb_h) * frac;
+    renderer_->fill_rect(Rect{x, y, 4.0f, thumb_h}, thumb, 2.0f);
+  }
+  if (node.content_size.width > inner.width + 1.0f && inner.width > 8.0f) {
+    float max_s = std::max(0.0f, node.content_size.width - inner.width);
+    float thumb_w = std::max(24.0f, inner.width * inner.width / node.content_size.width);
+    float frac = max_s > 0.0f ? std::clamp(node.scroll_x / max_s, 0.0f, 1.0f) : 0.0f;
+    float x = inner.x + (inner.width - thumb_w) * frac;
+    float y = inner.y + inner.height - 6.0f;
+    renderer_->fill_rect(Rect{x, y, thumb_w, 4.0f}, thumb, 2.0f);
+  }
+}
+
+bool Engine::scroll_wheel(Node& node, float x, float y, const Rect& clip, float dx,
+                          float dy) {
+  if (!boolean(node, kPropVisible, true)) return false;
+  Rect visible = intersect_rect(clip, node.bounds);
+  if (visible.width <= 0 || visible.height <= 0 || !contains(visible, x, y)) return false;
+  const Rect& child_clip = node.kind == kScroll ? visible : clip;
+  for (auto it = node.children.rbegin(); it != node.children.rend(); ++it) {
+    Node* child = find(*it);
+    if (child && scroll_wheel(*child, x, y, child_clip, dx, dy)) return true;
+  }
+  if (node.kind != kScroll) return false;
+
+  uint32_t axis = enumeration(node, kPropScrollAxis, 0);
+  Insets padding = insets(node, kPropPadding);
+  float vw = std::max(1.0f, node.bounds.width - padding.left - padding.right);
+  float vh = std::max(1.0f, node.bounds.height - padding.top - padding.bottom);
+  float use_dx = (axis == 1 || axis == 2) ? dx : 0.0f;
+  float use_dy = (axis == 0 || axis == 2) ? dy : 0.0f;
+  if (axis == 1 && use_dx == 0.0f) use_dx = dy;
+
+  float max_sx = std::max(0.0f, node.content_size.width - vw);
+  float max_sy = std::max(0.0f, node.content_size.height - vh);
+  float next_x = std::clamp(node.scroll_x + use_dx, 0.0f, max_sx);
+  float next_y = std::clamp(node.scroll_y + use_dy, 0.0f, max_sy);
+  if (std::abs(next_x - node.scroll_x) < 0.01f &&
+      std::abs(next_y - node.scroll_y) < 0.01f) {
+    return false;
+  }
+  node.scroll_x = next_x;
+  node.scroll_y = next_y;
+  invalidate_layout();
+  paint_dirty_ = true;
+  return true;
+}
+
 void Engine::paint(Node& node) {
   if (!boolean(node, kPropVisible, true)) return;
   Color background = color(node, kPropBackground, Color{1, 1, 1, 1});
+  if (node.kind == kScroll) {
+    layout();
+    if (property(node, kPropBackground)) {
+      renderer_->fill_rect(node.bounds, background,
+                           static_cast<float>(number(node, kPropRadius, 0)));
+    }
+    Insets padding = insets(node, kPropPadding);
+    Rect inner{node.bounds.x + padding.left, node.bounds.y + padding.top,
+               std::max(0.0f, node.bounds.width - padding.left - padding.right),
+               std::max(0.0f, node.bounds.height - padding.top - padding.bottom)};
+    renderer_->push_clip(inner);
+    for (PnNodeId child_id : node.children) {
+      if (Node* child = find(child_id)) paint(*child);
+    }
+    renderer_->pop_clip();
+    paint_scrollbars(node, inner);
+    return;
+  }
   if (node.kind == kButton) {
     if (node.id == pressed_) background = shade(background, 0.78f);
     else if (node.id == hovered_) background = shade(background, 1.08f);
@@ -1272,11 +1445,15 @@ void Engine::set_caret_from_x(Node& node, float x) {
   paint_dirty_ = true;
 }
 
-Node* Engine::hit_test(Node& node, float x, float y) {
-  if (!boolean(node, kPropVisible, true) || !contains(node.bounds, x, y)) return nullptr;
+Node* Engine::hit_test(Node& node, float x, float y, const Rect& clip) {
+  if (!boolean(node, kPropVisible, true) || !contains(node.bounds, x, y) ||
+      !contains(clip, x, y)) {
+    return nullptr;
+  }
+  Rect child_clip = node.kind == kScroll ? intersect_rect(clip, node.bounds) : clip;
   for (auto it = node.children.rbegin(); it != node.children.rend(); ++it) {
     if (Node* child = find(*it)) {
-      if (Node* hit = hit_test(*child, x, y)) return hit;
+      if (Node* hit = hit_test(*child, x, y, child_clip)) return hit;
     }
   }
   return is_focusable(&node) ? &node : nullptr;
@@ -1284,7 +1461,8 @@ Node* Engine::hit_test(Node& node, float x, float y) {
 
 Node* Engine::hit_test(float x, float y) {
   Node* root = find(root_child_);
-  return root ? hit_test(*root, x, y) : nullptr;
+  Rect bounds{0, 0, width_px_ / scale_, height_px_ / scale_};
+  return root ? hit_test(*root, x, y, bounds) : nullptr;
 }
 
 PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
@@ -1300,7 +1478,19 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
   PnNodeId previous_focus = focused_;
   Node* hit = hit_test(event->x, event->y);
 
-  if (event->type == PN_INPUT_POINTER_MOVE) {
+  if (event->type == PN_INPUT_WHEEL) {
+    float dx = event->delta_x, dy = event->delta_y;
+    if ((event->modifiers & kModShift) != 0 && dx == 0.0f) {
+      dx = dy;
+      dy = 0.0f;
+    }
+    if (Node* root_node = find(root_child_)) {
+      Rect bounds{0, 0, width_px_ / scale_, height_px_ / scale_};
+      if (scroll_wheel(*root_node, event->x, event->y, bounds, dx, dy)) {
+        feedback->flags |= PN_FEEDBACK_HANDLED;
+      }
+    }
+  } else if (event->type == PN_INPUT_POINTER_MOVE) {
     hovered_ = hit ? hit->id : 0;
     if (selecting_) {
       Node* selected_node = find(selecting_);
@@ -1439,6 +1629,7 @@ std::string Engine::snapshot_json(bool full) {
     const char* role = node->kind == kButton ? "button"
                        : node->kind == kText ? "text"
                        : node->kind == kTextInput ? "textbox"
+                       : node->kind == kScroll   ? "scroll"
                                                  : "group";
     if (!first) out.push_back(',');
     first = false;
@@ -1475,6 +1666,10 @@ std::string Engine::snapshot_json(bool full) {
     out.append(focused_ == node->id ? "true" : "false");
     out.append(",\"composing\":");
     out.append(node->composition.empty() ? "false" : "true");
+    out.append(",\"scroll_x\":");
+    out.append(std::to_string(node->scroll_x));
+    out.append(",\"scroll_y\":");
+    out.append(std::to_string(node->scroll_y));
     out.push_back('}');
     for (PnNodeId child : node->children) write_node(find(child), depth + 1);
   };

@@ -405,12 +405,17 @@ uint32_t key_for_selector(SEL selector) {
 
 - (void)scrollWheel:(NSEvent*)event {
   NSPoint point = [self logicalPoint:event];
+  // Trackpad deltas are already in points; line-based mouse deltas need scaling.
+  // Negative scrollingDelta means content moves up (offset increases), matching
+  // NSScrollView's scroll offset convention.
+  float factor = event.hasPreciseScrollingDeltas ? 1.0f : 16.0f;
   ViewEvent input;
   input.type = ViewEventType::kWheel;
   input.x = point.x;
   input.y = point.y;
-  input.w = event.scrollingDeltaX;
-  input.h = event.scrollingDeltaY;
+  input.w = static_cast<float>(-event.scrollingDeltaX) * factor;
+  input.h = static_cast<float>(-event.scrollingDeltaY) * factor;
+  input.modifiers = modifier_flags(event.modifierFlags);
   [self emit:input];
 }
 

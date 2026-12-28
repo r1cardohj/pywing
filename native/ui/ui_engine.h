@@ -73,6 +73,9 @@ struct Node {
   float text_scroll = 0;
   std::vector<TextSnapshot> undo_stack;
   std::vector<TextSnapshot> redo_stack;
+  float scroll_x = 0;
+  float scroll_y = 0;
+  Size content_size;
   Rect bounds;
   Size measured;
 };
@@ -137,10 +140,14 @@ class Engine {
   Size measure(Node& node, float available_width, float available_height);
   void arrange(Node& node, const Rect& bounds);
   void paint(Node& node);
+  void paint_scrollbars(Node& node, const Rect& inner);
+  void arrange_scroll(Node& node, const Rect& bounds);
+  Size measure_scroll_content(Node& node, float viewport_w, float viewport_h);
+  bool scroll_wheel(Node& node, float x, float y, const Rect& clip, float dx, float dy);
   Node* find(PnNodeId id);
   const Node* find(PnNodeId id) const;
   Node* hit_test(float x, float y);
-  Node* hit_test(Node& node, float x, float y);
+  Node* hit_test(Node& node, float x, float y, const Rect& clip);
   bool is_button(const Node* node) const;
   bool is_focusable(const Node* node) const;
   void set_focus(PnNodeId id);

@@ -338,3 +338,66 @@ class TextInput(Element):
             self.handlers["blur"] = on_blur
         if on_key is not None:
             self.handlers["key"] = on_key
+
+
+class Scroll(Element):
+    """Clipped scroll container with vertical, horizontal or two-axis scrolling."""
+
+    kind = p.NodeKind.SCROLL
+
+    def __init__(
+        self,
+        *children: Element | Iterable[Element],
+        orientation: str = "vertical",
+        width: float | str | p.Length | None = "fill",
+        height: float | str | p.Length | None = "fill",
+        padding: float | tuple[float, ...] | p.Insets = 0,
+        background: str | p.Color | None = None,
+        show_scrollbar: bool = True,
+        margin: float | tuple[float, ...] | p.Insets = 0,
+        min_width: float | str | p.Length | None = None,
+        min_height: float | str | p.Length | None = None,
+        max_width: float | str | p.Length | None = None,
+        max_height: float | str | p.Length | None = None,
+        flex_grow: float | None = None,
+        flex_shrink: float = 1,
+        flex_basis: float | str | p.Length | None = None,
+        align_self: str = "auto",
+    ) -> None:
+        super().__init__()
+        axes = {
+            "vertical": p.SCROLL_VERTICAL,
+            "horizontal": p.SCROLL_HORIZONTAL,
+            "both": p.SCROLL_BOTH,
+        }
+        if orientation not in axes:
+            raise ValueError("orientation must be vertical, horizontal or both")
+        if len(children) == 1 and isinstance(children[0], Element):
+            self.children = (children[0],)
+        elif children:
+            self.children = (Column(*children),)
+        else:
+            self.children = ()
+
+        self._property(p.PROP_SCROLL_AXIS, axes[orientation])
+        self._property(p.PROP_SHOW_SCROLLBAR, bool(show_scrollbar))
+        self._property(p.PROP_WIDTH, p.length(width))
+        self._property(p.PROP_HEIGHT, p.length(height))
+        self._property(p.PROP_PADDING, p.insets(padding))
+        if background is not None:
+            self._property(p.PROP_BACKGROUND, p.color(background))
+        if flex_basis is None and flex_grow is None and height == "fill":
+            flex_grow = 1.0
+            flex_basis = 0
+        _set_item_constraints(
+            self,
+            margin=margin,
+            min_width=min_width,
+            min_height=min_height,
+            max_width=max_width,
+            max_height=max_height,
+            flex_grow=flex_grow,
+            flex_shrink=flex_shrink,
+            flex_basis=flex_basis,
+            align_self=align_self,
+        )

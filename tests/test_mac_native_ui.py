@@ -17,6 +17,7 @@ from pywing.ui.native import (
     VIEW_POINTER_DOWN,
     VIEW_POINTER_UP,
     VIEW_TEXT,
+    VIEW_WHEEL,
 )
 from pywing.ui.protocol import EventType
 
@@ -431,3 +432,20 @@ def test_mac_menu_clipboard_and_undo_selectors() -> None:
             backend.destroy()
         finally:
             window.close()
+
+
+def test_mac_view_wheel_event_forwarded_to_engine_wheel() -> None:
+    calls = []
+    feedback = type("Fb", (), {"flags": 0})()
+
+    class FakeContext:
+        def wheel(self, x, y, dx, dy, modifiers):
+            calls.append((x, y, dx, dy, modifiers))
+            return feedback
+
+        def next_event(self):
+            return None
+
+    backend = _make_backend(FakeContext())
+    backend._on_view_event(None, VIEW_WHEEL, 15.0, 25.0, 4.5, -32.0, 0, 1, None, 0)
+    assert calls == [(15.0, 25.0, 4.5, -32.0, 1)]
