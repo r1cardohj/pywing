@@ -102,6 +102,7 @@ class WebViewMixin:
             if state is not None:
                 state.page_ready = False
 
+    @staticmethod
     def javascript_completed(result, error) -> None:
             if error is not None:
                 logger.error("WKWebView JavaScript delivery failed: %s", error)

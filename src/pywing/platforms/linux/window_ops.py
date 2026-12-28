@@ -178,6 +178,7 @@ class WindowOpsMixin:
             if hints:
                 state.window.set_geometry_hints(None, geom, hints)
 
+    @staticmethod
     def _size_dict(size: tuple[int, int] | None) -> dict[str, int]:
             if size is None:
                 return {"width": 0, "height": 0}
@@ -264,6 +265,7 @@ class WindowOpsMixin:
     def get_theme(self, window=None) -> str:
             return self._state(window).theme
 
+    @staticmethod
     def _apply_theme(window: Gtk.Window, theme: str) -> None:
             settings = Gtk.Settings.get_default()
             if settings is None:
@@ -291,6 +293,7 @@ class WindowOpsMixin:
     def is_visible(self, window=None) -> bool:
             return bool(self._state(window).window.get_visible())
 
+    @staticmethod
     def _monitor_dict(monitor) -> dict[str, Any] | None:
             if monitor is None:
                 return None

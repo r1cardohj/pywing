@@ -20,6 +20,7 @@ logger = logging.getLogger("pywing.linux")
 
 
 class WebViewMixin:
+    @staticmethod
     def _js_result_to_text(result) -> str:
             try:
                 value = result.get_js_value()
@@ -83,6 +84,7 @@ class WebViewMixin:
             decision.ignore()
             return True
 
+    @staticmethod
     def _policy_uri(decision) -> str | None:
             try:
                 action = decision.get_navigation_action()
@@ -92,6 +94,7 @@ class WebViewMixin:
             except Exception:  # noqa: BLE001
                 return None
 
+    @staticmethod
     def _policy_is_main_frame(decision) -> bool:
             checker = getattr(decision, "is_main_frame", None)
             if callable(checker):

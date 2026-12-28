@@ -77,6 +77,7 @@ class MenuTrayMixin:
             ns_app.setWindowsMenu_(window_menu)
             ns_app.setMainMenu_(main_menu)
 
+    @staticmethod
     def _find_menu_item(pairs, name: str):
             for position, entry, item in pairs:
                 if entry is None or item.submenu() is None:
@@ -85,6 +86,7 @@ class MenuTrayMixin:
                     return position, item
             return None, None
 
+    @staticmethod
     def _responder_item(title: str, selector: str, key: str = "", modifiers=None):
             """Menu item with no target: AppKit walks the responder chain.
 

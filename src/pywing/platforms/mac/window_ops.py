@@ -185,6 +185,7 @@ class WindowOpsMixin:
                 )
             )
 
+    @staticmethod
     def _size_dict(size: tuple[int, int] | None) -> dict[str, int]:
             if size is None:
                 return {"width": 0, "height": 0}
