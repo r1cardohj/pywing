@@ -5,6 +5,7 @@ import os
 import queue
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -427,6 +428,7 @@ class MenuActionHandler(NSObject):
     def showAbout_(self, sender) -> None:
         self.host.show_about()
 
+@dataclass
 class WindowState:
     id: int
     options: WindowOptions

@@ -13,7 +13,7 @@ import os
 import queue
 import threading
 import time
-from dataclasses import field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +65,7 @@ def _rgba(rgb: tuple[int, int, int] | None) -> Gdk.RGBA:
         color.parse(f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}")
     return color
 
+@dataclass
 class WindowState:
     id: int
     options: WindowOptions
