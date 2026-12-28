@@ -29,6 +29,9 @@ typedef uint64_t PnNodeId;
 #define PN_UI_ABI_MAJOR 1
 #define PN_UI_ROOT_ID 1
 
+#define PN_UI_FEATURE_CLIPBOARD (1u << 0)
+#define PN_UI_FEATURE_UNDO (1u << 1)
+
 #define PN_FEEDBACK_HANDLED (1u << 0)
 #define PN_FEEDBACK_NEEDS_FRAME (1u << 1)
 #define PN_FEEDBACK_HAS_EVENTS (1u << 2)
@@ -188,6 +191,7 @@ typedef struct PnUiFrameResult {
 } PnUiFrameResult;
 
 PN_EXPORT uint32_t PN_CALL pn_ui_get_abi_major(void);
+PN_EXPORT uint32_t PN_CALL pn_ui_get_features(void);
 
 PN_EXPORT PnStatus PN_CALL pn_ui_create(
     const PnUiContextDesc* desc, PnUiContext** out_context, PnUiError* error);

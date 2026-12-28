@@ -550,6 +550,8 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
       if (op.property == kPropText && target->kind == kTextInput) {
         target->composition.clear();
         target->composition_cursor = 0;
+        target->undo_stack.clear();
+        target->redo_stack.clear();
         target->caret = target->anchor = text(*target).size();
       }
     } else if (op.opcode == 6) {
@@ -1037,6 +1039,7 @@ void Engine::insert_text(Node& node, const std::string& input_text,
     if (ch >= 32 && ch != 127) filtered.push_back(static_cast<char>(ch));
   }
   if (filtered.empty()) return;
+  push_undo(node);
   node.composition.clear();
   node.composition_cursor = 0;
   erase_selection(node);
@@ -1057,15 +1060,56 @@ void Engine::queue_key(Node& node, uint32_t key, uint32_t modifiers,
     std::string& content = node.properties[kPropText].string;
     node.caret = std::min(node.caret, content.size());
     node.anchor = std::min(node.anchor, content.size());
-    if (ctrl && key == 'A') {
+    uint32_t key_upper = (key >= 'a' && key <= 'z') ? key - 32 : key;
+    bool read_only = boolean(node, kPropReadOnly, false);
+    if (ctrl && key_upper == 'A') {
       node.anchor = 0;
       node.caret = content.size();
       handled = true;
+    } else if (ctrl && key_upper == 'C') {
+      if (has_selection(node)) renderer_->set_clipboard_text(selected_text(node));
+      handled = true;
+    } else if (ctrl && key_upper == 'X') {
+      if (!read_only && has_selection(node)) {
+        renderer_->set_clipboard_text(selected_text(node));
+        push_undo(node);
+        erase_selection(node);
+        node.composition.clear();
+        node.composition_cursor = 0;
+        changed = true;
+      }
+      handled = true;
+    } else if (ctrl && key_upper == 'V') {
+      if (!read_only) {
+        std::string filtered;
+        for (unsigned char ch : renderer_->clipboard_text()) {
+          if (ch >= 32 && ch != 127) filtered.push_back(static_cast<char>(ch));
+        }
+        if (!filtered.empty()) {
+          push_undo(node);
+          node.composition.clear();
+          node.composition_cursor = 0;
+          erase_selection(node);
+          content.insert(node.caret, filtered);
+          node.caret = node.anchor = node.caret + filtered.size();
+          changed = true;
+        }
+      }
+      handled = true;
+    } else if (ctrl && key_upper == 'Z') {
+      if (shift) redo_edit(node);
+      else undo_edit(node);
+      handled = true;
+    } else if (ctrl && key_upper == 'Y') {
+      redo_edit(node);
+      handled = true;
     } else if (key == 8) {  // Backspace
-      if (!boolean(node, kPropReadOnly, false)) {
+      if (!read_only) {
         if (has_selection(node)) {
+          push_undo(node);
           changed = erase_selection(node);
         } else if (node.caret > 0) {
+          push_undo(node);
           size_t previous = previous_utf8(content, node.caret);
           content.erase(previous, node.caret - previous);
           node.caret = node.anchor = previous;
@@ -1074,10 +1118,12 @@ void Engine::queue_key(Node& node, uint32_t key, uint32_t modifiers,
         handled = true;
       }
     } else if (key == 46) {  // Delete
-      if (!boolean(node, kPropReadOnly, false)) {
+      if (!read_only) {
         if (has_selection(node)) {
+          push_undo(node);
           changed = erase_selection(node);
         } else if (node.caret < content.size()) {
+          push_undo(node);
           size_t next = next_utf8(content, node.caret);
           content.erase(node.caret, next - node.caret);
           changed = true;
@@ -1148,8 +1194,57 @@ void Engine::update_text_scroll(Node& node, const std::string& visible_text, flo
   }
 }
 
-void Engine::set_caret_from_x(Node& node, float x) {
-  if (node.kind != kTextInput) return;
+void Engine::push_undo(Node& node) {
+  if (node.undo_stack.size() >= 100) node.undo_stack.erase(node.undo_stack.begin());
+  const std::string current = text(node);
+  if (!node.undo_stack.empty() && node.undo_stack.back().text == current) {
+    node.redo_stack.clear();
+    return;
+  }
+  node.undo_stack.push_back(TextSnapshot{current, node.caret, node.anchor});
+  node.redo_stack.clear();
+}
+
+void Engine::undo_edit(Node& node) {
+  if (node.undo_stack.empty() || boolean(node, kPropReadOnly, false)) return;
+  node.redo_stack.push_back(TextSnapshot{text(node), node.caret, node.anchor});
+  TextSnapshot snapshot = node.undo_stack.back();
+  node.undo_stack.pop_back();
+  node.properties[kPropText].type = PN_VALUE_STRING;
+  node.properties[kPropText].string = std::move(snapshot.text);
+  node.caret = std::min(snapshot.caret, node.properties[kPropText].string.size());
+  node.anchor = std::min(snapshot.anchor, node.properties[kPropText].string.size());
+  node.composition.clear();
+  node.composition_cursor = 0;
+  emit_change(node);
+  paint_dirty_ = true;
+}
+
+void Engine::redo_edit(Node& node) {
+  if (node.redo_stack.empty() || boolean(node, kPropReadOnly, false)) return;
+  node.undo_stack.push_back(TextSnapshot{text(node), node.caret, node.anchor});
+  TextSnapshot snapshot = node.redo_stack.back();
+  node.redo_stack.pop_back();
+  node.properties[kPropText].string = std::move(snapshot.text);
+  node.caret = std::min(snapshot.caret, node.properties[kPropText].string.size());
+  node.anchor = std::min(snapshot.anchor, node.properties[kPropText].string.size());
+  node.composition.clear();
+  node.composition_cursor = 0;
+  emit_change(node);
+  paint_dirty_ = true;
+}
+
+std::string Engine::selected_text(const Node& node) const {
+  if (!has_selection(node)) return {};
+  const std::string content = text(node);
+  size_t start = std::min(node.caret, node.anchor);
+  size_t end = std::max(node.caret, node.anchor);
+  start = std::min(start, content.size());
+  end = std::min(end, content.size());
+  return content.substr(start, end - start);
+}
+
+size_t Engine::caret_offset_for_x(Node& node, float x) {
   const std::string content = text(node);
   const std::string visible_text = composition_display(node).text;
   float font_size = static_cast<float>(number(node, kPropFontSize, 16));
@@ -1167,8 +1262,13 @@ void Engine::set_caret_from_x(Node& node, float x) {
     }
     if (offset >= visible_text.size()) break;
   }
-  best = std::min(best, content.size());
-  node.caret = node.anchor = best;
+  return std::min(best, content.size());
+}
+
+void Engine::set_caret_from_x(Node& node, float x) {
+  if (node.kind != kTextInput) return;
+  size_t offset = caret_offset_for_x(node, x);
+  node.caret = node.anchor = offset;
   paint_dirty_ = true;
 }
 
@@ -1202,7 +1302,18 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
 
   if (event->type == PN_INPUT_POINTER_MOVE) {
     hovered_ = hit ? hit->id : 0;
+    if (selecting_) {
+      Node* selected_node = find(selecting_);
+      if (selected_node && selected_node->kind == kTextInput && focused_ == selecting_) {
+        selected_node->caret = caret_offset_for_x(*selected_node, event->x);
+        paint_dirty_ = true;
+        feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_NEEDS_FRAME;
+      } else {
+        selecting_ = 0;
+      }
+    }
   } else if (event->type == PN_INPUT_POINTER_DOWN && event->button == 1) {
+    selecting_ = 0;
     if (hit) {
       set_focus(hit->id);
       hovered_ = hit->id;
@@ -1211,6 +1322,8 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
         feedback->flags |= PN_FEEDBACK_CAPTURE_POINTER;
       } else if (hit->kind == kTextInput) {
         set_caret_from_x(*hit, event->x);
+        selecting_ = hit->id;
+        feedback->flags |= PN_FEEDBACK_CAPTURE_POINTER;
       }
     } else {
       pressed_ = 0;
@@ -1225,8 +1338,12 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
     if (hit && hit->id == activated && source && (source->event_mask & kEventClick)) {
       events_.push_back(EventData{PN_EVENT_CLICK, activated, ++event_sequence_, 0, {}, 0});
     }
+  } else if (event->type == PN_INPUT_POINTER_UP && event->button == 1 && selecting_) {
+    selecting_ = 0;
+    feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_RELEASE_POINTER;
   } else if (event->type == PN_INPUT_POINTER_CANCEL) {
     pressed_ = 0;
+    selecting_ = 0;
     hovered_ = 0;
     feedback->flags |= PN_FEEDBACK_RELEASE_POINTER;
   } else if (event->type == PN_INPUT_KEY_DOWN) {

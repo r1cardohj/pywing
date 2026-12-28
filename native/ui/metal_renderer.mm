@@ -459,13 +459,42 @@ uint32_t key_for_selector(SEL selector) {
   [self emit:input];
 }
 
-- (void)selectAll:(id)sender {
-  (void)sender;
+- (void)sendCommandKey:(uint32_t)key modifiers:(uint32_t)modifiers {
   ViewEvent input;
   input.type = ViewEventType::kKeyDown;
-  input.key = 'A';
-  input.modifiers = 2;  // engine kModCtrl triggers select-all in text inputs
+  input.key = key;
+  input.modifiers = modifiers;
   [self emit:input];
+}
+
+- (void)selectAll:(id)sender {
+  (void)sender;
+  [self sendCommandKey:'A' modifiers:2];  // engine kModCtrl
+}
+
+- (void)copy:(id)sender {
+  (void)sender;
+  [self sendCommandKey:'C' modifiers:2];
+}
+
+- (void)cut:(id)sender {
+  (void)sender;
+  [self sendCommandKey:'X' modifiers:2];
+}
+
+- (void)paste:(id)sender {
+  (void)sender;
+  [self sendCommandKey:'V' modifiers:2];
+}
+
+- (void)undo:(id)sender {
+  (void)sender;
+  [self sendCommandKey:'Z' modifiers:2];
+}
+
+- (void)redo:(id)sender {
+  (void)sender;
+  [self sendCommandKey:'Z' modifiers:2 | 1];  // kModCtrl | kModShift
 }
 
 - (void)doCommandBySelector:(SEL)selector {
@@ -982,6 +1011,20 @@ void MetalRenderer::push_clip(const Rect& rect) {
 
 void MetalRenderer::pop_clip() {
   if (!impl_->clip_stack.empty()) impl_->clip_stack.pop_back();
+}
+
+std::string MetalRenderer::clipboard_text() {
+  NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
+  NSString* string = [pasteboard stringForType:NSPasteboardTypeString];
+  return string && string.UTF8String ? std::string(string.UTF8String) : std::string();
+}
+
+void MetalRenderer::set_clipboard_text(const std::string& text) {
+  NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
+  [pasteboard clearContents];
+  NSString* string =
+      [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding];
+  if (string) [pasteboard setString:string forType:NSPasteboardTypeString];
 }
 
 PnStatus MetalRenderer::end_frame() {

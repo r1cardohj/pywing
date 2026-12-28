@@ -168,3 +168,78 @@ def test_text_input_scrolls_horizontally_to_keep_caret_visible() -> None:
             assert abs(click_caret["x"] - click_x) < 14.0
         finally:
             builder.close()
+
+
+def test_clipboard_undo_redo_and_drag_selection() -> None:
+    from pywing.ui.native import FEATURE_CLIPBOARD
+
+    value = Signal("")
+    editor = TextInput(value, width=260, font_size=16)
+    with native_window_context(320, 120) as (context, _window):
+        if not (context.features() & FEATURE_CLIPBOARD):
+            pytest.skip("native UI library not rebuilt with clipboard/undo support")
+        builder = UiBuilder(context, post=lambda fn: fn(), changed=lambda: None)
+        try:
+            builder.attach(NativeView(lambda: editor))
+            context.frame()
+            node = next(iter(builder._elements))
+            box = context.node_bounds(node)
+
+            def click(x: float) -> None:
+                y = box["y"] + box["height"] / 2
+                context.pointer(POINTER_DOWN, x, y, 1)
+                context.pointer(POINTER_UP, x, y, 1)
+                drain(context, builder)
+
+            def key(ch: int | str, mods: int = 0) -> None:
+                code = ord(ch) if isinstance(ch, str) else ch
+                context.key(code, mods, down=True)
+                context.key(code, mods, down=False)
+                drain(context, builder)
+
+            click(box["x"] + 12)
+            context.text("hello world")
+            drain(context, builder)
+            assert value.value == "hello world"
+
+            # Select all and copy initial text, move to end and paste to append.
+            key("a", MOD_CTRL)
+            key("c", MOD_CTRL)
+            key(35)  # End collapses selection to end
+            key("v", MOD_CTRL)
+            assert value.value == "hello worldhello world"
+
+            # Select all, cut -> empty; paste restores the cut text.
+            key("a", MOD_CTRL)
+            key("x", MOD_CTRL)
+            assert value.value == ""
+            key("v", MOD_CTRL)
+            assert value.value == "hello worldhello world"
+
+            # Undo/redo (Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z).
+            key("z", MOD_CTRL)
+            assert value.value == ""
+            key("z", MOD_CTRL | MOD_SHIFT)
+            assert value.value == "hello worldhello world"
+            context.text("XY")
+            drain(context, builder)
+            assert value.value.endswith("XY")
+            key("z", MOD_CTRL)
+            assert value.value == "hello worldhello world"
+
+            # Drag selection from the start, then cut and undo it.
+            drag_end = box["x"] + 52
+            y = box["y"] + box["height"] / 2
+            context.key(36)  # Home
+            context.frame()
+            context.pointer(POINTER_DOWN, box["x"] + 9, y, 1)
+            context.pointer(2, drag_end, y)  # POINTER_MOVE
+            context.pointer(POINTER_UP, drag_end, y, 1)
+            drain(context, builder)
+            key("x", MOD_CTRL)
+            cut_expected = value.value
+            assert len(cut_expected) < len("hello worldhello world")
+            key("z", MOD_CTRL)
+            assert value.value == "hello worldhello world"
+        finally:
+            builder.close()

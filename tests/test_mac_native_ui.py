@@ -373,3 +373,61 @@ def test_mac_select_all_via_menu_responder_chain() -> None:
             backend.destroy()
         finally:
             window.close()
+
+
+def test_mac_menu_clipboard_and_undo_selectors() -> None:
+    from AppKit import NSApplication, NSBackingStoreBuffered, NSWindow
+    from Foundation import NSMakeRect
+
+    from pywing.platforms.mac.native_ui import DYLIB_PATH
+    from pywing.ui.native import FEATURE_CLIPBOARD
+
+    if not DYLIB_PATH.is_file():
+        pytest.skip("pywing_native.dylib not built")
+
+    app = NSApplication.sharedApplication()
+    app.setActivationPolicy_(1)
+    window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+        NSMakeRect(150, 150, 320, 120), 15, NSBackingStoreBuffered, False
+    )
+    window.setReleasedWhenClosed_(False)
+
+    value = Signal("hello")
+    backend = NativeUiBackend(
+        4245,
+        window,
+        NativeView(lambda: TextInput(value, height=40)),
+        width=int(round(320 * window.backingScaleFactor())),
+        height=int(round(120 * window.backingScaleFactor())),
+        scale=float(window.backingScaleFactor()),
+        post=lambda fn: fn(),
+    )
+    try:
+        if not (backend.context.features() & FEATURE_CLIPBOARD):
+            pytest.skip("native UI library not rebuilt with clipboard support")
+        editor_node = next(iter(backend.builder._elements))
+        box = backend.context.node_bounds(editor_node)
+        backend.context.pointer(POINTER_DOWN, box["x"] + 10, box["y"] + 10, 1)
+        backend.context.pointer(POINTER_UP, box["x"] + 10, box["y"] + 10, 1)
+        backend.drain_events()
+
+        view = window.contentView()
+        view.selectAll_(None)
+        view.copy_(None)
+        backend.context.key(35, 0, down=True)  # End, collapse selection
+        view.paste_(None)
+        assert value.value == "hellohello"
+        view.undo_(None)
+        assert value.value == "hello"
+        view.redo_(None)
+        assert value.value == "hellohello"
+        view.selectAll_(None)
+        view.cut_(None)
+        assert value.value == ""
+        view.paste_(None)
+        assert value.value == "hellohello"
+    finally:
+        try:
+            backend.destroy()
+        finally:
+            window.close()

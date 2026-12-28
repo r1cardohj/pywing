@@ -275,6 +275,51 @@ void Win32Renderer::pop_clip() {
   }
 }
 
+std::string Win32Renderer::clipboard_text() {
+  if (!OpenClipboard(hwnd_)) return {};
+  HANDLE data = GetClipboardData(CF_UNICODETEXT);
+  std::wstring wide;
+  if (data) {
+    const wchar_t* ptr = static_cast<const wchar_t*>(GlobalLock(data));
+    if (ptr) {
+      wide = ptr;
+      GlobalUnlock(data);
+    }
+  }
+  CloseClipboard();
+  if (wide.empty()) return {};
+  int length = WideCharToMultiByte(CP_UTF8, 0, wide.data(),
+                                   static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
+  if (length <= 0) return {};
+  std::string utf8(length, '\0');
+  WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
+                      utf8.data(), length, nullptr, nullptr);
+  return utf8;
+}
+
+void Win32Renderer::set_clipboard_text(const std::string& text) {
+  if (!OpenClipboard(hwnd_)) return;
+  EmptyClipboard();
+  if (!text.empty()) {
+    std::wstring wide = widen(text);
+    SIZE_T bytes = (wide.size() + 1) * sizeof(wchar_t);
+    HGLOBAL handle = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (handle) {
+      void* dest = GlobalLock(handle);
+      if (dest) {
+        std::memcpy(dest, wide.c_str(), bytes);
+        GlobalUnlock(handle);
+        if (SetClipboardData(CF_UNICODETEXT, handle)) {
+          CloseClipboard();
+          return;
+        }
+      }
+      GlobalFree(handle);
+    }
+  }
+  CloseClipboard();
+}
+
 PnStatus Win32Renderer::end_frame() {
   while (clip_depth_ > 0) pop_clip();
   HRESULT hr = d2d_context_->EndDraw();

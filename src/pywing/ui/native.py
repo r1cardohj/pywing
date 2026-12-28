@@ -28,6 +28,9 @@ FEEDBACK_HAS_EVENTS = 1 << 2
 FEEDBACK_CAPTURE_POINTER = 1 << 3
 FEEDBACK_RELEASE_POINTER = 1 << 4
 
+FEATURE_CLIPBOARD = 1 << 0
+FEATURE_UNDO = 1 << 1
+
 VIEW_DRAW = 1
 VIEW_RESIZE = 2
 VIEW_POINTER_DOWN = 3
@@ -281,6 +284,10 @@ class NativeUiContext:
         self._check(status, error, operation)
         return feedback
 
+    def features(self) -> int:
+        fn = self._dll.pn_ui_get_features
+        return int(fn()) if fn is not None else 0
+
     def focused_node(self) -> int:
         return int(self._dll.pn_ui_get_focused_node(self._handle))
 
@@ -398,6 +405,7 @@ class _OptionalExports:
         "pn_ui_capture_png_utf8",
         "pn_ui_set_view_callback",
         "pn_ui_request_redraw",
+        "pn_ui_get_features",
     )
 
     def __init__(self, dll: Any) -> None:
@@ -495,6 +503,7 @@ class NativeUi:
             ("pn_ui_capture_png_utf8", [c.c_void_p, c.c_char_p, c.POINTER(PnUiError)]),
             ("pn_ui_set_view_callback", [c.c_void_p, VIEW_CALLBACK, c.c_void_p]),
             ("pn_ui_request_redraw", [c.c_void_p]),
+            ("pn_ui_get_features", []),
         ):
             fn = getattr(d, name, None)
             if fn is not None:
@@ -519,6 +528,8 @@ class NativeUi:
 
 
 __all__ = [
+    "FEATURE_CLIPBOARD",
+    "FEATURE_UNDO",
     "FEEDBACK_CAPTURE_POINTER",
     "FEEDBACK_HANDLED",
     "FEEDBACK_HAS_EVENTS",

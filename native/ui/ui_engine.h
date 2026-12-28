@@ -53,6 +53,12 @@ struct Value {
   Insets insets;
 };
 
+struct TextSnapshot {
+  std::string text;
+  size_t caret = 0;
+  size_t anchor = 0;
+};
+
 struct Node {
   PnNodeId id = 0;
   uint32_t kind = 0;
@@ -65,6 +71,8 @@ struct Node {
   std::string composition;
   size_t composition_cursor = 0;
   float text_scroll = 0;
+  std::vector<TextSnapshot> undo_stack;
+  std::vector<TextSnapshot> redo_stack;
   Rect bounds;
   Size measured;
 };
@@ -85,6 +93,8 @@ class Renderer {
                          const Color& color, bool centered) = 0;
   virtual void push_clip(const Rect& rect) { (void)rect; }
   virtual void pop_clip() {}
+  virtual std::string clipboard_text() { return {}; }
+  virtual void set_clipboard_text(const std::string& text) { (void)text; }
   virtual PnStatus end_frame() = 0;
   virtual PnStatus capture_png(const char* path) = 0;
   virtual void request_redraw() {}
@@ -140,7 +150,12 @@ class Engine {
   void insert_text(Node& node, const std::string& text, PnUiFeedback* feedback);
   void emit_change(Node& node);
   void update_text_scroll(Node& node, const std::string& visible_text, float font_size);
+  size_t caret_offset_for_x(Node& node, float x);
   void set_caret_from_x(Node& node, float x);
+  void push_undo(Node& node);
+  void undo_edit(Node& node);
+  void redo_edit(Node& node);
+  std::string selected_text(const Node& node) const;
   void collect_subtree(PnNodeId id, std::vector<PnNodeId>* ids) const;
 
   Renderer* renderer_;
@@ -153,6 +168,7 @@ class Engine {
   bool paint_dirty_ = true;
   PnNodeId hovered_ = 0;
   PnNodeId pressed_ = 0;
+  PnNodeId selecting_ = 0;
   PnNodeId focused_ = 0;
   uint64_t event_sequence_ = 0;
   std::deque<EventData> events_;

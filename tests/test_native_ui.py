@@ -141,6 +141,7 @@ def test_native_ui_bindings_tolerate_older_dll_exports() -> None:
                 "pn_ui_capture_png_utf8",
                 "pn_ui_set_view_callback",
                 "pn_ui_request_redraw",
+                "pn_ui_get_features",
             }:
                 raise AttributeError(name)
             return FakeFn()

@@ -32,6 +32,8 @@ class Win32Renderer final : public Renderer {
                  const Color& color, bool centered) override;
   void push_clip(const Rect& rect) override;
   void pop_clip() override;
+  std::string clipboard_text() override;
+  void set_clipboard_text(const std::string& text) override;
   PnStatus end_frame() override;
   PnStatus capture_png(const char* path) override;
   void request_redraw() override;
