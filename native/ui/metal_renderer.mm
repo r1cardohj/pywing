@@ -417,7 +417,8 @@ uint32_t key_for_selector(SEL selector) {
 - (void)keyDown:(NSEvent*)event {
   _client_callback_in_event = NO;
   BOOL handled = [[self inputContext] handleEvent:event];
-  if (handled || _client_callback_in_event) return;
+  BOOL is_command_key = (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0;
+  if (_client_callback_in_event || (handled && !is_command_key)) return;
   uint32_t key = key_for_event(event);
   uint32_t modifiers = modifier_flags(event.modifierFlags);
   _last_key = key;
@@ -455,6 +456,15 @@ uint32_t key_for_selector(SEL selector) {
   input.type = ViewEventType::kKeyUp;
   input.key = key_for_event(event);
   input.modifiers = modifier_flags(event.modifierFlags);
+  [self emit:input];
+}
+
+- (void)selectAll:(id)sender {
+  (void)sender;
+  ViewEvent input;
+  input.type = ViewEventType::kKeyDown;
+  input.key = 'A';
+  input.modifiers = 2;  // engine kModCtrl triggers select-all in text inputs
   [self emit:input];
 }
 

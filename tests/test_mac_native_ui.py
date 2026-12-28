@@ -309,3 +309,67 @@ def test_mac_native_view_real_key_events_and_run_loop_repaint(tmp_path) -> None:
             backend.destroy()
         finally:
             window.close()
+
+
+def test_mac_select_all_via_menu_responder_chain() -> None:
+    from AppKit import NSApplication, NSBackingStoreBuffered, NSEvent, NSWindow
+    from Foundation import NSMakeRect
+
+    from pywing.platforms.mac.native_ui import DYLIB_PATH
+
+    if not DYLIB_PATH.is_file():
+        pytest.skip("pywing_native.dylib not built")
+
+    app = NSApplication.sharedApplication()
+    app.setActivationPolicy_(1)
+    window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+        NSMakeRect(150, 150, 320, 120), 15, NSBackingStoreBuffered, False
+    )
+    window.setReleasedWhenClosed_(False)
+
+    value = Signal("hello world")
+    spec = NativeView(lambda: TextInput(value, height=40))
+    scale = float(window.backingScaleFactor() or 1.0)
+    backend = NativeUiBackend(
+        4244,
+        window,
+        spec,
+        width=int(round(320 * scale)),
+        height=int(round(120 * scale)),
+        scale=scale,
+        post=lambda fn: fn(),
+    )
+    try:
+        editor_node = next(iter(backend.builder._elements))
+        box = backend.context.node_bounds(editor_node)
+        backend.context.pointer(POINTER_DOWN, box["x"] + 10, box["y"] + 10, 1)
+        backend.context.pointer(POINTER_UP, box["x"] + 10, box["y"] + 10, 1)
+        backend.drain_events()
+        window.makeKeyAndOrderFront_(None)
+        window.makeFirstResponder_(window.contentView())
+        content_view = window.contentView()
+        assert content_view.respondsToSelector_("selectAll:") is True
+
+        content_view.selectAll_(None)
+        z_event = NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
+            10, (10, 10), 0, 0, window.windowNumber(), None, "Z", "Z", False, 6
+        )
+        content_view.keyDown_(z_event)
+        assert value.value == "Z"
+
+        content_view.keyDown_(
+            NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
+                10, (10, 10), int(1 << 20), 0, window.windowNumber(), None, "a", "a", False, 0
+            )
+        )
+        content_view.keyDown_(
+            NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
+                10, (10, 10), 0, 0, window.windowNumber(), None, "Q", "Q", False, 12
+            )
+        )
+        assert value.value == "Q"
+    finally:
+        try:
+            backend.destroy()
+        finally:
+            window.close()
