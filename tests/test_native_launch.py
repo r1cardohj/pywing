@@ -1,17 +1,16 @@
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
+from native_ui_support import NATIVE_UI_AVAILABLE
 
 from pywing.automation_client import AutomationClientError
-from pywing.platforms.win.native import DLL_PATH
 from pywing.testing import launch
 
 pytestmark = pytest.mark.skipif(
-    sys.platform != "win32" or not DLL_PATH.is_file(),
-    reason="native launch E2E requires Windows and pywing_native.dll",
+    not NATIVE_UI_AVAILABLE,
+    reason="native launch E2E requires native UI on Windows or macOS",
 )
 
 PROJECT = Path("examples/native-greeting")

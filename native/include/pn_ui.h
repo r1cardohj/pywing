@@ -71,6 +71,7 @@ typedef enum PnUiRendererKind {
   PN_UI_RENDERER_DEFAULT = 0,
   PN_UI_RENDERER_D3D11 = 1,
   PN_UI_RENDERER_SOFTWARE = 2,
+  PN_UI_RENDERER_METAL = 3,
 } PnUiRendererKind;
 
 typedef struct PnUiContextDesc {
@@ -216,6 +217,31 @@ PN_EXPORT char* PN_CALL pn_ui_snapshot_json(PnUiContext* context, int full);
 PN_EXPORT void PN_CALL pn_ui_free_buffer(void* buffer);
 PN_EXPORT PnStatus PN_CALL pn_ui_capture_png(
     PnUiContext* context, const wchar_t* path, PnUiError* error);
+PN_EXPORT PnStatus PN_CALL pn_ui_capture_png_utf8(
+    PnUiContext* context, const char* path, PnUiError* error);
+
+typedef void (*PnUiViewCallback)(void* user_data, int32_t type, float x, float y,
+                                 float w, float h, uint32_t key,
+                                 uint32_t modifiers, const char* text,
+                                 size_t text_size);
+
+typedef enum PnUiViewEventType {
+  PN_VIEW_DRAW = 1,
+  PN_VIEW_RESIZE = 2,
+  PN_VIEW_POINTER_DOWN = 3,
+  PN_VIEW_POINTER_MOVE = 4,
+  PN_VIEW_POINTER_UP = 5,
+  PN_VIEW_POINTER_CANCEL = 6,
+  PN_VIEW_KEY_DOWN = 7,
+  PN_VIEW_KEY_UP = 8,
+  PN_VIEW_TEXT = 9,
+  PN_VIEW_COMPOSITION = 10,
+  PN_VIEW_WHEEL = 11,
+} PnUiViewEventType;
+
+PN_EXPORT PnStatus PN_CALL pn_ui_set_view_callback(
+    PnUiContext* context, PnUiViewCallback callback, void* user_data);
+PN_EXPORT PnStatus PN_CALL pn_ui_request_redraw(PnUiContext* context);
 
 #ifdef __cplusplus
 }

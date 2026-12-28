@@ -1,19 +1,27 @@
 #include "pn_ui.h"
 
 #include "ui/ui_engine.h"
+#if defined(_WIN32)
 #include "ui/win32_renderer.h"
+using NativeUiRenderer = pywing::ui::Win32Renderer;
+#elif defined(__APPLE__)
+#include "ui/metal_renderer.h"
+using NativeUiRenderer = pywing::ui::MetalRenderer;
+#endif
 
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <new>
 #include <string>
-#include <new>
 
 struct PnUiContext {
-  explicit PnUiContext(HWND hwnd) : renderer(hwnd), engine(&renderer) {}
+  explicit PnUiContext(void* native_window)
+      : renderer(native_window), engine(&renderer) {
+    renderer.attach_engine(&engine);
+  }
 
-  pywing::ui::Win32Renderer renderer;
+  NativeUiRenderer renderer;
   pywing::ui::Engine engine;
 };
 
@@ -67,8 +75,13 @@ PnStatus pn_ui_create(const PnUiContextDesc* desc, PnUiContext** out_context,
     if (desc->renderer == PN_UI_RENDERER_SOFTWARE) {
       return fail(error, PN_E_UNSUPPORTED, "software renderer is not available yet");
     }
-    std::unique_ptr<PnUiContext> context(
-        new PnUiContext(static_cast<HWND>(desc->native_window)));
+#if defined(__APPLE__)
+    if (desc->renderer != PN_UI_RENDERER_DEFAULT &&
+        desc->renderer != PN_UI_RENDERER_METAL) {
+      return fail(error, PN_E_UNSUPPORTED, "renderer is not supported on macOS");
+    }
+#endif
+    std::unique_ptr<PnUiContext> context(new PnUiContext(desc->native_window));
     PnStatus status = context->renderer.initialize(desc->width_px, desc->height_px,
                                                    desc->scale);
     if (status < 0) return fail(error, status, "graphics initialization failed");
@@ -79,7 +92,10 @@ PnStatus pn_ui_create(const PnUiContextDesc* desc, PnUiContext** out_context,
   });
 }
 
-void pn_ui_destroy(PnUiContext* context) { delete context; }
+void pn_ui_destroy(PnUiContext* context) {
+  if (context) context->renderer.set_event_callback(nullptr, nullptr);
+  delete context;
+}
 
 PnStatus pn_ui_resize(PnUiContext* context, uint32_t width_px, uint32_t height_px,
                       float scale, PnUiError* error) {
@@ -183,7 +199,7 @@ char* pn_ui_snapshot_json(PnUiContext* context, int full) {
 
 void pn_ui_free_buffer(void* buffer) { delete[] static_cast<char*>(buffer); }
 
-PnStatus pn_ui_capture_png(PnUiContext* context, const wchar_t* path, PnUiError* error) {
+PnStatus pn_ui_capture_png_utf8(PnUiContext* context, const char* path, PnUiError* error) {
   return guarded(error, [&]() -> PnStatus {
     if (!context || !path) return fail(error, PN_E_INVALID_ARGUMENT, "missing screenshot input");
     PnUiFrameResult result{};
@@ -191,6 +207,51 @@ PnStatus pn_ui_capture_png(PnUiContext* context, const wchar_t* path, PnUiError*
     if (status < 0) return status;
     return context->renderer.capture_png(path);
   });
+}
+
+PnStatus pn_ui_capture_png(PnUiContext* context, const wchar_t* path, PnUiError* error) {
+  if (!path) return fail(error, PN_E_INVALID_ARGUMENT, "missing screenshot input");
+  std::string utf8;
+  const wchar_t* cursor = path;
+  while (*cursor) {
+    uint32_t codepoint = static_cast<uint32_t>(*cursor++);
+    if constexpr (sizeof(wchar_t) == 2) {
+      if (codepoint >= 0xD800 && codepoint <= 0xDBFF && *cursor >= 0xDC00 &&
+          *cursor <= 0xDFFF) {
+        codepoint = 0x10000 + ((codepoint - 0xD800) << 10) +
+                    (static_cast<uint32_t>(*cursor++) - 0xDC00);
+      }
+    }
+    if (codepoint < 0x80) {
+      utf8.push_back(static_cast<char>(codepoint));
+    } else if (codepoint < 0x800) {
+      utf8.push_back(static_cast<char>(0xC0 | (codepoint >> 6)));
+      utf8.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
+    } else if (codepoint < 0x10000) {
+      utf8.push_back(static_cast<char>(0xE0 | (codepoint >> 12)));
+      utf8.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
+      utf8.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
+    } else {
+      utf8.push_back(static_cast<char>(0xF0 | (codepoint >> 18)));
+      utf8.push_back(static_cast<char>(0x80 | ((codepoint >> 12) & 0x3F)));
+      utf8.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
+      utf8.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
+    }
+  }
+  return pn_ui_capture_png_utf8(context, utf8.c_str(), error);
+}
+
+PnStatus pn_ui_set_view_callback(PnUiContext* context, PnUiViewCallback callback,
+                                 void* user_data) {
+  if (!context) return PN_E_INVALID_ARGUMENT;
+  context->renderer.set_event_callback(callback, user_data);
+  return PN_OK;
+}
+
+PnStatus pn_ui_request_redraw(PnUiContext* context) {
+  if (!context) return PN_E_INVALID_ARGUMENT;
+  context->renderer.request_redraw();
+  return PN_OK;
 }
 
 }  // extern "C"

@@ -68,9 +68,12 @@ struct Node {
   Size measured;
 };
 
+class Engine;
+
 class Renderer {
  public:
   virtual ~Renderer() = default;
+  virtual PnStatus initialize(uint32_t width_px, uint32_t height_px, float scale) = 0;
   virtual PnStatus resize(uint32_t width_px, uint32_t height_px, float scale) = 0;
   virtual Size measure_text(const std::string& text, float font_size,
                             float max_width) = 0;
@@ -80,6 +83,13 @@ class Renderer {
   virtual void draw_text(const std::string& text, const Rect& rect, float font_size,
                          const Color& color, bool centered) = 0;
   virtual PnStatus end_frame() = 0;
+  virtual PnStatus capture_png(const char* path) = 0;
+  virtual void request_redraw() {}
+  virtual void set_event_callback(PnUiViewCallback callback, void* user_data) {
+    (void)callback;
+    (void)user_data;
+  }
+  virtual void attach_engine(Engine* engine) { (void)engine; }
 };
 
 struct EventData {

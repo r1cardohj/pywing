@@ -586,6 +586,9 @@ class DependencyResolver:
             sys.platform, RUNTIME_DEPENDENCIES["linux"]
         )
         allowed = {canonicalize_name(name) for name in runtime_dependencies}
+        if sys.platform == "darwin" and self.project.is_native_ui:
+            # NativeView-only apps render via Metal and never create a WKWebView.
+            allowed.discard("pyobjc-framework-webkit")
         dist = self.index.by_name.get("pywing")
         if dist is not None:
             raw_requirements = list(getattr(dist, "requires", None) or ())

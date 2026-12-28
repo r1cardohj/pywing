@@ -19,8 +19,8 @@ namespace pywing::ui {
 
 class Win32Renderer final : public Renderer {
  public:
-  explicit Win32Renderer(HWND hwnd);
-  PnStatus initialize(uint32_t width_px, uint32_t height_px, float scale);
+  explicit Win32Renderer(void* hwnd);
+  PnStatus initialize(uint32_t width_px, uint32_t height_px, float scale) override;
 
   PnStatus resize(uint32_t width_px, uint32_t height_px, float scale) override;
   Size measure_text(const std::string& text, float font_size,
@@ -31,7 +31,9 @@ class Win32Renderer final : public Renderer {
   void draw_text(const std::string& text, const Rect& rect, float font_size,
                  const Color& color, bool centered) override;
   PnStatus end_frame() override;
-  PnStatus capture_png(const std::wstring& path);
+  PnStatus capture_png(const char* path) override;
+  void request_redraw() override;
+  void set_event_callback(PnUiViewCallback callback, void* user_data) override;
 
  private:
   PnStatus create_target();

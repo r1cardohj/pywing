@@ -115,3 +115,39 @@ def test_transaction_encodes_layout_and_colors() -> None:
     assert p.ValueType.LENGTH in data
     assert p.ValueType.INSETS in data
     assert p.ValueType.COLOR in data
+
+
+def test_native_ui_bindings_tolerate_older_dll_exports() -> None:
+    from pywing.ui.native import NativeUi
+
+    class FakeFn:
+        argtypes = None
+        restype = None
+
+        def __init__(self, result: int = 0) -> None:
+            self.result = result
+
+        def __call__(self, *args, **kwargs):
+            return self.result
+
+    class OldDll:
+        def __init__(self) -> None:
+            self._calls: list[str] = []
+
+        pn_ui_get_abi_major = FakeFn(1)
+
+        def __getattr__(self, name: str):
+            if name in {
+                "pn_ui_capture_png_utf8",
+                "pn_ui_set_view_callback",
+                "pn_ui_request_redraw",
+            }:
+                raise AttributeError(name)
+            return FakeFn()
+
+    from pywing.ui.native import NativeUiContext
+
+    native = NativeUi(OldDll())
+    wrapper = NativeUiContext(native.dll, 1)
+    wrapper.set_view_callback(None)
+    wrapper.request_redraw()

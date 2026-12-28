@@ -317,62 +317,6 @@ class ScriptMessageHandler(NSObject):
             source = None
         self.host.on_web_message(self.window_id, message.body(), source)
 
-class NavigationDelegate(NSObject):
-    def initWithHost_windowID_(self, host, window_id: int):
-        self = objc.super(NavigationDelegate, self).init()
-        if self is not None:
-            self.host = host
-            self.window_id = window_id
-        return self
-
-    def webView_didFinishNavigation_(self, webview, navigation) -> None:
-        self.host.navigation_finished(self.window_id)
-
-    def webView_didStartProvisionalNavigation_(self, webview, navigation) -> None:
-        self.host.navigation_started(self.window_id)
-
-    def webView_didFailProvisionalNavigation_withError_(self, webview, navigation, error) -> None:
-        logger.error("WKWebView provisional navigation failed: %s", error)
-
-    def webView_didFailNavigation_withError_(self, webview, navigation, error) -> None:
-        logger.error("WKWebView navigation failed: %s", error)
-
-    def webView_decidePolicyForNavigationAction_decisionHandler_(
-        self, webview, action, decisionHandler
-    ) -> None:
-        url = _navigation_url(action)
-        target = None
-        try:
-            target = action.targetFrame()
-        except Exception:  # noqa: BLE001
-            target = None
-        if target is None:
-            # New-window navigations are cancelled here; createWebView opens http(s).
-            decisionHandler(0)
-            return
-        main = True
-        try:
-            main = bool(target.isMainFrame())
-        except Exception:  # noqa: BLE001
-            try:
-                main = bool(target.mainFrame())
-            except Exception:  # noqa: BLE001
-                main = True
-        if not main:
-            decisionHandler(1)
-            return
-        if self.host.allow_navigation(url):
-            decisionHandler(1)
-        else:
-            logger.warning("cancelled untrusted navigation")
-            decisionHandler(0)
-
-    def webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_(
-        self, webview, configuration, action, features
-    ):
-        self.host.open_external_if_http(_navigation_url(action))
-        return None
-
 class WindowDelegate(NSObject):
     def initWithHost_windowID_(self, host, window_id: int):
         self = objc.super(WindowDelegate, self).init()
@@ -438,6 +382,7 @@ class WindowState:
     navigation_delegate: Any
     message_handler: Any
     animator: Any | None = None
+    native_ui: Any | None = None
     label: str = "main"
     theme: str = "system"
     always_on_top: bool = False
@@ -449,3 +394,10 @@ class WindowState:
     icon: str | None = None
     force_close: bool = False
     page_ready: bool = False
+
+
+def __getattr__(name: str):
+    if name == "NavigationDelegate":
+        from pywing.platforms.mac.navigation_delegate import NavigationDelegate
+        return NavigationDelegate
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

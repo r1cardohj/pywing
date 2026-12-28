@@ -1,5 +1,7 @@
 #include "win32_renderer.h"
 
+#include "png_writer.h"
+
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -80,7 +82,7 @@ void trace_native(const char* label) {
 
 }  // namespace
 
-Win32Renderer::Win32Renderer(HWND hwnd) : hwnd_(hwnd) {}
+Win32Renderer::Win32Renderer(void* hwnd) : hwnd_(static_cast<HWND>(hwnd)) {}
 
 PnStatus Win32Renderer::initialize(uint32_t width_px, uint32_t height_px, float scale) {
   trace_native("d3d-initialize-begin");
@@ -276,38 +278,17 @@ PnStatus Win32Renderer::end_frame() {
   return PN_OK;
 }
 
-namespace {
-
-uint32_t crc32(const uint8_t* data, size_t size) {
-  uint32_t crc = 0xFFFFFFFFu;
-  for (size_t index = 0; index < size; ++index) {
-    crc ^= data[index];
-    for (int bit = 0; bit < 8; ++bit) {
-      crc = (crc & 1) ? (crc >> 1) ^ 0xEDB88320u : (crc >> 1);
-    }
-  }
-  return ~crc;
+void Win32Renderer::request_redraw() {
+  InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-void append_u32_be(std::vector<uint8_t>& out, uint32_t value) {
-  out.push_back(static_cast<uint8_t>((value >> 24) & 0xFF));
-  out.push_back(static_cast<uint8_t>((value >> 16) & 0xFF));
-  out.push_back(static_cast<uint8_t>((value >> 8) & 0xFF));
-  out.push_back(static_cast<uint8_t>(value & 0xFF));
+void Win32Renderer::set_event_callback(PnUiViewCallback callback, void* user_data) {
+  (void)callback;
+  (void)user_data;
 }
 
-void append_chunk(std::vector<uint8_t>& out, const char type[4],
-                  const std::vector<uint8_t>& data) {
-  append_u32_be(out, static_cast<uint32_t>(data.size()));
-  size_t crc_start = out.size();
-  out.insert(out.end(), type, type + 4);
-  out.insert(out.end(), data.begin(), data.end());
-  append_u32_be(out, crc32(out.data() + crc_start, data.size() + 4));
-}
-
-}  // namespace
-
-PnStatus Win32Renderer::capture_png(const std::wstring& path) {
+PnStatus Win32Renderer::capture_png(const char* path_utf8) {
+  const std::wstring path = widen(path_utf8 ? path_utf8 : "");
   Microsoft::WRL::ComPtr<ID3D11Texture2D> backbuffer;
   HRESULT hr = swap_chain_->GetBuffer(0, IID_PPV_ARGS(backbuffer.GetAddressOf()));
   if (FAILED(hr)) return hr;
@@ -328,59 +309,14 @@ PnStatus Win32Renderer::capture_png(const std::wstring& path) {
   hr = d3d_context_->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped);
   if (FAILED(hr)) return hr;
 
-  std::vector<uint8_t> raw;
-  raw.reserve(static_cast<size_t>(desc.Height) * (1 + desc.Width * 3));
-  for (uint32_t y = 0; y < desc.Height; ++y) {
-    const uint8_t* row = static_cast<const uint8_t*>(mapped.pData) + y * mapped.RowPitch;
-    raw.push_back(0);
-    for (uint32_t x = 0; x < desc.Width; ++x) {
-      raw.push_back(row[x * 4 + 2]);
-      raw.push_back(row[x * 4 + 1]);
-      raw.push_back(row[x * 4]);
-    }
-  }
+  std::vector<uint8_t> png = encode_png_bgrx(
+      static_cast<const uint8_t*>(mapped.pData), desc.Width, desc.Height,
+      static_cast<uint32_t>(mapped.RowPitch));
   d3d_context_->Unmap(staging.Get(), 0);
-
-  std::vector<uint8_t> zlib;
-  zlib.reserve(raw.size() + raw.size() / 65535 * 5 + 16);
-  zlib.push_back(0x78);
-  zlib.push_back(0x01);
-  size_t offset = 0;
-  while (offset < raw.size() || offset == 0) {
-    size_t length = std::min<size_t>(65535, raw.size() - offset);
-    bool last = offset + length >= raw.size();
-    zlib.push_back(last ? 1 : 0);
-    zlib.push_back(static_cast<uint8_t>(length & 0xFF));
-    zlib.push_back(static_cast<uint8_t>((length >> 8) & 0xFF));
-    uint16_t inverse = static_cast<uint16_t>(~length);
-    zlib.push_back(static_cast<uint8_t>(inverse & 0xFF));
-    zlib.push_back(static_cast<uint8_t>((inverse >> 8) & 0xFF));
-    zlib.insert(zlib.end(), raw.begin() + offset, raw.begin() + offset + length);
-    offset += length;
-    if (last) break;
-  }
-  uint32_t a = 1;
-  uint32_t b = 0;
-  for (uint8_t byte : raw) {
-    a = (a + byte) % 65521;
-    b = (b + a) % 65521;
-  }
-  append_u32_be(zlib, (b << 16) | a);
-
-  std::vector<uint8_t> png{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
-  std::vector<uint8_t> ihdr;
-  append_u32_be(ihdr, desc.Width);
-  append_u32_be(ihdr, desc.Height);
-  ihdr.insert(ihdr.end(), {8, 2, 0, 0, 0});
-  append_chunk(png, "IHDR", ihdr);
-  append_chunk(png, "IDAT", zlib);
-  append_chunk(png, "IEND", {});
 
   FILE* file = nullptr;
   if (_wfopen_s(&file, path.c_str(), L"wb") != 0 || !file) return -20;
-  size_t written = fwrite(png.data(), 1, png.size(), file);
-  int close_result = fclose(file);
-  return written == png.size() && close_result == 0 ? PN_OK : -21;
+  return write_png_file(file, png) ? PN_OK : -21;
 }
 
 }  // namespace pywing::ui

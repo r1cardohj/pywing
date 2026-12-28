@@ -9,23 +9,18 @@ import time
 from pathlib import Path
 
 import pytest
+from native_ui_support import NATIVE_UI_AVAILABLE
 
-from pywing import App
+from pywing import App, get_window
 from pywing.automation_client import send_request
 from pywing.plugins.automation import AutomationPlugin
 
-pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows native automation")
+pytestmark = pytest.mark.skipif(
+    not NATIVE_UI_AVAILABLE, reason="native automation requires Windows or macOS native UI"
+)
 
 
 def test_agent_socket_drives_native_greeting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import win32con
-    import win32gui
-
-    from pywing.platforms.win.native import DLL_PATH
-
-    if not DLL_PATH.is_file():
-        pytest.skip("pywing_native.dll not built")
-
     source = Path("examples/native-greeting/src-pywing/main.py").resolve()
     spec = importlib.util.spec_from_file_location("native_greeting_agent_test", source)
     module = importlib.util.module_from_spec(spec)
@@ -135,7 +130,13 @@ def test_agent_socket_drives_native_greeting(tmp_path: Path, monkeypatch: pytest
                 {"window": None, "session": "agent", "selector": textbox},
             )
             assert final_text["value"] == "Ada!"
-            win32gui.PostMessage(snapshot["window"], win32con.WM_CLOSE, 0, 0)
+            if sys.platform == "win32":
+                import win32con
+                import win32gui
+
+                win32gui.PostMessage(snapshot["window"], win32con.WM_CLOSE, 0, 0)
+            else:
+                get_window().close(force=True, window=snapshot["window"])
         except BaseException as exc:
             errors.append(exc)
 

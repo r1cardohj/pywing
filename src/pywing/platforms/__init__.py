@@ -25,11 +25,6 @@ def create_host(app: App) -> Host:
         return WindowsHost(app)
 
     if sys.platform == "darwin":
-        from pywing.platforms.capabilities import NotSupportedError
-        from pywing.ui.view import NativeView
-
-        if isinstance(app.content, NativeView):
-            raise NotSupportedError("NativeView is currently supported on Windows only")
         from pywing.platforms.mac.host import MacHost
 
         return MacHost(app)
@@ -39,7 +34,7 @@ def create_host(app: App) -> Host:
         from pywing.ui.view import NativeView
 
         if isinstance(app.content, NativeView):
-            raise NotSupportedError("NativeView is currently supported on Windows only")
+            raise NotSupportedError("NativeView is currently supported on Windows and macOS only")
         from pywing.platforms.linux.host import LinuxHost
 
         return LinuxHost(app)

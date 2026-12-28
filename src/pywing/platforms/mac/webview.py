@@ -61,6 +61,8 @@ class WebViewMixin:
             self._dispatcher.schedule(lambda: self.deliver_message(window_id, payload))
 
     def _send_script(self, state: WindowState, script: str, window_id: int) -> None:
+            if state.webview is None:
+                return
             try:
                 state.webview.evaluateJavaScript_completionHandler_(
                     script, self.javascript_completed
@@ -132,6 +134,8 @@ class WebViewMixin:
 
     def execute_js(self, script: str, window=None) -> None:
             state = self._state(window)
+            if state.webview is None:
+                raise RuntimeError("execute_js is only supported for WebView windows")
             self._send_script(state, str(script), state.id)
 
     def screenshot(self, path, window=None) -> str:
@@ -140,6 +144,9 @@ class WebViewMixin:
             state = self._state(window)
             out = Path(str(path)).expanduser().resolve()
             out.parent.mkdir(parents=True, exist_ok=True)
+            if state.native_ui is not None:
+                state.native_ui.context.capture_png(str(out))
+                return str(out)
             tmp = Path(str(out) + ".partial")
 
             file_type = getattr(AppKit, "NSBitmapImageFileTypePNG", None)

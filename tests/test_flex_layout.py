@@ -1,46 +1,31 @@
 from __future__ import annotations
 
-import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 
 import pytest
+from native_ui_support import NATIVE_UI_AVAILABLE, native_window_context
 
-from pywing.platforms.win.native import DLL_PATH, Native
-from pywing.platforms.win.native_ui import NativeUi, NativeUiContext
 from pywing.ui import Button, Column, NativeView, Row, Text
 from pywing.ui.builder import UiBuilder
+from pywing.ui.native import NativeUiContext
 
 pytestmark = pytest.mark.skipif(
-    sys.platform != "win32" or not DLL_PATH.is_file(),
-    reason="flex layout integration requires Windows and pywing_native.dll",
+    not NATIVE_UI_AVAILABLE,
+    reason="flex layout integration requires native UI on Windows or macOS",
 )
 
 
 @contextmanager
 def layout(root, width: int = 400, height: int = 300) -> Iterator[tuple[NativeUiContext, UiBuilder]]:
-    import win32gui
-
-    from pywing.platforms.win.win32_window import create_main_window, destroy_window
-
-    window = create_main_window(
-        title="flex layout test",
-        width=width,
-        height=height,
-        wndproc=lambda hwnd, msg, wparam, lparam: win32gui.DefWindowProc(
-            hwnd, msg, wparam, lparam
-        ),
-    )
-    context = NativeUi(Native().dll).create(window.hwnd, width, height, 1.0)
-    builder = UiBuilder(context, post=lambda fn: fn(), changed=lambda: None)
-    try:
-        builder.attach(NativeView(root))
-        context.frame()
-        yield context, builder
-    finally:
-        builder.close()
-        context.destroy()
-        destroy_window(window.hwnd)
+    with native_window_context(width, height) as (context, _window):
+        builder = UiBuilder(context, post=lambda fn: fn(), changed=lambda: None)
+        try:
+            builder.attach(NativeView(root))
+            context.frame()
+            yield context, builder
+        finally:
+            builder.close()
 
 
 def bounds(context: NativeUiContext, builder: UiBuilder, element) -> dict[str, float]:

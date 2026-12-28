@@ -49,7 +49,8 @@ injection, not DOM events. Use:
 
 `click`, `press`, `fill`, `key`, `type` and `text` work on native windows.
 `fill` requires a `textbox`. `eval` is WebView-only and returns an error on native
-windows. Native screenshots capture the rendered D3D surface to PNG on Windows.
+windows. Native screenshots capture the rendered Metal surface to PNG on macOS
+and the rendered D3D surface to PNG on Windows.
 
 Projects using native UI declare `ui = "native"` under `[app]` in `pywing.toml`.
 They do not need `frontend_dist/index.html` or a Vite build, and `pyw dev`,

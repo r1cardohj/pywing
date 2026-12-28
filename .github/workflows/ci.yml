@@ -103,6 +103,7 @@ jobs:
             'pyproject.toml' \
             'scripts/build_launcher.bat' \
             'scripts/build_launcher.sh' \
+            'scripts/build_native.sh' \
             'scripts/smoke_fastbuild.py' \
             'src/pywing/cli.py' \
             'src/pywing/fastbuild/**' \
@@ -229,7 +230,11 @@ jobs:
         with:
           node-version: 20
       - run: uv sync --group dev --python 3.12
-      - name: Run Python unit and bridge tests
+      - name: Build Metal native UI shim
+        run: |
+          chmod +x scripts/build_native.sh
+          scripts/build_native.sh
+      - name: Run Python unit, native UI, and bridge tests
         run: uv run pytest -q
       - name: Cache fastbuild runtime
         uses: actions/cache@v4

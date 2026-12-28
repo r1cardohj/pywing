@@ -721,6 +721,25 @@ def _build_checks(project: PywingProject, fastbuild: CheckResult) -> list[CheckR
                 else "Reinstall a pywing wheel with the native shim, or build it with scripts/build_native.bat.",
             )
         )
+    elif sys.platform == "darwin" and project.is_native_ui:
+        native_dylib = (
+            Path(__file__).resolve().parent
+            / "platforms"
+            / "mac"
+            / "bin"
+            / "pywing_native.dylib"
+        )
+        checks.append(
+            CheckResult(
+                "build-native",
+                "Build: native UI (Metal)",
+                "ok" if native_dylib.is_file() else "fail",
+                str(native_dylib) if native_dylib.is_file() else f"missing {native_dylib}",
+                None
+                if native_dylib.is_file()
+                else "Reinstall a pywing wheel with the native UI library, or build it with scripts/build_native.sh.",
+            )
+        )
     elif sys.platform.startswith("linux") and not project.is_native_ui:
         webview = _linux_webview_check()
         checks.append(
