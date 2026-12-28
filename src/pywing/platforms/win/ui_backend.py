@@ -36,6 +36,8 @@ FEEDBACK_NEEDS_FRAME = 1 << 1
 FEEDBACK_CAPTURE_POINTER = 1 << 3
 FEEDBACK_RELEASE_POINTER = 1 << 4
 
+WM_MOUSEHWHEEL = 0x020E
+
 _user32 = ctypes.windll.user32
 _get_dpi_for_window = getattr(_user32, "GetDpiForWindow", None)
 if _get_dpi_for_window is not None:
@@ -135,7 +137,7 @@ class NativeUiBackend:
             feedback = self.context.key(
                 int(wparam), modifiers, down=message == win32con.WM_KEYDOWN
             )
-        elif message in (win32con.WM_MOUSEWHEEL, win32con.WM_MOUSEHWHEEL):
+        elif message in (win32con.WM_MOUSEWHEEL, WM_MOUSEHWHEEL):
             point = win32gui.ScreenToClient(
                 self.hwnd, (_coordinate(lparam), _coordinate(lparam >> 16))
             )

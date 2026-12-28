@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import struct
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -152,3 +154,34 @@ def test_native_ui_bindings_tolerate_older_dll_exports() -> None:
     wrapper = NativeUiContext(native.dll, 1)
     wrapper.set_view_callback(None)
     wrapper.request_redraw()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 wheel message constants")
+def test_win32_backend_handles_vertical_and_horizontal_wheel(monkeypatch: pytest.MonkeyPatch) -> None:
+    import win32con
+
+    from pywing.platforms.win import ui_backend
+    from pywing.platforms.win.ui_backend import NativeUiBackend
+
+    calls: list[tuple[float, float]] = []
+
+    class FakeContext:
+        def wheel(self, x, y, dx, dy, modifiers):
+            calls.append((dx, dy))
+            return type("Feedback", (), {"flags": 1})()
+
+    backend = SimpleNamespace(
+        context=FakeContext(),
+        hwnd=1,
+        scale=1.0,
+        _high_surrogate=None,
+        _modifiers=NativeUiBackend._modifiers,
+        drain_events=lambda: None,
+        ime=SimpleNamespace(position=lambda: None),
+        invalidate=lambda: None,
+    )
+    monkeypatch.setattr(ui_backend.win32gui, "ScreenToClient", lambda hwnd, pt: pt)
+
+    assert NativeUiBackend.handle_message(backend, win32con.WM_MOUSEWHEEL, 120 << 16, (10 << 16) | 20)
+    assert NativeUiBackend.handle_message(backend, ui_backend.WM_MOUSEHWHEEL, 120 << 16, (10 << 16) | 20)
+    assert calls == [(0.0, -48.0), (48.0, 0.0)]

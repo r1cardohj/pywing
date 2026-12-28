@@ -23,6 +23,8 @@ from pywing.window import WindowOptions, normalize_theme, window_content
 
 logger = logging.getLogger("pywing.win")
 
+WM_MOUSEHWHEEL = 0x020E
+
 class WindowFactoryMixin:
     def create_window(self, options: WindowOptions, *, primary: bool = False) -> int:
 
@@ -53,7 +55,7 @@ class WindowFactoryMixin:
                 win32con.WM_LBUTTONUP,
                 win32con.WM_CAPTURECHANGED,
                 win32con.WM_MOUSEWHEEL,
-                win32con.WM_MOUSEHWHEEL,
+                WM_MOUSEHWHEEL,
                 win32con.WM_KEYDOWN,
                 win32con.WM_KEYUP,
                 win32con.WM_CHAR,
