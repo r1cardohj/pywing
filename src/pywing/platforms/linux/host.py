@@ -44,10 +44,14 @@ from pywing.window_api import install_window_controller, reset_window_controller
 if TYPE_CHECKING:
     from pywing.app import App
 
+from pywing.platforms.linux.menus_tray import MenuTrayMixin
+from pywing.platforms.linux.webview import WebViewMixin
+from pywing.platforms.linux.window_ops import WindowOpsMixin
+
 logger = logging.getLogger("pywing.linux")
 
 
-class LinuxHost():
+class LinuxHost(MenuTrayMixin, WebViewMixin, WindowOpsMixin):
     """Native Linux host using GTK 3 + WebKitGTK."""
 
     def __init__(self, app: App) -> None:
