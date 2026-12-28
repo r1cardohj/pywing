@@ -173,3 +173,54 @@ def test_horizontal_scroll_wheel() -> None:
             assert _scroll_node(context)["scroll_x"] == pytest.approx(100, abs=0.1)
         finally:
             builder.close()
+
+
+def test_vertical_scrollbar_thumb_drag_and_track_page() -> None:
+    from pywing.ui.native import FEATURE_SCROLL_DRAG
+
+    view = NativeView(
+        lambda: Scroll(
+            Column(*(Text(f"Row {i}", height=30) for i in range(20))),
+            height=120,
+            width=200,
+            padding=0,
+        )
+    )
+    with native_window_context(300, 180) as (context, _window):
+        if not (context.features() & FEATURE_SCROLL_DRAG):
+            pytest.skip("native UI library not rebuilt with scrollbar drag support")
+        builder = UiBuilder(context, post=lambda fn: fn(), changed=lambda: None)
+        try:
+            builder.attach(view)
+            context.frame()
+            sb = _scroll_node(context)
+            box = sb["bounds"]
+            assert box["width"] == pytest.approx(200, abs=0.1)
+
+            # Content height 20*30=600, viewport 120 -> thumb_h = max(24, 24) = 24;
+            # travel = 120 - 24 = 96, max_scroll = 480. Dragging thumb by 24px
+            # moves scroll_y by 24 / 96 * 480 = 120.
+            grab_x = box["x"] + box["width"] - 4.0
+            grab_y = box["y"] + 12.0  # center of initial 0..24 thumb
+            context.pointer(POINTER_DOWN, grab_x, grab_y, 1)
+            context.pointer(2, grab_x, grab_y + 24.0)
+            context.pointer(POINTER_UP, grab_x, grab_y + 24.0, 1)
+            context.frame()
+            assert _scroll_node(context)["scroll_y"] == pytest.approx(120, abs=2.0)
+
+            # Moving pointer after release must not keep scrolling.
+            context.pointer(2, grab_x, grab_y + 80.0)
+            context.frame()
+            assert _scroll_node(context)["scroll_y"] == pytest.approx(120, abs=2.0)
+
+            # Click on track below the current thumb pages down (~0.85 * viewport).
+            before_page = _scroll_node(context)["scroll_y"]
+            track_click_y = box["y"] + 112.0
+            context.pointer(POINTER_DOWN, grab_x, track_click_y, 1)
+            context.pointer(POINTER_UP, grab_x, track_click_y, 1)
+            context.frame()
+            after_page = _scroll_node(context)["scroll_y"]
+            assert after_page > before_page + 50
+            assert after_page <= 480 + 0.1
+        finally:
+            builder.close()

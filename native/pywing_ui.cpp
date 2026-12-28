@@ -62,7 +62,8 @@ extern "C" {
 uint32_t pn_ui_get_abi_major(void) { return PN_UI_ABI_MAJOR; }
 
 uint32_t pn_ui_get_features(void) {
-  return PN_UI_FEATURE_CLIPBOARD | PN_UI_FEATURE_UNDO | PN_UI_FEATURE_SCROLL;
+  return PN_UI_FEATURE_CLIPBOARD | PN_UI_FEATURE_UNDO | PN_UI_FEATURE_SCROLL |
+         PN_UI_FEATURE_SCROLL_DRAG;
 }
 
 PnStatus pn_ui_create(const PnUiContextDesc* desc, PnUiContext** out_context,

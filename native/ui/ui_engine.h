@@ -75,6 +75,10 @@ struct Node {
   std::vector<TextSnapshot> redo_stack;
   float scroll_x = 0;
   float scroll_y = 0;
+  bool hover_vbar = false;
+  bool hover_hbar = false;
+  bool drag_vbar = false;
+  bool drag_hbar = false;
   Size content_size;
   Rect bounds;
   Size measured;
@@ -141,6 +145,10 @@ class Engine {
   void arrange(Node& node, const Rect& bounds);
   void paint(Node& node);
   void paint_scrollbars(Node& node, const Rect& inner);
+  bool scrollbar_parts(const Node& node, const Rect& inner, Rect* v_thumb,
+                       Rect* h_thumb) const;
+  Node* scrollbar_hit(Node& node, float x, float y, const Rect& clip,
+                      bool* vertical, Rect* out_thumb, Rect* out_inner);
   void arrange_scroll(Node& node, const Rect& bounds);
   Size measure_scroll_content(Node& node, float viewport_w, float viewport_h);
   bool scroll_wheel(Node& node, float x, float y, const Rect& clip, float dx, float dy);
@@ -176,6 +184,10 @@ class Engine {
   PnNodeId hovered_ = 0;
   PnNodeId pressed_ = 0;
   PnNodeId selecting_ = 0;
+  PnNodeId bar_drag_node_ = 0;
+  PnNodeId bar_hover_node_ = 0;
+  bool bar_drag_vertical_ = true;
+  float bar_drag_grab_offset_ = 0;
   PnNodeId focused_ = 0;
   uint64_t event_sequence_ = 0;
   std::deque<EventData> events_;

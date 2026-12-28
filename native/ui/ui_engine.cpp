@@ -957,25 +957,90 @@ void Engine::arrange_scroll(Node& node, const Rect& bounds) {
   }
 }
 
-void Engine::paint_scrollbars(Node& node, const Rect& inner) {
-  if (!boolean(node, kPropShowScrollbar, true)) return;
-  Color thumb{0.45f, 0.48f, 0.52f, 0.55f};
+bool Engine::scrollbar_parts(const Node& node, const Rect& inner, Rect* v_thumb,
+                             Rect* h_thumb) const {
+  if (!boolean(node, kPropShowScrollbar, true)) return false;
+  bool any = false;
+  if (v_thumb) *v_thumb = Rect{};
+  if (h_thumb) *h_thumb = Rect{};
   if (node.content_size.height > inner.height + 1.0f && inner.height > 8.0f) {
     float max_s = std::max(0.0f, node.content_size.height - inner.height);
-    float thumb_h = std::max(24.0f, inner.height * inner.height / node.content_size.height);
+    float thumb_h =
+        std::min(inner.height, std::max(24.0f, inner.height * inner.height / node.content_size.height));
     float frac = max_s > 0.0f ? std::clamp(node.scroll_y / max_s, 0.0f, 1.0f) : 0.0f;
-    float x = inner.x + inner.width - 6.0f;
-    float y = inner.y + (inner.height - thumb_h) * frac;
-    renderer_->fill_rect(Rect{x, y, 4.0f, thumb_h}, thumb, 2.0f);
+    float thick = (node.drag_vbar || node.hover_vbar) ? 7.0f : 4.0f;
+    if (v_thumb) {
+      *v_thumb = Rect{inner.x + inner.width - thick - 2.0f,
+                      inner.y + (inner.height - thumb_h) * frac, thick, thumb_h};
+    }
+    any = true;
   }
   if (node.content_size.width > inner.width + 1.0f && inner.width > 8.0f) {
     float max_s = std::max(0.0f, node.content_size.width - inner.width);
-    float thumb_w = std::max(24.0f, inner.width * inner.width / node.content_size.width);
+    float thumb_w =
+        std::min(inner.width, std::max(24.0f, inner.width * inner.width / node.content_size.width));
     float frac = max_s > 0.0f ? std::clamp(node.scroll_x / max_s, 0.0f, 1.0f) : 0.0f;
-    float x = inner.x + (inner.width - thumb_w) * frac;
-    float y = inner.y + inner.height - 6.0f;
-    renderer_->fill_rect(Rect{x, y, thumb_w, 4.0f}, thumb, 2.0f);
+    float thick = (node.drag_hbar || node.hover_hbar) ? 7.0f : 4.0f;
+    if (h_thumb) {
+      *h_thumb = Rect{inner.x + (inner.width - thumb_w) * frac,
+                      inner.y + inner.height - thick - 2.0f, thumb_w, thick};
+    }
+    any = true;
   }
+  return any;
+}
+
+void Engine::paint_scrollbars(Node& node, const Rect& inner) {
+  Rect v_thumb, h_thumb;
+  if (!scrollbar_parts(node, inner, &v_thumb, &h_thumb)) return;
+  Color normal{0.45f, 0.48f, 0.52f, 0.55f};
+  Color active{0.34f, 0.37f, 0.42f, 0.85f};
+  if (v_thumb.height > 0) {
+    renderer_->fill_rect(v_thumb, (node.drag_vbar || node.hover_vbar) ? active : normal,
+                         v_thumb.width / 2.0f);
+  }
+  if (h_thumb.width > 0) {
+    renderer_->fill_rect(h_thumb, (node.drag_hbar || node.hover_hbar) ? active : normal,
+                         h_thumb.height / 2.0f);
+  }
+}
+
+Node* Engine::scrollbar_hit(Node& node, float x, float y, const Rect& clip,
+                            bool* vertical, Rect* out_thumb, Rect* out_inner) {
+  if (!boolean(node, kPropVisible, true)) return nullptr;
+  Rect visible = intersect_rect(clip, node.bounds);
+  if (visible.width <= 0 || visible.height <= 0 || !contains(visible, x, y)) return nullptr;
+  const Rect& child_clip = node.kind == kScroll ? visible : clip;
+  for (auto it = node.children.rbegin(); it != node.children.rend(); ++it) {
+    Node* child = find(*it);
+    if (child) {
+      if (Node* hit = scrollbar_hit(*child, x, y, child_clip, vertical, out_thumb, out_inner)) {
+        return hit;
+      }
+    }
+  }
+  if (node.kind != kScroll) return nullptr;
+  Insets padding = insets(node, kPropPadding);
+  Rect inner{node.bounds.x + padding.left, node.bounds.y + padding.top,
+             std::max(0.0f, node.bounds.width - padding.left - padding.right),
+             std::max(0.0f, node.bounds.height - padding.top - padding.bottom)};
+  Rect v_thumb, h_thumb;
+  scrollbar_parts(node, inner, &v_thumb, &h_thumb);
+  Rect v_zone{inner.x + inner.width - 14.0f, inner.y, 14.0f, inner.height};
+  Rect h_zone{inner.x, inner.y + inner.height - 14.0f, inner.width, 14.0f};
+  if (v_thumb.height > 0 && contains(v_zone, x, y)) {
+    if (vertical) *vertical = true;
+    if (out_thumb) *out_thumb = v_thumb;
+    if (out_inner) *out_inner = inner;
+    return &node;
+  }
+  if (h_thumb.width > 0 && contains(h_zone, x, y)) {
+    if (vertical) *vertical = false;
+    if (out_thumb) *out_thumb = h_thumb;
+    if (out_inner) *out_inner = inner;
+    return &node;
+  }
+  return nullptr;
 }
 
 bool Engine::scroll_wheel(Node& node, float x, float y, const Rect& clip, float dx,
@@ -1490,6 +1555,32 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
         feedback->flags |= PN_FEEDBACK_HANDLED;
       }
     }
+  } else if (event->type == PN_INPUT_POINTER_MOVE && bar_drag_node_ != 0) {
+    if (Node* bar_node = find(bar_drag_node_)) {
+      Insets padding = insets(*bar_node, kPropPadding);
+      Rect inner{bar_node->bounds.x + padding.left, bar_node->bounds.y + padding.top,
+                 std::max(0.0f, bar_node->bounds.width - padding.left - padding.right),
+                 std::max(0.0f, bar_node->bounds.height - padding.top - padding.bottom)};
+      Rect v_thumb, h_thumb;
+      scrollbar_parts(*bar_node, inner, &v_thumb, &h_thumb);
+      float pos = bar_drag_vertical_ ? event->y : event->x;
+      float origin = bar_drag_vertical_ ? inner.y : inner.x;
+      float view_len = bar_drag_vertical_ ? inner.height : inner.width;
+      float thumb_len = bar_drag_vertical_ ? v_thumb.height : h_thumb.width;
+      float travel = view_len - thumb_len;
+      float max_s = bar_drag_vertical_
+                        ? std::max(0.0f, bar_node->content_size.height - inner.height)
+                        : std::max(0.0f, bar_node->content_size.width - inner.width);
+      float thumb_start = travel > 0.0f ? pos - origin - bar_drag_grab_offset_ : 0.0f;
+      float value = travel > 0.0f ? (thumb_start / travel) * max_s : 0.0f;
+      if (bar_drag_vertical_) bar_node->scroll_y = std::clamp(value, 0.0f, max_s);
+      else bar_node->scroll_x = std::clamp(value, 0.0f, max_s);
+      invalidate_layout();
+      paint_dirty_ = true;
+      feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_NEEDS_FRAME;
+    } else {
+      bar_drag_node_ = 0;
+    }
   } else if (event->type == PN_INPUT_POINTER_MOVE) {
     hovered_ = hit ? hit->id : 0;
     if (selecting_) {
@@ -1502,24 +1593,92 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
         selecting_ = 0;
       }
     }
+    if (Node* root_node = find(root_child_)) {
+      Rect bounds{0, 0, width_px_ / scale_, height_px_ / scale_};
+      bool vertical = true;
+      Node* hover_bar =
+          scrollbar_hit(*root_node, event->x, event->y, bounds, &vertical, nullptr, nullptr);
+      if (bar_hover_node_ != (hover_bar ? hover_bar->id : 0)) {
+        if (Node* prev = find(bar_hover_node_)) {
+          prev->hover_vbar = false;
+          prev->hover_hbar = false;
+        }
+        bar_hover_node_ = hover_bar ? hover_bar->id : 0;
+        paint_dirty_ = true;
+      }
+      if (hover_bar) {
+        if (vertical) hover_bar->hover_vbar = true;
+        else hover_bar->hover_hbar = true;
+      }
+    }
   } else if (event->type == PN_INPUT_POINTER_DOWN && event->button == 1) {
     selecting_ = 0;
-    if (hit) {
-      set_focus(hit->id);
-      hovered_ = hit->id;
-      if (is_button(hit)) {
-        pressed_ = hit->id;
-        feedback->flags |= PN_FEEDBACK_CAPTURE_POINTER;
-      } else if (hit->kind == kTextInput) {
-        set_caret_from_x(*hit, event->x);
-        selecting_ = hit->id;
-        feedback->flags |= PN_FEEDBACK_CAPTURE_POINTER;
+    bool handled_bar = false;
+    if (Node* root_node = find(root_child_)) {
+      Rect bounds{0, 0, width_px_ / scale_, height_px_ / scale_};
+      bool vertical = true;
+      Rect thumb, inner;
+      Node* bar_node =
+          scrollbar_hit(*root_node, event->x, event->y, bounds, &vertical, &thumb, &inner);
+      if (bar_node) {
+        handled_bar = true;
+        pressed_ = 0;
+        Rect grab{thumb.x - 4.0f, thumb.y, thumb.width + 8.0f, thumb.height};
+        if (vertical) grab = Rect{thumb.x - 5.0f, thumb.y, thumb.width + 10.0f, thumb.height};
+        else grab = Rect{thumb.x, thumb.y - 5.0f, thumb.width, thumb.height + 10.0f};
+        if (contains(grab, event->x, event->y)) {
+          bar_drag_node_ = bar_node->id;
+          bar_drag_vertical_ = vertical;
+          bar_drag_grab_offset_ =
+              vertical ? (event->y - thumb.y) : (event->x - thumb.x);
+          bar_node->drag_vbar = vertical;
+          bar_node->drag_hbar = !vertical;
+          bar_node->hover_vbar = false;
+          bar_node->hover_hbar = false;
+          bar_hover_node_ = 0;
+          feedback->flags |= PN_FEEDBACK_CAPTURE_POINTER;
+        } else {
+          float max_s = vertical
+                            ? std::max(0.0f, bar_node->content_size.height - inner.height)
+                            : std::max(0.0f, bar_node->content_size.width - inner.width);
+          float page = (vertical ? inner.height : inner.width) * 0.85f;
+          bool before = vertical ? (event->y < thumb.y) : (event->x < thumb.x);
+          float delta = before ? -page : page;
+          if (vertical) bar_node->scroll_y = std::clamp(bar_node->scroll_y + delta, 0.0f, max_s);
+          else bar_node->scroll_x = std::clamp(bar_node->scroll_x + delta, 0.0f, max_s);
+          invalidate_layout();
+        }
+        paint_dirty_ = true;
+        feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_NEEDS_FRAME;
       }
-    } else {
-      pressed_ = 0;
-      set_focus(0);
     }
-    feedback->flags |= PN_FEEDBACK_HANDLED;
+    if (!handled_bar) {
+      if (hit) {
+        set_focus(hit->id);
+        hovered_ = hit->id;
+        if (is_button(hit)) {
+          pressed_ = hit->id;
+          feedback->flags |= PN_FEEDBACK_CAPTURE_POINTER;
+        } else if (hit->kind == kTextInput) {
+          set_caret_from_x(*hit, event->x);
+          selecting_ = hit->id;
+          feedback->flags |= PN_FEEDBACK_CAPTURE_POINTER;
+        }
+      } else {
+        pressed_ = 0;
+        set_focus(0);
+      }
+      feedback->flags |= PN_FEEDBACK_HANDLED;
+    }
+  } else if (event->type == PN_INPUT_POINTER_UP && bar_drag_node_ != 0) {
+    if (Node* bar_node = find(bar_drag_node_)) {
+      bar_node->drag_vbar = false;
+      bar_node->drag_hbar = false;
+      paint_dirty_ = true;
+    }
+    bar_drag_node_ = 0;
+    feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_RELEASE_POINTER |
+                       PN_FEEDBACK_NEEDS_FRAME;
   } else if (event->type == PN_INPUT_POINTER_UP && event->button == 1 && pressed_) {
     PnNodeId activated = pressed_;
     pressed_ = 0;
@@ -1532,6 +1691,13 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
     selecting_ = 0;
     feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_RELEASE_POINTER;
   } else if (event->type == PN_INPUT_POINTER_CANCEL) {
+    if (bar_drag_node_) {
+      if (Node* bar_node = find(bar_drag_node_)) {
+        bar_node->drag_vbar = false;
+        bar_node->drag_hbar = false;
+      }
+      bar_drag_node_ = 0;
+    }
     pressed_ = 0;
     selecting_ = 0;
     hovered_ = 0;
