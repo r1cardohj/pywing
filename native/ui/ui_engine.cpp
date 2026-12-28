@@ -1005,6 +1005,36 @@ void Engine::paint_scrollbars(Node& node, const Rect& inner) {
   }
 }
 
+void Engine::update_bar_hover(float x, float y) {
+  Node* root_node = find(root_child_);
+  if (!root_node) return;
+  Rect bounds{0, 0, width_px_ / scale_, height_px_ / scale_};
+  bool vertical = true;
+  Node* hover_bar =
+      scrollbar_hit(*root_node, x, y, bounds, &vertical, nullptr, nullptr);
+  bool changed = bar_hover_node_ != (hover_bar ? hover_bar->id : 0);
+  if (Node* prev = find(bar_hover_node_)) {
+    if (prev->hover_vbar || prev->hover_hbar) {
+      if (!hover_bar || prev->id != hover_bar->id) {
+        prev->hover_vbar = false;
+        prev->hover_hbar = false;
+        changed = true;
+      }
+    }
+  }
+  if (hover_bar) {
+    bool v = vertical, h = !vertical;
+    if (hover_bar->hover_vbar != v || hover_bar->hover_hbar != h) changed = true;
+    hover_bar->hover_vbar = v;
+    hover_bar->hover_hbar = h;
+  } else if (Node* prev = find(bar_hover_node_)) {
+    prev->hover_vbar = false;
+    prev->hover_hbar = false;
+  }
+  bar_hover_node_ = hover_bar ? hover_bar->id : 0;
+  if (changed) paint_dirty_ = true;
+}
+
 Node* Engine::scrollbar_hit(Node& node, float x, float y, const Rect& clip,
                             bool* vertical, Rect* out_thumb, Rect* out_inner) {
   if (!boolean(node, kPropVisible, true)) return nullptr;
@@ -1593,24 +1623,7 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
         selecting_ = 0;
       }
     }
-    if (Node* root_node = find(root_child_)) {
-      Rect bounds{0, 0, width_px_ / scale_, height_px_ / scale_};
-      bool vertical = true;
-      Node* hover_bar =
-          scrollbar_hit(*root_node, event->x, event->y, bounds, &vertical, nullptr, nullptr);
-      if (bar_hover_node_ != (hover_bar ? hover_bar->id : 0)) {
-        if (Node* prev = find(bar_hover_node_)) {
-          prev->hover_vbar = false;
-          prev->hover_hbar = false;
-        }
-        bar_hover_node_ = hover_bar ? hover_bar->id : 0;
-        paint_dirty_ = true;
-      }
-      if (hover_bar) {
-        if (vertical) hover_bar->hover_vbar = true;
-        else hover_bar->hover_hbar = true;
-      }
-    }
+    update_bar_hover(event->x, event->y);
   } else if (event->type == PN_INPUT_POINTER_DOWN && event->button == 1) {
     selecting_ = 0;
     bool handled_bar = false;
@@ -1677,6 +1690,7 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       paint_dirty_ = true;
     }
     bar_drag_node_ = 0;
+    update_bar_hover(event->x, event->y);
     feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_RELEASE_POINTER |
                        PN_FEEDBACK_NEEDS_FRAME;
   } else if (event->type == PN_INPUT_POINTER_UP && event->button == 1 && pressed_) {

@@ -147,6 +147,7 @@ class Engine {
   void paint_scrollbars(Node& node, const Rect& inner);
   bool scrollbar_parts(const Node& node, const Rect& inner, Rect* v_thumb,
                        Rect* h_thumb) const;
+  void update_bar_hover(float x, float y);
   Node* scrollbar_hit(Node& node, float x, float y, const Rect& clip,
                       bool* vertical, Rect* out_thumb, Rect* out_inner);
   void arrange_scroll(Node& node, const Rect& bounds);
