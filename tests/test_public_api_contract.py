@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import inspect
+import subprocess
+import sys
 
 import pywing
 from pywing.app import App
@@ -60,6 +62,18 @@ def test_top_level_exports_match_stability_contract() -> None:
     # Importing a submodule can still place its module object on the package.
     # Only the declared export inventory is a supported public contract.
     assert "PYWING_INDEX_URL" not in dir(pywing)
+
+
+def test_top_level_exports_load_lazily() -> None:
+    code = (
+        "import sys, pywing; "
+        "assert 'pywing.app' not in sys.modules; "
+        "assert 'pywing.menu' not in sys.modules; "
+        "from pywing import Button; "
+        "assert pywing.Button is Button; "
+        "assert 'pywing.ui' in sys.modules"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=15)
 
 
 def test_stable_app_surface_is_available() -> None:

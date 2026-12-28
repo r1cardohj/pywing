@@ -153,9 +153,14 @@ def _run_ui_on_current_thread(app: App) -> None:
     if app.splash and (app.splash.image_path or app.splash.animation_path):
         gdi_token = gdiplus.startup()
 
-    bridge_js = _bridge_source()
+    bridge_js: str | None = None
     user_data = Path(tempfile.gettempdir()) / "pywing" / "webview2"
-    user_data.mkdir(parents=True, exist_ok=True)
+
+    def bridge_code() -> str:
+        nonlocal bridge_js
+        if bridge_js is None:
+            bridge_js = _bridge_source()
+        return bridge_js
 
     primary_native = isinstance(window_content(app.options), NativeView)
     asset_root: Path | None = None
@@ -335,7 +340,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         current = native.document_uri(state["view"])
         if not policy.is_trusted_url(current):
             return
-        native.execute_script(state["view"], bridge_js)
+        native.execute_script(state["view"], bridge_code())
 
     def reload_ui(hwnd: int | None = None) -> None:
         targets = [hwnd] if hwnd else list(windows)
@@ -444,7 +449,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         native.on_navigation_starting(view, on_navigation_starting)
         native.on_new_window(view, on_new_window)
         native.on_navigation_completed(view, on_navigation_completed)
-        native.add_init_script(view, bridge_js)
+        native.add_init_script(view, bridge_code())
 
         if asset_root is not None:
             # MS docs use "<scheme>:*" (not "scheme://*").
@@ -496,6 +501,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         try:
             if not env_ready:
                 _trace("environment-create-begin")
+                user_data.mkdir(parents=True, exist_ok=True)
                 _create_webview_environment(native, user_data)
                 env_ready = True
                 _trace("environment-ready")
