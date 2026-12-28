@@ -15,9 +15,7 @@ from typing import TYPE_CHECKING, Any
 import win32con
 import win32gui
 
-from pywing.bridge import bridge_source as _bridge_source
 from pywing.close_request import CloseRequestRegistry
-from pywing.devprotocol import clear_dev_state, is_dev_mode, write_hwnd
 from pywing.events import EMITTER, EarlyEventBuffer, is_event_payload
 from pywing.menu import Menu, MenuItem
 from pywing.menu_api import (
@@ -25,39 +23,11 @@ from pywing.menu_api import (
     install_menu_controller,
     reset_menu_controller,
 )
-from pywing.platforms.win import monitors as win32_monitors
 from pywing.platforms.win.dev import WM_PYWING_IPC_REPLY, WM_PYWING_RELOAD_UI
 from pywing.platforms.win.native import Native
-from pywing.platforms.win.native_menu import (
-    build_menu_bar,
-    build_popup_menu,
-    client_css_to_screen,
-    popup_at,
-    popup_at_cursor,
-)
-from pywing.platforms.win.tray_icon import (
-    WM_TRAYICON,
-    add_tray_icon,
-    remove_tray_icon,
-)
 from pywing.platforms.win.window_controller import (
     WM_PYWING_WIN_OP,
     Win32WindowController,
-)
-from pywing.protocol import (
-    PYWING_CORS_ORIGIN,
-    PYWING_ORIGIN,
-    PYWING_SCHEME,
-    guess_mime,
-    is_pywing_url,
-    map_pywing_uri,
-    resolve_asset_root,
-)
-from pywing.security import (
-    drop_untrusted_ipc,
-    handle_new_window,
-    policy_from_app,
-    resolve_trusted_url,
 )
 from pywing.startup_trace import trace as _startup_trace
 from pywing.ui.view import NativeView
@@ -80,6 +50,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("pywing.win")
 
 WM_WEBVIEW_READY = win32con.WM_APP + 1
+WM_TRAYICON = win32con.WM_APP + 20
 SPLASH_TIMER_ID = 0x50
 BACKGROUND_TIMER_ID = 0x51
 
@@ -106,6 +77,8 @@ def _trace(label: str) -> None:
 
 def _create_webview_environment(native: Native, user_data: Path) -> None:
     """Shared WebView2 environment, with the pywing:// custom scheme."""
+    from pywing.protocol import PYWING_ORIGIN, PYWING_SCHEME
+
     native.create_environment(user_data, PYWING_SCHEME, [PYWING_ORIGIN])
 
 
@@ -158,15 +131,21 @@ def _run_ui_on_current_thread(app: App) -> None:
     def bridge_code() -> str:
         nonlocal bridge_js
         if bridge_js is None:
-            bridge_js = _bridge_source()
+            from pywing.bridge import bridge_source
+
+            bridge_js = bridge_source()
         return bridge_js
 
     primary_native = isinstance(window_content(app.options), NativeView)
     asset_root: Path | None = None
     asset_error: FileNotFoundError | None = None
-    policy = policy_from_app(app)
+    policy = None
     primary_url = "about:blank"
     if not primary_native:
+        from pywing.protocol import is_pywing_url, resolve_asset_root
+        from pywing.security import policy_from_app, resolve_trusted_url
+
+        policy = policy_from_app(app)
         try:
             asset_root = resolve_asset_root(app.base_dir, app.frontend_dist)
         except FileNotFoundError as exc:
@@ -180,6 +159,14 @@ def _run_ui_on_current_thread(app: App) -> None:
         )
         if asset_root is None and is_pywing_url(primary_url) and asset_error is not None:
             raise asset_error
+
+    def web_policy():
+        nonlocal policy
+        if policy is None:
+            from pywing.security import policy_from_app
+
+            policy = policy_from_app(app)
+        return policy
 
     runtime: AsyncRuntime | None = None
 
@@ -349,7 +336,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         if not state or not state.get("view"):
             return
         current = native.document_uri(state["view"])
-        if not policy.is_trusted_url(current):
+        if not web_policy().is_trusted_url(current):
             return
         native.execute_script(state["view"], bridge_code())
 
@@ -365,6 +352,13 @@ def _run_ui_on_current_thread(app: App) -> None:
                 logger.exception("dev: WebView reload failed")
 
     def on_web_resource_requested(args: int) -> None:
+        from pywing.protocol import (
+            PYWING_CORS_ORIGIN,
+            guess_mime,
+            is_pywing_url,
+            map_pywing_uri,
+        )
+
         if asset_root is None:
             return
         try:
@@ -389,6 +383,14 @@ def _run_ui_on_current_thread(app: App) -> None:
                 pass
 
     def attach_webview(hwnd: int, view: int, options: WindowOptions) -> None:
+        from pywing.protocol import PYWING_SCHEME
+        from pywing.security import (
+            drop_untrusted_ipc,
+            handle_new_window,
+            resolve_trusted_url,
+        )
+
+        policy = web_policy()
         windows[hwnd]["view"] = view
         dispose_splash(hwnd)
         # Deliver anything queued before this window had a WebView.
@@ -599,6 +601,8 @@ def _run_ui_on_current_thread(app: App) -> None:
         nonlocal quitting
         quitting = True
         if app.tray is not None and primary_hwnd:
+            from pywing.platforms.win.tray_icon import remove_tray_icon
+
             remove_tray_icon(primary_hwnd)
         for hwnd in list(windows):
             if win32gui.IsWindow(hwnd):
@@ -654,6 +658,12 @@ def _run_ui_on_current_thread(app: App) -> None:
         return True
 
     def _apply_popup(model: Any, x: float | None, y: float | None) -> str | None:
+        from pywing.platforms.win.native_menu import (
+            build_popup_menu,
+            client_css_to_screen,
+            popup_at,
+        )
+
         # Runs on the UI thread via win_ctrl; TrackPopupMenu is modal on that thread.
         if not primary_hwnd or not win32gui.IsWindow(primary_hwnd):
             raise RuntimeError("window is not available (App not running?)")
@@ -818,8 +828,12 @@ def _run_ui_on_current_thread(app: App) -> None:
             quit_app()
             return None
         if op == "primary_monitor":
+            from pywing.platforms.win import monitors as win32_monitors
+
             return win32_monitors.primary_monitor()
         if op == "available_monitors":
+            from pywing.platforms.win import monitors as win32_monitors
+
             return win32_monitors.available_monitors()
         hwnd = resolve_window(payload.get("window"))
         state = windows[hwnd]
@@ -834,6 +848,8 @@ def _run_ui_on_current_thread(app: App) -> None:
                 destroy_now(hwnd)
             return None
         if op == "current_monitor":
+            from pywing.platforms.win import monitors as win32_monitors
+
             return win32_monitors.current_monitor(hwnd)
         if op == "execute_js":
             view = state.get("view")
@@ -1095,6 +1111,11 @@ def _run_ui_on_current_thread(app: App) -> None:
                 return 0
 
             if msg == WM_TRAYICON and hwnd == primary_hwnd:
+                from pywing.platforms.win.native_menu import (
+                    build_popup_menu,
+                    popup_at_cursor,
+                )
+
                 # lParam low word is the mouse message.
                 mouse = lparam & 0xFFFF
                 if mouse == win32con.WM_LBUTTONUP:
@@ -1148,9 +1169,14 @@ def _run_ui_on_current_thread(app: App) -> None:
                 if state is not None:
                     destroy_icon(state.pop("hicon", None))
                 if hwnd == primary_hwnd:
+                    from pywing.devprotocol import is_dev_mode
+                    from pywing.platforms.win.tray_icon import remove_tray_icon
+
                     if app.tray is not None:
                         remove_tray_icon(hwnd)
                     if is_dev_mode():
+                        from pywing.devprotocol import clear_dev_state
+
                         project_root = Path(
                             os.environ.get("PYWING_PROJECT_ROOT") or Path.cwd()
                         )
@@ -1243,12 +1269,16 @@ def _run_ui_on_current_thread(app: App) -> None:
             primary_hwnd = hwnd
             win_ctrl.bind(hwnd, run_window_op)
             if app.menu is not None:
+                from pywing.platforms.win.native_menu import build_menu_bar
+
                 bar = build_menu_bar(app.menu, start_id=5000)
                 menu_bar_box["bar"] = bar
                 menu_id_map.update(bar.id_map)
                 win32gui.SetMenu(hwnd, bar.handle)
                 win32gui.DrawMenuBar(hwnd)
             if app.tray is not None:
+                from pywing.platforms.win.tray_icon import add_tray_icon
+
                 tip = app.tray.tooltip or options.title
                 add_tray_icon(
                     hwnd,
@@ -1308,7 +1338,11 @@ def _run_ui_on_current_thread(app: App) -> None:
     _startup_trace("host-primary-window-begin")
     create_window(app.options, primary=True)
     _startup_trace("host-primary-window-complete")
+    from pywing.devprotocol import is_dev_mode
+
     if is_dev_mode() and primary_hwnd:
+        from pywing.devprotocol import write_hwnd
+
         project_root = Path(os.environ.get("PYWING_PROJECT_ROOT") or Path.cwd())
         write_hwnd(project_root, primary_hwnd)
 
@@ -1317,6 +1351,8 @@ def _run_ui_on_current_thread(app: App) -> None:
     finally:
         app.plugins.shutdown()
         if app.tray is not None and primary_hwnd and win32gui.IsWindow(primary_hwnd):
+            from pywing.platforms.win.tray_icon import remove_tray_icon
+
             remove_tray_icon(primary_hwnd)
         win_ctrl.unbind()
         reset_window_controller()
