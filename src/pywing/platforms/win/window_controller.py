@@ -13,6 +13,7 @@ from typing import Any
 import win32con
 import win32gui
 
+from pywing.content import Content
 from pywing.platforms.base import WindowController, WindowRef
 from pywing.window import WindowOptions
 
@@ -169,6 +170,7 @@ class Win32WindowController(WindowController):
         fullscreen: bool = False,
         theme: str = "system",
         icon: str | Path | None = None,
+        content: Content | None = None,
     ) -> int:
         with self._lock:
             default_url = self._default_url
@@ -192,6 +194,7 @@ class Win32WindowController(WindowController):
             fullscreen=bool(fullscreen),
             theme=theme,
             icon=icon,
+            content=content,
         )
         return int(self._call("open", options=options))
 

@@ -1,1 +1,1 @@
-"""Windows (pywin32 window + WebView2 Core) backend."""
+"""Windows (pywin32 windows, WebView2 and native UI) backend."""

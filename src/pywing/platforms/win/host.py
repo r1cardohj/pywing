@@ -65,7 +65,13 @@ from pywing.security import (
     policy_from_app,
     resolve_trusted_url,
 )
-from pywing.window import WindowNotFoundError, WindowOptions, normalize_theme
+from pywing.ui.view import NativeView
+from pywing.window import (
+    WindowNotFoundError,
+    WindowOptions,
+    normalize_theme,
+    window_content,
+)
 from pywing.window_api import (
     SELF_WINDOW,
     install_window_controller,
@@ -151,22 +157,25 @@ def _run_ui_on_current_thread(app: App) -> None:
     user_data = Path(tempfile.gettempdir()) / "pywing" / "webview2"
     user_data.mkdir(parents=True, exist_ok=True)
 
+    primary_native = isinstance(window_content(app.options), NativeView)
     asset_root: Path | None = None
     asset_error: FileNotFoundError | None = None
-    try:
-        asset_root = resolve_asset_root(app.base_dir, app.frontend_dist)
-    except FileNotFoundError as exc:
-        asset_error = exc
     policy = policy_from_app(app)
-    primary_url = resolve_trusted_url(
-        app.options.url,
-        app.base_dir,
-        asset_root=asset_root,
-        policy=policy,
-        what="app URL",
-    )
-    if asset_root is None and is_pywing_url(primary_url) and asset_error is not None:
-        raise asset_error
+    primary_url = "about:blank"
+    if not primary_native:
+        try:
+            asset_root = resolve_asset_root(app.base_dir, app.frontend_dist)
+        except FileNotFoundError as exc:
+            asset_error = exc
+        primary_url = resolve_trusted_url(
+            app.options.url,
+            app.base_dir,
+            asset_root=asset_root,
+            policy=policy,
+            what="app URL",
+        )
+        if asset_root is None and is_pywing_url(primary_url) and asset_error is not None:
+            raise asset_error
 
     runtime = AsyncRuntime()
     runtime.start()
@@ -287,6 +296,8 @@ def _run_ui_on_current_thread(app: App) -> None:
         if not state:
             return
         state["background"] = background
+        if state.get("native_ui") is not None:
+            return
         if not background:
             cancel_background_destroy(hwnd)
         view = state.get("view")
@@ -309,6 +320,8 @@ def _run_ui_on_current_thread(app: App) -> None:
             state
             and not state.get("view")
             and not state.get("background")
+            and state.get("native_ui") is None
+            and not isinstance(window_content(state["options"]), NativeView)
             and not state.get("webview_starting")
             and not state.get("webview_queued")
         ):
@@ -957,6 +970,43 @@ def _run_ui_on_current_thread(app: App) -> None:
                     return 0
                 return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
+            if msg == win32con.WM_PAINT:
+                state = windows.get(hwnd)
+                native_ui = state.get("native_ui") if state else None
+                if native_ui is not None:
+                    _hdc, paint_struct = win32gui.BeginPaint(hwnd)
+                    try:
+                        native_ui.paint()
+                    finally:
+                        win32gui.EndPaint(hwnd, paint_struct)
+                    return 0
+
+            if msg in (
+                win32con.WM_MOUSEMOVE,
+                win32con.WM_LBUTTONDOWN,
+                win32con.WM_LBUTTONUP,
+                win32con.WM_CAPTURECHANGED,
+                win32con.WM_KEYDOWN,
+                win32con.WM_KEYUP,
+                win32con.WM_CHAR,
+            ):
+                state = windows.get(hwnd)
+                native_ui = state.get("native_ui") if state else None
+                if native_ui is not None and native_ui.handle_message(msg, wparam, lparam):
+                    return 0
+
+            if msg in (
+                win32con.WM_IME_STARTCOMPOSITION,
+                win32con.WM_IME_ENDCOMPOSITION,
+                win32con.WM_IME_COMPOSITION,
+                win32con.WM_IME_SETCONTEXT,
+                win32con.WM_IME_CHAR,
+            ):
+                state = windows.get(hwnd)
+                native_ui = state.get("native_ui") if state else None
+                if native_ui is not None and native_ui.handle_ime_message(msg, wparam, lparam):
+                    return 0
+
             if msg == win32con.WM_PAINT and app.splash is not None:
                 state = windows.get(hwnd)
                 if state is not None and state.get("primary") and not state.get("view"):
@@ -985,6 +1035,11 @@ def _run_ui_on_current_thread(app: App) -> None:
 
             if msg == win32con.WM_SIZE:
                 sync_bounds(hwnd)
+                state = windows.get(hwnd)
+                native_ui = state.get("native_ui") if state else None
+                if native_ui is not None:
+                    width, height = get_client_size(hwnd)
+                    native_ui.resize(width, height)
                 if wparam == win32con.SIZE_MINIMIZED:
                     apply_background_mode(hwnd, True)
                 elif win32gui.IsWindowVisible(hwnd):
@@ -1059,6 +1114,9 @@ def _run_ui_on_current_thread(app: App) -> None:
                 cancel_window_for_app(app, hwnd)
                 close_requests.clear(hwnd)
                 dispose_splash(hwnd)
+                state = windows.get(hwnd)
+                if state and state.get("native_ui") is not None:
+                    state["native_ui"].destroy()
                 destroy_webview(hwnd)
                 state = windows.pop(hwnd, None)
                 early_events.discard(hwnd)
@@ -1084,13 +1142,13 @@ def _run_ui_on_current_thread(app: App) -> None:
 
             return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
-        native = create_main_window(
+        native_window = create_main_window(
             title=options.title,
             width=options.width,
             height=options.height,
             wndproc=wndproc,
         )
-        hwnd = native.hwnd
+        hwnd = native_window.hwnd
         existing_labels = {
             state.get("label") for state in windows.values() if state.get("label")
         }
@@ -1113,6 +1171,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         max_h = 0 if options.max_height is None else max(0, int(options.max_height))
         windows[hwnd] = {
             "view": None,
+            "native_ui": None,
             "page_ready": False,
             "background": False,
             "view_background": False,
@@ -1169,6 +1228,22 @@ def _run_ui_on_current_thread(app: App) -> None:
                     tooltip=tip,
                     icon_path=app.tray.icon,
                 )
+
+        content = window_content(options)
+        if isinstance(content, NativeView):
+            from pywing.platforms.win.ui_backend import NativeUiBackend
+
+            width, height = get_client_size(hwnd)
+            native_ui = NativeUiBackend(
+                hwnd,
+                content,
+                dll=native.dll,
+                width=width,
+                height=height,
+                post=lambda fn: win_ctrl._call("ui_call", fn=fn),
+            )
+            windows[hwnd]["native_ui"] = native_ui
+            app.plugins.window_ready(hwnd)
 
         show_window(hwnd)
         if options.fullscreen:

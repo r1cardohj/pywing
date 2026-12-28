@@ -215,6 +215,8 @@ def run_with_reload(
     if use_vite:
         vite_proc, dev_url = start_vite_dev(project, log=say)
         say("[pywing dev] frontend dev server HMR; python changes restart the app")
+    elif project.is_native_ui:
+        say("[pywing dev] native UI mode; Python changes restart the app")
     else:
         say("[pywing dev] static frontend mode")
 

@@ -322,7 +322,10 @@ def dev_cmd(project_path: Path | None, reload: bool, no_types: bool) -> None:
     project = _load_project_or_die(project_path)
     click.echo("")
     click.echo(f"  pywing dev  /  {project.title}")
-    click.echo(f"  frontend    {project.dev_url}  (Vite HMR)")
+    if project.is_native_ui:
+        click.echo("  frontend    native UI (no Vite)")
+    else:
+        click.echo(f"  frontend    {project.dev_url}  (Vite HMR)")
     click.echo(f"  backend     {project.entry}  (auto-restart on save)")
     click.echo("")
 
@@ -367,13 +370,13 @@ def dev_cmd(project_path: Path | None, reload: bool, no_types: bool) -> None:
     # Single-shot: still start Vite if present, then run entry in-process.
     vite_proc = None
     try:
+        os.environ["PYWING_DEV"] = "1"
+        os.environ["PYWING_PROJECT_ROOT"] = str(project.root)
         if project.uses_dev_server:
             from pywing.frontend import start_vite_dev, stop_process
 
             vite_proc, url = start_vite_dev(project, log=_echo_safe)
-            os.environ["PYWING_DEV"] = "1"
             os.environ["PYWING_DEV_URL"] = url
-            os.environ["PYWING_PROJECT_ROOT"] = str(project.root)
 
         os.chdir(project.root)
         if str(project.root) not in sys.path:
@@ -476,6 +479,9 @@ def build_cmd(
         if ran:
             click.echo("[pywing] typed IPC types checked and updated")
 
+    if project.is_native_ui and not skip_frontend:
+        skip_frontend = True
+        click.echo("[pywing] native UI app; skipping frontend build")
     if not skip_frontend and project.before_build_command:
         from pywing.frontend import build_frontend
 

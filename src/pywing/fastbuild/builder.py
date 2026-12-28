@@ -288,7 +288,7 @@ def build_fast(
         )
     app_bundle = requested_format in {"app", "dmg", "zip"} and sys.platform == "darwin"
     assets = project.frontend_dist
-    if not (assets / "index.html").is_file():
+    if not project.is_native_ui and not (assets / "index.html").is_file():
         raise RuntimeError(
             f"frontend assets not found: {assets / 'index.html'}. "
             "Configure [build] frontend_dist in pywing.toml and build the "

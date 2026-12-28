@@ -664,7 +664,16 @@ def _build_checks(project: PywingProject, fastbuild: CheckResult) -> list[CheckR
             fastbuild.fix,
         )
     ]
-    if project.before_build_command:
+    if project.is_native_ui:
+        checks.append(
+            CheckResult(
+                "build-frontend",
+                "Build: frontend",
+                "ok",
+                "native UI app; frontend build not required",
+            )
+        )
+    elif project.before_build_command:
         npm = shutil.which("npm") or shutil.which("npm.cmd")
         checks.append(
             CheckResult(
@@ -712,7 +721,7 @@ def _build_checks(project: PywingProject, fastbuild: CheckResult) -> list[CheckR
                 else "Reinstall a pywing wheel with the native shim, or build it with scripts/build_native.bat.",
             )
         )
-    elif sys.platform.startswith("linux"):
+    elif sys.platform.startswith("linux") and not project.is_native_ui:
         webview = _linux_webview_check()
         checks.append(
             CheckResult(
@@ -743,6 +752,12 @@ def run_doctor(project_path: Path | None = None) -> list[CheckResult]:
         _platform_webview_check(),
     ]
     project, project_results = _load_project_for_doctor(project_path)
+    if project is not None and project.is_native_ui:
+        results = [
+            item
+            for item in results
+            if item.id not in {"node", "npm", "platform-webview"}
+        ]
     results.extend(project_results)
     if project is not None:
         results.extend(_project_checks(project))

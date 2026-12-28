@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from pywing.commands import CommandRegistry, get_global_registry
+from pywing.content import Content, WebView
 from pywing.ipc import IpcRouter
 from pywing.menu import Menu
 from pywing.menu_api import install_menu_commands
@@ -14,6 +15,7 @@ from pywing.plugins.base import Plugin, PluginManager
 from pywing.security import SecurityPolicy, has_url_scheme, require_loopback_dev_url
 from pywing.splash import SplashOptions
 from pywing.tray import TrayOptions
+from pywing.ui.view import NativeView
 from pywing.window import WindowOptions, parse_hex_color
 from pywing.window_api import install_window_commands
 
@@ -21,7 +23,7 @@ logger = logging.getLogger("pywing")
 
 
 class App:
-    """Application entrypoint backed by the current OS's native webview."""
+    """Application entrypoint backed by a webview or native UI content."""
 
     def __init__(
         self,
@@ -30,6 +32,7 @@ class App:
         width: int | None = None,
         height: int | None = None,
         url: str | None = None,
+        content: Content | None = None,
         debug: bool = False,
         base_dir: str | Path | None = None,
         registry: CommandRegistry | None = None,
@@ -74,22 +77,33 @@ class App:
         )
         self.security = SecurityPolicy.from_origins(remote_origins)
 
-        # URL: PYWING_DEV_URL > explicit url= > toml app.url > pywing://localhost/
+        if content is not None and url is not None:
+            raise ValueError("pass either content= or url=, not both")
+        if content is not None and not isinstance(content, (WebView, NativeView)):
+            raise TypeError("content must be a WebView or NativeView")
+
+        # URL: PYWING_DEV_URL > explicit url=/WebView > toml app.url > default.
         env_url = os.environ.get("PYWING_DEV_URL")
-        if env_url:
-            resolved_url = require_loopback_dev_url(
-                env_url, what="PYWING_DEV_URL"
-            )
-        elif url is not None:
-            resolved_url = url
+        if isinstance(content, NativeView):
+            resolved_url = "about:blank"
         else:
-            from pywing.frontend_url import frontend_url
+            content_url = content.url if isinstance(content, WebView) else url
+            if env_url:
+                resolved_url = require_loopback_dev_url(
+                    env_url, what="PYWING_DEV_URL"
+                )
+            elif content_url is not None:
+                resolved_url = content_url
+            else:
+                from pywing.frontend_url import frontend_url
 
-            resolved_url = frontend_url(base_dir=self.base_dir)
+                resolved_url = frontend_url(base_dir=self.base_dir)
+            content = WebView(resolved_url)
 
-        if has_url_scheme(resolved_url):
+        if isinstance(content, WebView) and has_url_scheme(resolved_url):
             self.security.require_trusted_url(resolved_url, what="app URL")
 
+        self.content = content
         self.options = WindowOptions(
             title=resolved_title,
             width=resolved_width,
@@ -97,6 +111,7 @@ class App:
             url=resolved_url,
             debug=debug,
             close_to_tray=close_to_tray,
+            content=content,
         )
         self.registry = registry or get_global_registry()
         self.router = IpcRouter(self.registry, debug=debug)
@@ -109,7 +124,7 @@ class App:
         if self.options.close_to_tray and self.tray is None:
             self.tray = TrayOptions(tooltip=resolved_title)
         self.menu = menu
-        # Native splash covers the window until WebView2 exists; background is
+        # Native splash covers web windows until WebView2 exists; background is
         # also used as the WebView2 default background to avoid a white flash.
         if splash is True:
             self.splash: SplashOptions | None = SplashOptions()

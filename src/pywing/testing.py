@@ -1,7 +1,7 @@
 """Testing helpers: real-window E2E via ``launch`` and headless ``MockRuntime``.
 
 Use :func:`pywing.testing.launch` to run a real pywing app in its own process
-and drive its webview via the automation bridge (see ``pywing/e2e.py``).
+and drive its WebView or native UI via the automation bridge (see ``pywing/e2e.py``).
 
 ``MockRuntime`` below is a headless mock host for unit and integration tests
 (no real webview).

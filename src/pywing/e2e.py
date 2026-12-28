@@ -63,7 +63,7 @@ def _is_loopback_http_url(url: str) -> bool:
 
 
 class E2ESession:
-    """A running app process driven from Python through AutomationPlugin.
+    """A running WebView or Native UI app driven through AutomationPlugin.
 
     Construct via :func:`launch` and use as a context manager (starts in
     ``__enter__`` and closes the app in ``__exit__``), or call ``start()`` /
@@ -495,7 +495,7 @@ class E2ESession:
             try:
                 tree = self.snapshot(window=target_window)
                 notes.append(
-                    f"Last DOM snapshot (window={target_window}):\n"
+                    f"Last UI snapshot (window={target_window}):\n"
                     + (tree[:3000] or "(empty snapshot)")
                 )
             except Exception as snap_exc:  # noqa: BLE001 — never mask original failure
@@ -622,6 +622,13 @@ def launch(
     ``temp_dir`` stays on disk until the caller removes it.
 
     Returns an :class:`E2ESession` for use as ``with launch(...) as app:``.
+
+    Native UI projects work through the same session methods: ``fill``,
+    ``click``, ``press``, ``key``, ``type_text``, ``text``, ``snapshot``,
+    ``wait_for``, ``windows`` and ``screenshot``. Native selectors can be refs,
+    ``role=...``, ``text=...`` or label text. ``eval`` and ``wait_until`` remain
+    WebView-only because they evaluate JavaScript. Native projects should set
+    ``[app] ui = "native"`` so Vite and frontend assets are not required.
     """
     return E2ESession(
         target,
