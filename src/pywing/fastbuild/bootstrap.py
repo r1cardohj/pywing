@@ -15,6 +15,14 @@ import os
 import runpy
 import site
 import sys
+import time as _time
+
+def _trace(message):
+    if os.environ.get("PYWING_TRACE") == "1":
+        path = os.environ.get("PYWING_TRACE_OUT")
+        if path:
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.write(f"{_time.time():.6f}\\t{message}\\n")
 from pathlib import Path
 
 ENTRY = __ENTRY__
@@ -40,6 +48,7 @@ def _run_runtime_hook(path: Path, run_name: str) -> None:
 
 
 def _main() -> None:
+    _trace("bootstrap-begin")
     bundle_root = Path(__file__).resolve().parent
     app_root = (bundle_root / "app").resolve()
     site_packages = (app_root / "site-packages").resolve()
@@ -56,6 +65,7 @@ def _main() -> None:
     os.chdir(app_root)
     if site_packages.is_dir():
         site.addsitedir(str(site_packages))
+    _trace("bootstrap-site-ready")
     entry_dir = str(entry.parent)
     if sys.path:
         try:
@@ -84,6 +94,7 @@ def _main() -> None:
         if not hook.is_file():
             raise RuntimeError(f"runtime hook not found: {hook}")
         _run_runtime_hook(hook, f"__pywing_runtime_hook_{index}__")
+    _trace("bootstrap-hooks-ready")
     runpy.run_path(str(runtime_entry), run_name="__main__")
 
 

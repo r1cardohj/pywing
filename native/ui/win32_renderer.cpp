@@ -1,7 +1,12 @@
 #include "win32_renderer.h"
 
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iomanip>
+#include <mutex>
 #include <vector>
 
 #include <algorithm>
@@ -40,18 +45,54 @@ D2D1_RECT_F d2d_rect(const Rect& rect) {
   return D2D1::RectF(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
 }
 
+void trace_native(const char* label) {
+  static const std::string output = []() {
+    char* value = nullptr;
+    size_t size = 0;
+    std::string result;
+    if (_dupenv_s(&value, &size, "PYWING_TRACE_OUT") == 0 && value) {
+      result = value;
+      free(value);
+    }
+    return result;
+  }();
+  static const bool enabled = []() {
+    char* value = nullptr;
+    size_t size = 0;
+    bool on = false;
+    if (_dupenv_s(&value, &size, "PYWING_TRACE") == 0 && value) {
+      on = std::string(value) == "1";
+      free(value);
+    }
+    return on;
+  }();
+  if (!enabled || output.empty()) return;
+  static std::mutex mutex;
+  std::lock_guard<std::mutex> lock(mutex);
+  {
+    std::ofstream file(output, std::ios::app);
+    double now = std::chrono::duration<double>(
+                     std::chrono::system_clock::now().time_since_epoch())
+                     .count();
+    file << std::fixed << std::setprecision(6) << now << '\t' << label << '\n';
+  }
+}
+
 }  // namespace
 
 Win32Renderer::Win32Renderer(HWND hwnd) : hwnd_(hwnd) {}
 
 PnStatus Win32Renderer::initialize(uint32_t width_px, uint32_t height_px, float scale) {
+  trace_native("d3d-initialize-begin");
   HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,
                                  __uuidof(ID2D1Factory1), nullptr,
                                  reinterpret_cast<void**>(d2d_factory_.GetAddressOf()));
   if (FAILED(hr)) return hr;
+  trace_native("d2d-factory-ready");
   hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                            reinterpret_cast<IUnknown**>(dwrite_factory_.GetAddressOf()));
   if (FAILED(hr)) return hr;
+  trace_native("dwrite-factory-ready");
 
   UINT device_flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
   D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
@@ -66,6 +107,7 @@ PnStatus Win32Renderer::initialize(uint32_t width_px, uint32_t height_px, float 
                            d3d_context_.GetAddressOf());
   }
   if (FAILED(hr)) return hr;
+  trace_native("d3d-device-ready");
 
   ComPtr<IDXGIDevice> dxgi_device;
   hr = d3d_device_.As(&dxgi_device);
@@ -76,6 +118,7 @@ PnStatus Win32Renderer::initialize(uint32_t width_px, uint32_t height_px, float 
   ComPtr<IDXGIFactory2> factory;
   hr = adapter->GetParent(IID_PPV_ARGS(factory.GetAddressOf()));
   if (FAILED(hr)) return hr;
+  trace_native("dxgi-factory-ready");
 
   DXGI_SWAP_CHAIN_DESC1 desc{};
   desc.Width = std::max(1u, width_px);
@@ -89,16 +132,21 @@ PnStatus Win32Renderer::initialize(uint32_t width_px, uint32_t height_px, float 
   hr = factory->CreateSwapChainForHwnd(d3d_device_.Get(), hwnd_, &desc, nullptr, nullptr,
                                        swap_chain_.GetAddressOf());
   if (FAILED(hr)) return hr;
+  trace_native("swapchain-created");
 
   hr = D2D1CreateDevice(dxgi_device.Get(), nullptr, d2d_device_.GetAddressOf());
   if (FAILED(hr)) return hr;
+  trace_native("d2d-device-ready");
   hr = d2d_device_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
                                         d2d_context_.GetAddressOf());
   if (FAILED(hr)) return hr;
   hr = d2d_context_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Black),
                                            brush_.GetAddressOf());
   if (FAILED(hr)) return hr;
-  return resize(width_px, height_px, scale);
+  trace_native("d2d-context-and-brush-ready");
+  PnStatus target_status = resize(width_px, height_px, scale);
+  trace_native("d3d-initialize-complete");
+  return target_status;
 }
 
 PnStatus Win32Renderer::create_target() {
@@ -119,6 +167,7 @@ PnStatus Win32Renderer::create_target() {
 }
 
 PnStatus Win32Renderer::resize(uint32_t width_px, uint32_t height_px, float scale) {
+  trace_native("renderer-resize-begin");
   width_px_ = std::max(1u, width_px);
   height_px_ = std::max(1u, height_px);
   scale_ = scale > 0 ? scale : 1.0f;
@@ -126,7 +175,9 @@ PnStatus Win32Renderer::resize(uint32_t width_px, uint32_t height_px, float scal
   d2d_context_->SetTarget(nullptr);
   HRESULT hr = swap_chain_->ResizeBuffers(0, width_px_, height_px_, DXGI_FORMAT_UNKNOWN, 0);
   if (FAILED(hr)) return hr;
-  return create_target();
+  PnStatus status = create_target();
+  trace_native("renderer-resize-complete");
+  return status;
 }
 
 IDWriteTextFormat* Win32Renderer::text_format(float font_size) {
@@ -220,7 +271,9 @@ PnStatus Win32Renderer::end_frame() {
   if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
     return PN_E_DEVICE_LOST;
   }
-  return FAILED(hr) ? hr : PN_OK;
+  if (FAILED(hr)) return hr;
+  trace_native("frame-presented");
+  return PN_OK;
 }
 
 namespace {

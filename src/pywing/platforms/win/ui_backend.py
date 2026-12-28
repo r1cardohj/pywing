@@ -15,6 +15,7 @@ from pywing.automation_driver import (
 )
 from pywing.platforms.win.ime import WindowsIme
 from pywing.platforms.win.native_ui import NativeUi, NativeUiContext
+from pywing.startup_trace import trace as _trace
 from pywing.ui.builder import UiBuilder
 from pywing.ui.view import NativeView
 
@@ -66,9 +67,11 @@ class NativeUiBackend:
         self.hwnd = hwnd
         self._post = post
         self.scale = _scale(hwnd)
+        _trace("native-backend-create-context-begin")
         self.context: NativeUiContext | None = NativeUi(dll).create(
             hwnd, width, height, self.scale
         )
+        _trace("native-backend-context-ready")
         self._high_surrogate: int | None = None
         self.ime = WindowsIme(hwnd, self.context, self.scale)
         self.builder = UiBuilder(
@@ -77,8 +80,12 @@ class NativeUiBackend:
             changed=self.invalidate,
         )
         try:
+            _trace("native-builder-attach-begin")
             self.builder.attach(view)
+            _trace("native-builder-attach-complete")
+            _trace("native-first-paint-begin")
             self.paint()
+            _trace("native-first-paint-complete")
             from pywing.platforms.win.automation_driver import NativeAutomationDriver
 
             self.automation_driver = NativeAutomationDriver(self, post)
@@ -97,7 +104,9 @@ class NativeUiBackend:
         self.scale = _scale(self.hwnd)
         self.ime.scale = self.scale
         self.context.resize(max(1, width), max(1, height), self.scale)
+        _trace("native-backend-resize-complete")
         self.ime.position()
+        _trace("native-backend-ime-position-complete")
 
     def handle_message(self, message: int, wparam: int, lparam: int) -> bool:
         if self.context is None:

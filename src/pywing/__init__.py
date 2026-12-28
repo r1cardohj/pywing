@@ -2,6 +2,8 @@
 
 from importlib import import_module
 
+from pywing.startup_trace import trace as _trace
+
 __version__ = "0.1.7"
 
 _EXPORTS = {
@@ -47,7 +49,9 @@ def __getattr__(name: str):
     if target is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     module_name, attribute = target
+    _trace(f"lazy-module-begin:{module_name}")
     value = getattr(import_module(module_name), attribute)
+    _trace(f"lazy-module-end:{module_name}")
     globals()[name] = value
     return value
 

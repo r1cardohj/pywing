@@ -15,16 +15,10 @@ from typing import TYPE_CHECKING, Any
 import win32con
 import win32gui
 
-from pywing.async_runtime import AsyncRuntime
 from pywing.bridge import bridge_source as _bridge_source
 from pywing.close_request import CloseRequestRegistry
 from pywing.devprotocol import clear_dev_state, is_dev_mode, write_hwnd
 from pywing.events import EMITTER, EarlyEventBuffer, is_event_payload
-from pywing.ipc import (
-    cancel_all_for_app,
-    cancel_window_for_app,
-    tag_caller_window,
-)
 from pywing.menu import Menu, MenuItem
 from pywing.menu_api import (
     RuntimeMenuController,
@@ -65,6 +59,7 @@ from pywing.security import (
     policy_from_app,
     resolve_trusted_url,
 )
+from pywing.startup_trace import trace as _startup_trace
 from pywing.ui.view import NativeView
 from pywing.window import (
     WindowNotFoundError,
@@ -80,6 +75,7 @@ from pywing.window_api import (
 
 if TYPE_CHECKING:
     from pywing.app import App
+    from pywing.async_runtime import AsyncRuntime
 
 logger = logging.getLogger("pywing.win")
 
@@ -114,6 +110,7 @@ def _create_webview_environment(native: Native, user_data: Path) -> None:
 
 
 def _run_ui_on_current_thread(app: App) -> None:
+    _startup_trace("host-ui-begin")
     import pythoncom
 
     from pywing.platforms.win import gdiplus
@@ -148,7 +145,9 @@ def _run_ui_on_current_thread(app: App) -> None:
     )
 
     pythoncom.CoInitialize()
+    _startup_trace("host-com-initialized")
     native = Native()
+    _startup_trace("host-native-shim-loaded")
     gdi_token = 0
     if app.splash and (app.splash.image_path or app.splash.animation_path):
         gdi_token = gdiplus.startup()
@@ -182,8 +181,20 @@ def _run_ui_on_current_thread(app: App) -> None:
         if asset_root is None and is_pywing_url(primary_url) and asset_error is not None:
             raise asset_error
 
-    runtime = AsyncRuntime()
-    runtime.start()
+    runtime: AsyncRuntime | None = None
+
+    def ensure_runtime() -> AsyncRuntime:
+        nonlocal runtime
+        if runtime is None:
+            from pywing.async_runtime import AsyncRuntime
+
+            runtime = AsyncRuntime()
+            runtime.start()
+            _startup_trace("host-async-runtime-started")
+        return runtime
+
+    if not primary_native:
+        ensure_runtime()
     # hwnd (None = broadcast to every window) -> message
     reply_queue: queue.SimpleQueue[tuple[int | None, dict[str, Any]]] = (
         queue.SimpleQueue()
@@ -415,9 +426,11 @@ def _run_ui_on_current_thread(app: App) -> None:
                         args["window"] = hwnd
                         message = dict(message)
                         message["args"] = args
+                from pywing.ipc import tag_caller_window
+
                 app.router.dispatch(
                     tag_caller_window(message, hwnd),
-                    runtime=runtime,
+                    runtime=ensure_runtime(),
                     on_done=lambda payload, h=hwnd: queue_ipc_reply(h, payload),
                 )
             except Exception:  # noqa: BLE001
@@ -436,7 +449,10 @@ def _run_ui_on_current_thread(app: App) -> None:
             if not allowed:
                 logger.warning("cancelled untrusted navigation")
             else:
-                cancel_window_for_app(app, hwnd)
+                if runtime is not None:
+                    from pywing.ipc import cancel_window_for_app
+
+                    cancel_window_for_app(app, hwnd)
                 state = windows.get(hwnd)
                 if state is not None:
                     state["page_ready"] = False
@@ -1117,7 +1133,10 @@ def _run_ui_on_current_thread(app: App) -> None:
                 return 0
 
             if msg == win32con.WM_DESTROY:
-                cancel_window_for_app(app, hwnd)
+                if runtime is not None:
+                    from pywing.ipc import cancel_window_for_app
+
+                    cancel_window_for_app(app, hwnd)
                 close_requests.clear(hwnd)
                 dispose_splash(hwnd)
                 state = windows.get(hwnd)
@@ -1148,6 +1167,7 @@ def _run_ui_on_current_thread(app: App) -> None:
 
             return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
+        _startup_trace("win32-create-window-begin")
         native_window = create_main_window(
             title=options.title,
             width=options.width,
@@ -1155,6 +1175,7 @@ def _run_ui_on_current_thread(app: App) -> None:
             wndproc=wndproc,
         )
         hwnd = native_window.hwnd
+        _startup_trace("win32-window-created")
         existing_labels = {
             state.get("label") for state in windows.values() if state.get("label")
         }
@@ -1251,7 +1272,9 @@ def _run_ui_on_current_thread(app: App) -> None:
             windows[hwnd]["native_ui"] = native_ui
             app.plugins.window_ready(hwnd)
 
+        _startup_trace("win32-window-show-begin")
         show_window(hwnd)
+        _startup_trace("win32-window-shown")
         if options.fullscreen:
             _enter_fullscreen(hwnd)
         _trace("window-shown")
@@ -1266,6 +1289,7 @@ def _run_ui_on_current_thread(app: App) -> None:
         call_on_ui=lambda fn: win_ctrl._call("ui_call", fn=fn),
         resolve_window=resolve_window,
     )
+    _startup_trace("host-plugins-startup-begin")
     if not app.plugins.startup(
         app=app,
         registry=app.registry,
@@ -1273,13 +1297,17 @@ def _run_ui_on_current_thread(app: App) -> None:
         services=services,
     ):
         app.plugins.shutdown()
-        runtime.stop()
+        if runtime is not None:
+            runtime.stop()
         gdiplus.shutdown(gdi_token)
         pythoncom.CoUninitialize()
         return
 
+    _startup_trace("host-plugins-startup-complete")
     EMITTER.set_transport(queue_ipc_reply)
+    _startup_trace("host-primary-window-begin")
     create_window(app.options, primary=True)
+    _startup_trace("host-primary-window-complete")
     if is_dev_mode() and primary_hwnd:
         project_root = Path(os.environ.get("PYWING_PROJECT_ROOT") or Path.cwd())
         write_hwnd(project_root, primary_hwnd)
@@ -1294,8 +1322,11 @@ def _run_ui_on_current_thread(app: App) -> None:
         reset_window_controller()
         reset_menu_controller()
         EMITTER.set_transport(None)
-        cancel_all_for_app(app)
-        runtime.stop()
+        if runtime is not None:
+            from pywing.ipc import cancel_all_for_app
+
+            cancel_all_for_app(app)
+            runtime.stop()
         gdiplus.shutdown(gdi_token)
         pythoncom.CoUninitialize()
 
@@ -1319,6 +1350,8 @@ def run_windows_app(app: App) -> None:
 
     thread = threading.Thread(target=thread_main, name="pywing-ui")
     thread.start()
+    _startup_trace("host-ui-thread-started")
+    _startup_trace("host-wait-ui-thread")
     done.wait()
     thread.join()
 

@@ -126,8 +126,14 @@ def create_main_window(
 
 
 def show_window(hwnd: int) -> None:
+    from pywing.startup_trace import trace
+
+    trace("show-window-command-begin")
     win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
+    trace("show-window-command-end")
+    trace("update-window-begin")
     win32gui.UpdateWindow(hwnd)
+    trace("update-window-end")
 
 
 def get_client_size(hwnd: int) -> tuple[int, int]:
