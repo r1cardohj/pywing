@@ -1,0 +1,13 @@
+[app]
+name = "pywing-native-gallery"
+ui = "native"
+entry = "src-pywing/main.py"
+title = "pywing native gallery"
+width = 960
+height = 680
+url = "about:blank"
+
+[build]
+output = "dist"
+frontend_dir = "src"
+frontend_dist = "src"
