@@ -41,6 +41,22 @@ constexpr uint32_t kPropIcon = 0x0400;
 constexpr uint32_t kPropIconSize = 0x0401;
 constexpr uint32_t kPropColor = 0x0200;
 constexpr uint32_t kPropEnabled = 0x0002;
+constexpr uint32_t kPropVisible = 0x0001;
+constexpr uint32_t kPropFocusScope = 0x0503;
+constexpr uint32_t kPropCursor = 0x0504;
+constexpr uint32_t kEventPointer = 1 << 5;
+constexpr uint32_t kPropItemCount = 0x0604;
+constexpr uint32_t kPropItemExtent = 0x0605;
+constexpr uint32_t kPropOverscan = 0x0606;
+constexpr uint32_t kPropItemIndex = 0x0607;
+constexpr uint32_t kPropItemGap = 0x0608;
+constexpr uint32_t kPropAnchor = 0x0116;
+constexpr uint32_t kPropPlacement = 0x0117;
+constexpr uint32_t kPropPlacementAlign = 0x0118;
+constexpr uint32_t kPropPlacementOffset = 0x0119;
+constexpr uint32_t kPropRole = 0x0505;
+constexpr uint32_t kPropChecked = 0x0506;
+constexpr uint32_t kPropNumericValue = 0x0509;
 
 class MockRenderer final : public pywing::ui::Renderer {
  public:
@@ -844,6 +860,330 @@ bool test_incremental_measure_and_layout_damage() {
   return true;
 }
 
+bool send_pointer(pywing::ui::Engine& engine, PnUiInputType type, float x, float y,
+                  uint32_t button, PnUiFeedback* out = nullptr) {
+  PnUiInputEvent event{};
+  event.struct_size = sizeof(event);
+  event.type = type;
+  event.x = x;
+  event.y = y;
+  event.button = button;
+  PnUiFeedback feedback{};
+  PnUiError error{};
+  if (engine.input(&event, &feedback, &error) != PN_OK) return false;
+  if (out) *out = feedback;
+  return true;
+}
+
+bool test_pointer_bubble_capture_and_cursor_feedback() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(300, 200, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.create(10, kColumn);
+  tx.length_prop(10, kPropWidth, 100);
+  tx.length_prop(10, kPropHeight, 50);
+  tx.mask(10, kEventPointer);
+  tx.create(11, kButton);
+  tx.string_prop(11, kPropText, "Inner");
+  tx.length_prop(11, kPropWidth, 80);
+  tx.length_prop(11, kPropHeight, 40);
+  tx.create(20, kTextInput);
+  tx.length_prop(20, kPropWidth, 80);
+  tx.length_prop(20, kPropHeight, 30);
+  tx.set_root(2);
+  tx.children(2, {10, 20});
+  tx.children(10, {11});
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+
+  PnUiFeedback feedback{};
+  CHECK(send_pointer(engine, PN_INPUT_POINTER_DOWN, 15, 10, 1, &feedback));
+  CHECK((feedback.flags & PN_FEEDBACK_CAPTURE_POINTER) != 0);
+  CHECK(feedback.cursor == PN_CURSOR_POINTER);
+
+  std::vector<pywing::ui::EventData> events;
+  pywing::ui::EventData ev;
+  while (engine.next_event(&ev)) events.push_back(ev);
+  // Pointer down on child 11 bubbles to parent 10 (both subscribed? 11 has no pointer mask -> only 10).
+  CHECK(events.size() == 1);
+  CHECK(events[0].type == PN_EVENT_POINTER && events[0].node == 10);
+  CHECK((events[0].detail & 0xFF) == PN_INPUT_POINTER_DOWN);
+  CHECK(((events[0].detail >> 8) & 0xFF) == 1);
+  CHECK(events[0].value.type == PN_VALUE_POINT);
+
+  // Moving outside bounds still delivers to capture node 10.
+  CHECK(send_pointer(engine, PN_INPUT_POINTER_MOVE, 240, 170, 0, &feedback));
+  events.clear();
+  while (engine.next_event(&ev)) events.push_back(ev);
+  CHECK(events.size() == 1 && events[0].node == 10);
+  CHECK((events[0].detail & 0xFF) == PN_INPUT_POINTER_MOVE);
+  CHECK(std::abs(events[0].value.point_x - 240.0f) < 0.01f);
+
+  CHECK(send_pointer(engine, PN_INPUT_POINTER_UP, 240, 170, 1, &feedback));
+  CHECK((feedback.flags & PN_FEEDBACK_RELEASE_POINTER) != 0);
+  while (engine.next_event(&ev)) {
+  }
+
+  CHECK(send_pointer(engine, PN_INPUT_POINTER_MOVE, 250, 180, 0, &feedback));
+  events.clear();
+  while (engine.next_event(&ev)) events.push_back(ev);
+  CHECK(events.empty());
+  CHECK(feedback.cursor == PN_CURSOR_DEFAULT);
+
+  // TextInput hover yields text cursor; explicit cursor prop overrides button.
+  CHECK(send_pointer(engine, PN_INPUT_POINTER_MOVE, 20, 65, 0, &feedback));
+  CHECK(feedback.cursor == PN_CURSOR_TEXT);
+  Tx cursor_tx;
+  cursor_tx.int_prop(11, kPropCursor, PN_CURSOR_RESIZE_H);
+  CHECK(apply_ok(engine, cursor_tx));
+  CHECK(send_pointer(engine, PN_INPUT_POINTER_MOVE, 15, 10, 0, &feedback));
+  CHECK(feedback.cursor == PN_CURSOR_RESIZE_H);
+  return true;
+}
+
+bool test_focus_scope_trap_restore_key_bubble_and_blink() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(400, 300, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.create(20, kButton);
+  tx.string_prop(20, kPropText, "Invoker");
+  tx.create(30, kColumn);
+  tx.bool_prop(30, kPropOverlay, true);
+  tx.bool_prop(30, kPropVisible, false);
+  tx.bool_prop(30, kPropFocusScope, true);
+  tx.length_prop(30, kPropWidth, 240);
+  tx.length_prop(30, kPropHeight, 180);
+  tx.mask(30, kEventKey);
+  tx.create(31, kTextInput);
+  tx.string_prop(31, kPropText, "abc");
+  tx.mask(31, kEventKey);
+  tx.create(32, kButton);
+  tx.string_prop(32, kPropText, "OK");
+  tx.set_root(2);
+  tx.children(2, {20, 30});
+  tx.children(30, {31, 32});
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(engine.focus_node(20, &error) == PN_OK);
+  CHECK(engine.focused_node() == 20);
+  CHECK(engine.focus_node(999, &error) == PN_E_STALE_NODE);
+
+  // Open modal scope -> focus moves inside; Tab stays inside.
+  Tx open_tx;
+  open_tx.bool_prop(30, kPropVisible, true);
+  CHECK(apply_ok(engine, open_tx));
+  CHECK(engine.focused_node() == 31);
+
+  pywing::ui::EventData event;
+  while (engine.next_event(&event)) {
+  }
+  for (int i = 0; i < 6; ++i) {
+    PnUiFeedback fb{};
+    CHECK(send_key(engine, 9, true, &fb));
+    PnNodeId f = engine.focused_node();
+    CHECK(f == 31 || f == 32);
+    while (engine.next_event(&event)) {
+    }
+  }
+
+  // Escape bubbles from focused input 31 to modal container 30 with same sequence.
+  CHECK(send_key(engine, 27, true));
+  std::vector<pywing::ui::EventData> keys;
+  while (engine.next_event(&event)) {
+    if (event.type == PN_EVENT_KEY) keys.push_back(event);
+  }
+  CHECK(keys.size() == 2);
+  CHECK(keys[0].node == 31 && keys[1].node == 30);
+  CHECK(keys[0].sequence == keys[1].sequence);
+  CHECK(keys[0].detail == 27);
+
+  // Programmatic focus within scope works; outside target is pulled back into scope.
+  CHECK(engine.focus_node(32, &error) == PN_OK);
+  CHECK(engine.focused_node() == 32);
+  CHECK(engine.focus_node(20, &error) == PN_OK);
+  CHECK(engine.focused_node() == 31 || engine.focused_node() == 32);
+
+  // Caret blink requests future frames while typing input is focused.
+  CHECK(engine.focus_node(31, &error) == PN_OK);
+  frame = {};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(frame.next_frame_ns > 0);
+  frame = {};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK((frame.flags & PN_FRAME_PRESENTED) == 0);
+  CHECK(frame.next_frame_ns > 0);
+
+  // Close modal -> focus restored to invoker button 20; blink stops after settle.
+  Tx close_tx;
+  close_tx.bool_prop(30, kPropVisible, false);
+  CHECK(apply_ok(engine, close_tx));
+  CHECK(engine.focused_node() == 20);
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  frame = {};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(frame.next_frame_ns == 0);
+
+  // Window focus loss also stops any scheduled blink frames.
+  engine.focus_node(31, &error);  // hidden -> stale/invalid focus; restore scope closed
+  PnUiInputEvent focus_out{};
+  focus_out.struct_size = sizeof(focus_out);
+  focus_out.type = PN_INPUT_FOCUS_OUT;
+  PnUiFeedback fb{};
+  CHECK(engine.input(&focus_out, &fb, &error) == PN_OK);
+  CHECK(fb.next_frame_ns == 0);
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  frame = {};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(frame.next_frame_ns == 0);
+  return true;
+}
+
+bool test_native_virtual_scroll_window_and_content_size() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(400, 200, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, 5);  // Scroll
+  tx.length_prop(2, kPropWidth, 300);
+  tx.length_prop(2, kPropHeight, 200);
+  tx.int_prop(2, kPropItemCount, 10000);
+  tx.float_prop(2, kPropItemExtent, 20.0);
+  tx.float_prop(2, kPropItemGap, 2.0);  // stride = 22, total height = 10000*22 - 2 = 219998
+  tx.int_prop(2, kPropOverscan, 2);     // non-visual prop, default overscan used by range calc
+
+  // Materialize a small window of rows (indices 0..9 plus bottom index 9999).
+  std::vector<uint64_t> row_ids;
+  for (int i = 0; i < 10; ++i) {
+    uint64_t id = 100 + i;
+    tx.create(id, kText);
+    tx.string_prop(id, kPropText, "row");
+    tx.int_prop(id, kPropItemIndex, i);
+    row_ids.push_back(id);
+  }
+  tx.create(9999, kText);
+  tx.string_prop(9999, kPropText, "last row");
+  tx.int_prop(9999, kPropItemIndex, 9999);
+  row_ids.push_back(9999);
+  tx.set_root(2);
+  tx.children(2, row_ids);
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+
+  pywing::ui::EventData ev;
+  bool saw_initial_range = false;
+  while (engine.next_event(&ev)) {
+    if (ev.type == PN_EVENT_VIRTUAL_RANGE) {
+      saw_initial_range = true;
+      CHECK(ev.detail == 0);
+      CHECK(ev.value.type == PN_VALUE_INT32);
+      CHECK(ev.value.int32_value < 20);
+    }
+  }
+  CHECK(saw_initial_range);
+
+  // Scroll to bottom via controlled property -> fast path clamps to content height - viewport.
+  Tx scroll_tx;
+  scroll_tx.float_prop(2, kPropScrollY, 9999999.0);
+  CHECK(apply_ok(engine, scroll_tx));
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  std::string snap = engine.snapshot_json(true);
+  CHECK(snap.find("\"scroll_y\":219798") != std::string::npos);
+
+  // Range event covers indices near the end (overscan reached 10000).
+  bool saw_bottom_range = false;
+  while (engine.next_event(&ev)) {
+    if (ev.type == PN_EVENT_VIRTUAL_RANGE) {
+      CHECK(ev.value.int32_value == 10000);
+      CHECK(ev.detail > 9900);
+      saw_bottom_range = true;
+    }
+  }
+  CHECK(saw_bottom_range);
+
+  // Row at index 9999 is placed inside viewport bottom (y within [0, 200]).
+  pywing::ui::Rect r9999 = bounds_of(engine, 9999);
+  float expected_y = 9999.0f * 22.0f - 219798.0f;
+  CHECK(std::abs(r9999.y - expected_y) < 0.01f);
+  CHECK(r9999.y >= 170.0f && r9999.y <= 200.0f);
+  return true;
+}
+
+bool test_anchor_popup_flip_clamp_and_semantic_snapshot() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(400, 300, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.create(10, kButton);
+  tx.string_prop(10, kPropText, "Anchor");
+  tx.length_prop(10, kPropWidth, 100);
+  tx.length_prop(10, kPropHeight, 30);
+  tx.create(20, kColumn);  // overlay popup
+  tx.bool_prop(20, kPropOverlay, true);
+  tx.length_prop(20, kPropWidth, 120);
+  tx.length_prop(20, kPropHeight, 80);
+  tx.int_prop(20, kPropAnchor, 10);
+  tx.int_prop(20, kPropPlacement, 0);  // bottom
+  tx.int_prop(20, kPropPlacementAlign, 0);  // start
+  tx.float_prop(20, kPropPlacementOffset, 5.0);
+  tx.string_prop(20, kPropRole, "listbox");
+  tx.bool_prop(20, kPropChecked, true);
+  tx.float_prop(20, kPropNumericValue, 42.5);
+  tx.set_root(2);
+  tx.children(2, {10, 20});
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+
+  pywing::ui::Rect ab = bounds_of(engine, 10);
+  pywing::ui::Rect pb = bounds_of(engine, 20);
+  CHECK(std::abs(pb.x - ab.x) < 0.01f);
+  CHECK(std::abs(pb.y - (ab.y + ab.height + 5.0f)) < 0.01f);
+
+  std::string snap = engine.snapshot_json(true);
+  CHECK(snap.find("\"role\":\"listbox\"") != std::string::npos);
+  CHECK(snap.find("\"checked\":true") != std::string::npos);
+  CHECK(snap.find("\"numeric_value\":42.500000") != std::string::npos);
+
+  // Move anchor near window bottom via a tall spacer -> bottom placement auto-flips above anchor.
+  Tx move_anchor;
+  move_anchor.create(5, kColumn);
+  move_anchor.length_prop(5, kPropHeight, 210);
+  move_anchor.length_prop(5, kPropWidth, 10);
+  move_anchor.children(2, {5, 10, 20});
+  CHECK(apply_ok(engine, move_anchor));
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  pywing::ui::Rect ab2 = bounds_of(engine, 10);
+  pywing::ui::Rect pb2 = bounds_of(engine, 20);
+  CHECK(std::abs(ab2.y - 210.0f) < 0.01f);
+  CHECK(std::abs((pb2.y + pb2.height) - (ab2.y - 5.0f)) < 0.01f);
+
+  // Placement left near left window edge with not enough room -> flips to right & clamps inside screen.
+  Tx right_pop;
+  right_pop.int_prop(20, kPropPlacement, 2);  // left
+  CHECK(apply_ok(engine, right_pop));
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  pywing::ui::Rect pb3 = bounds_of(engine, 20);
+  CHECK(pb3.x >= -0.01f);
+  CHECK(pb3.x + pb3.width <= 400.0f + 0.01f);
+  return true;
+}
+
 }  // namespace
 
 int main() {
@@ -866,6 +1206,14 @@ int main() {
        test_paint_only_partial_repaint_and_idle_noop},
       {"incremental_measure_and_layout_damage",
        test_incremental_measure_and_layout_damage},
+      {"pointer_bubble_capture_and_cursor_feedback",
+       test_pointer_bubble_capture_and_cursor_feedback},
+      {"focus_scope_trap_restore_key_bubble_and_blink",
+       test_focus_scope_trap_restore_key_bubble_and_blink},
+      {"native_virtual_scroll_window_and_content_size",
+       test_native_virtual_scroll_window_and_content_size},
+      {"anchor_popup_flip_clamp_and_semantic_snapshot",
+       test_anchor_popup_flip_clamp_and_semantic_snapshot},
   };
   int failed = 0;
   for (const Case& item : cases) {

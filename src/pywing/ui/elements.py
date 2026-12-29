@@ -41,6 +41,37 @@ def _color_value(value: Any) -> Any:
     if isinstance(value, (Signal, Binding)):
         return value.map(p.color)
     return p.color(value)
+
+
+_PLACEMENTS = {"bottom": 0, "top": 1, "left": 2, "right": 3}
+_PLACEMENT_ALIGN = {"start": 0, "center": 1, "end": 2}
+
+
+_CURSORS = {
+    "default": 1,
+    "arrow": 1,
+    "pointer": 2,
+    "hand": 2,
+    "text": 3,
+    "resize-h": 4,
+    "resize-v": 5,
+}
+
+
+def _length_value(value: Any) -> Any:
+    if isinstance(value, (Signal, Binding)):
+        return value.map(p.length)
+    return p.length(value)
+
+
+def _cursor_value(value: str | int) -> int:
+    if isinstance(value, str):
+        if value not in _CURSORS:
+            raise ValueError(f"unsupported cursor: {value!r}")
+        return _CURSORS[value]
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 5:
+        return int(value)
+    raise ValueError(f"unsupported cursor: {value!r}")
 _TextVAlign = {"top": 0, "center": 1}
 
 
@@ -56,6 +87,18 @@ def _set_common_props(
     border_color: str | p.Color | None = None,
     border_width: float | None = None,
     radius: float | None = None,
+    focusable: _BoolProp | None = None,
+    focus_scope: bool = False,
+    cursor: str | int | None = None,
+    anchor: Any = None,
+    placement: str = "bottom",
+    placement_align: str = "start",
+    placement_offset: float = 4.0,
+    role: str | None = None,
+    checked: Any = None,
+    expanded: Any = None,
+    selected: Any = None,
+    numeric_value: Any = None,
 ) -> None:
     element._property(p.PROP_ENABLED, enabled)
     element._property(p.PROP_VISIBLE, visible)
@@ -63,6 +106,34 @@ def _set_common_props(
     element._property(p.PROP_OVERLAY, bool(overlay))
     element._property(p.PROP_X, float(x))
     element._property(p.PROP_Y, float(y))
+    if focusable is not None:
+        element._property(p.PROP_FOCUSABLE, focusable)
+    if focus_scope:
+        element._property(p.PROP_FOCUS_SCOPE, True)
+    if cursor is not None:
+        element._property(p.PROP_CURSOR, _cursor_value(cursor))
+    if anchor is not None:
+        if placement not in _PLACEMENTS:
+            raise ValueError(f"unsupported placement: {placement!r}")
+        if placement_align not in _PLACEMENT_ALIGN:
+            raise ValueError(f"unsupported placement_align: {placement_align!r}")
+        element._anchor_target = anchor
+        element._property(p.PROP_PLACEMENT, _PLACEMENTS[placement])
+        element._property(p.PROP_PLACEMENT_ALIGN, _PLACEMENT_ALIGN[placement_align])
+        element._property(p.PROP_PLACEMENT_OFFSET, float(placement_offset))
+    if role is not None:
+        element._property(p.PROP_ROLE, str(role))
+    if checked is not None:
+        element._property(p.PROP_CHECKED, checked)
+    if expanded is not None:
+        element._property(p.PROP_EXPANDED, expanded)
+    if selected is not None:
+        element._property(p.PROP_SELECTED, selected)
+    if numeric_value is not None:
+        element._property(
+            p.PROP_NUMERIC_VALUE,
+            numeric_value if isinstance(numeric_value, (Signal, Binding)) else float(numeric_value),
+        )
     if border_color is not None:
         element._property(p.PROP_BORDER_COLOR, _color_value(border_color))
     if border_width is not None:
@@ -79,6 +150,7 @@ class Element:
         self.properties: dict[int, Any] = {}
         self.bindings: dict[int, Binding[Any]] = {}
         self.handlers: dict[str, Callable[..., Any]] = {}
+        self._anchor_target: Any = None
 
     def _property(self, prop: int, value: Any) -> None:
         binding = as_binding(value)
@@ -101,6 +173,8 @@ class Element:
             mask |= p.EVENT_FOCUS_CHANGED
         if "key" in self.handlers:
             mask |= p.EVENT_KEY
+        if "pointer" in self.handlers:
+            mask |= p.EVENT_POINTER
         if (
             "scroll" in self.handlers
             or getattr(self, "scroll_x_signal", None) is not None
@@ -136,6 +210,20 @@ class Column(Element):
         wrap: bool | str = False,
         align_content: str = "stretch",
         on_click: Callable[[], Any] | None = None,
+        on_key: Callable[[Any], Any] | None = None,
+        on_pointer: Callable[[Any], Any] | None = None,
+        focusable: _BoolProp | None = None,
+        focus_scope: bool = False,
+        cursor: str | int | None = None,
+        anchor: Any = None,
+        placement: str = "bottom",
+        placement_align: str = "start",
+        placement_offset: float = 4.0,
+        role: str | None = None,
+        checked: Any = None,
+        expanded: Any = None,
+        selected: Any = None,
+        numeric_value: Any = None,
         enabled: _BoolProp = True,
         visible: _BoolProp = True,
         z_index: int = 0,
@@ -167,12 +255,12 @@ class Column(Element):
         if align_content not in align_content_values:
             raise ValueError("unsupported align_content value")
 
-        self._property(p.PROP_WIDTH, p.length(width))
-        self._property(p.PROP_HEIGHT, p.length(height))
-        self._property(p.PROP_MIN_WIDTH, p.length(min_width))
-        self._property(p.PROP_MIN_HEIGHT, p.length(min_height))
-        self._property(p.PROP_MAX_WIDTH, p.length(max_width))
-        self._property(p.PROP_MAX_HEIGHT, p.length(max_height))
+        self._property(p.PROP_WIDTH, _length_value(width))
+        self._property(p.PROP_HEIGHT, _length_value(height))
+        self._property(p.PROP_MIN_WIDTH, _length_value(min_width))
+        self._property(p.PROP_MIN_HEIGHT, _length_value(min_height))
+        self._property(p.PROP_MAX_WIDTH, _length_value(max_width))
+        self._property(p.PROP_MAX_HEIGHT, _length_value(max_height))
         self._property(p.PROP_MARGIN, p.insets(margin))
         self._property(p.PROP_GAP, float(gap))
         self._property(p.PROP_PADDING, p.insets(padding))
@@ -184,16 +272,24 @@ class Column(Element):
         if flex_grow is not None:
             self._property(p.PROP_FLEX_GROW, float(flex_grow))
         self._property(p.PROP_FLEX_SHRINK, float(flex_shrink))
-        self._property(p.PROP_FLEX_BASIS, p.length(flex_basis))
+        self._property(p.PROP_FLEX_BASIS, _length_value(flex_basis))
         self._property(p.PROP_WRAP, wrap_value)
         if background is not None:
             self._property(p.PROP_BACKGROUND, _color_value(background))
         _set_common_props(
             self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
             border_color=border_color, border_width=border_width, radius=radius,
+            focusable=focusable, focus_scope=focus_scope, cursor=cursor,
+            anchor=anchor, placement=placement, placement_align=placement_align,
+            placement_offset=placement_offset, role=role, checked=checked,
+            expanded=expanded, selected=selected, numeric_value=numeric_value,
         )
         if on_click is not None:
             self.handlers["click"] = on_click
+        if on_key is not None:
+            self.handlers["key"] = on_key
+        if on_pointer is not None:
+            self.handlers["pointer"] = on_pointer
 
 
 class Row(Column):
@@ -219,14 +315,14 @@ def _set_item_constraints(
     if align_self not in align_values:
         raise ValueError("unsupported align_self value")
     element._property(p.PROP_MARGIN, p.insets(margin))
-    element._property(p.PROP_MIN_WIDTH, p.length(min_width))
-    element._property(p.PROP_MIN_HEIGHT, p.length(min_height))
-    element._property(p.PROP_MAX_WIDTH, p.length(max_width))
-    element._property(p.PROP_MAX_HEIGHT, p.length(max_height))
+    element._property(p.PROP_MIN_WIDTH, _length_value(min_width))
+    element._property(p.PROP_MIN_HEIGHT, _length_value(min_height))
+    element._property(p.PROP_MAX_WIDTH, _length_value(max_width))
+    element._property(p.PROP_MAX_HEIGHT, _length_value(max_height))
     if flex_grow is not None:
         element._property(p.PROP_FLEX_GROW, float(flex_grow))
     element._property(p.PROP_FLEX_SHRINK, float(flex_shrink))
-    element._property(p.PROP_FLEX_BASIS, p.length(flex_basis))
+    element._property(p.PROP_FLEX_BASIS, _length_value(flex_basis))
     element._property(p.PROP_ALIGN_SELF, align_values[align_self])
 
 
@@ -255,6 +351,8 @@ class Text(Element):
         wrap: bool = False,
         ellipsis: bool = False,
         line_height: float | None = None,
+        on_pointer: Callable[[Any], Any] | None = None,
+        cursor: str | int | None = None,
         enabled: _BoolProp = True,
         visible: _BoolProp = True,
         z_index: int = 0,
@@ -270,7 +368,10 @@ class Text(Element):
         _set_common_props(
             self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
             border_color=border_color, border_width=border_width, radius=radius,
+            cursor=cursor,
         )
+        if on_pointer is not None:
+            self.handlers["pointer"] = on_pointer
         if align not in _TextAlign or valign not in _TextVAlign:
             raise ValueError("Text align must be left/center/right and valign top/center")
         self._property(p.PROP_TEXT_ALIGN, _TextAlign[align])
@@ -283,8 +384,8 @@ class Text(Element):
         self._property(p.PROP_FONT_SIZE, float(font_size))
         if color is not None:
             self._property(p.PROP_COLOR, _color_value(color))
-        self._property(p.PROP_WIDTH, p.length(width))
-        self._property(p.PROP_HEIGHT, p.length(height))
+        self._property(p.PROP_WIDTH, _length_value(width))
+        self._property(p.PROP_HEIGHT, _length_value(height))
         _set_item_constraints(
             self,
             margin=margin,
@@ -310,6 +411,14 @@ class Button(Element):
         on_focus: Callable[[], Any] | None = None,
         on_blur: Callable[[], Any] | None = None,
         on_key: Callable[[Any], Any] | None = None,
+        on_pointer: Callable[[Any], Any] | None = None,
+        cursor: str | int | None = None,
+        focus_scope: bool = False,
+        role: str | None = None,
+        checked: Any = None,
+        selected: Any = None,
+        expanded: Any = None,
+        numeric_value: Any = None,
         font_size: float = 14,
         color: str | p.Color = "#ffffff",
         background: str | p.Color = "#2563eb",
@@ -339,14 +448,16 @@ class Button(Element):
         _set_common_props(
             self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
             border_color=border_color, border_width=border_width, radius=radius,
+            focus_scope=focus_scope, cursor=cursor, role=role, checked=checked,
+            selected=selected, expanded=expanded, numeric_value=numeric_value,
         )
         self._property(p.PROP_TEXT, text)
         self._property(p.PROP_FONT_SIZE, float(font_size))
         self._property(p.PROP_COLOR, _color_value(color))
         self._property(p.PROP_BACKGROUND, _color_value(background))
         self._property(p.PROP_RADIUS, float(radius))
-        self._property(p.PROP_WIDTH, p.length(width))
-        self._property(p.PROP_HEIGHT, p.length(height))
+        self._property(p.PROP_WIDTH, _length_value(width))
+        self._property(p.PROP_HEIGHT, _length_value(height))
         _set_item_constraints(
             self,
             margin=margin,
@@ -368,6 +479,8 @@ class Button(Element):
             self.handlers["blur"] = on_blur
         if on_key is not None:
             self.handlers["key"] = on_key
+        if on_pointer is not None:
+            self.handlers["pointer"] = on_pointer
 
 
 class TextInput(Element):
@@ -384,6 +497,8 @@ class TextInput(Element):
         on_focus: Callable[[], Any] | None = None,
         on_blur: Callable[[], Any] | None = None,
         on_key: Callable[[Any], Any] | None = None,
+        on_pointer: Callable[[Any], Any] | None = None,
+        cursor: str | int | None = None,
         placeholder: str = "",
         font_size: float = 16,
         color: str | p.Color | None = None,
@@ -418,7 +533,7 @@ class TextInput(Element):
             self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
             border_color=border_color,
             border_width=1.0 if border_width is None else border_width,
-            radius=radius,
+            radius=radius, cursor=cursor,
         )
         self.value_signal = value if isinstance(value, Signal) else None
         self._property(p.PROP_TEXT, value)
@@ -430,8 +545,8 @@ class TextInput(Element):
             self._property(p.PROP_BACKGROUND, _color_value(background))
         self._property(p.PROP_FOCUSABLE, True)
         self._property(p.PROP_READ_ONLY, read_only)
-        self._property(p.PROP_WIDTH, p.length(width))
-        self._property(p.PROP_HEIGHT, p.length(height))
+        self._property(p.PROP_WIDTH, _length_value(width))
+        self._property(p.PROP_HEIGHT, _length_value(height))
         _set_item_constraints(
             self,
             margin=margin,
@@ -454,6 +569,8 @@ class TextInput(Element):
             self.handlers["blur"] = on_blur
         if on_key is not None:
             self.handlers["key"] = on_key
+        if on_pointer is not None:
+            self.handlers["pointer"] = on_pointer
 
 
 class Scroll(Element):
@@ -473,6 +590,8 @@ class Scroll(Element):
         scroll_x: float | Signal[float] = 0.0,
         scroll_y: float | Signal[float] = 0.0,
         on_scroll: Callable[[Any], Any] | None = None,
+        on_pointer: Callable[[Any], Any] | None = None,
+        cursor: str | int | None = None,
         margin: float | tuple[float, ...] | p.Insets = 0,
         min_width: float | str | p.Length | None = None,
         min_height: float | str | p.Length | None = None,
@@ -496,7 +615,10 @@ class Scroll(Element):
         _set_common_props(
             self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
             border_color=border_color, border_width=border_width, radius=radius,
+            cursor=cursor,
         )
+        if on_pointer is not None:
+            self.handlers["pointer"] = on_pointer
         axes = {
             "vertical": p.SCROLL_VERTICAL,
             "horizontal": p.SCROLL_HORIZONTAL,
@@ -526,8 +648,8 @@ class Scroll(Element):
         )
         if on_scroll is not None:
             self.handlers["scroll"] = on_scroll
-        self._property(p.PROP_WIDTH, p.length(width))
-        self._property(p.PROP_HEIGHT, p.length(height))
+        self._property(p.PROP_WIDTH, _length_value(width))
+        self._property(p.PROP_HEIGHT, _length_value(height))
         self._property(p.PROP_PADDING, p.insets(padding))
         if background is not None:
             self._property(p.PROP_BACKGROUND, _color_value(background))
@@ -556,6 +678,8 @@ class Icon(Element):
         *,
         size: float = 16,
         color: str | p.Color | None = None,
+        on_pointer: Callable[[Any], Any] | None = None,
+        cursor: str | int | None = None,
         margin: float | tuple[float, ...] | p.Insets = 0,
         min_width: float | str | p.Length | None = None,
         min_height: float | str | p.Length | None = None,
@@ -582,7 +706,10 @@ class Icon(Element):
         _set_common_props(
             self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
             border_color=border_color, border_width=border_width, radius=radius,
+            cursor=cursor,
         )
+        if on_pointer is not None:
+            self.handlers["pointer"] = on_pointer
         self._property(p.PROP_ICON, name)
         self._property(p.PROP_ICON_SIZE, float(size))
         if color is not None:

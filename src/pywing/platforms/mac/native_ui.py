@@ -21,6 +21,11 @@ from pywing.startup_trace import trace as _trace
 from pywing.ui.automation import NativeAutomationDriver
 from pywing.ui.builder import UiBuilder
 from pywing.ui.native import (
+    CURSOR_DEFAULT,
+    CURSOR_POINTER,
+    CURSOR_RESIZE_H,
+    CURSOR_RESIZE_V,
+    CURSOR_TEXT,
     FEEDBACK_NEEDS_FRAME,
     POINTER_CANCEL,
     POINTER_DOWN,
@@ -56,6 +61,29 @@ _POINTER_EVENTS = {
 }
 
 
+def _timer_target_class() -> Any:
+    cls = getattr(_timer_target_class, "_cls", None)
+    if cls is None:
+        import objc
+        from Foundation import NSObject
+
+        class _FrameTimerTarget(NSObject):
+            def initWithCallback_(self, callback: Any) -> Any:
+                self = objc.super(_FrameTimerTarget, self).init()
+                if self is not None:
+                    self._callback = callback
+                return self
+
+            def fire_(self) -> None:
+                callback = getattr(self, "_callback", None)
+                if callback is not None:
+                    callback()
+
+        _timer_target_class._cls = _FrameTimerTarget
+        cls = _FrameTimerTarget
+    return cls
+
+
 def load_native_ui() -> NativeUi:
     if not DYLIB_PATH.is_file():
         raise NativeUiError(
@@ -88,6 +116,8 @@ class NativeUiBackend:
         self.scale = scale
         self.context: NativeUiContext | None = None
         self._callback: Any = None
+        self._frame_timer: Any = None
+        self._frame_target: Any = None
         import objc
 
         _trace("mac-native-backend-create-context-begin")
@@ -172,9 +202,55 @@ class NativeUiBackend:
             feedback = self.context.wheel(x, y, w, h, modifiers)
         else:
             return
+        self._apply_cursor(getattr(feedback, "cursor", 0))
         self.drain_events()
         if feedback.flags & FEEDBACK_NEEDS_FRAME:
             self.invalidate()
+        if getattr(feedback, "next_frame_ns", 0) > 0:
+            self._schedule_next_frame(feedback.next_frame_ns)
+
+    def _apply_cursor(self, cursor: int) -> None:
+        if not cursor:
+            return
+        try:
+            from AppKit import NSCursor
+
+            mapping = {
+                CURSOR_DEFAULT: NSCursor.arrowCursor,
+                CURSOR_POINTER: NSCursor.pointingHandCursor,
+                CURSOR_TEXT: NSCursor.IBeamCursor,
+                CURSOR_RESIZE_H: NSCursor.resizeLeftRightCursor,
+                CURSOR_RESIZE_V: NSCursor.resizeUpDownCursor,
+            }
+            getter = mapping.get(cursor, NSCursor.arrowCursor)
+            getter().set()
+        except Exception:  # noqa: BLE001 — cursor updates must not break input
+            logger.debug("failed to apply native UI cursor", exc_info=True)
+
+    def _schedule_next_frame(self, next_frame_ns: int) -> None:
+        try:
+            from Foundation import NSTimer
+
+            if self._frame_timer is not None:
+                self._frame_timer.invalidate()
+                self._frame_timer = None
+            self._frame_target = None
+            if next_frame_ns > 0 and self.context is not None:
+                seconds = max(0.001, min(60.0, next_frame_ns / 1e9))
+                target = _timer_target_class().alloc().initWithCallback_(
+                    self.on_frame_timer
+                )
+                self._frame_target = target
+                self._frame_timer = (
+                    NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+                        seconds, target, "fire:", None, False
+                    )
+                )
+        except Exception:  # noqa: BLE001 — timer fallback stays idle-safe
+            logger.debug("failed to schedule native UI frame timer", exc_info=True)
+
+    def on_frame_timer(self) -> None:
+        self.paint()
 
     @staticmethod
     def _decode_text(pointer: Any, size: int) -> str:
@@ -186,20 +262,27 @@ class NativeUiBackend:
         return self.context.focused_node() if self.context is not None else 0
 
     def drain_events(self) -> None:
+        skip_sequence: int | None = None
         while self.context is not None:
             event = self.context.next_event()
             if event is None:
                 return
+            if skip_sequence is not None:
+                if event.sequence == skip_sequence:
+                    continue
+                skip_sequence = None
             try:
-                self.builder.dispatch(event)
+                if self.builder.dispatch(event):
+                    skip_sequence = event.sequence
             except Exception:  # noqa: BLE001 — user handlers must not break the UI loop
                 logger.exception("native UI event handler failed")
 
     def paint(self) -> None:
         if self.context is None:
             return
-        self.context.frame()
+        result = self.context.frame()
         self.drain_events()
+        self._schedule_next_frame(getattr(result, "next_frame_ns", 0) or 0)
 
     def node_bounds(self, node: int) -> dict[str, float]:
         if self.context is None:
@@ -207,6 +290,7 @@ class NativeUiBackend:
         return self.context.node_bounds(node)
 
     def destroy(self) -> None:
+        self._schedule_next_frame(0)
         try:
             unregister_automation_driver(self.window_id)
             self.builder.close()

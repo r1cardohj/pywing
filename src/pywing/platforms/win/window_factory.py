@@ -15,6 +15,7 @@ from pywing.platforms.win.dpi import WM_DPICHANGED, ensure_dpi_awareness
 from pywing.platforms.win.window_controller import WM_PYWING_WIN_OP
 from pywing.platforms.win.windows_host_common import (
     BACKGROUND_TIMER_ID,
+    NATIVE_FRAME_TIMER_ID,
     SPLASH_TIMER_ID,
     WM_TRAYICON,
     WM_WEBVIEW_READY,
@@ -64,11 +65,14 @@ class WindowFactoryMixin:
                 win32con.WM_CHAR,
                 win32con.WM_SETFOCUS,
                 win32con.WM_KILLFOCUS,
+                win32con.WM_SETCURSOR,
                 getattr(win32con, "WM_MOUSELEAVE", 0x02A3),
             ):
                 state = self.windows.get(hwnd)
                 native_ui = state.get("native_ui") if state else None
                 if native_ui is not None and native_ui.handle_message(msg, wparam, lparam):
+                    if msg == win32con.WM_SETCURSOR:
+                        return True
                     return 0
 
             if msg in (
@@ -100,6 +104,14 @@ class WindowFactoryMixin:
                         _trace("first-visible")
                     renderer.paint(hwnd)
                     return 0
+
+            if msg == win32con.WM_TIMER and wparam == NATIVE_FRAME_TIMER_ID:
+                state = self.windows.get(hwnd)
+                native_ui = state.get("native_ui") if state else None
+                if native_ui is not None:
+                    native_ui.on_frame_timer()
+                    return 0
+                return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
             if msg == win32con.WM_TIMER and wparam == SPLASH_TIMER_ID:
                 state = self.windows.get(hwnd)

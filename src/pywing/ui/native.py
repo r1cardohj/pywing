@@ -41,6 +41,13 @@ FEEDBACK_HAS_EVENTS = 1 << 2
 FEEDBACK_CAPTURE_POINTER = 1 << 3
 FEEDBACK_RELEASE_POINTER = 1 << 4
 
+CURSOR_AUTO = 0
+CURSOR_DEFAULT = 1
+CURSOR_POINTER = 2
+CURSOR_TEXT = 3
+CURSOR_RESIZE_H = 4
+CURSOR_RESIZE_V = 5
+
 FEATURE_CLIPBOARD = 1 << 0
 FEATURE_UNDO = 1 << 1
 FEATURE_SCROLL = 1 << 2
@@ -354,6 +361,15 @@ class NativeUiContext:
     def focused_node(self) -> int:
         return int(self._dll.pn_ui_get_focused_node(self._handle))
 
+    def focus_node(self, node: int) -> None:
+        fn = getattr(self._dll, "pn_ui_focus_node", None)
+        if fn is None:
+            raise NativeUiError("native UI library does not support pn_ui_focus_node")
+        error = self._error()
+        status = fn(self._handle, node, c.byref(error))
+        self._check(status, error, "UI focus node")
+        self.request_redraw()
+
     def next_event(self) -> UiEvent | None:
         pointer = c.POINTER(PnUiEvent)()
         status = self._dll.pn_ui_next_event(self._handle, c.byref(pointer))
@@ -627,6 +643,7 @@ class NativeUi:
             ("pn_ui_request_redraw", [c.c_void_p]),
             ("pn_ui_get_features", []),
             ("pn_ui_set_theme", [c.c_void_p, c.POINTER(PnUiTheme)]),
+            ("pn_ui_focus_node", [c.c_void_p, c.c_uint64, c.POINTER(PnUiError)]),
         ):
             fn = getattr(d, name, None)
             if fn is not None:
@@ -651,6 +668,12 @@ class NativeUi:
 
 
 __all__ = [
+    "CURSOR_AUTO",
+    "CURSOR_DEFAULT",
+    "CURSOR_POINTER",
+    "CURSOR_TEXT",
+    "CURSOR_RESIZE_H",
+    "CURSOR_RESIZE_V",
     "FEATURE_CLIPBOARD",
     "FEATURE_SCROLL",
     "FEATURE_SCROLL_DRAG",

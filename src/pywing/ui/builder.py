@@ -7,11 +7,11 @@ from typing import Any
 
 from pywing.ui import protocol as p
 from pywing.ui.elements import Element
-from pywing.ui.events import KeyEvent, ScrollEvent, UiEvent
+from pywing.ui.events import KeyEvent, PointerEvent, ScrollEvent, UiEvent
 from pywing.ui.native import FEEDBACK_NEEDS_FRAME
 from pywing.ui.protocol import Transaction
 from pywing.ui.signal import as_binding
-from pywing.ui.structure import Branch, For, Show
+from pywing.ui.structure import Branch, For, Show, VirtualList
 from pywing.ui.view import NativeView
 
 
@@ -27,6 +27,16 @@ class _ForState:
     element: For[Any]
     rows: dict[Hashable, int]
     items: dict[Hashable, Any]
+
+
+@dataclass
+class _VirtualState:
+    element: VirtualList[Any]
+    items: tuple[Any, ...]
+    rows: dict[int, int]
+    item_values: dict[int, Any]
+    start: int = 0
+    end: int = 0
 
 
 class UiBuilder:
@@ -46,6 +56,9 @@ class UiBuilder:
         self._elements: dict[int, Element] = {}
         self._child_nodes: dict[int, list[int]] = {}
         self._structures: dict[int, _ShowState | _ForState] = {}
+        self._virtuals: dict[int, _VirtualState] = {}
+        self._anchor_targets: dict[int, Any] = {}
+        self._anchor_ids: dict[int, int] = {}
         self._property_subscriptions: dict[tuple[int, int], Callable[[], None]] = {}
         self._structure_subscriptions: dict[int, Callable[[], None]] = {}
         self._pending_subscriptions: list[Callable[[], None]] = []
@@ -80,6 +93,8 @@ class UiBuilder:
         node = next(self._ids)
         self._elements[node] = element
         self._child_nodes[node] = []
+        if getattr(element, "_anchor_target", None) is not None:
+            self._anchor_targets[node] = element._anchor_target
         transaction.create_node(node, element.kind)
         for prop, value in element.properties.items():
             transaction.set_property(node, prop, value)
@@ -92,7 +107,24 @@ class UiBuilder:
                 )
             )
 
-        if isinstance(element, Show):
+        if isinstance(element, VirtualList):
+            values = element.values
+            state = _VirtualState(element=element, items=values, rows={}, item_values={})
+            self._virtuals[node] = state
+            height_prop = element.properties.get(p.PROP_HEIGHT)
+            if getattr(height_prop, "kind", None) == p.LengthKind.POINTS:
+                est = int(height_prop.value // element.item_height) + element.overscan + 2
+            else:
+                est = 24
+            initial_end = min(len(values), max(1, est)) if values else 0
+            row_nodes, _ = self._materialize_virtual(node, state, 0, initial_end, transaction)
+            self._child_nodes[node] = row_nodes
+            transaction.set_children(node, row_nodes)
+            if element.items is not None:
+                self._pending_subscriptions.append(
+                    lambda node=node, binding=element.items: self._subscribe_virtual_items(node, binding)
+                )
+        elif isinstance(element, Show):
             state = _ShowState(element, branch=bool(element.visible))
             self._structures[node] = state
             branch = self._show_branch(element)
@@ -259,9 +291,94 @@ class UiBuilder:
         transaction.set_children(node, children)
         self._commit(transaction, disposed)
 
+    def _subscribe_virtual_items(self, node: int, binding: Any) -> None:
+        if self._closed:
+            return
+        self._structure_subscriptions[node] = binding.subscribe(
+            lambda _value: self._post(lambda: self._refresh_virtual_items(node))
+        )
+
+    def _refresh_virtual_items(self, node: int) -> None:
+        state = self._virtuals.get(node)
+        if state is None or self._closed:
+            return
+        state.items = state.element.values
+        self._update_virtual_range(node, state.start, state.end, refresh_items=True)
+
+    def _materialize_virtual(
+        self,
+        node: int,
+        state: _VirtualState,
+        start: int,
+        end: int,
+        transaction: Transaction,
+        *,
+        refresh_items: bool = False,
+    ) -> tuple[list[int], list[int]]:
+        start = max(0, start)
+        end = min(len(state.items), max(start, end))
+        old_rows = dict(state.rows)
+        new_rows: dict[int, int] = {}
+        new_item_values: dict[int, Any] = {}
+        row_nodes: list[int] = []
+        disposed: list[int] = []
+        for index in range(start, end):
+            item_value = state.items[index]
+            new_item_values[index] = item_value
+            old_node = old_rows.get(index)
+            item_changed = index not in state.item_values or state.item_values[index] != item_value
+            if old_node is not None and old_node in self._elements and (not refresh_items or not item_changed):
+                child_node = old_node
+            else:
+                child = state.element.child(item_value)
+                if not isinstance(child, Element):
+                    raise TypeError("VirtualList child must return an Element")
+                old_element = self._elements.get(old_node) if old_node is not None else None
+                if (
+                    old_node is not None
+                    and old_element is not None
+                    and self._compatible(old_element, child)
+                ):
+                    child_node = old_node
+                    disposed.extend(self._reconcile(child_node, child, transaction))
+                else:
+                    child_node = self._build(child, transaction)
+            new_rows[index] = child_node
+            if self._elements[child_node].properties.get(p.PROP_ITEM_INDEX) != index:
+                transaction.set_property(child_node, p.PROP_ITEM_INDEX, index)
+                self._elements[child_node].properties[p.PROP_ITEM_INDEX] = index
+            row_nodes.append(child_node)
+        reused = set(new_rows.values())
+        for old_node in old_rows.values():
+            if old_node not in reused and old_node in self._elements:
+                transaction.destroy_node(old_node)
+                disposed.append(old_node)
+        state.rows = new_rows
+        state.item_values = new_item_values
+        state.start, state.end = start, end
+        self._child_nodes[node] = row_nodes
+        return row_nodes, disposed
+
+    def _update_virtual_range(
+        self, node: int, start: int, end: int, *, refresh_items: bool = False
+    ) -> None:
+        if self._closed:
+            return
+        state = self._virtuals.get(node)
+        if state is None:
+            return
+        transaction = Transaction()
+        row_nodes, disposed = self._materialize_virtual(
+            node, state, start, end, transaction, refresh_items=refresh_items
+        )
+        transaction.set_children(node, row_nodes)
+        self._commit(transaction, disposed)
+
     @staticmethod
     def _compatible(old: Element, new: Element) -> bool:
-        if isinstance(old, (Show, For)) or isinstance(new, (Show, For)):
+        if isinstance(old, (Show, For, VirtualList)) or isinstance(
+            new, (Show, For, VirtualList)
+        ):
             return False
         return type(old) is type(new)
 
@@ -319,6 +436,23 @@ class UiBuilder:
             self._subscribe_property(node, prop, binding)
 
     def _commit(self, transaction: Transaction, disposed: list[int] | None = None) -> None:
+        for overlay_node in list(self._anchor_targets):
+            if overlay_node not in self._elements:
+                self._anchor_targets.pop(overlay_node, None)
+                self._anchor_ids.pop(overlay_node, None)
+                continue
+            target = self._anchor_targets[overlay_node]
+            anchor_id = 0
+            if isinstance(target, int) and not isinstance(target, bool):
+                anchor_id = target
+            elif target is not None:
+                for nid, el in self._elements.items():
+                    if el is target:
+                        anchor_id = nid
+                        break
+            if self._anchor_ids.get(overlay_node) != anchor_id:
+                transaction.set_property(overlay_node, p.PROP_ANCHOR, anchor_id)
+                self._anchor_ids[overlay_node] = anchor_id
         result = self._native.apply(transaction.finish())
         for node in disposed or ():
             self._dispose_node(node)
@@ -340,19 +474,39 @@ class UiBuilder:
         if unsubscribe is not None:
             unsubscribe()
         self._structures.pop(node, None)
+        self._virtuals.pop(node, None)
+        self._anchor_targets.pop(node, None)
+        self._anchor_ids.pop(node, None)
         self._elements.pop(node, None)
 
-    def dispatch(self, event: UiEvent) -> None:
+    def node_id(self, element: Element) -> int:
+        for node, item in self._elements.items():
+            if item is element:
+                return node
+        raise KeyError("element is not attached to this builder")
+
+    def focus(self, target: int | Element) -> None:
+        node = target if isinstance(target, int) else self.node_id(target)
+        focus_node = getattr(self._native, "focus_node", None)
+        if callable(focus_node):
+            focus_node(node)
+
+    def dispatch(self, event: UiEvent) -> bool:
+        """Deliver an event; return True when the handler stops further bubbling."""
         if self._closed:
-            return
+            return False
         element = self._elements.get(event.node)
         if element is None:
-            return
+            return False
+        if event.type == p.EventType.VIRTUAL_RANGE:
+            self._update_virtual_range(event.node, int(event.detail or 0), int(event.value or 0))
+            return False
         if event.type == p.EventType.CLICK:
             handler = element.handlers.get("click")
             if handler is not None:
-                handler()
-        elif event.type == p.EventType.CHANGE:
+                return bool(handler())
+            return False
+        if event.type == p.EventType.CHANGE:
             value = str(event.value or "")
             value_signal = getattr(element, "value_signal", None)
             if value_signal is not None:
@@ -372,13 +526,26 @@ class UiBuilder:
             handler = element.handlers.get("key")
             if handler is not None:
                 raw = int(event.value or 0)
-                handler(
-                    KeyEvent(
-                        key=event.detail,
-                        modifiers=raw & ~p.MOD_REPEAT,
-                        repeat=bool(raw & p.MOD_REPEAT),
+                return bool(
+                    handler(
+                        KeyEvent(
+                            key=event.detail,
+                            modifiers=raw & ~p.MOD_REPEAT,
+                            repeat=bool(raw & p.MOD_REPEAT),
+                        )
                     )
                 )
+        elif event.type == p.EventType.POINTER:
+            handler = element.handlers.get("pointer")
+            if handler is not None:
+                raw = int(event.detail or 0)
+                phase = {1: "down", 2: "move", 3: "up", 4: "cancel"}.get(raw & 0xFF, "move")
+                pos = event.value
+                x = float(getattr(pos, "x", 0.0))
+                y = float(getattr(pos, "y", 0.0))
+                button = (raw >> 8) & 0xFF
+                modifiers = (raw >> 16) & 0xFFFF
+                return bool(handler(PointerEvent(x, y, button, modifiers, phase)))
         elif event.type == p.EventType.SCROLL:
             raw = event.value
             x = float(getattr(raw, "x", 0.0))
@@ -392,6 +559,7 @@ class UiBuilder:
             handler = element.handlers.get("scroll")
             if handler is not None:
                 handler(ScrollEvent(x, y))
+        return False
 
     def close(self) -> None:
         self._closed = True
@@ -406,5 +574,8 @@ class UiBuilder:
         self._structure_subscriptions.clear()
         self._pending_subscriptions.clear()
         self._structures.clear()
+        self._virtuals.clear()
+        self._anchor_targets.clear()
+        self._anchor_ids.clear()
         self._child_nodes.clear()
         self._elements.clear()

@@ -377,6 +377,29 @@ class E2ESession:
     ) -> str:
         return self._action("press", {"selector": selector}, settle=settle, window=window, timeout=timeout)
 
+    def hover(
+        self, selector: str | None = None, *, settle: bool = True, window: int | str | None = None, timeout: float | None = None
+    ) -> str:
+        return self._action("hover", {"selector": selector or ""}, settle=settle, window=window, timeout=timeout)
+
+    def wheel(
+        self, selector: str | None = None, *, dx: float = 0.0, dy: float = -120.0,
+        settle: bool = True, window: int | str | None = None, timeout: float | None = None,
+    ) -> str:
+        return self._action(
+            "wheel", {"selector": selector or "", "dx": dx, "dy": dy},
+            settle=settle, window=window, timeout=timeout,
+        )
+
+    def drag(
+        self, selector: str, *, dx: float = 80.0, dy: float = 0.0,
+        settle: bool = True, window: int | str | None = None, timeout: float | None = None,
+    ) -> str:
+        return self._action(
+            "drag", {"selector": selector, "dx": dx, "dy": dy},
+            settle=settle, window=window, timeout=timeout,
+        )
+
     def fill(
         self, selector: str, value: str, *, settle: bool = True, window: int | str | None = None, timeout: float | None = None
     ) -> str:

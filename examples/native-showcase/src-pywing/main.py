@@ -12,6 +12,7 @@ from pywing import (
     Text,
     TextInput,
     Theme,
+    VirtualList,
 )
 
 dark_mode = Signal(False)
@@ -22,6 +23,8 @@ menu_open = Signal(False)
 modal_open = Signal(False)
 scroll_y = Signal(0.0)
 selected_menu_item = Signal("未选择菜单项")
+slider_value = Signal(32)
+_slider_drag = {"active": False, "x": 0.0, "value": 0.0}
 
 PARAGRAPH = (
     "这段文字使用 Text(wrap=True, line_height=23) 渲染。引擎现在通过统一文本布局对象"
@@ -46,6 +49,41 @@ def add_external_prefix() -> None:
 def select_item(name: str) -> None:
     selected_menu_item.set(f"已选择：{name}")
     menu_open.set(False)
+
+
+def on_slider_pointer(event) -> bool:
+    if event.phase == "down":
+        _slider_drag["active"] = True
+        _slider_drag["x"] = event.x
+        _slider_drag["value"] = float(slider_value.value)
+        return True
+    if event.phase in ("up", "cancel"):
+        _slider_drag["active"] = False
+        return False
+    if event.phase == "move" and _slider_drag.get("active"):
+        next_value = round(
+            max(0.0, min(100.0, _slider_drag["value"] + (event.x - _slider_drag["x"]) * 0.5))
+        )
+        slider_value.set(next_value)
+        return True
+    return False
+
+
+def on_slider_key(event) -> bool:
+    if event.key == 37:  # Left
+        slider_value.update(lambda v: max(0, v - 5))
+        return True
+    if event.key == 39:  # Right
+        slider_value.update(lambda v: min(100, v + 5))
+        return True
+    return False
+
+
+def on_modal_key(event) -> bool:
+    if event.key == 27:  # Escape（从内部输入框冒泡到 Modal 根）
+        modal_open.set(False)
+        return True
+    return False
 
 
 def icon_cell(name: str, label: str, color: str | None = None) -> Column:
@@ -74,6 +112,12 @@ def card(title: str, *children, height: float | None = None, gap: float = 10) ->
 
 
 def showcase_view() -> Column:
+    menu_button = Button(
+        menu_open.map(lambda opened: "收起浮层菜单 ▲" if opened else "展开浮层菜单 ▼"),
+        width=210,
+        height=38,
+        on_click=lambda: menu_open.update(lambda value: not value),
+    )
     dropdown_menu = Column(
         Button(
             "Alpha · 点击选择",
@@ -102,8 +146,10 @@ def showcase_view() -> Column:
         visible=menu_open,
         overlay=True,
         z_index=100,
-        x=0,
-        y=52,
+        anchor=menu_button,
+        placement="bottom",
+        placement_align="start",
+        placement_offset=4,
         width=300,
         padding=6,
         gap=4,
@@ -114,12 +160,7 @@ def showcase_view() -> Column:
     )
 
     dropdown_anchor = Column(
-        Button(
-            menu_open.map(lambda opened: "收起浮层菜单 ▲" if opened else "展开浮层菜单 ▼"),
-            width=210,
-            height=38,
-            on_click=lambda: menu_open.update(lambda value: not value),
-        ),
+        menu_button,
         Text(selected_menu_item, font_size=13, color="#64748b"),
         dropdown_menu,
         width="fill",
@@ -130,11 +171,17 @@ def showcase_view() -> Column:
         Column(
             Text("Overlay Modal 弹窗", font_size=20, color="#2563eb"),
             Text(
-                "这个弹窗挂在 overlay 合成层：它不参与普通布局、不会被外层 Scroll 裁剪，"
-                "画在所有普通控件之上，并且点击优先于底层按钮。",
+                "focus_scope 自动聚焦、Tab 焦点锁定在弹窗内、光标闪烁与 I 型鼠标指针；"
+                "按 Escape 关闭弹窗并把焦点还给打开按钮。",
                 wrap=True,
                 line_height=21,
                 width=360,
+            ),
+            TextInput(
+                Signal("打开弹窗后自动聚焦我"),
+                width=360,
+                height=36,
+                font_size=14,
             ),
             Row(
                 Button(
@@ -159,9 +206,11 @@ def showcase_view() -> Column:
             border_color="#60a5fa",
             border_width=2,
             radius=12,
+            on_click=lambda: None,
         ),
         visible=modal_open,
         overlay=True,
+        focus_scope=True,
         z_index=200,
         x=0,
         y=0,
@@ -170,24 +219,23 @@ def showcase_view() -> Column:
         background="#0f172a99",
         align="center",
         justify="center",
+        on_click=lambda: modal_open.set(False),
+        on_key=on_modal_key,
     )
 
-    controlled_list = Scroll(
-        Column(
-            *(
-                Row(
-                    Icon("chevron-right", size=14, color="#3b82f6"),
-                    Text(f"受控列表项 #{index + 1}"),
-                    gap=6,
-                    height=28,
-                )
-                for index in range(24)
-            ),
-            gap=4,
-        ),
+    controlled_list = VirtualList(
+        [f"虚拟列表项 #{i + 1}" for i in range(10000)],
+        item_height=28,
         height=128,
         width="fill",
         scroll_y=scroll_y,
+        child=lambda label: Row(
+            Icon("chevron-right", size=14, color="#3b82f6"),
+            Text(label, font_size=13),
+            gap=6,
+            height=28,
+            flex_shrink=0,
+        ),
         border_color="#64748b",
         border_width=1,
         radius=6,
@@ -225,7 +273,7 @@ def showcase_view() -> Column:
             gap=8,
         ),
         Button("始终禁用按钮 (enabled=False)", enabled=False, height=32, font_size=13),
-        Text("3 · 受控 Scroll offset", font_size=14, color="#64748b"),
+        Text("3 · 原生 VirtualList（10,000 行窗口化）", font_size=14, color="#64748b"),
         Text(
             scroll_y.map(lambda value: f"scroll_y = {value:.0f} DIP（双向同步）"),
             font_size=13,
@@ -235,7 +283,7 @@ def showcase_view() -> Column:
             Button("回到顶部", on_click=lambda: scroll_y.set(0), height=32, font_size=13, flex_grow=1),
             Button(
                 "滚到底部",
-                on_click=lambda: scroll_y.set(99999),
+                on_click=lambda: scroll_y.set(10_000_000),
                 height=32,
                 font_size=13,
                 background="#0ea5e9",
@@ -264,6 +312,27 @@ def showcase_view() -> Column:
         ),
         Scroll(
             Column(
+                card(
+                    "指针捕获拖拽 · 光标形状 · 方向键控制",
+                    Text(slider_value.map(lambda v: f"滑块值：{v}%（按住拖到轨道外也能继续拖）"), font_size=13),
+                    Column(
+                        Column(
+                            width=slider_value.map(lambda v: max(6.0, v * 3.2)),
+                            height=20,
+                            radius=10,
+                            background="#3b82f6",
+                        ),
+                        width=320,
+                        height=20,
+                        radius=10,
+                        background="#1e293b",
+                        cursor="resize-h",
+                        focusable=True,
+                        on_pointer=on_slider_pointer,
+                        on_key=on_slider_key,
+                    ),
+                    Text("方向键 ←/→ 微调；Tab 可聚焦此轨道", font_size=12, color="#64748b"),
+                ),
                 card(
                     "图标原语（折线 + 椭圆 + 描边）",
                     Row(

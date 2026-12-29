@@ -88,6 +88,8 @@ struct Node {
   bool measured_valid = false;
   float measured_aw = 0;
   float measured_ah = 0;
+  int virtual_start = -1;
+  int virtual_end = -1;
 };
 
 struct TextOptions {
@@ -190,6 +192,7 @@ class Engine {
   static PnUiTheme default_theme();
   bool next_event(EventData* event);
   PnStatus node_bounds(PnNodeId id, PnUiRect* out, PnUiError* error);
+  PnStatus focus_node(PnNodeId id, PnUiError* error);
   PnNodeId focused_node() const { return focused_; }
   PnStatus caret_rect(PnNodeId id, PnUiRect* out, PnUiError* error);
   std::string snapshot_json(bool full);
@@ -221,6 +224,9 @@ class Engine {
                       bool include_overlays = false);
   void arrange_scroll(Node& node, const Rect& bounds);
   Size measure_scroll_content(Node& node, float viewport_w, float viewport_h);
+  bool is_virtual_scroll(const Node& node) const;
+  void update_virtual_window(Node& node);
+  void update_virtual_windows(Node& node);
   bool scroll_wheel(Node& node, float x, float y, const Rect& clip, float dx,
                     float dy, bool include_overlays = false);
   Node* find(PnNodeId id);
@@ -228,6 +234,7 @@ class Engine {
   Node* hit_test(float x, float y);
   Node* hit_test(Node& node, float x, float y, const Rect& clip,
                  bool include_overlays = false);
+  PnNodeId clickable_ancestor(PnNodeId id) const;
   TextOptions text_options_for(const Node& node, bool button_like = false) const;
   bool is_button(const Node* node) const;
   bool is_enabled(const Node* node) const;
@@ -238,6 +245,20 @@ class Engine {
   void collect_focusable(PnNodeId id, std::vector<PnNodeId>* nodes) const;
   void queue_key(Node& node, uint32_t key, uint32_t modifiers, PnUiFeedback* feedback);
   void insert_text(Node& node, const std::string& text, PnUiFeedback* feedback);
+  void collect_event_chain(PnNodeId target, uint32_t mask_bit,
+                           std::vector<PnNodeId>* chain) const;
+  void emit_bubbling(const EventData& base, PnNodeId target, uint32_t mask_bit);
+  void emit_pointer_event(uint32_t input_type, float x, float y,
+                          uint32_t button, uint32_t modifiers,
+                          PnNodeId target_override = 0);
+  Node* active_focus_scope();
+  void sync_focus_scope();
+  bool in_subtree(PnNodeId node_id, PnNodeId ancestor_id) const;
+  void reset_caret_blink();
+  void update_caret_blink();
+  bool should_blink_caret() const;
+  uint64_t next_frame_delay_ns();
+  uint32_t cursor_at(float x, float y);
   void emit_change(Node& node);
   void update_text_scroll(Node& node, const std::string& visible_text, float font_size);
   size_t caret_offset_for_x(Node& node, float x);
@@ -263,6 +284,13 @@ class Engine {
   PnNodeId hovered_ = 0;
   PnNodeId pressed_ = 0;
   PnNodeId selecting_ = 0;
+  PnNodeId pointer_capture_node_ = 0;
+  PnNodeId focus_scope_ = 0;
+  std::unordered_map<PnNodeId, PnNodeId> scope_saved_focus_;
+  bool caret_blink_on_ = true;
+  uint64_t caret_blink_deadline_ms_ = 0;
+  float last_pointer_x_ = -1.0f;
+  float last_pointer_y_ = -1.0f;
   PnNodeId bar_drag_node_ = 0;
   PnNodeId bar_hover_node_ = 0;
   bool bar_drag_vertical_ = true;

@@ -8,9 +8,9 @@ from pywing.ui.elements import (
     Text,
     TextInput,
 )
-from pywing.ui.events import ScrollEvent
+from pywing.ui.events import KeyEvent, PointerEvent, ScrollEvent
 from pywing.ui.signal import Binding, Signal
-from pywing.ui.structure import For, Show
+from pywing.ui.structure import For, Show, VirtualList
 from pywing.ui.theme import Theme
 from pywing.ui.view import NativeView
 
@@ -21,7 +21,9 @@ __all__ = [
     "Element",
     "Icon",
     "For",
+    "KeyEvent",
     "NativeView",
+    "PointerEvent",
     "Row",
     "Scroll",
     "ScrollEvent",
@@ -30,4 +32,5 @@ __all__ = [
     "Text",
     "TextInput",
     "Theme",
+    "VirtualList",
 ]

@@ -328,7 +328,10 @@ class AutomationPlugin(Plugin):
             return self._do_snapshot(params)
         if method == "screenshot":
             return self._do_screenshot(params)
-        if method in {"click", "press", "fill", "key", "type", "eval", "text"}:
+        if method in {
+            "click", "press", "fill", "key", "type", "eval", "text",
+            "hover", "wheel", "drag",
+        }:
             return self._do_action(method, params)
         raise AutomationError(f"unknown automation method: {method!r}")
 
@@ -488,10 +491,22 @@ class AutomationPlugin(Plugin):
             page_req["settle"] = False
         elif action == "eval":
             page_req["expr"] = str(params.get("expr") or "")
+        elif action == "hover":
+            page_req["selector"] = selector or None
+        elif action == "wheel":
+            page_req["selector"] = selector or None
+            page_req["dx"] = float(params.get("dx", 0.0))
+            page_req["dy"] = float(params.get("dy", -120.0))
+        elif action == "drag":
+            page_req["selector"] = selector
+            page_req["dx"] = float(params.get("dx", 80.0))
+            page_req["dy"] = float(params.get("dy", 0.0))
 
         driver = get_automation_driver(wid)
         if driver is not None:
             result = driver.action(action, session=session, params=page_req)
+        elif action in {"hover", "wheel", "drag"}:
+            raise AutomationError(f"{action} is only supported on native UI windows")
         else:
             result = self._run_in_page(wid, page_req, timeout_s=timeout_s)
         payload: dict[str, Any] = {"ok": True, "window": wid}

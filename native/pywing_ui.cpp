@@ -214,6 +214,13 @@ PnNodeId pn_ui_get_focused_node(PnUiContext* context) {
   return context ? context->engine.focused_node() : 0;
 }
 
+PnStatus pn_ui_focus_node(PnUiContext* context, PnNodeId node, PnUiError* error) {
+  return guarded(error, [&]() -> PnStatus {
+    if (!context) return fail(error, PN_E_INVALID_ARGUMENT, "missing UI context");
+    return context->engine.focus_node(node, error);
+  });
+}
+
 PnStatus pn_ui_get_caret_rect(PnUiContext* context, PnNodeId node,
                               PnUiRect* out_rect, PnUiError* error) {
   return guarded(error, [&]() -> PnStatus {

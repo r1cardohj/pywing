@@ -21,6 +21,8 @@ SPLASH_TIMER_ID = 0x50
 
 BACKGROUND_TIMER_ID = 0x51
 
+NATIVE_FRAME_TIMER_ID = 0x52
+
 _TRACE = os.environ.get("PYWING_TRACE") == "1"
 
 _TRACE_OUT = os.environ.get("PYWING_TRACE_OUT")

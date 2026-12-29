@@ -3,6 +3,7 @@
 #include "text_layout_utils.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -56,6 +57,10 @@ constexpr uint32_t kPropZIndex = 0x0112;
 constexpr uint32_t kPropOverlay = 0x0113;
 constexpr uint32_t kPropX = 0x0114;
 constexpr uint32_t kPropY = 0x0115;
+constexpr uint32_t kPropAnchor = 0x0116;
+constexpr uint32_t kPropPlacement = 0x0117;
+constexpr uint32_t kPropPlacementAlign = 0x0118;
+constexpr uint32_t kPropPlacementOffset = 0x0119;
 constexpr uint32_t kPropColor = 0x0200;
 constexpr uint32_t kPropBackground = 0x0201;
 constexpr uint32_t kPropRadius = 0x0202;
@@ -73,10 +78,23 @@ constexpr uint32_t kPropIcon = 0x0400;
 constexpr uint32_t kPropIconSize = 0x0401;
 constexpr uint32_t kPropFocusable = 0x0501;
 constexpr uint32_t kPropReadOnly = 0x0502;
+constexpr uint32_t kPropFocusScope = 0x0503;
+constexpr uint32_t kPropCursor = 0x0504;
+constexpr uint32_t kPropRole = 0x0505;
+constexpr uint32_t kPropChecked = 0x0506;
+constexpr uint32_t kPropExpanded = 0x0507;
+constexpr uint32_t kPropSelected = 0x0508;
+constexpr uint32_t kPropNumericValue = 0x0509;
+constexpr uint64_t kCaretBlinkMs = 530;
 constexpr uint32_t kPropScrollAxis = 0x0600;
 constexpr uint32_t kPropShowScrollbar = 0x0601;
 constexpr uint32_t kPropScrollX = 0x0602;
 constexpr uint32_t kPropScrollY = 0x0603;
+constexpr uint32_t kPropItemCount = 0x0604;
+constexpr uint32_t kPropItemExtent = 0x0605;
+constexpr uint32_t kPropOverscan = 0x0606;
+constexpr uint32_t kPropItemIndex = 0x0607;
+constexpr uint32_t kPropItemGap = 0x0608;
 
 constexpr uint32_t kAlignStart = 0;
 constexpr uint32_t kAlignCenter = 1;
@@ -430,6 +448,10 @@ bool property_layout_affecting(uint32_t prop) {
     case kPropTextValign:
     case kPropIconSize:
     case kPropScrollAxis:
+    case kPropItemCount:
+    case kPropItemExtent:
+    case kPropItemIndex:
+    case kPropItemGap:
       return true;
     default:
       return false;
@@ -437,7 +459,17 @@ bool property_layout_affecting(uint32_t prop) {
 }
 
 bool property_non_visual(uint32_t prop) {
-  return prop == kPropFocusable || prop == kPropReadOnly;
+  return prop == kPropFocusable || prop == kPropReadOnly ||
+         prop == kPropFocusScope || prop == kPropCursor || prop == kPropRole ||
+         prop == kPropChecked || prop == kPropExpanded || prop == kPropSelected ||
+         prop == kPropNumericValue || prop == kPropOverscan;
+}
+
+uint64_t steady_now_ms() {
+  return static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count());
 }
 
 Color shade(Color value, float multiplier) {
@@ -920,6 +952,7 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
   }
 
   bool dirty_layout = false;
+  bool scope_changed = false;
   std::vector<PnNodeId> scroll_updates;
   PnNodeId prev_hover = hovered_;
   PnNodeId prev_pressed = pressed_;
@@ -934,6 +967,7 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
       if (!node) {
         return fail(error, PN_E_STALE_NODE, 0, "node disappeared during transaction");
       }
+      scope_changed = true;
       Rect removed_bounds = node->bounds;
       PnNodeId parent_id = node->parent;
       std::vector<PnNodeId> ids;
@@ -955,6 +989,7 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
         if (selecting_ == id) selecting_ = 0;
         if (bar_drag_node_ == id) bar_drag_node_ = 0;
         if (bar_hover_node_ == id) bar_hover_node_ = 0;
+        if (pointer_capture_node_ == id) pointer_capture_node_ = 0;
       }
       if (root_child_ == op.node) root_child_ = 0;
       dirty_layout = true;
@@ -1014,6 +1049,7 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
       }
       parent->children = op.children;
       dirty_layout = true;
+      scope_changed = true;
       mark_subtree_layout_dirty(*parent);
       add_damage(parent->bounds);
     } else if (op.opcode == 5) {
@@ -1021,6 +1057,14 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
       if (!target) return fail(error, PN_E_STALE_NODE, 0, "property target missing");
       const Value* current = property(*target, op.property);
       if (current && values_equal(*current, op.value)) continue;
+      if (op.property == kPropFocusScope || op.property == kPropVisible) {
+        scope_changed = true;
+      }
+      if (op.property == kPropItemCount || op.property == kPropItemExtent ||
+          op.property == kPropItemGap) {
+        target->virtual_start = -1;
+        target->virtual_end = -1;
+      }
 
       if (target->kind == kScroll &&
           (op.property == kPropScrollX || op.property == kPropScrollY) &&
@@ -1069,6 +1113,14 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
       auto it = target->properties.find(op.property);
       if (it == target->properties.end()) continue;
       target->properties.erase(it);
+      if (op.property == kPropFocusScope || op.property == kPropVisible) {
+        scope_changed = true;
+      }
+      if (op.property == kPropItemCount || op.property == kPropItemExtent ||
+          op.property == kPropItemGap) {
+        target->virtual_start = -1;
+        target->virtual_end = -1;
+      }
       if (target->kind == kScroll &&
           (op.property == kPropScrollX || op.property == kPropScrollY)) {
         if (op.property == kPropScrollX) target->scroll_x = 0.0f;
@@ -1098,10 +1150,13 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
     if (Node* scroll = find(id)) {
       arrange_scroll(*scroll, scroll->bounds);
       sync_fragment_bounds(*scroll);
+      arrange_overlays(*scroll);
+      update_virtual_window(*scroll);
       add_damage(scroll->bounds);
     }
   }
   prune_interaction_state();
+  if (scope_changed || focus_scope_ != 0) sync_focus_scope();
   if (hovered_ != prev_hover) {
     if (Node* old_node = find(prev_hover)) damage_node(*old_node);
     if (Node* new_node = find(hovered_)) damage_node(*new_node);
@@ -1116,7 +1171,7 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
     bool needs_frame = paint_dirty_ || layout_dirty_ || full_damage_ || !damage_.empty();
     result->change_flags = (needs_frame ? PN_FEEDBACK_NEEDS_FRAME : 0u) |
                            (events_.empty() ? 0u : PN_FEEDBACK_HAS_EVENTS);
-    result->next_frame_ns = 0;
+    result->next_frame_ns = next_frame_delay_ns();
   }
   return PN_OK;
 }
@@ -1465,8 +1520,10 @@ void Engine::layout() {
   float height = height_px_ / scale_;
   measure(*root, width, height);
   arrange(*root, Rect{0, 0, width, height});
+  sync_fragment_bounds(*root);
   arrange_overlays(*root);
   sync_fragment_bounds(*root);
+  update_virtual_windows(*root);
   layout_dirty_ = false;
 }
 
@@ -1484,7 +1541,68 @@ void Engine::arrange_overlays(Node& node) {
       float h = resolve_length(length(*child, kPropHeight), screen_h, child->measured.height);
       if (w <= 0) w = child->measured.width;
       if (h <= 0) h = child->measured.height;
-      arrange_child(*child, Rect{node.bounds.x + x, node.bounds.y + y, w, h});
+
+      PnNodeId anchor_id = static_cast<PnNodeId>(
+          std::max(0.0, number(*child, kPropAnchor, 0.0)));
+      Node* anchor = anchor_id ? find(anchor_id) : nullptr;
+      bool anchor_visible = anchor != nullptr;
+      if (anchor) {
+        const Node* cur = anchor;
+        size_t steps = 0;
+        while (cur && steps <= nodes_.size()) {
+          if (!boolean(*cur, kPropVisible, true)) {
+            anchor_visible = false;
+            break;
+          }
+          if (!cur->parent || cur->parent == cur->id) break;
+          cur = find(cur->parent);
+          ++steps;
+        }
+      }
+      if (anchor && anchor_visible) {
+        uint32_t placement = static_cast<uint32_t>(
+            std::max(0.0, number(*child, kPropPlacement, 0.0)));
+        uint32_t align = static_cast<uint32_t>(
+            std::max(0.0, number(*child, kPropPlacementAlign, 0.0)));
+        float offset = static_cast<float>(number(*child, kPropPlacementOffset, 4.0));
+        const Rect& a = anchor->bounds;
+
+        auto cross_pos = [&](float a_start, float a_size, float size) {
+          if (align == 1) return a_start + (a_size - size) * 0.5f;
+          if (align == 2) return a_start + a_size - size;
+          return a_start;
+        };
+        if (placement == 0) {
+          x = cross_pos(a.x, a.width, w);
+          y = a.y + a.height + offset;
+          if (y + h > screen_h - 4.0f && a.y - h - offset >= 4.0f) {
+            y = a.y - h - offset;
+          }
+        } else if (placement == 1) {
+          x = cross_pos(a.x, a.width, w);
+          y = a.y - h - offset;
+          if (y < 4.0f && a.y + a.height + h + offset <= screen_h - 4.0f) {
+            y = a.y + a.height + offset;
+          }
+        } else if (placement == 2) {
+          x = a.x - w - offset;
+          y = cross_pos(a.y, a.height, h);
+          if (x < 4.0f && a.x + a.width + w + offset <= screen_w - 4.0f) {
+            x = a.x + a.width + offset;
+          }
+        } else {
+          x = a.x + a.width + offset;
+          y = cross_pos(a.y, a.height, h);
+          if (x + w > screen_w - 4.0f && a.x - w - offset >= 4.0f) {
+            x = a.x - w - offset;
+          }
+        }
+        x = std::clamp(x, 0.0f, std::max(0.0f, screen_w - w));
+        y = std::clamp(y, 0.0f, std::max(0.0f, screen_h - h));
+        arrange_child(*child, Rect{x, y, w, h});
+      } else {
+        arrange_child(*child, Rect{node.bounds.x + x, node.bounds.y + y, w, h});
+      }
     }
     arrange_overlays(*child);
   }
@@ -1559,11 +1677,31 @@ void Engine::sync_fragment_bounds(Node& node) {
   }
 }
 
+bool Engine::is_virtual_scroll(const Node& node) const {
+  return node.kind == kScroll && number(node, kPropItemExtent, 0.0) > 0.0;
+}
+
 Size Engine::measure_scroll_content(Node& node, float viewport_w, float viewport_h) {
   uint32_t axis = enumeration(node, kPropScrollAxis, 0);
   bool horizontal = axis == 1;
   float child_aw = axis == 0 ? viewport_w : 1000000.0f;
   float child_ah = axis == 1 ? viewport_h : 1000000.0f;
+  if (is_virtual_scroll(node)) {
+    float extent = static_cast<float>(number(node, kPropItemExtent, 0.0));
+    int count = std::max(0, static_cast<int>(number(node, kPropItemCount, 0.0)));
+    float item_gap = static_cast<float>(number(node, kPropItemGap, 0.0));
+    std::vector<Node*> children;
+    layout_children(node, &children);
+    float cross = 0.0f;
+    for (Node* child : children) {
+      Size s = measure(*child, child_aw, child_ah);
+      Insets m = insets(*child, kPropMargin);
+      cross = std::max(cross, horizontal ? s.height + m.top + m.bottom
+                                        : s.width + m.left + m.right);
+    }
+    float total_main = count > 0 ? count * extent + (count - 1) * item_gap : 0.0f;
+    return horizontal ? Size{total_main, cross} : Size{cross, total_main};
+  }
   float total_w = 0, total_h = 0;
   std::vector<Node*> children;
   layout_children(node, &children);
@@ -1599,6 +1737,52 @@ void Engine::arrange_scroll(Node& node, const Rect& bounds) {
   float content_w = 0, content_h = 0, cursor = 0;
   std::vector<Node*> children;
   layout_children(node, &children);
+  if (is_virtual_scroll(node)) {
+    float extent = static_cast<float>(number(node, kPropItemExtent, 0.0));
+    int count = std::max(0, static_cast<int>(number(node, kPropItemCount, 0.0)));
+    float item_gap = std::max(0.0f, static_cast<float>(number(node, kPropItemGap, 0.0)));
+    float stride = extent + item_gap;
+    for (Node* child : children) {
+      int index = static_cast<int>(number(*child, kPropItemIndex, -1.0));
+      if (index < 0 || index >= count) continue;
+      Length wl = length(*child, kPropWidth);
+      Insets m = insets(*child, kPropMargin);
+      if (horizontal) {
+        float h = child->measured.height;
+        Length hl = length(*child, kPropHeight);
+        if (hl.kind == 0 || hl.kind == 3) {
+          h = constrain_size(*child, inner.height - m.top - m.bottom, inner.height,
+                             kPropMinHeight, kPropMaxHeight);
+        }
+        content_w = count > 0 ? count * stride - item_gap : 0.0f;
+        content_h = std::max(content_h, h + m.top + m.bottom);
+        placed.push_back(Placed{child, inner.x + index * stride + m.left, inner.y + m.top,
+                               extent - m.left - m.right, h});
+      } else {
+        float w = child->measured.width;
+        if (axis != 2 && (wl.kind == 0 || wl.kind == 3)) {
+          w = constrain_size(*child, inner.width - m.left - m.right, inner.width,
+                             kPropMinWidth, kPropMaxWidth);
+        }
+        content_w = std::max(content_w, w + m.left + m.right);
+        content_h = count > 0 ? count * stride - item_gap : 0.0f;
+        placed.push_back(Placed{child, inner.x + m.left,
+                               inner.y + index * stride + m.top, w,
+                               std::max(0.0f, extent - m.top - m.bottom)});
+      }
+    }
+    node.content_size = Size{content_w, content_h};
+    float max_sx = std::max(0.0f, content_w - inner.width);
+    float max_sy = std::max(0.0f, content_h - inner.height);
+    node.scroll_x = std::clamp(node.scroll_x, 0.0f, max_sx);
+    node.scroll_y = std::clamp(node.scroll_y, 0.0f, max_sy);
+    for (const Placed& item : placed) {
+      arrange_child(*item.node,
+                    Rect{item.x - node.scroll_x, item.y - node.scroll_y, item.w, item.h});
+    }
+    if (prev_x != node.scroll_x || prev_y != node.scroll_y) emit_scroll(node);
+    return;
+  }
   for (Node* child : children) {
     Length wl = length(*child, kPropWidth);
     Length hl = length(*child, kPropHeight);
@@ -1637,6 +1821,49 @@ void Engine::arrange_scroll(Node& node, const Rect& bounds) {
   if (prev_x != node.scroll_x || prev_y != node.scroll_y) emit_scroll(node);
 }
 
+void Engine::update_virtual_window(Node& node) {
+  if (!is_virtual_scroll(node)) return;
+  Insets padding = insets(node, kPropPadding);
+  float inner_h = std::max(0.0f, node.bounds.height - padding.top - padding.bottom);
+  float extent = static_cast<float>(number(node, kPropItemExtent, 0.0));
+  float item_gap = std::max(0.0f, static_cast<float>(number(node, kPropItemGap, 0.0)));
+  float stride = std::max(1.0f, extent + item_gap);
+  int count = std::max(0, static_cast<int>(number(node, kPropItemCount, 0.0)));
+  int overscan = std::max(0, static_cast<int>(number(node, kPropOverscan, 3.0)));
+  if (count <= 0) {
+    if (node.virtual_start != 0 || node.virtual_end != 0) {
+      node.virtual_start = 0;
+      node.virtual_end = 0;
+      EventData ev = simple_event(PN_EVENT_VIRTUAL_RANGE, node.id, ++event_sequence_, 0);
+      ev.value.type = PN_VALUE_INT32;
+      ev.value.int32_value = 0;
+      events_.push_back(ev);
+    }
+    return;
+  }
+  int first = std::max(0, std::min(count - 1, static_cast<int>(std::floor(node.scroll_y / stride))));
+  int last = std::min(count, static_cast<int>(
+                                 std::ceil((node.scroll_y + inner_h) / stride)));
+  int start = std::max(0, first - overscan);
+  int end = std::min(count, std::max(first, last) + overscan);
+  if (start != node.virtual_start || end != node.virtual_end) {
+    node.virtual_start = start;
+    node.virtual_end = end;
+    EventData ev = simple_event(PN_EVENT_VIRTUAL_RANGE, node.id, ++event_sequence_,
+                                static_cast<uint32_t>(start));
+    ev.value.type = PN_VALUE_INT32;
+    ev.value.int32_value = end;
+    events_.push_back(ev);
+  }
+}
+
+void Engine::update_virtual_windows(Node& node) {
+  update_virtual_window(node);
+  for (PnNodeId child_id : node.children) {
+    if (Node* child = find(child_id)) update_virtual_windows(*child);
+  }
+}
+
 void Engine::emit_scroll(Node& node) {
   if (!(node.event_mask & kEventScroll)) return;
   events_.push_back(scroll_event(node, ++event_sequence_));
@@ -1657,8 +1884,9 @@ bool Engine::set_scroll_offset(Node& node, float x, float y, PnUiFeedback* feedb
   node.scroll_x = next_x;
   node.scroll_y = next_y;
   arrange_scroll(node, node.bounds);
-  arrange_overlays(node);
   sync_fragment_bounds(node);
+  arrange_overlays(node);
+  update_virtual_window(node);
   emit_scroll(node);
   damage_node(node);
   if (feedback) feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_NEEDS_FRAME;
@@ -1977,7 +2205,8 @@ void Engine::paint(Node& node, const Rect& clip, bool overlay_pass) {
                                 std::max(0.0f, end_caret.x - start_caret.x), 1.2f},
                            theme_.accent, 0);
     }
-    if (window_focused_ && focused && (has_composition || !has_selection(node))) {
+    if (window_focused_ && focused &&
+        (has_composition || (!has_selection(node) && caret_blink_on_))) {
       Rect caret = renderer_->text_caret_rect(
           display.text, box, options, std::min(display.caret, display.text.size()));
       float cx = std::clamp(caret.x, inner_x, inner_x + visible_w - 1.5f);
@@ -2008,11 +2237,12 @@ void Engine::paint(Node& node, const Rect& clip, bool overlay_pass) {
 
 PnStatus Engine::frame(PnUiFrameResult* result, PnUiError* error) {
   layout();
+  update_caret_blink();
   if (!paint_dirty_ && !layout_dirty_ && !full_damage_ && damage_.empty()) {
     if (result) {
       result->struct_size = sizeof(PnUiFrameResult);
       result->flags = events_.empty() ? 0u : PN_FRAME_HAS_EVENTS;
-      result->next_frame_ns = 0;
+      result->next_frame_ns = next_frame_delay_ns();
     }
     return PN_OK;
   }
@@ -2055,7 +2285,7 @@ PnStatus Engine::frame(PnUiFrameResult* result, PnUiError* error) {
   if (result) {
     result->struct_size = sizeof(PnUiFrameResult);
     result->flags = PN_FRAME_PRESENTED | (events_.empty() ? 0 : PN_FRAME_HAS_EVENTS);
-    result->next_frame_ns = 0;
+    result->next_frame_ns = next_frame_delay_ns();
   }
   return PN_OK;
 }
@@ -2087,7 +2317,8 @@ bool Engine::is_focusable(const Node* node) const {
     current = find(current->parent);
   }
   return boolean(*node, kPropFocusable,
-                 node->kind == kButton || node->kind == kTextInput);
+                 node->kind == kButton || node->kind == kTextInput ||
+                     boolean(*node, kPropFocusScope, false));
 }
 
 void Engine::prune_interaction_state() {
@@ -2118,6 +2349,7 @@ void Engine::set_focus(PnNodeId id) {
                                     ++event_sequence_, 1));
     }
   }
+  reset_caret_blink();
   paint_dirty_ = true;
 }
 
@@ -2130,7 +2362,14 @@ void Engine::collect_focusable(PnNodeId id, std::vector<PnNodeId>* nodes) const 
 
 void Engine::focus_next(int direction) {
   std::vector<PnNodeId> nodes;
-  collect_focusable(PN_UI_ROOT_ID, &nodes);
+  if (Node* scope = active_focus_scope()) {
+    collect_focusable(scope->id, &nodes);
+    if (nodes.size() > 1) {
+      nodes.erase(std::remove(nodes.begin(), nodes.end(), scope->id), nodes.end());
+    }
+  } else {
+    collect_focusable(PN_UI_ROOT_ID, &nodes);
+  }
   if (nodes.empty()) {
     set_focus(0);
     return;
@@ -2145,6 +2384,222 @@ void Engine::focus_next(int direction) {
     index = nodes.size() - 1;
   }
   set_focus(nodes[index]);
+  sync_focus_scope();
+}
+
+PnStatus Engine::focus_node(PnNodeId id, PnUiError* error) {
+  layout();
+  if (id != 0) {
+    Node* target = find(id);
+    if (!target) return fail(error, PN_E_STALE_NODE, 0, "focus target is stale");
+    if (!is_focusable(target)) {
+      return fail(error, PN_E_INVALID_ARGUMENT, 0, "node is not focusable");
+    }
+  }
+  set_focus(id);
+  reset_caret_blink();
+  sync_focus_scope();
+  return PN_OK;
+}
+
+void Engine::collect_event_chain(PnNodeId target, uint32_t mask_bit,
+                                 std::vector<PnNodeId>* chain) const {
+  chain->clear();
+  PnNodeId current = target;
+  size_t steps = 0;
+  while (current && steps <= nodes_.size()) {
+    const Node* node = find(current);
+    if (!node) break;
+    if (node->event_mask & mask_bit) chain->push_back(current);
+    if (!node->parent || node->parent == current) break;
+    current = node->parent;
+    ++steps;
+  }
+}
+
+void Engine::emit_bubbling(const EventData& base, PnNodeId target,
+                           uint32_t mask_bit) {
+  std::vector<PnNodeId> chain;
+  collect_event_chain(target, mask_bit, &chain);
+  if (chain.empty()) return;
+  uint64_t sequence = ++event_sequence_;
+  for (PnNodeId id : chain) {
+    EventData copy = base;
+    copy.node = id;
+    copy.sequence = sequence;
+    events_.push_back(std::move(copy));
+  }
+}
+
+void Engine::emit_pointer_event(uint32_t input_type, float x, float y,
+                                uint32_t button, uint32_t modifiers,
+                                PnNodeId target_override) {
+  PnNodeId target = target_override;
+  if (!target) {
+    if (pointer_capture_node_ && find(pointer_capture_node_)) {
+      target = pointer_capture_node_;
+    } else if (Node* hit = hit_test(x, y)) {
+      target = hit->id;
+    }
+  }
+  if (!target || !find(target)) return;
+  EventData event = simple_event(PN_EVENT_POINTER, target, 0);
+  event.detail = ((modifiers & 0xFFFFu) << 16) | ((button & 0xFFu) << 8) |
+                 (input_type & 0xFFu);
+  event.value.type = PN_VALUE_POINT;
+  event.value.point_x = x;
+  event.value.point_y = y;
+  emit_bubbling(event, target, kEventPointer);
+}
+
+bool Engine::in_subtree(PnNodeId node_id, PnNodeId ancestor_id) const {
+  if (node_id == 0 || ancestor_id == 0) return false;
+  PnNodeId current = node_id;
+  size_t steps = 0;
+  while (current && steps <= nodes_.size()) {
+    if (current == ancestor_id) return true;
+    const Node* node = find(current);
+    if (!node || !node->parent || node->parent == current) break;
+    current = node->parent;
+    ++steps;
+  }
+  return false;
+}
+
+Node* Engine::active_focus_scope() {
+  std::vector<Node*> scopes;
+  std::function<void(Node*)> walk = [&](Node* node) {
+    if (!node || !boolean(*node, kPropVisible, true)) return;
+    if (node->id != PN_UI_ROOT_ID && boolean(*node, kPropFocusScope, false)) {
+      scopes.push_back(node);
+    }
+    for (Node* child : ordered_children(*node)) walk(child);
+  };
+  if (Node* root = find(PN_UI_ROOT_ID)) walk(root);
+  return scopes.empty() ? nullptr : scopes.back();
+}
+
+void Engine::sync_focus_scope() {
+  Node* scope = active_focus_scope();
+  PnNodeId next_scope = scope ? scope->id : 0;
+  if (next_scope != focus_scope_) {
+    PnNodeId old_scope = focus_scope_;
+    focus_scope_ = next_scope;
+    PnNodeId saved = 0;
+    if (old_scope != 0) {
+      auto it = scope_saved_focus_.find(old_scope);
+      if (it != scope_saved_focus_.end()) {
+        saved = it->second;
+        scope_saved_focus_.erase(it);
+      }
+    }
+    if (next_scope != 0) {
+      if (!scope_saved_focus_.count(next_scope)) {
+        scope_saved_focus_[next_scope] = focused_;
+      }
+      if (!in_subtree(focused_, next_scope)) {
+        std::vector<PnNodeId> focusables;
+        collect_focusable(next_scope, &focusables);
+        PnNodeId pick = next_scope;
+        for (PnNodeId id : focusables) {
+          if (id != next_scope) {
+            pick = id;
+            break;
+          }
+        }
+        set_focus(pick);
+      }
+    } else if (saved && is_focusable(find(saved))) {
+      set_focus(saved);
+    } else if (focused_ && !is_focusable(find(focused_))) {
+      set_focus(0);
+    }
+  }
+  if (focus_scope_ != 0 && !in_subtree(focused_, focus_scope_)) {
+    std::vector<PnNodeId> focusables;
+    collect_focusable(focus_scope_, &focusables);
+    PnNodeId pick = focus_scope_;
+    for (PnNodeId id : focusables) {
+      if (id != focus_scope_) {
+        pick = id;
+        break;
+      }
+    }
+    set_focus(pick);
+  }
+}
+
+void Engine::reset_caret_blink() {
+  caret_blink_on_ = true;
+  caret_blink_deadline_ms_ = steady_now_ms() + kCaretBlinkMs;
+}
+
+void Engine::update_caret_blink() {
+  uint64_t now = steady_now_ms();
+  if (!should_blink_caret()) {
+    if (!caret_blink_on_) {
+      caret_blink_on_ = true;
+      if (Node* focused = find(focused_)) damage_node(*focused);
+    }
+    caret_blink_deadline_ms_ = 0;
+    return;
+  }
+  if (caret_blink_deadline_ms_ == 0) {
+    caret_blink_on_ = true;
+    caret_blink_deadline_ms_ = now + kCaretBlinkMs;
+    return;
+  }
+  if (now >= caret_blink_deadline_ms_) {
+    caret_blink_on_ = !caret_blink_on_;
+    caret_blink_deadline_ms_ = now + kCaretBlinkMs;
+    if (Node* focused = find(focused_)) damage_node(*focused);
+  }
+}
+
+bool Engine::should_blink_caret() const {
+  if (!window_focused_ || focused_ == 0) return false;
+  const Node* node = find(focused_);
+  return node && node->kind == kTextInput && is_enabled(node) &&
+         !has_selection(*node);
+}
+
+uint64_t Engine::next_frame_delay_ns() {
+  if (!should_blink_caret()) return 0;
+  uint64_t now = steady_now_ms();
+  if (caret_blink_deadline_ms_ == 0) return kCaretBlinkMs * 1000000ull;
+  if (now >= caret_blink_deadline_ms_) return 16 * 1000000ull;
+  return (caret_blink_deadline_ms_ - now) * 1000000ull;
+}
+
+uint32_t Engine::cursor_at(float x, float y) {
+  Node* hit = hit_test(x, y);
+  if (!hit) return PN_CURSOR_DEFAULT;
+  size_t steps = 0;
+  for (Node* cur = hit; cur && steps <= nodes_.size(); ++steps) {
+    double explicit_cursor = number(*cur, kPropCursor, 0.0);
+    if (explicit_cursor > 0) return static_cast<uint32_t>(explicit_cursor);
+    if (!cur->parent || cur->parent == cur->id) break;
+    cur = find(cur->parent);
+  }
+  if (hit->kind == kTextInput) {
+    return is_enabled(hit) ? PN_CURSOR_TEXT : PN_CURSOR_DEFAULT;
+  }
+  if (is_button(hit) || clickable_ancestor(hit->id) != 0) return PN_CURSOR_POINTER;
+  return PN_CURSOR_DEFAULT;
+}
+
+PnNodeId Engine::clickable_ancestor(PnNodeId id) const {
+  PnNodeId current = id;
+  size_t steps = 0;
+  while (current && steps <= nodes_.size()) {
+    const Node* node = find(current);
+    if (!node) return 0;
+    if ((node->event_mask & kEventClick) && is_enabled(node)) return current;
+    if (!node->parent || node->parent == current) break;
+    current = node->parent;
+    ++steps;
+  }
+  return 0;
 }
 
 void Engine::emit_change(Node& node) {
@@ -2152,6 +2607,7 @@ void Engine::emit_change(Node& node) {
     events_.push_back(
         string_event(PN_EVENT_CHANGE, node.id, ++event_sequence_, text(node)));
   }
+  reset_caret_blink();
   mark_subtree_layout_dirty(node);
   damage_node(node);
 }
@@ -2299,13 +2755,14 @@ void Engine::queue_key(Node& node, uint32_t key, uint32_t modifiers,
   }
   if (changed) emit_change(node);
   if (node.kind == kTextInput) {
-    if (node.caret != old_caret || node.anchor != old_anchor) damage_node(node);
+    if (node.caret != old_caret || node.anchor != old_anchor) {
+      reset_caret_blink();
+      damage_node(node);
+    }
   } else if (handled) {
     damage_node(node);
   }
-  if (node.event_mask & kEventKey) {
-    events_.push_back(key_event(node.id, ++event_sequence_, key, modifiers));
-  }
+  emit_bubbling(key_event(node.id, 0, key, modifiers), node.id, kEventKey);
   if (feedback && (handled || node.event_mask & kEventKey)) {
     feedback->flags |= PN_FEEDBACK_HANDLED;
   }
@@ -2407,6 +2864,7 @@ void Engine::set_caret_from_x(Node& node, float x) {
   if (node.kind != kTextInput) return;
   size_t offset = caret_offset_for_x(node, x);
   node.caret = node.anchor = offset;
+  reset_caret_blink();
   damage_node(node);
 }
 
@@ -2430,7 +2888,10 @@ Node* Engine::hit_test(Node& node, float x, float y, const Rect& clip,
   }
   if (!is_enabled(&node)) return nullptr;
   bool clickable = (node.event_mask & kEventClick) != 0;
-  return (is_focusable(&node) || is_button(&node) || clickable) ? &node : nullptr;
+  return (is_focusable(&node) || is_button(&node) || clickable ||
+          (node.event_mask & kEventPointer) != 0)
+             ? &node
+             : nullptr;
 }
 
 Node* Engine::hit_test(float x, float y) {
@@ -2462,6 +2923,38 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
   PnNodeId previous_pressed = pressed_;
   PnNodeId previous_focus = focused_;
   Node* hit = hit_test(event->x, event->y);
+
+  if (event->type == PN_INPUT_POINTER_MOVE || event->type == PN_INPUT_POINTER_DOWN ||
+      event->type == PN_INPUT_POINTER_UP || event->type == PN_INPUT_WHEEL) {
+    last_pointer_x_ = event->x;
+    last_pointer_y_ = event->y;
+  }
+  if (event->type == PN_INPUT_POINTER_DOWN) {
+    emit_pointer_event(PN_INPUT_POINTER_DOWN, event->x, event->y, event->button,
+                       event->modifiers);
+    if (hit && bar_drag_node_ == 0) {
+      std::vector<PnNodeId> chain;
+      collect_event_chain(hit->id, kEventPointer, &chain);
+      if (!chain.empty()) {
+        pointer_capture_node_ = hit->id;
+        feedback->flags |= PN_FEEDBACK_CAPTURE_POINTER;
+      }
+    }
+  } else if (event->type == PN_INPUT_POINTER_MOVE) {
+    emit_pointer_event(PN_INPUT_POINTER_MOVE, event->x, event->y, 0,
+                       event->modifiers);
+  } else if (event->type == PN_INPUT_POINTER_UP) {
+    emit_pointer_event(PN_INPUT_POINTER_UP, event->x, event->y, event->button,
+                       event->modifiers);
+    if (pointer_capture_node_ != 0) {
+      pointer_capture_node_ = 0;
+      feedback->flags |= PN_FEEDBACK_RELEASE_POINTER;
+    }
+  } else if (event->type == PN_INPUT_POINTER_CANCEL) {
+    emit_pointer_event(PN_INPUT_POINTER_CANCEL, event->x, event->y, 0,
+                       event->modifiers);
+    pointer_capture_node_ = 0;
+  }
 
   if (event->type == PN_INPUT_WHEEL) {
     float dx = event->delta_x, dy = event->delta_y;
@@ -2582,8 +3075,9 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       if (hit) {
         set_focus(hit->id);
         hovered_ = hit->id;
-        if (is_button(hit) || (hit->event_mask & kEventClick)) {
-          pressed_ = hit->id;
+        PnNodeId click_id = clickable_ancestor(hit->id);
+        if (click_id != 0 || is_button(hit)) {
+          pressed_ = click_id != 0 ? click_id : hit->id;
           feedback->flags |= PN_FEEDBACK_CAPTURE_POINTER;
         } else if (hit->kind == kTextInput) {
           set_caret_from_x(*hit, event->x);
@@ -2610,7 +3104,8 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
     pressed_ = 0;
     feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_RELEASE_POINTER;
     Node* source = find(activated);
-    if (hit && hit->id == activated && source && (source->event_mask & kEventClick)) {
+    if (source && (source->event_mask & kEventClick) && hit &&
+        (hit->id == activated || in_subtree(hit->id, activated))) {
       events_.push_back(simple_event(PN_EVENT_CLICK, activated, ++event_sequence_));
     }
   } else if (event->type == PN_INPUT_POINTER_UP && event->button == 1 && selecting_) {
@@ -2680,6 +3175,7 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
                                    ? std::string(event->text.data, event->text.size)
                                    : std::string();
         focused->composition_cursor = event->key;
+        reset_caret_blink();
         damage_node(*focused);
         feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_NEEDS_FRAME;
       }
@@ -2703,6 +3199,12 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
   if (paint_dirty_ || full_damage_) {
     feedback->flags |= PN_FEEDBACK_NEEDS_FRAME;
   }
+  if (event->type == PN_INPUT_POINTER_LEAVE || last_pointer_x_ < 0) {
+    feedback->cursor = PN_CURSOR_DEFAULT;
+  } else {
+    feedback->cursor = cursor_at(last_pointer_x_, last_pointer_y_);
+  }
+  feedback->next_frame_ns = next_frame_delay_ns();
   if (!events_.empty()) feedback->flags |= PN_FEEDBACK_HAS_EVENTS;
   return PN_OK;
 }
@@ -2751,12 +3253,17 @@ std::string Engine::snapshot_json(bool full) {
   };
   write_node = [&](const Node* node, int depth) {
     if (!node || !boolean(*node, kPropVisible, true)) return;
-    const char* role = node->kind == kButton ? "button"
+    std::string role = node->kind == kButton ? "button"
                        : node->kind == kText ? "text"
                        : node->kind == kTextInput ? "textbox"
                        : node->kind == kScroll   ? "scroll"
                        : node->kind == kIcon     ? "icon"
                                                  : "group";
+    if (const Value* role_prop = property(*node, kPropRole)) {
+      if (role_prop->type == PN_VALUE_STRING && !role_prop->string.empty()) {
+        role = role_prop->string;
+      }
+    }
     if (!first) out.push_back(',');
     first = false;
     out.append("{\"id\":");
@@ -2790,6 +3297,22 @@ std::string Engine::snapshot_json(bool full) {
     out.append(is_focusable(node) ? "true" : "false");
     out.append(",\"focused\":");
     out.append(focused_ == node->id ? "true" : "false");
+    if (property(*node, kPropChecked)) {
+      out.append(",\"checked\":");
+      out.append(boolean(*node, kPropChecked, false) ? "true" : "false");
+    }
+    if (property(*node, kPropExpanded)) {
+      out.append(",\"expanded\":");
+      out.append(boolean(*node, kPropExpanded, false) ? "true" : "false");
+    }
+    if (property(*node, kPropSelected)) {
+      out.append(",\"selected\":");
+      out.append(boolean(*node, kPropSelected, false) ? "true" : "false");
+    }
+    if (property(*node, kPropNumericValue)) {
+      out.append(",\"numeric_value\":");
+      out.append(std::to_string(number(*node, kPropNumericValue, 0)));
+    }
     out.append(",\"composing\":");
     out.append(node->composition.empty() ? "false" : "true");
     out.append(",\"scroll_x\":");

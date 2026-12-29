@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from pywing.ui.native import POINTER_DOWN, POINTER_UP
+from pywing.ui.native import POINTER_DOWN, POINTER_MOVE, POINTER_UP
 from pywing.ui.protocol import MOD_ALT, MOD_CTRL, MOD_SHIFT
 
 _KEY_MAP = {
@@ -82,8 +82,8 @@ class NativeAutomationDriver:
             nodes = [node for node in nodes if node.get("focusable")]
         refs: dict[str, int] = {}
         entries: list[dict[str, Any]] = []
-        for index, node in enumerate(nodes, 1):
-            ref = f"@e{index}"
+        for node in nodes:
+            ref = f"@e{int(node['id'])}"
             role = str(node.get("role") or "group")
             value = str(node.get("value") or "")
             text = str(node.get("text") or "")
@@ -94,6 +94,11 @@ class NativeAutomationDriver:
                 line += f" value={json.dumps(value, ensure_ascii=False)}"
             if node.get("focused"):
                 line += " [focused]"
+            for flag in ("checked", "expanded", "selected"):
+                if flag in node:
+                    line += f" {flag}={str(bool(node[flag])).lower()}"
+            if "numeric_value" in node:
+                line += f" numeric_value={float(node['numeric_value']):.4g}"
             entry = {
                 "ref": ref,
                 "line": line,
@@ -107,6 +112,11 @@ class NativeAutomationDriver:
                 "enabled": bool(node.get("enabled", True)),
                 "focused": bool(node.get("focused")),
             }
+            for flag in ("checked", "expanded", "selected"):
+                if flag in node:
+                    entry[flag] = bool(node[flag])
+            if "numeric_value" in node:
+                entry["numeric_value"] = float(node["numeric_value"])
             if full:
                 entry["parent"] = node.get("parent")
                 entry["composing"] = bool(node.get("composing"))
@@ -137,6 +147,14 @@ class NativeAutomationDriver:
                         n
                         for n in candidates
                         if str(value).lower() in str(n.get(key) or "").lower()
+                    ]
+                elif key in ("checked", "selected", "expanded"):
+                    candidates = [n for n in candidates if bool(n.get(key)) == bool(value)]
+                elif key == "numeric_value":
+                    candidates = [
+                        n
+                        for n in candidates
+                        if abs(float(n.get("numeric_value", 0.0)) - float(value)) < 1e-6
                     ]
             if not candidates:
                 raise RuntimeError(f"native selector did not match any node: {selector!r}")
@@ -170,6 +188,13 @@ class NativeAutomationDriver:
                 return node
         raise RuntimeError(f"native selector did not match any node: {selector!r}")
 
+    def _paint_backend(self) -> None:
+        paint = getattr(self._backend, "paint", None)
+        if callable(paint):
+            paint()
+        else:
+            self._context.frame()
+
     def _click_node(self, node_id: int) -> None:
         bounds = self._context.node_bounds(node_id)
         x = bounds["x"] + bounds["width"] / 2
@@ -188,12 +213,60 @@ class NativeAutomationDriver:
         if action == "type":
             text = params.get("text") if "text" in params else params.get("value")
             self._context.text(str(text or ""))
+            self._paint_backend()
             self._backend.drain_events()
             return {}
         if action == "eval":
             raise RuntimeError("eval is only supported for WebView windows")
         if action == "key" and not selector:
             self._send_keys(params.get("keys"))
+            return {}
+
+        if action == "hover":
+            if selector:
+                node = self._find_node(session, selector)
+                bounds = node["bounds"]
+                x = float(bounds["x"]) + float(bounds["width"]) / 2
+                y = float(bounds["y"]) + float(bounds["height"]) / 2
+            else:
+                x, y = float(params.get("x", 0.0)), float(params.get("y", 0.0))
+            self._context.pointer(POINTER_MOVE, x, y, 0)
+            self._backend.drain_events()
+            self._paint_backend()
+            return {}
+
+        if action == "wheel":
+            if selector:
+                node = self._find_node(session, selector)
+                bounds = node["bounds"]
+                x = float(bounds["x"]) + float(bounds["width"]) / 2
+                y = float(bounds["y"]) + float(bounds["height"]) / 2
+            else:
+                x, y = float(params.get("x", 0.0)), float(params.get("y", 0.0))
+            dx = float(params.get("dx", params.get("delta_x", 0.0)))
+            dy = float(params.get("dy", params.get("delta_y", -120.0)))
+            self._context.wheel(x, y, dx, dy, 0)
+            self._backend.drain_events()
+            self._paint_backend()
+            return {}
+
+        if action == "drag":
+            node = self._find_node(session, selector)
+            bounds = node["bounds"]
+            x0 = float(bounds["x"]) + float(bounds["width"]) / 2 + float(params.get("offset_x", 0.0))
+            y0 = float(bounds["y"]) + float(bounds["height"]) / 2 + float(params.get("offset_y", 0.0))
+            dx = float(params.get("dx", 80.0))
+            dy = float(params.get("dy", 0.0))
+            steps = max(1, min(100, int(params.get("steps", 5))))
+            self._context.pointer(POINTER_DOWN, x0, y0, 1)
+            self._backend.drain_events()
+            for step in range(1, steps + 1):
+                ratio = step / steps
+                self._context.pointer(POINTER_MOVE, x0 + dx * ratio, y0 + dy * ratio, 0)
+                self._backend.drain_events()
+            self._context.pointer(POINTER_UP, x0 + dx, y0 + dy, 1)
+            self._backend.drain_events()
+            self._paint_backend()
             return {}
 
         node = self._find_node(session, selector)
@@ -215,7 +288,7 @@ class NativeAutomationDriver:
         else:
             raise RuntimeError(f"unsupported native automation action: {action}")
 
-        self._context.frame()
+        self._paint_backend()
         self._backend.drain_events()
         return {}
 
@@ -224,7 +297,7 @@ class NativeAutomationDriver:
         for combo in key_list:
             key, modifiers = _key_combo(str(combo))
             self._key(key, modifiers)
-        self._context.frame()
+        self._paint_backend()
 
     def _wait_for_idle(self, session: str, interactive: bool, full: bool) -> list[dict[str, Any]]:
         deadline = time.monotonic() + 8.0

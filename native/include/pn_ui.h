@@ -106,11 +106,21 @@ typedef struct PnUiContextDesc {
   float scale;
 } PnUiContextDesc;
 
+/* next_frame_ns: relative nanoseconds until the next frame is wanted; 0 = none. */
 typedef struct PnUiUpdateResult {
   uint32_t struct_size;
   uint32_t change_flags;
   uint64_t next_frame_ns;
 } PnUiUpdateResult;
+
+typedef enum PnUiCursorKind {
+  PN_CURSOR_AUTO = 0,
+  PN_CURSOR_DEFAULT = 1,
+  PN_CURSOR_POINTER = 2,
+  PN_CURSOR_TEXT = 3,
+  PN_CURSOR_RESIZE_H = 4,
+  PN_CURSOR_RESIZE_V = 5
+} PnUiCursorKind;
 
 typedef enum PnUiInputType {
   PN_INPUT_POINTER_DOWN = 1,
@@ -199,6 +209,7 @@ typedef enum PnUiEventType {
   PN_EVENT_CANVAS_DIRTY = 7,
   PN_EVENT_ACCESSIBILITY_ACTION = 8,
   PN_EVENT_SCROLL = 9,
+  PN_EVENT_VIRTUAL_RANGE = 10
 } PnUiEventType;
 
 typedef struct PnUiEvent {
@@ -241,6 +252,8 @@ PN_EXPORT PnStatus PN_CALL pn_ui_frame(
 PN_EXPORT PnStatus PN_CALL pn_ui_get_node_bounds(
     PnUiContext* context, PnNodeId node, PnUiRect* out_bounds, PnUiError* error);
 PN_EXPORT PnNodeId PN_CALL pn_ui_get_focused_node(PnUiContext* context);
+PN_EXPORT PnStatus PN_CALL pn_ui_focus_node(
+    PnUiContext* context, PnNodeId node, PnUiError* error);
 PN_EXPORT PnStatus PN_CALL pn_ui_get_caret_rect(
     PnUiContext* context, PnNodeId node, PnUiRect* out_rect, PnUiError* error);
 PN_EXPORT char* PN_CALL pn_ui_snapshot_json(PnUiContext* context, int full);

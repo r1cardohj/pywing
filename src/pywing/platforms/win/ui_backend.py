@@ -19,8 +19,16 @@ from pywing.platforms.win.native_ui import (
     NativeUi,
     NativeUiContext,
 )
+from pywing.platforms.win.windows_host_common import NATIVE_FRAME_TIMER_ID
 from pywing.startup_trace import trace as _trace
 from pywing.ui.builder import UiBuilder
+from pywing.ui.native import (
+    CURSOR_DEFAULT,
+    CURSOR_POINTER,
+    CURSOR_RESIZE_H,
+    CURSOR_RESIZE_V,
+    CURSOR_TEXT,
+)
 from pywing.ui.view import NativeView
 
 logger = logging.getLogger("pywing.win.ui")
@@ -65,6 +73,25 @@ if _get_dpi_for_window is not None:
     _get_dpi_for_window.argtypes = [ctypes.c_void_p]
     _get_dpi_for_window.restype = ctypes.c_uint
 
+_user32.SetTimer.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint, ctypes.c_void_p]
+_user32.SetTimer.restype = ctypes.c_size_t
+_user32.KillTimer.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+_user32.KillTimer.restype = ctypes.c_int
+_load_cursor = _user32.LoadCursorW
+_load_cursor.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+_load_cursor.restype = ctypes.c_void_p
+_set_cursor = _user32.SetCursor
+_set_cursor.argtypes = [ctypes.c_void_p]
+_set_cursor.restype = ctypes.c_void_p
+
+_CURSOR_RESOURCES = {
+    CURSOR_DEFAULT: win32con.IDC_ARROW,
+    CURSOR_POINTER: win32con.IDC_HAND,
+    CURSOR_TEXT: win32con.IDC_IBEAM,
+    CURSOR_RESIZE_H: win32con.IDC_SIZEWE,
+    CURSOR_RESIZE_V: win32con.IDC_SIZENS,
+}
+
 
 def _scale(hwnd: int) -> float:
     if _get_dpi_for_window is None:
@@ -97,6 +124,9 @@ class NativeUiBackend:
         _trace("native-backend-context-ready")
         self._high_surrogate: int | None = None
         self._tracking_mouse_leave = False
+        self._cursor_kind = CURSOR_DEFAULT
+        self._cursor_handles: dict[int, int] = {}
+        self._frame_timer_active = False
         self.ime = WindowsIme(hwnd, self.context, self.scale)
         self.builder = UiBuilder(
             self.context,
@@ -133,9 +163,47 @@ class NativeUiBackend:
         self.paint()
         _trace("native-backend-ime-position-complete")
 
+    def set_cursor(self) -> None:
+        handles = getattr(self, "_cursor_handles", None)
+        if handles is None:
+            handles = {}
+            self._cursor_handles = handles
+        kind = getattr(self, "_cursor_kind", CURSOR_DEFAULT)
+        handle = handles.get(kind)
+        if handle is None:
+            resource = _CURSOR_RESOURCES.get(kind, win32con.IDC_ARROW)
+            handle = int(_load_cursor(None, ctypes.c_void_p(resource)) or 0)
+            if handle:
+                handles[kind] = handle
+        if handle:
+            _set_cursor(ctypes.c_void_p(handle))
+
+    def _schedule_frame_timer(self, next_frame_ns: int) -> None:
+        if next_frame_ns and next_frame_ns > 0:
+            interval_ms = max(1, min(60000, (int(next_frame_ns) + 999_999) // 1_000_000))
+            _user32.SetTimer(
+                ctypes.c_void_p(self.hwnd), NATIVE_FRAME_TIMER_ID, interval_ms, None
+            )
+            self._frame_timer_active = True
+        elif getattr(self, "_frame_timer_active", False):
+            _user32.KillTimer(ctypes.c_void_p(self.hwnd), NATIVE_FRAME_TIMER_ID)
+            self._frame_timer_active = False
+
+    def on_frame_timer(self) -> None:
+        if self.context is None:
+            return
+        result = self.context.frame()
+        self.drain_events()
+        self.ime.position()
+        self._schedule_frame_timer(getattr(result, "next_frame_ns", 0) or 0)
+
     def handle_message(self, message: int, wparam: int, lparam: int) -> bool:
         if self.context is None:
             return False
+        if message == win32con.WM_SETCURSOR:
+            if hasattr(self, "set_cursor"):
+                self.set_cursor()
+            return True
         event_types = {
             win32con.WM_MOUSEMOVE: POINTER_MOVE,
             win32con.WM_LBUTTONDOWN: POINTER_DOWN,
@@ -211,6 +279,17 @@ class NativeUiBackend:
             feedback = self.context.text(text)
         else:
             return False
+        if getattr(feedback, "cursor", 0):
+            self._cursor_kind = feedback.cursor
+        if hasattr(self, "set_cursor") and message in (
+            win32con.WM_MOUSEMOVE,
+            win32con.WM_LBUTTONDOWN,
+            win32con.WM_LBUTTONUP,
+            win32con.WM_MOUSEWHEEL,
+            WM_MOUSEHWHEEL,
+            WM_MOUSELEAVE,
+        ):
+            self.set_cursor()
         if feedback.flags & FEEDBACK_CAPTURE_POINTER:
             win32gui.SetCapture(self.hwnd)
         if feedback.flags & FEEDBACK_RELEASE_POINTER:
@@ -218,6 +297,8 @@ class NativeUiBackend:
         self.drain_events()
         if feedback.flags & FEEDBACK_NEEDS_FRAME:
             self.invalidate()
+        if getattr(feedback, "next_frame_ns", 0) > 0:
+            self._schedule_frame_timer(feedback.next_frame_ns)
         self.ime.position()
         if message in (win32con.WM_SETFOCUS, win32con.WM_KILLFOCUS):
             return False
@@ -252,12 +333,18 @@ class NativeUiBackend:
         return self.context.focused_node() if self.context is not None else 0
 
     def drain_events(self) -> None:
+        skip_sequence: int | None = None
         while self.context is not None:
             event = self.context.next_event()
             if event is None:
                 return
+            if skip_sequence is not None:
+                if event.sequence == skip_sequence:
+                    continue
+                skip_sequence = None
             try:
-                self.builder.dispatch(event)
+                if self.builder.dispatch(event):
+                    skip_sequence = event.sequence
             except Exception:  # noqa: BLE001 — user handlers must not break the UI loop
                 logger.exception("native UI event handler failed")
 
@@ -282,9 +369,10 @@ class NativeUiBackend:
     def paint(self) -> None:
         if self.context is None:
             return
-        self.context.frame()
+        result = self.context.frame()
         self.drain_events()
         self.ime.position()
+        self._schedule_frame_timer(getattr(result, "next_frame_ns", 0) or 0)
 
     def node_bounds(self, node: int) -> dict[str, float]:
         if self.context is None:
@@ -292,6 +380,7 @@ class NativeUiBackend:
         return self.context.node_bounds(node)
 
     def destroy(self) -> None:
+        self._schedule_frame_timer(0)
         unregister_automation_driver(self.hwnd)
         self.builder.close()
         if self.context is not None:

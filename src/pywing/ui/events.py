@@ -26,3 +26,12 @@ class KeyEvent:
 class ScrollEvent:
     x: float
     y: float
+
+
+@dataclass(frozen=True)
+class PointerEvent:
+    x: float
+    y: float
+    button: int
+    modifiers: int
+    phase: str
