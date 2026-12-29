@@ -1,0 +1,731 @@
+#define WINVER 0x0A00
+#define _WIN32_WINNT 0x0A00
+#include <Python.h>
+#include <windows.h>
+#include <shellapi.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <process.h>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "pn_host.h"
+
+#pragma comment(lib, "shell32.lib")
+
+namespace {
+
+std::atomic<int> g_worker_stop{0};
+
+bool directory_exists(const std::wstring& path) {
+  DWORD attr = GetFileAttributesW(path.c_str());
+  return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+bool file_exists(const std::wstring& path) {
+  DWORD attr = GetFileAttributesW(path.c_str());
+  return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+std::wstring get_env_wide(const wchar_t* name) {
+  DWORD needed = GetEnvironmentVariableW(name, nullptr, 0);
+  if (needed == 0) return {};
+  std::wstring value(needed, L'\0');
+  DWORD copied = GetEnvironmentVariableW(name, value.data(), needed);
+  if (copied > 0 && copied < needed) value.resize(copied);
+  else value.clear();
+  return value;
+}
+
+std::string wide_to_utf8(const std::wstring& text) {
+  if (text.empty()) return {};
+  int len = WideCharToMultiByte(CP_UTF8, 0, text.data(),
+                               static_cast<int>(text.size()), nullptr, 0,
+                               nullptr, nullptr);
+  if (len <= 0) return {};
+  std::string out(static_cast<size_t>(len), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                      out.data(), len, nullptr, nullptr);
+  return out;
+}
+
+std::wstring utf8_to_wide(const std::string& text) {
+  if (text.empty()) return {};
+  int len = MultiByteToWideChar(CP_UTF8, 0, text.data(),
+                                static_cast<int>(text.size()), nullptr, 0);
+  if (len <= 0) return {};
+  std::wstring out(static_cast<size_t>(len), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                      out.data(), len);
+  return out;
+}
+
+std::wstring normalize_dir(const std::wstring& path) {
+  std::wstring out = path;
+  while (!out.empty() && (out.back() == L'/' || out.back() == L'\\')) out.pop_back();
+  for (wchar_t& ch : out) {
+    if (ch == L'\\') ch = L'/';
+  }
+  return out;
+}
+
+bool valid_python_home(const std::wstring& dir) {
+  return directory_exists(dir) &&
+         file_exists(dir + L"/include/Python.h") &&
+         file_exists(dir + L"/python312.dll");
+}
+
+std::wstring default_python_home() {
+  std::wstring from_env = get_env_wide(L"PYWING_HOST_PYTHON_HOME");
+  if (!from_env.empty() && valid_python_home(from_env)) return normalize_dir(from_env);
+
+  std::wstring appdata = get_env_wide(L"APPDATA");
+  if (!appdata.empty()) {
+    std::wstring uv_root = appdata + L"/uv/python";
+    WIN32_FIND_DATAW fd{};
+    HANDLE find = FindFirstFileW((uv_root + L"/cpython-3.12.*-windows-x86_64-none").c_str(), &fd);
+    if (find != INVALID_HANDLE_VALUE) {
+      std::wstring best;
+      do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+          std::wstring candidate = uv_root + L"/" + fd.cFileName;
+          if (valid_python_home(candidate) && candidate > best) best = candidate;
+        }
+      } while (FindNextFileW(find, &fd));
+      FindClose(find);
+      if (!best.empty()) return normalize_dir(best);
+    }
+  }
+
+  return {};
+}
+
+std::wstring exe_directory_wide() {
+  std::vector<wchar_t> buf(MAX_PATH);
+  for (;;) {
+    DWORD len = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+    if (len == 0 || len >= buf.size()) {
+      if (buf.size() >= 32768) break;
+      buf.resize(buf.size() * 2);
+      continue;
+    }
+    std::wstring full(buf.data(), len);
+    size_t slash = full.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) full.resize(slash);
+    return full;
+  }
+  return L".";
+}
+
+std::string exe_directory_forward_slashes() {
+  return wide_to_utf8(normalize_dir(exe_directory_wide()));
+}
+
+std::string find_repo_src() {
+  std::vector<std::wstring> candidates;
+  std::wstring src_file = utf8_to_wide(__FILE__);
+  size_t slash = src_file.find_last_of(L"\\/");
+  if (slash != std::wstring::npos) {
+    std::wstring host_dir = src_file.substr(0, slash);
+    size_t slash2 = host_dir.find_last_of(L"\\/");
+    if (slash2 != std::wstring::npos) {
+      std::wstring native_dir = host_dir.substr(0, slash2);
+      size_t slash3 = native_dir.find_last_of(L"\\/");
+      if (slash3 != std::wstring::npos) {
+        candidates.push_back(native_dir.substr(0, slash3) + L"/src");
+      }
+    }
+  }
+  std::wstring exe_dir = exe_directory_wide();
+  candidates.push_back(exe_dir + L"/../../../src");
+  candidates.push_back(L"./src");
+  for (auto& c : candidates) {
+    std::wstring norm = normalize_dir(c);
+    if (directory_exists(norm + L"/pywing")) return wide_to_utf8(norm);
+  }
+  return {};
+}
+
+void set_env_utf8(const char* name, const std::string& value) {
+  std::wstring wname = utf8_to_wide(name);
+  if (value.empty()) {
+    SetEnvironmentVariableW(wname.c_str(), nullptr);
+  } else {
+    SetEnvironmentVariableW(wname.c_str(), utf8_to_wide(value).c_str());
+  }
+}
+
+bool runtime_python_home(const std::wstring& dir) {
+  return directory_exists(dir + L"/Lib") &&
+         file_exists(dir + L"/python312.dll");
+}
+
+struct WorkerArgs {
+  PnHost* host;
+  std::wstring home;
+  std::string script_dir;
+  bool app_mode = false;
+  std::string app_root;
+};
+
+const char* kAppWorkerCode = R"PY(
+import os, sys, site, traceback
+app_root = os.path.abspath(os.environ.pop("_PYWING_APP_ROOT", "") or os.getcwd())
+project_root = os.path.abspath(os.environ.pop("_PYWING_PROJECT_ROOT", "") or app_root)
+repo_src = os.environ.pop("_PYWING_REPO_SRC", "")
+site_pkgs = os.environ.pop("_PYWING_SITE_PACKAGES", "")
+host_ptr = int(os.environ.pop("_PYWING_HOST_PTR", "0"))
+stop_ptr = int(os.environ.pop("_PYWING_STOP_PTR", "0"))
+site_dirs = [p for p in site_pkgs.split(os.pathsep) if p and os.path.isdir(p)]
+for entry in site_dirs:
+    site.addsitedir(entry)
+for entry in (app_root, repo_src):
+    if entry and os.path.isdir(entry) and entry not in sys.path:
+        sys.path.insert(0, entry)
+for entry in reversed(site_dirs):
+    if entry in sys.path:
+        sys.path.remove(entry)
+    sys.path.insert(0, entry)
+os.environ["PYWING_PROJECT_ROOT"] = project_root
+sys.argv = ["pywing-host", app_root]
+print("[py-worker] app_root=%s project_root=%s sys.path[0:4]=%r" % (app_root, project_root, sys.path[:4]), file=sys.stderr, flush=True)
+try:
+    from pywing.host import app_runner
+except Exception as exc:
+    print("[py-worker] ERROR: pywing.host.app_runner is not available: %r" % (exc,), file=sys.stderr, flush=True)
+    raise RuntimeError("pywing.host.app_runner is not available: %r" % (exc,))
+run_fn = getattr(app_runner, "run_app", None)
+if not callable(run_fn):
+    print("[py-worker] ERROR: pywing.host.app_runner has no callable run_app", file=sys.stderr, flush=True)
+    raise RuntimeError("pywing.host.app_runner has no callable run_app")
+try:
+    run_fn(host_ptr, stop_ptr, app_root)
+except Exception:
+    traceback.print_exc(file=sys.stderr)
+    raise
+)PY";
+
+unsigned __stdcall python_worker(void* param) {
+  std::unique_ptr<WorkerArgs> args(static_cast<WorkerArgs*>(param));
+  std::string app_root = args->app_root;
+  std::string site_pkgs;
+  if (args->app_mode) {
+    std::vector<std::string> site_dirs;
+    if (!app_root.empty()) {
+      site_dirs.push_back(app_root + "/site-packages");
+      site_dirs.push_back(app_root + "/.venv/Lib/site-packages");
+    }
+    std::string repo_src = find_repo_src();
+    if (!repo_src.empty()) {
+      size_t slash = repo_src.find_last_of('/');
+      std::string repo_root = slash == std::string::npos ? repo_src : repo_src.substr(0, slash);
+      site_dirs.push_back(repo_root + "/.venv/Lib/site-packages");
+    }
+    std::string joined;
+    for (const auto& dir : site_dirs) {
+      if (!directory_exists(utf8_to_wide(dir))) continue;
+      if (!joined.empty()) joined += ";";
+      joined += dir;
+    }
+    site_pkgs = joined;
+    set_env_utf8("_PYWING_HOST_PTR",
+                 std::to_string(reinterpret_cast<unsigned long long>(args->host)));
+    set_env_utf8("_PYWING_STOP_PTR",
+                 std::to_string(reinterpret_cast<unsigned long long>(&g_worker_stop)));
+    set_env_utf8("_PYWING_APP_ROOT", app_root);
+    set_env_utf8("_PYWING_PROJECT_ROOT", app_root);
+    set_env_utf8("_PYWING_REPO_SRC", find_repo_src());
+    set_env_utf8("_PYWING_SITE_PACKAGES", site_pkgs);
+  }
+  if (!args->home.empty()) {
+#pragma warning(push)
+#pragma warning(disable : 4996)
+    Py_SetPythonHome(args->home.c_str());
+#pragma warning(pop)
+  }
+  Py_Initialize();
+  if (!Py_IsInitialized()) {
+    std::fprintf(stderr, "Py_Initialize failed\n");
+    return 2;
+  }
+
+  int rc = 0;
+  if (args->app_mode) {
+    std::fprintf(stderr, "[py-worker] starting embedded Python for %s\n",
+                 app_root.c_str());
+    rc = PyRun_SimpleString(kAppWorkerCode);
+    set_env_utf8("_PYWING_HOST_PTR", "");
+    set_env_utf8("_PYWING_STOP_PTR", "");
+    set_env_utf8("_PYWING_APP_ROOT", "");
+    set_env_utf8("_PYWING_PROJECT_ROOT", "");
+    set_env_utf8("_PYWING_REPO_SRC", "");
+    set_env_utf8("_PYWING_SITE_PACKAGES", "");
+    if (rc != 0) {
+      std::fprintf(stderr,
+                   "[py-worker] app worker failed (code %d); stopping host UI\n",
+                   rc);
+    } else {
+      std::fprintf(stderr, "[py-worker] app worker exited cleanly\n");
+    }
+    if (!pn_host_should_quit(args->host)) pn_host_post_quit(args->host);
+  } else {
+    std::string code =
+        "import sys\n"
+        "sys.path.insert(0, '" +
+        args->script_dir + "')\n"
+        "sys.argv = ['bootstrap_demo.py']\n"
+        "import bootstrap_demo\n"
+        "bootstrap_demo.run(" +
+        std::to_string(reinterpret_cast<unsigned long long>(args->host)) + ", " +
+        std::to_string(reinterpret_cast<unsigned long long>(
+            &g_worker_stop)) + ")\n";
+    std::fprintf(stderr, "[py-worker] starting embedded Python demo\n");
+    rc = PyRun_SimpleString(code.c_str());
+    if (rc != 0) {
+      std::fprintf(stderr, "[py-worker] bootstrap exited with code %d\n", rc);
+    } else {
+      std::fprintf(stderr, "[py-worker] bootstrap exited cleanly\n");
+    }
+  }
+  Py_FinalizeEx();
+  std::fprintf(stderr, "[py-worker] Py_FinalizeEx done\n");
+  std::fflush(stderr);
+  return rc == 0 ? 0u : 1u;
+}
+
+void append_u16(std::vector<uint8_t>& b, uint16_t v) {
+  uint8_t raw[2];
+  std::memcpy(raw, &v, 2);
+  b.insert(b.end(), raw, raw + 2);
+}
+
+void append_u32(std::vector<uint8_t>& b, uint32_t v) {
+  uint8_t raw[4];
+  std::memcpy(raw, &v, 4);
+  b.insert(b.end(), raw, raw + 4);
+}
+
+void append_u64(std::vector<uint8_t>& b, uint64_t v) {
+  uint8_t raw[8];
+  std::memcpy(raw, &v, 8);
+  b.insert(b.end(), raw, raw + 8);
+}
+
+std::vector<uint8_t> set_text_tx(uint64_t node, const char* text) {
+  std::vector<uint8_t> payload;
+  append_u64(payload, node);
+  append_u32(payload, 0x0300);
+  append_u32(payload, 5);
+  size_t len = std::strlen(text);
+  append_u32(payload, static_cast<uint32_t>(len));
+  payload.insert(payload.end(), text, text + len);
+  std::vector<uint8_t> tx;
+  append_u32(tx, static_cast<uint32_t>(8 + payload.size()));
+  append_u16(tx, 5);
+  append_u16(tx, 0);
+  tx.insert(tx.end(), payload.begin(), payload.end());
+  return tx;
+}
+
+std::string g_smoke_html_dir;
+int g_smoke_bridge_msgs = 0;
+
+void write_text_file(const std::string& path, const std::string& content) {
+  HANDLE f = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return;
+  DWORD written = 0;
+  WriteFile(f, content.data(), static_cast<DWORD>(content.size()), &written,
+            nullptr);
+  CloseHandle(f);
+}
+
+void drain_webview_smoke_events(PnHost* host) {
+  for (int round = 0; round < 16; ++round) {
+    PnHostWebEventBatch* batch = nullptr;
+    size_t n = pn_host_webview_take_events(host, &batch);
+    if (n == 0 || !batch) break;
+    for (size_t i = 0; i < batch->count; ++i) {
+      const PnHostWebEvent& ev = batch->events[i];
+      std::string text = ev.text ? ev.text : "";
+      if (ev.type == PN_HOST_WEB_NAVIGATION_STARTING && ev.request_id != 0) {
+        pn_host_webview_complete_navigation(host, ev.request_id, 1);
+      } else if (ev.type == PN_HOST_WEB_RESOURCE_REQUESTED && ev.request_id != 0) {
+        std::string file_name = text.find("second") != std::string::npos
+                                    ? "/smoke-second.html"
+                                    : "/smoke-first.html";
+        std::string path = g_smoke_html_dir + file_name;
+        pn_host_webview_complete_resource(
+            host, ev.request_id, 200,
+            "Content-Type: text/html; charset=utf-8\n"
+            "Access-Control-Allow-Origin: pywing://localhost\n"
+            "Cache-Control: no-cache",
+            path.c_str());
+      } else if (ev.type == PN_HOST_WEB_MESSAGE) {
+        if (text.find("bridge-ok") != std::string::npos) ++g_smoke_bridge_msgs;
+      }
+      if (ev.type != PN_HOST_WEB_RESOURCE_REQUESTED) {
+        std::fprintf(stderr, "[webview-smoke] event type=%d text=%s source=%s\n",
+                     ev.type, text.c_str(), ev.source ? ev.source : "");
+      }
+    }
+    pn_host_webview_release_events(host, batch);
+  }
+}
+
+bool pump_webview_smoke_for(PnHost* host, int duration_ms) {
+  auto deadline = std::chrono::steady_clock::now() +
+                  std::chrono::milliseconds(duration_ms);
+  while (std::chrono::steady_clock::now() < deadline &&
+         !pn_host_should_quit(host)) {
+    drain_webview_smoke_events(host);
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+  }
+  drain_webview_smoke_events(host);
+  return !pn_host_should_quit(host);
+}
+
+unsigned long long file_size_of(const std::string& path) {
+  WIN32_FILE_ATTRIBUTE_DATA fad{};
+  if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &fad)) return 0;
+  return (static_cast<unsigned long long>(fad.nFileSizeHigh) << 32) |
+         fad.nFileSizeLow;
+}
+
+unsigned __stdcall webview_smoke_thread(void* param) {
+  PnHost* host = static_cast<PnHost*>(param);
+  auto started = std::chrono::steady_clock::now();
+  g_smoke_html_dir = exe_directory_forward_slashes();
+  write_text_file(
+      g_smoke_html_dir + "/smoke-first.html",
+      "<!doctype html><html><body style=\"margin:0;background:#2563eb;color:white;"
+      "font-family:sans-serif\"><h1 style=\"padding:40px\">pywing webview "
+      "smoke</h1><script>chrome.webview.postMessage(window.__pywingSmokeBridge "
+      "? 'bridge-ok' : 'bridge-missing');</script></body></html>");
+  write_text_file(
+      g_smoke_html_dir + "/smoke-second.html",
+      "<!doctype html><html><body style=\"margin:0;background:#16a34a;color:white;"
+      "font-family:sans-serif\"><h1 style=\"padding:40px\">navigated "
+      "ok</h1><script>chrome.webview.postMessage('bridge-ok-2');</script></body>"
+      "</html>");
+
+  PnStatus create_st = PN_E_DEVICE_LOST;
+  for (int attempt = 0; attempt < 100 && !pn_host_should_quit(host); ++attempt) {
+    create_st = pn_host_webview_create(
+        host, "pywing://localhost/first.html", 1, 1,
+        "window.__pywingSmokeBridge = true;", "pywing", "pywing://localhost", 0);
+    if (create_st == PN_OK) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  if (create_st != PN_OK) {
+    std::fprintf(stderr, "WEBVIEW_SMOKE_FAIL create st=%d\n", create_st);
+    pn_host_post_quit(host);
+    return 1;
+  }
+
+  pump_webview_smoke_for(host, 600);
+  PnStatus js_st = pn_host_webview_execute_script(host, "1+1");
+  PnStatus nav_st =
+      pn_host_webview_navigate(host, "pywing://localhost/second.html");
+  pump_webview_smoke_for(host, 800);
+
+  const char* uri = nullptr;
+  PnStatus uri_st = pn_host_webview_document_uri(host, &uri);
+  std::string uri_str = uri ? uri : "";
+  if (uri) pn_host_free_string(host, uri);
+
+  std::string png_path = g_smoke_html_dir + "/webview-smoke.png";
+  DeleteFileA(png_path.c_str());
+  PnStatus cap_st = pn_host_webview_capture_preview(host, png_path.c_str());
+
+  unsigned long long png_bytes = 0;
+  while (std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now() - started).count() < 2900) {
+    pump_webview_smoke_for(host, 60);
+    png_bytes = file_size_of(png_path);
+    if (png_bytes > 0 &&
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - started).count() >= 2600) {
+      break;
+    }
+  }
+  png_bytes = file_size_of(png_path);
+
+  bool ok = js_st == PN_OK && nav_st == PN_OK && uri_st == PN_OK &&
+            cap_st == PN_OK && png_bytes > 0 &&
+            uri_str == "pywing://localhost/second.html" &&
+            g_smoke_bridge_msgs >= 1;
+  if (ok) {
+    std::fprintf(stderr, "WEBVIEW_SMOKE_OK %llu\n", png_bytes);
+    std::fflush(stderr);
+    pn_host_post_quit(host);
+    return 0;
+  }
+  std::fprintf(stderr,
+               "WEBVIEW_SMOKE_FAIL js=%d nav=%d uri_st=%d cap=%d bytes=%llu uri=%s bridge_msgs=%d\n",
+               js_st, nav_st, uri_st, cap_st, png_bytes, uri_str.c_str(),
+               g_smoke_bridge_msgs);
+  std::fflush(stderr);
+  pn_host_post_quit(host);
+  return 1;
+}
+
+unsigned __stdcall sync_smoke_thread(void* param) {
+  PnHost* host = static_cast<PnHost*>(param);
+  int ok = 0;
+  PnUiUpdateResult upd{};
+  for (int attempt = 0; attempt < 60 && !pn_host_should_quit(host); ++attempt) {
+    std::vector<uint8_t> tx = set_text_tx(12, "Updated via pn_host_apply_sync");
+    upd = pn_host_apply_sync(host, tx.data(), tx.size());
+    if (upd.change_flags != 0) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  if (upd.change_flags == 0) {
+    std::fprintf(stderr, "SYNC_SMOKE_FAIL apply produced no change_flags\n");
+    return 1;
+  }
+  std::fprintf(stderr, "[sync-smoke] apply change_flags=%u next_frame_ns=%llu\n",
+               upd.change_flags,
+               static_cast<unsigned long long>(upd.next_frame_ns));
+
+  PnUiFrameResult fr = pn_host_frame_sync(host);
+  std::fprintf(stderr, "[sync-smoke] frame flags=%u next_frame_ns=%llu\n",
+               fr.flags, static_cast<unsigned long long>(fr.next_frame_ns));
+
+  PnUiRect bounds{};
+  PnStatus bst = pn_host_node_bounds(host, 12, &bounds);
+  PnUiRect rect{};
+  PnStatus non_text_caret = pn_host_caret_rect(host, 12, &rect);
+  PnStatus focus_st = pn_host_focus_node(host, 13);
+  PnNodeId focused = pn_host_get_focused_node(host);
+  PnUiRect caret{};
+  PnStatus caret_st = pn_host_caret_rect(host, 13, &caret);
+  std::fprintf(stderr,
+               "[sync-smoke] bounds(12) st=%d (%.1f,%.1f %.1fx%.1f); "
+               "caret(12)=%d; focus(13)=%d focused=%llu caret(13)=%d\n",
+               bst, bounds.x, bounds.y, bounds.width, bounds.height,
+               non_text_caret, focus_st, static_cast<unsigned long long>(focused),
+               caret_st);
+
+  float cx = bounds.x + bounds.width * 0.5f;
+  float cy = bounds.y + bounds.height * 0.5f;
+  PnUiInputEvent down{};
+  down.type = PN_INPUT_POINTER_DOWN;
+  down.x = cx;
+  down.y = cy;
+  down.button = 1;
+  down.pointer_id = 1;
+  PnUiInputEvent up = down;
+  up.type = PN_INPUT_POINTER_UP;
+  PnStatus in1 = pn_host_post_input(host, &down);
+  PnStatus in2 = pn_host_post_input(host, &up);
+
+  bool got_click = false;
+  for (int i = 0; i < 100 && !got_click; ++i) {
+    const PnUiEvent* evs = nullptr;
+    size_t n = pn_host_take_events(host, &evs);
+    for (size_t i_ev = 0; i_ev < n; ++i_ev) {
+      if (evs[i_ev].type == PN_EVENT_CLICK && evs[i_ev].node == 12) {
+        got_click = true;
+      }
+    }
+    if (n > 0) pn_host_release_events(host, evs);
+    if (!got_click) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+
+  const char* json = nullptr;
+  PnStatus sst = pn_host_snapshot_json(host, 1, &json);
+  size_t json_len = json ? std::strlen(json) : 0;
+  std::string json_head = json ? std::string(json, json_len < 80 ? json_len : 80)
+                               : std::string();
+  if (json) pn_host_free_string(host, json);
+
+  PnUiTheme theme{};
+  pn_ui_get_default_theme(&theme);
+  PnStatus tst = pn_host_set_theme(host, &theme);
+
+  std::string png_path = exe_directory_forward_slashes() + "/sync_smoke.png";
+  PnStatus png_st = pn_host_capture_png_utf8(host, png_path.c_str());
+  pn_host_request_redraw(host);
+
+  std::fprintf(stderr,
+               "[sync-smoke] post_input=(%d,%d) click_seen=%d snapshot st=%d "
+               "len=%zu head=%s theme=%d capture=%d\n",
+               in1, in2, got_click ? 1 : 0, sst, json_len, json_head.c_str(), tst,
+               png_st);
+
+  if (bst == PN_OK && bounds.width > 0 && non_text_caret < 0 &&
+      focus_st == PN_OK && focused == 13 && caret_st == PN_OK && got_click &&
+      sst == PN_OK && json_len > 0 && tst == PN_OK && png_st == PN_OK) {
+    ok = 1;
+  }
+  if (ok) {
+    std::fprintf(stderr, "SYNC_SMOKE_OK\n");
+  } else {
+    std::fprintf(stderr, "SYNC_SMOKE_FAIL\n");
+  }
+  std::fflush(stderr);
+  pn_host_post_quit(host);
+  return ok ? 0u : 1u;
+}
+
+}  // namespace
+
+int APIENTRY WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+  std::setvbuf(stderr, nullptr, _IONBF, 0);
+  int argc = 0;
+  LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+
+  bool force_demo = false;
+  bool smoke_flag = false;
+  bool sync_smoke = false;
+  bool webview_smoke = false;
+  std::wstring python_home_arg;
+  std::string project_path;
+
+  for (int i = 1; i < argc; ++i) {
+    std::wstring arg = argv[i];
+    if (arg == L"--path" && i + 1 < argc) {
+      project_path = wide_to_utf8(argv[++i]);
+      project_path = wide_to_utf8(normalize_dir(utf8_to_wide(project_path)));
+    } else if (arg == L"--python-home" && i + 1 < argc) {
+      python_home_arg = normalize_dir(argv[++i]);
+    } else if (arg == L"--smoke") {
+      smoke_flag = true;
+    } else if (arg == L"--demo") {
+      force_demo = true;
+    } else if (arg == L"--sync-smoke") {
+      sync_smoke = true;
+    } else if (arg == L"--webview-smoke") {
+      webview_smoke = true;
+    } else {
+      std::fprintf(stderr, "warning: unrecognized argument\n");
+    }
+  }
+  if (argv) LocalFree(argv);
+
+  std::wstring exe_dir_w = exe_directory_wide();
+  if (project_path.empty() && !force_demo && !sync_smoke) {
+    std::wstring bundled_app = exe_dir_w + L"/app";
+    if (file_exists(bundled_app + L"/pywing.toml")) {
+      project_path = wide_to_utf8(normalize_dir(bundled_app));
+    }
+  }
+  bool app_mode = !project_path.empty() && !force_demo && !webview_smoke;
+  if (smoke_flag) SetEnvironmentVariableW(L"PYWING_HOST_SMOKE", L"1");
+
+  if (app_mode) {
+    std::wstring root_w = utf8_to_wide(project_path);
+    bool packaged =
+        directory_exists(root_w + L"/site-packages/pywing") &&
+        file_exists(exe_dir_w + L"/runtime/python312.dll");
+    set_env_utf8("PYWING_PROJECT_ROOT", project_path);
+    if (packaged) {
+      SetEnvironmentVariableW(L"PYWING_DEV", nullptr);
+      if (directory_exists(exe_dir_w + L"/resources")) {
+        set_env_utf8("PYWING_RESOURCES_DIR",
+                     wide_to_utf8(normalize_dir(exe_dir_w + L"/resources")));
+      }
+    } else if (get_env_wide(L"PYWING_DEV").empty()) {
+      set_env_utf8("PYWING_DEV", "1");
+    }
+  }
+
+  PnHost* host = pn_host_create_window("pywing native C++ host", 640, 420, 0.0f);
+  if (!host) {
+    std::fprintf(stderr, "failed to create host window\n");
+    return 1;
+  }
+
+  HANDLE thread = nullptr;
+  if (!sync_smoke && !webview_smoke) {
+    std::wstring home;
+    if (!python_home_arg.empty()) {
+      home = python_home_arg;
+    } else {
+      std::wstring bundled_home = exe_dir_w + L"/runtime";
+      if (app_mode && runtime_python_home(bundled_home)) {
+        home = normalize_dir(bundled_home);
+      } else {
+        home = default_python_home();
+      }
+    }
+    if (!home.empty()) {
+      // python312.dll is delay-loaded; load it explicitly from Python home so
+      // bundles keep a single copy under runtime/ and dev runs use uv's copy.
+      SetDllDirectoryW(home.c_str());
+      AddDllDirectory(home.c_str());
+      std::wstring dll_path = home + L"/python312.dll";
+      HMODULE py_module = LoadLibraryExW(
+          dll_path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+      if (!py_module) {
+        std::fprintf(stderr, "failed to load python312.dll from Python home\n");
+        pn_host_destroy(host);
+        pn_host_free(host);
+        return 1;
+      }
+    }
+    WorkerArgs* args =
+        new WorkerArgs{host, home, exe_directory_forward_slashes(), app_mode,
+                       project_path};
+    uintptr_t thread_handle = _beginthreadex(nullptr, 0, python_worker, args, 0,
+                                             nullptr);
+    if (!thread_handle) {
+      std::fprintf(stderr, "failed to start Python worker thread\n");
+      pn_host_destroy(host);
+      pn_host_free(host);
+      return 1;
+    }
+    thread = reinterpret_cast<HANDLE>(thread_handle);
+  }
+
+  HANDLE sync_thread = nullptr;
+  if (sync_smoke) {
+    uintptr_t h = _beginthreadex(nullptr, 0, sync_smoke_thread, host, 0, nullptr);
+    if (h) sync_thread = reinterpret_cast<HANDLE>(h);
+  }
+  HANDLE webview_thread = nullptr;
+  if (webview_smoke) {
+    uintptr_t h =
+        _beginthreadex(nullptr, 0, webview_smoke_thread, host, 0, nullptr);
+    if (h) webview_thread = reinterpret_cast<HANDLE>(h);
+  }
+
+  int rc = pn_host_run_loop(host);
+  pn_host_destroy(host);
+  g_worker_stop.store(1);
+
+  DWORD wait = 0;
+  unsigned long worker_exit = 0;
+  if (thread) {
+    wait = WaitForSingleObject(thread, 15000);
+    if (wait == WAIT_TIMEOUT) {
+      std::fprintf(stderr, "warning: Python worker did not exit in 15s\n");
+    } else {
+      GetExitCodeThread(thread, &worker_exit);
+    }
+    CloseHandle(thread);
+  }
+
+  unsigned long sync_exit = 0;
+  if (sync_thread) {
+    WaitForSingleObject(sync_thread, 10000);
+    GetExitCodeThread(sync_thread, &sync_exit);
+    CloseHandle(sync_thread);
+  }
+  unsigned long webview_exit = 0;
+  if (webview_thread) {
+    WaitForSingleObject(webview_thread, 10000);
+    GetExitCodeThread(webview_thread, &webview_exit);
+    CloseHandle(webview_thread);
+  }
+  pn_host_free(host);
+  if (worker_exit != 0 || sync_exit != 0 || webview_exit != 0) return 1;
+  return rc;
+}

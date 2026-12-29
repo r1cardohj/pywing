@@ -15,7 +15,6 @@ from pywing.ui.native import (
     FEEDBACK_HANDLED,
     FEEDBACK_RELEASE_POINTER,
     POINTER_DOWN,
-    POINTER_LEAVE,
     POINTER_UP,
     NativeUiContext,
     NativeUiError,
@@ -403,58 +402,88 @@ def test_window_focus_out_cancels_pressed_pointer_without_activating() -> None:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Win32 host input routing")
-def test_win32_backend_mouse_leave_focus_and_ime_gating(monkeypatch: pytest.MonkeyPatch) -> None:
-    import win32con
+def test_native_host_mouse_leave_focus_and_ime_gating(tmp_path) -> None:
+    from native_ui_support import native_host_runtime, send_host_message
 
-    from pywing.platforms.win import ui_backend
-    from pywing.platforms.win.ui_backend import NativeUiBackend
+    from pywing.host.backend import HostNativeBackend
 
-    class FakeContext:
-        def __init__(self) -> None:
-            self.pointers: list[tuple] = []
-            self.focuses: list[bool] = []
-            self.keys: list[tuple] = []
+    WM_MOUSELEAVE = 0x02A3
+    WM_KEYDOWN = 0x0100
+    WM_KEYUP = 0x0101
+    WM_SETFOCUS = 0x0007
+    WM_KILLFOCUS = 0x0008
+    WM_IME_STARTCOMPOSITION = 0x010D
+    WM_IME_ENDCOMPOSITION = 0x010E
 
-        def pointer(self, kind, x, y, button=0):
-            self.pointers.append((kind, x, y, button))
-            return SimpleNamespace(flags=0)
+    value = Signal("abc")
+    field = TextInput(value, width=220, height=36)
+    button = Button("B", width=80, height=36)
+    view = NativeView(lambda: Column(field, button, gap=10, padding=12))
 
-        def focus(self, focused):
-            self.focuses.append(focused)
-            return SimpleNamespace(flags=0)
+    with native_host_runtime(360, 200) as (context, _dll, host_ptr, hwnd):
+        backend = HostNativeBackend(
+            hwnd,
+            view,
+            host_ptr=host_ptr,
+            context=context,
+            post=lambda fn: fn(),
+        )
+        try:
+            field_id = backend.builder.node_id(field)
+            button_id = backend.builder.node_id(button)
+            context.focus_node(field_id)
+            backend.paint()
+            assert context.focused_node() == field_id
 
-        def key(self, key, modifiers, down):
-            self.keys.append((key, modifiers, down))
-            return SimpleNamespace(flags=0)
+            # Real C++ WM_SETFOCUS / WM_KILLFOCUS route focus in/out to engine.
+            send_host_message(hwnd, WM_KILLFOCUS, 0, 0)
+            context.frame()
+            assert context.frame().next_frame_ns == 0
+            send_host_message(hwnd, WM_SETFOCUS, 0, 0)
+            assert context.frame().next_frame_ns > 0
 
-    context = FakeContext()
-    ime = SimpleNamespace(position=lambda: None, composing=False)
-    backend = object.__new__(NativeUiBackend)
-    backend.hwnd = 12345
-    backend.context = context
-    backend.scale = 1.0
-    backend.ime = ime
-    backend._high_surrogate = None
-    backend._tracking_mouse_leave = True
-    backend.builder = SimpleNamespace(dispatch=lambda event: None)
-    backend.drain_events = lambda: None
-    backend.invalidate = lambda: None
-    monkeypatch.setattr(ui_backend.win32gui, "SetFocus", lambda hwnd: None)
+            # Hover move + real C++ WM_MOUSELEAVE clear hover shading on screen.
+            base_png = tmp_path / "hover_base.png"
+            context.capture_png(base_png)
+            base_bytes = base_png.read_bytes()
+            b_bounds = backend.node_bounds(button_id)
+            bx = b_bounds["x"] + 10
+            by = b_bounds["y"] + 10
+            context.pointer(2, bx, by)  # POINTER_MOVE
+            context.frame()
+            hover_png = tmp_path / "hover_active.png"
+            context.capture_png(hover_png)
+            assert hover_png.read_bytes() != base_bytes
 
-    assert NativeUiBackend.handle_message(backend, win32con.WM_MOUSEMOVE, 0, 0) is False
-    assert backend._tracking_mouse_leave is True
-    assert NativeUiBackend.handle_message(backend, ui_backend.WM_MOUSELEAVE, 0, 0) is False
-    assert backend._tracking_mouse_leave is False
-    assert context.pointers[-1] == (POINTER_LEAVE, 0.0, 0.0, 0)
+            send_host_message(hwnd, WM_MOUSELEAVE, 0, 0)
+            context.frame()
+            left_png = tmp_path / "hover_left.png"
+            context.capture_png(left_png)
+            assert left_png.read_bytes() == base_bytes
 
-    assert NativeUiBackend.handle_message(backend, win32con.WM_KILLFOCUS, 0, 0) is False
-    assert NativeUiBackend.handle_message(backend, win32con.WM_SETFOCUS, 0, 0) is False
-    assert context.focuses == [False, True]
+            # Composition flag is exposed in snapshots, and WndProc gates keys while composing.
+            context.composition("ni", 2)
+            context.frame()
+            focused_node = next(n for n in context.snapshot() if n["id"] == field_id)
+            assert focused_node.get("composing") is True
+            context.composition("", 0)
+            context.frame()
 
-    ime.composing = True
-    assert NativeUiBackend.handle_message(backend, win32con.WM_KEYDOWN, 8, 0) is False
-    assert NativeUiBackend.handle_message(backend, win32con.WM_KEYUP, 8, 1 << 30) is False
-    assert context.keys == []
+            send_host_message(hwnd, WM_IME_STARTCOMPOSITION, 0, 0)
+            send_host_message(hwnd, WM_KEYDOWN, 8, 0)
+            send_host_message(hwnd, WM_KEYUP, 8, 1 << 30)
+            context.frame()
+            backend.drain_events()
+            assert value.value == "abc"
+
+            send_host_message(hwnd, WM_IME_ENDCOMPOSITION, 0, 0)
+            send_host_message(hwnd, WM_KEYDOWN, 8, 0)
+            send_host_message(hwnd, WM_KEYUP, 8, 0)
+            context.frame()
+            backend.drain_events()
+            assert value.value == "ab"
+        finally:
+            backend.destroy()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Win32 IME state tracking")

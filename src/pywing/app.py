@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -205,7 +206,20 @@ class App:
         selects the OS backend via :func:`pywing.platforms.create_host`.
         """
         _trace("app-run-begin")
+        if (
+            host_factory is None
+            and sys.platform == "win32"
+            and isinstance(self.content, (NativeView, WebView))
+        ):
+            if isinstance(self.content, WebView):
+                from pywing.host.webview_runner import run_for_current_app
+            else:
+                from pywing.host.app_runner import run_for_current_app
+
+            run_for_current_app(self)
+            return
         self.prepare()
+        self._pywing_host_prepared = True
         _trace("app-prepare-complete")
 
         if host_factory is None:

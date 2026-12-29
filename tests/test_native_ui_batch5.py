@@ -6,7 +6,6 @@ import time
 import pytest
 from native_ui_support import (
     NATIVE_UI_AVAILABLE,
-    native_ui_library,
     native_window_context,
 )
 
@@ -306,93 +305,70 @@ def test_native_caret_blink_next_frame_ns_and_idle_stop() -> None:
 
 @pytest.mark.skipif(
     sys.platform != "win32" or not NATIVE_UI_AVAILABLE,
-    reason="Windows backend timer/cursor integration",
+    reason="C++ host caret timer/cursor integration",
 )
-def test_win_backend_caret_timer_stops_on_blur_and_cursor_shapes() -> None:
-    import win32con
-    import win32gui
+def test_native_host_caret_timer_stops_on_blur_and_cursor_shapes(
+    tmp_path,
+) -> None:
+    from native_ui_support import native_host_runtime, send_host_message
 
-    from pywing.platforms.win.ui_backend import NativeUiBackend
-    from pywing.platforms.win.win32_window import create_main_window, destroy_window
-    from pywing.platforms.win.windows_host_common import NATIVE_FRAME_TIMER_ID
+    from pywing.host.backend import HostNativeBackend
 
-    holder: dict[str, NativeUiBackend] = {}
+    WM_KILLFOCUS = 0x0008
 
-    def wndproc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
-        backend = holder.get("backend")
-        if backend is not None:
-            if msg == win32con.WM_TIMER and wparam == NATIVE_FRAME_TIMER_ID:
-                backend.on_frame_timer()
-                return 0
-            if msg == win32con.WM_PAINT:
-                _hdc, ps = win32gui.BeginPaint(hwnd)
-                try:
-                    backend.paint()
-                finally:
-                    win32gui.EndPaint(hwnd, ps)
-                return 0
-            if backend.handle_message(msg, wparam, lparam):
-                return 0
-        return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
-
-    window = create_main_window(title="batch5 backend", width=400, height=200, wndproc=wndproc)
     field = TextInput(Signal(""), width=200, height=36)
     button = Button("B", width=100, height=36)
-    backend = NativeUiBackend(
-        window.hwnd,
-        NativeView(lambda: Column(field, button, gap=8, padding=8)),
-        dll=native_ui_library(),
-        width=400,
-        height=200,
-        post=lambda fn: fn(),
-    )
-    holder["backend"] = backend
-    presents: list[int] = []
-    original_frame = backend.context.frame
 
-    def counted_frame():
-        result = original_frame()
-        if result.flags & PN_FRAME_PRESENTED:
-            presents.append(result.next_frame_ns)
-        return result
+    with native_host_runtime(400, 200) as (context, _dll, host_ptr, hwnd):
+        backend = HostNativeBackend(
+            hwnd,
+            NativeView(lambda: Column(field, button, gap=8, padding=8)),
+            host_ptr=host_ptr,
+            context=context,
+            post=lambda fn: fn(),
+        )
+        try:
+            backend.paint()
+            field_id = backend.builder.node_id(field)
+            context.focus_node(field_id)
+            context.frame()
+            assert context.frame().next_frame_ns > 0
 
-    backend.context.frame = counted_frame  # type: ignore[method-assign]
-    try:
-        backend.paint()
-        backend.context.focus_node(backend.builder.node_id(field))
-        backend.paint()
+            # C++ WM_TIMER frame timer blinks the caret (pixel changes, then settles cadence).
+            samples: list[bytes] = []
+            for index in range(6):
+                shot = tmp_path / f"blink_focused_{index}.png"
+                context.capture_png(shot)
+                samples.append(shot.read_bytes())
+                time.sleep(0.22)
+            assert len(set(samples)) >= 2
 
-        def pump_for(seconds: float) -> None:
-            end = time.monotonic() + seconds
-            while time.monotonic() < end:
-                win32gui.PumpWaitingMessages()
-                time.sleep(0.02)
+            # Window blur via real WM_KILLFOCUS stops caret frame scheduling and blink pixels.
+            send_host_message(hwnd, WM_KILLFOCUS, 0, 0)
+            context.focus(False)
+            context.frame()
+            context.frame()
+            blurred_first = context.frame()
+            assert blurred_first.next_frame_ns == 0
+            idle_samples: list[bytes] = []
+            for index in range(4):
+                shot = tmp_path / f"blink_blurred_{index}.png"
+                context.capture_png(shot)
+                idle_samples.append(shot.read_bytes())
+                time.sleep(0.3)
+            assert len(set(idle_samples)) == 1
 
-        presents.clear()
-        pump_for(1.35)
-        assert 1 <= len(presents) <= 5  # caret blink ticks, not a busy loop
+            # Cursor feedback follows hover target through the C++ host input queue.
+            input_bounds = backend.node_bounds(field_id)
+            ix = input_bounds["x"] + 10
+            iy = input_bounds["y"] + 10
+            fb_text = context.pointer(POINTER_MOVE, ix, iy)
+            assert fb_text.cursor == CURSOR_TEXT
 
-        # Blur window focus -> blink stops, timer killed, zero presents while idle.
-        backend.context.focus(False)
-        backend.paint()
-        assert backend._frame_timer_active is False
-        presents.clear()
-        pump_for(1.0)
-        assert presents == []
-
-        # Cursor shapes follow hover target through WM_MOUSEMOVE and WM_SETCURSOR.
-        input_bounds = backend.node_bounds(backend.builder.node_id(field))
-        ix = int(input_bounds["x"] + 10)
-        iy = int(input_bounds["y"] + 10)
-        lparam = ix | (iy << 16)
-        backend.handle_message(win32con.WM_MOUSEMOVE, 0, lparam)
-        assert backend._cursor_kind == CURSOR_TEXT
-        assert backend.handle_message(win32con.WM_SETCURSOR, 0, 0) is True
-
-        btn_bounds = backend.node_bounds(backend.builder.node_id(button))
-        bx, by = int(btn_bounds["x"] + 5), int(btn_bounds["y"] + 5)
-        backend.handle_message(win32con.WM_MOUSEMOVE, 0, bx | (by << 16))
-        assert backend._cursor_kind == CURSOR_POINTER
-    finally:
-        backend.destroy()
-        destroy_window(window.hwnd)
+            btn_bounds = backend.node_bounds(backend.builder.node_id(button))
+            bx = btn_bounds["x"] + 5
+            by = btn_bounds["y"] + 5
+            fb_button = context.pointer(POINTER_MOVE, bx, by)
+            assert fb_button.cursor == CURSOR_POINTER
+        finally:
+            backend.destroy()

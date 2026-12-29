@@ -36,7 +36,7 @@ RUNTIME_DEPENDENCIES = {
         "pyobjc-framework-Cocoa",
         "pyobjc-framework-WebKit",
     ],
-    "win32": ["packaging", "pywin32"],
+    "win32": ["packaging"],
     "linux": ["packaging"],
 }
 

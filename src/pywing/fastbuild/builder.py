@@ -13,6 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from pywing.host.launcher import ensure_host_exe
 from pywing.plugins.config import plugin_import_targets
 from pywing.project import FastBuildOptions, PywingProject
 
@@ -90,6 +91,146 @@ def _precompile(app_dir: Path, runtime_dir: Path, *, log: LogFn | None) -> None:
             "they will still be included as source",
         )
     say(log, f"[fast] precompiled bytecode in {time.perf_counter() - started:.2f}s")
+
+
+def _pe_import_names(path: Path) -> set[str]:
+    import struct
+
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return set()
+    if len(data) < 64 or data[:2] != b"MZ":
+        return set()
+    pe_off = struct.unpack_from("<I", data, 0x3C)[0]
+    if pe_off + 24 > len(data) or data[pe_off : pe_off + 4] != b"PE\0\0":
+        return set()
+    opt_off = pe_off + 24
+    magic = struct.unpack_from("<H", data, opt_off)[0]
+    dd_off = opt_off + (112 if magic == 0x20B else 96)
+    num_sec = struct.unpack_from("<H", data, pe_off + 6)[0]
+    sec_off = opt_off + struct.unpack_from("<H", data, pe_off + 20)[0]
+    sections: list[tuple[int, int, int]] = []
+    for i in range(num_sec):
+        so = sec_off + i * 40
+        vsize, vaddr, rsize, rptr = struct.unpack_from("<IIII", data, so + 8)
+        sections.append((vaddr, max(vsize, rsize), rptr))
+
+    def r2o(rva: int) -> int | None:
+        for vaddr, span, rptr in sections:
+            if vaddr <= rva < vaddr + span:
+                return rptr + (rva - vaddr)
+        return None
+
+    names: set[str] = set()
+    # Data directory 1 = import table, 13 = delay-import table (same layout).
+    for entry_index in (1, 13):
+        dir_pos = dd_off + entry_index * 8
+        if dir_pos + 8 > len(data):
+            continue
+        imp_rva = struct.unpack_from("<I", data, dir_pos)[0]
+        if not imp_rva:
+            continue
+        off = r2o(imp_rva)
+        if off is None:
+            continue
+        for _ in range(512):
+            if off + 20 > len(data):
+                break
+            _ilt, _ts, _fc, name_rva, _iat = struct.unpack_from(
+                "<IIIII", data, off
+            )
+            if name_rva == 0:
+                break
+            no = r2o(name_rva)
+            if no is None or no >= len(data):
+                break
+            end = data.find(b"\0", no)
+            if end == -1:
+                break
+            names.add(data[no:end].decode("ascii", "ignore").lower())
+            off += 20
+    return names
+
+
+def _prune_unreferenced_dlls(dlls_dir: Path, python_dll: Path) -> None:
+    if not dlls_dir.is_dir() or not python_dll.is_file():
+        return
+    dll_map = {
+        f.name.lower(): f
+        for f in dlls_dir.iterdir()
+        if f.is_file() and f.suffix.lower() == ".dll"
+    }
+    queue: list[Path] = [python_dll, *dlls_dir.glob("*.pyd")]
+    referenced: set[str] = set()
+    while queue:
+        current = queue.pop()
+        for dep in _pe_import_names(current):
+            candidate = dll_map.get(dep)
+            if candidate is not None and dep not in referenced:
+                referenced.add(dep)
+                queue.append(candidate)
+    for name, path in dll_map.items():
+        if name not in referenced:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+
+def _slim_native_host_bundle(site_packages: Path, runtime_bundle: Path) -> None:
+    # .lib files are link-time import libraries; embedded CPython never links code.
+    libs_dir = runtime_bundle / "libs"
+    if libs_dir.is_dir():
+        shutil.rmtree(libs_dir, ignore_errors=True)
+    _prune_unreferenced_dlls(
+        runtime_bundle / "DLLs", runtime_bundle / "python312.dll"
+    )
+
+    # Stdlib pruning removes .py files first; drop non-code data (venv scripts,
+    # activation shells, etc.) left in directories that no longer hold modules.
+    lib_dir = runtime_bundle / "Lib"
+    if lib_dir.is_dir():
+        for directory in sorted(
+            (p for p in lib_dir.rglob("*") if p.is_dir()),
+            key=lambda p: len(p.parts),
+            reverse=True,
+        ):
+            if directory.name in {"site-packages", "__pycache__", "lib-dynload"}:
+                continue
+            try:
+                children = list(directory.iterdir())
+            except OSError:
+                continue
+            if any(
+                c.is_file() and c.suffix.lower() in {".py", ".pyc", ".pyd", ".dll"}
+                for c in children
+            ):
+                continue
+            for child in children:
+                if child.is_file():
+                    try:
+                        child.unlink()
+                    except OSError:
+                        pass
+        for directory in sorted(
+            (p for p in lib_dir.rglob("*") if p.is_dir()),
+            key=lambda p: len(p.parts),
+            reverse=True,
+        ):
+            if directory.name != "site-packages":
+                try:
+                    directory.rmdir()
+                except OSError:
+                    pass
+
+    # The host exe statically embeds the native engine and exports pn_host_*/pn_ui_*,
+    # so the Python fallback DLL, old launcher and duplicate loader are unused.
+    bin_dir = site_packages / "pywing" / "platforms" / "win" / "bin"
+    for name in ("pywing-launcher.exe", "pywing_native.dll", "WebView2Loader.dll"):
+        target = bin_dir / name
+        if target.is_file():
+            target.unlink()
 
 
 def _compile_sourceless(
@@ -448,15 +589,81 @@ def build_fast(
                     if warning not in plan.warnings:
                         plan.warnings.append(warning)
 
-        if options.prune_stdlib:
+        native_host_build = sys.platform == "win32"
+        seed_modules_for_prune = seed_modules
+        stdlib_include = options.include_stdlib
+        if options.prune_stdlib and native_host_build:
+            seed_modules_for_prune = tuple(
+                dict.fromkeys(
+                    (
+                        *seed_modules,
+                        "asyncio",
+                        "asyncio.subprocess",
+                        "base64",
+                        "concurrent.futures",
+                        "ctypes",
+                        "ctypes.wintypes",
+                        "dataclasses",
+                        "email",
+                        "email.mime.text",
+                        "email.mime.multipart",
+                        "hashlib",
+                        "hmac",
+                        "http.client",
+                        "http.server",
+                        "inspect",
+                        "json",
+                        "logging",
+                        "mimetypes",
+                        "multiprocessing.connection",
+                        "pathlib",
+                        "queue",
+                        "runpy",
+                        "secrets",
+                        "selectors",
+                        "shutil",
+                        "signal",
+                        "site",
+                        "socket",
+                        "ssl",
+                        "struct",
+                        "subprocess",
+                        "tempfile",
+                        "threading",
+                        "tomllib",
+                        "traceback",
+                        "typing",
+                        "urllib.error",
+                        "urllib.parse",
+                        "urllib.request",
+                        "uuid",
+                        "webbrowser",
+                        "pywing.host.app_runner",
+                        "pywing.host.backend",
+                        "pywing.host.context",
+                        "pywing.host.menus",
+                        "pywing.host.services",
+                        "pywing.host.webview_backend",
+                        "pywing.host.webview_runner",
+                        "pywing.host.window_ops",
+                        "pywing.plugins.automation",
+                        "pywing.plugins.clipboard",
+                        "pywing.plugins.dialogs",
+                        "pywing.plugins.global_shortcut",
+                        "pywing.plugins.notifications",
+                        "pywing.plugins.single_instance",
+                        "pywing.plugins.updater",
+                    )
+                )
+            )
             prune_runtime_stdlib(
                 bundle_root / "runtime",
                 app_dir=app_dir,
                 entry_path=app_dir / entry_rel,
                 bootstrap_path=bundle_root / "bootstrap.py",
                 runtime_hook_paths=hook_source_paths,
-                seed_modules=seed_modules,
-                include=options.include_stdlib,
+                seed_modules=seed_modules_for_prune,
+                include=stdlib_include,
                 exclude=options.exclude_stdlib,
                 enabled=options.prune_stdlib,
                 log=log,
@@ -468,7 +675,24 @@ def build_fast(
             launcher_dest = macos_dir / launcher_name
         else:
             launcher_dest = staging / launcher_name
-        if sys.platform == "win32":
+        if native_host_build:
+            host_exe = ensure_host_exe()
+            shutil.copy2(host_exe, launcher_dest)
+            _slim_native_host_bundle(site_packages, bundle_root / "runtime")
+            loader_candidates = (
+                host_exe.parent / "WebView2Loader.dll",
+                Path(__file__).resolve().parent.parent
+                / "platforms"
+                / "win"
+                / "bin"
+                / "WebView2Loader.dll",
+            )
+            for loader_dll in loader_candidates:
+                if loader_dll.is_file():
+                    shutil.copy2(loader_dll, staging / "WebView2Loader.dll")
+                    break
+            say(log, f"[fast] C++ host entry: {launcher_dest.name}")
+        elif sys.platform == "win32":
             build_windows_launcher(
                 launcher_dest, project, options, log=log
             )

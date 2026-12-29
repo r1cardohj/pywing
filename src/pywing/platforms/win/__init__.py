@@ -1,1 +1,1 @@
-"""Windows (pywin32 windows, WebView2 and native UI) backend."""
+"""Windows platform helpers (ctypes + C++ native host)."""

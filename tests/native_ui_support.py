@@ -52,8 +52,6 @@ def native_window_context(
     width: int, height: int
 ) -> Iterator[tuple[NativeUiContext, object]]:
     if sys.platform == "win32":
-        import win32gui
-
         from pywing.platforms.win.win32_window import (
             create_main_window,
             destroy_window,
@@ -63,9 +61,6 @@ def native_window_context(
             title="native UI integration test",
             width=width,
             height=height,
-            wndproc=lambda hwnd, msg, wparam, lparam: win32gui.DefWindowProc(
-                hwnd, msg, wparam, lparam
-            ),
         )
         context = NativeUi(native_ui_library()).create(window.hwnd, width, height, 1.0)
         try:
@@ -101,3 +96,59 @@ def native_window_context(
         return
 
     raise RuntimeError(f"native UI not supported on {sys.platform}")
+
+
+@contextmanager
+def native_host_runtime(
+    width: int = 640,
+    height: int = 420,
+    title: str = "pywing C++ host test",
+) -> Iterator[tuple[object, object, int, int]]:
+    """Run a real ``PnHost`` window + message loop on a dedicated UI thread."""
+    import threading
+
+    from pywing.host.context import HostUiContext, load_host_library
+
+    dll = load_host_library()
+    ready = threading.Event()
+    box: list[int] = []
+
+    def ui_main() -> None:
+        host_ptr = int(
+            dll.pn_host_create_window(title.encode("utf-8"), width, height, 0.0)
+            or 0
+        )
+        box.append(host_ptr)
+        ready.set()
+        if host_ptr:
+            dll.pn_host_run_loop(host_ptr)
+            dll.pn_host_destroy(host_ptr)
+            dll.pn_host_free(host_ptr)
+
+    thread = threading.Thread(target=ui_main, name="test-pn-host-ui", daemon=True)
+    thread.start()
+    if not ready.wait(15) or not box or not box[0]:
+        raise RuntimeError("failed to create C++ PnHost test window")
+    host_ptr = box[0]
+    hwnd = int(dll.pn_host_hwnd(host_ptr) or 0)
+    try:
+        context = HostUiContext(dll, host_ptr)
+        yield context, dll, host_ptr, hwnd
+    finally:
+        dll.pn_host_post_quit(host_ptr)
+        thread.join(timeout=15)
+        if thread.is_alive():
+            raise RuntimeError("C++ PnHost test UI thread did not exit")
+
+
+def send_host_message(hwnd: int, msg: int, wparam: int = 0, lparam: int = 0) -> int:
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    fn = user32.SendMessageW
+    fn.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_size_t,
+        ctypes.c_ssize_t,
+    ]
+    fn.restype = ctypes.c_ssize_t
+    return int(fn(hwnd, msg, wparam, lparam))

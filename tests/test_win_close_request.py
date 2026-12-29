@@ -1,29 +1,32 @@
 from __future__ import annotations
 
 import sys
-from unittest.mock import MagicMock
 
 import pytest
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows-only")
 
 
-def test_win32_controller_close_and_interception_payloads() -> None:
-    from pywing.platforms.win.window_controller import Win32WindowController
+def test_host_controller_close_and_interception(monkeypatch) -> None:
+    import pywing.host.window_ops as ops
+    from pywing.window import WindowNotFoundError
 
-    controller = Win32WindowController()
-    controller._call = MagicMock()
+    monkeypatch.setattr(ops, "_IsWindow", lambda hwnd: True)
+    posted: list[tuple[int, int, int, int]] = []
+    monkeypatch.setattr(
+        ops,
+        "_PostMessageW",
+        lambda hwnd, msg, wp, lp: posted.append((hwnd, msg, wp, lp)) or True,
+    )
 
+    controller = ops.HostWindowController(hwnd=4242, label="main")
     controller.close()
-    controller._call.assert_called_with("close", window=None, force=False)
-    controller.close(window="second", force=True)
-    controller._call.assert_called_with("close", window="second", force=True)
+    controller.close(window=4242, force=True)
+    assert posted == [(4242, ops.WM_CLOSE, 0, 0), (4242, ops.WM_CLOSE, 0, 0)]
 
-    controller.set_close_interception(True, window=123)
-    controller._call.assert_called_with(
-        "set_close_interception", enabled=True, window=123
-    )
-    controller.resolve_close("req-1", False, window=123)
-    controller._call.assert_called_with(
-        "resolve_close", request_id="req-1", allow=False, window=123
-    )
+    with pytest.raises(WindowNotFoundError):
+        controller.close(window="missing")
+    assert controller.resolve_window() == 4242
+    assert controller.resolve_window("main") == 4242
+    controller.set_close_interception(True, window=4242)
+    controller.resolve_close("req-1", True, window=4242)

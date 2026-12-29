@@ -3,7 +3,6 @@ from __future__ import annotations
 import struct
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -156,32 +155,91 @@ def test_native_ui_bindings_tolerate_older_dll_exports() -> None:
     wrapper.request_redraw()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Win32 wheel message constants")
-def test_win32_backend_handles_vertical_and_horizontal_wheel(monkeypatch: pytest.MonkeyPatch) -> None:
-    import win32con
-
-    from pywing.platforms.win import ui_backend
-    from pywing.platforms.win.ui_backend import NativeUiBackend
-
-    calls: list[tuple[float, float]] = []
-
-    class FakeContext:
-        def wheel(self, x, y, dx, dy, modifiers):
-            calls.append((dx, dy))
-            return type("Feedback", (), {"flags": 1})()
-
-    backend = SimpleNamespace(
-        context=FakeContext(),
-        hwnd=1,
-        scale=1.0,
-        _high_surrogate=None,
-        _modifiers=NativeUiBackend._modifiers,
-        drain_events=lambda: None,
-        ime=SimpleNamespace(position=lambda: None),
-        invalidate=lambda: None,
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 host wheel routing")
+def test_native_host_handles_vertical_and_horizontal_wheel() -> None:
+    from native_ui_support import (
+        native_host_runtime,
+        send_host_message,
     )
-    monkeypatch.setattr(ui_backend.win32gui, "ScreenToClient", lambda hwnd, pt: pt)
 
-    assert NativeUiBackend.handle_message(backend, win32con.WM_MOUSEWHEEL, 120 << 16, (10 << 16) | 20)
-    assert NativeUiBackend.handle_message(backend, ui_backend.WM_MOUSEHWHEEL, 120 << 16, (10 << 16) | 20)
-    assert calls == [(0.0, -48.0), (48.0, 0.0)]
+    from pywing.host.backend import HostNativeBackend
+    from pywing.ui import Row, Scroll
+
+    v_offset = Signal(0.0)
+    h_offset = Signal(0.0)
+    vertical = Scroll(
+        Column(*(Text(f"Row {i}", height=30) for i in range(30))),
+        width=200,
+        height=120,
+        scroll_y=v_offset,
+    )
+    horizontal = Scroll(
+        Row(*(Text(f"H{i}", width=60, height=40) for i in range(12))),
+        orientation="horizontal",
+        width=200,
+        height=60,
+        scroll_x=h_offset,
+    )
+    view = NativeView(lambda: Column(vertical, horizontal, gap=16, padding=12))
+
+    with native_host_runtime(360, 320) as (context, _dll, host_ptr, hwnd):
+        backend = HostNativeBackend(
+            hwnd,
+            view,
+            host_ptr=host_ptr,
+            context=context,
+            post=lambda fn: fn(),
+        )
+        try:
+            scrolls = [n for n in context.snapshot() if n["role"] == "scroll"]
+            assert len(scrolls) == 2
+            vb, hb = scrolls[0]["bounds"], scrolls[1]["bounds"]
+
+            context.wheel(vb["x"] + 20, vb["y"] + 20, 0, 60)
+            context.frame()
+            backend.drain_events()
+            assert v_offset.value == pytest.approx(60.0, abs=1.0)
+
+            context.wheel(hb["x"] + 20, hb["y"] + 20, 50, 0)
+            context.frame()
+            backend.drain_events()
+            assert h_offset.value == pytest.approx(50.0, abs=1.0)
+
+            import ctypes as c
+
+            user32 = c.WinDLL("user32", use_last_error=True)
+            user32.ClientToScreen.argtypes = [
+                c.c_void_p,
+                c.POINTER(c.c_long * 2),
+            ]
+
+            def wheel_lparam(client_x: float, client_y: float) -> int:
+                pt = (c.c_long * 2)(int(client_x), int(client_y))
+                user32.ClientToScreen(hwnd, pt)
+                return (pt[0] & 0xFFFF) | ((pt[1] & 0xFFFF) << 16)
+
+            # Real WM_MOUSEWHEEL (120 = wheel up) reduces vertical scroll offset.
+            before_v = v_offset.value
+            send_host_message(
+                hwnd,
+                0x020A,
+                120 << 16,
+                wheel_lparam(vb["x"] + 20, vb["y"] + 20),
+            )
+            context.frame()
+            backend.drain_events()
+            assert v_offset.value < before_v
+
+            before_h = h_offset.value
+            # Real WM_MOUSEHWHEEL positive delta scrolls horizontally via C++ WndProc.
+            send_host_message(
+                hwnd,
+                0x020E,
+                120 << 16,
+                wheel_lparam(hb["x"] + 20, hb["y"] + 20),
+            )
+            context.frame()
+            backend.drain_events()
+            assert h_offset.value > before_h
+        finally:
+            backend.destroy()

@@ -27,8 +27,8 @@ if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
 from pywing import App, Menu, MenuItem, command, emit, get_window  # noqa: E402
+from pywing.host.menus import client_css_to_screen  # noqa: E402
 from pywing.menu import set_checked, set_enabled  # noqa: E402
-from pywing.platforms.win.native_menu import client_css_to_screen  # noqa: E402
 
 RESULT: dict[str, Any] = {
     "js": None,

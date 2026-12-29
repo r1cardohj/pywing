@@ -131,10 +131,16 @@ def test_agent_socket_drives_native_greeting(tmp_path: Path, monkeypatch: pytest
             )
             assert final_text["value"] == "Ada!"
             if sys.platform == "win32":
-                import win32con
-                import win32gui
+                import ctypes
 
-                win32gui.PostMessage(snapshot["window"], win32con.WM_CLOSE, 0, 0)
+                user32 = ctypes.WinDLL("user32", use_last_error=True)
+                user32.PostMessageW.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_uint32,
+                    ctypes.c_size_t,
+                    ctypes.c_ssize_t,
+                ]
+                user32.PostMessageW(ctypes.c_void_p(snapshot["window"]), 0x0010, 0, 0)
             else:
                 get_window().close(force=True, window=snapshot["window"])
         except BaseException as exc:

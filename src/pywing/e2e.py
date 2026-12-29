@@ -566,15 +566,23 @@ class E2ESession:
                 if proc.poll() is None and os.name == "nt":
                     # Graceful WM_CLOSE to native windows so on_shutdown hooks run.
                     try:
-                        import win32gui
+                        import ctypes
 
+                        user32 = ctypes.WinDLL("user32", use_last_error=True)
+                        user32.PostMessageW.argtypes = [
+                            ctypes.c_void_p,
+                            ctypes.c_uint32,
+                            ctypes.c_size_t,
+                            ctypes.c_ssize_t,
+                        ]
+                        user32.PostMessageW.restype = ctypes.c_bool
                         inst = self._instance
                         if inst is not None:
                             wins = send_request(inst, "windows", {}, timeout=2.0) or []
                             for w in wins:
                                 hwnd = int(w.get("id") or 0)
                                 if hwnd:
-                                    win32gui.PostMessage(hwnd, 0x0010, 0, 0)
+                                    user32.PostMessageW(ctypes.c_void_p(hwnd), 0x0010, 0, 0)
                     except Exception:  # noqa: BLE001
                         pass
                 self._wait_or_terminate(proc)

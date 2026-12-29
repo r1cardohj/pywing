@@ -517,7 +517,6 @@ def test_pywing_runtime_dependencies_include_plugin_resolver_packaging(tmp_path:
             "click>=8.1",
             "packaging>=24",
             "watchdog>=4.0",
-            "pywin32>=308; sys_platform == 'win32'",
             "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
             "pyobjc-framework-WebKit>=10.0; sys_platform == 'darwin'",
         ],
@@ -527,7 +526,6 @@ def test_pywing_runtime_dependencies_include_plugin_resolver_packaging(tmp_path:
         "click",
         "packaging",
         "watchdog",
-        "pywin32",
         "pyobjc-framework-Cocoa",
         "pyobjc-framework-WebKit",
     ):
@@ -542,7 +540,7 @@ def test_pywing_runtime_dependencies_include_plugin_resolver_packaging(tmp_path:
     names = {package.name for package in plan.packages}
     expected = {
         "darwin": {"packaging", "pyobjc-framework-cocoa", "pyobjc-framework-webkit"},
-        "win32": {"packaging", "pywin32"},
+        "win32": {"packaging"},
     }.get(sys.platform, {"packaging"})
     assert names == expected
     assert not ({"click", "watchdog"} & names)
@@ -1364,6 +1362,7 @@ def test_fast_build_prunes_staged_runtime_only(tmp_path: Path, monkeypatch) -> N
     )
     monkeypatch.setattr(builder, "ensure_runtime", lambda **kwargs: runtime_dir)
     monkeypatch.setattr(builder, "build_launcher", lambda **kwargs: launcher)
+    monkeypatch.setattr(builder, "ensure_host_exe", lambda: launcher)
 
     bundle = builder.build_fast(project)
     bundled_py = bundle / "runtime" / "lib" / py_dir.name
@@ -1407,6 +1406,7 @@ def test_fast_build_creates_self_contained_bundle(tmp_path: Path, monkeypatch) -
     monkeypatch.setattr(
         builder, "build_windows_launcher", _fake_windows_launcher
     )
+    monkeypatch.setattr(builder, "ensure_host_exe", lambda: launcher)
 
     bundle = builder.build_fast(project)
 
@@ -3752,10 +3752,17 @@ def _prepare_windows_build(
     monkeypatch.setattr(
         builder,
         "build_launcher",
-        lambda **kwargs: pytest.fail("Windows build should compile app launcher"),
+        lambda **kwargs: pytest.fail("Windows build should use pywing_host.exe"),
     )
+    fake_host = tmp_path / "pywing_host.exe"
+    fake_host.write_bytes(b"host-exe")
+    monkeypatch.setattr(builder, "ensure_host_exe", lambda: fake_host)
     monkeypatch.setattr(
-        builder, "build_windows_launcher", _fake_windows_launcher
+        builder,
+        "build_windows_launcher",
+        lambda *args, **kwargs: pytest.fail(
+            "Windows build must not use pywing-launcher.exe"
+        ),
     )
     return project_dir, project
 
@@ -3763,27 +3770,18 @@ def _prepare_windows_build(
 @windows_only
 def test_fast_build_windows_zip_bundle(tmp_path: Path, monkeypatch) -> None:
     project_dir, project = _prepare_windows_build(tmp_path, monkeypatch)
-    calls: list[tuple[str, str]] = []
-
-    def fake_launcher(target, proj, options, *, log=None):
-        calls.append((target.name, proj.name))
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(b"launcher")
-        return target
-
-    monkeypatch.setattr(builder, "build_windows_launcher", fake_launcher)
-
     result = builder.build_fast(project, bundle_format="zip")
 
     assert result == (project_dir / "dist" / "demo.zip").resolve()
-    assert calls == [("demo.exe", "demo")]
     bundle = project_dir / "dist" / "demo-fast"
     assert bundle.is_dir()
-    assert (bundle / "demo.exe").read_bytes() == b"launcher"
+    assert (bundle / "demo.exe").read_bytes() == b"host-exe"
+    assert not (bundle / "pywing_host.exe").exists()
     with zipfile.ZipFile(result) as archive:
         names = set(archive.namelist())
     assert "demo-fast/" in names
     assert "demo-fast/demo.exe" in names
+    assert "demo-fast/pywing_host.exe" not in names
     assert "demo-fast/build-manifest.json" in names
     assert "demo-fast/app/site-packages/demodep.pyc" in names
     assert "demo-fast/bootstrap.pyc" in names
@@ -4215,6 +4213,9 @@ def test_fast_build_bytecode_only_false_keeps_sources(
     monkeypatch.setattr(
         builder, "build_windows_launcher", _fake_windows_launcher
     )
+    fake_host = tmp_path / "pywing_host.exe"
+    fake_host.write_bytes(b"host-exe")
+    monkeypatch.setattr(builder, "ensure_host_exe", lambda: fake_host)
 
     bundle = builder.build_fast(project, no_sign=True)
 
