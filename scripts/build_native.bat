@@ -29,7 +29,7 @@ call "%VCVARS%" >nul || exit /b 1
 
 cd /d "%ROOT%\native\build"
 rem /MT matches the launcher: the shim does not depend on MSVCP140/VCRUNTIME140.
-cl /nologo /std:c++17 /EHsc /MT /W3 /LD /I"%SDK%\include" /I"%ROOT%\native\include" /I"%ROOT%\native\ui" "%SRC%" %UISRC% /Fe:pywing_native.dll /link /LIBPATH:"%SDK%\x64" WebView2Loader.dll.lib user32.lib ole32.lib shlwapi.lib d3d11.lib d2d1.lib dwrite.lib dxgi.lib || exit /b 1
+cl /nologo /std:c++17 /O2 /EHsc /MT /W3 /LD /I"%SDK%\include" /I"%ROOT%\native\include" /I"%ROOT%\native\ui" "%SRC%" %UISRC% /Fe:pywing_native.dll /link /LIBPATH:"%SDK%\x64" WebView2Loader.dll.lib user32.lib ole32.lib shlwapi.lib d3d11.lib d2d1.lib dwrite.lib dxgi.lib || exit /b 1
 copy /y pywing_native.dll "%OUT%\" >nul
 copy /y "%SDK%\x64\WebView2Loader.dll" "%OUT%\" >nul
 echo built %OUT%\pywing_native.dll

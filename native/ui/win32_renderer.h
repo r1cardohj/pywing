@@ -14,6 +14,7 @@
 
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace pywing::ui {
 
@@ -25,6 +26,27 @@ class Win32Renderer final : public Renderer {
   PnStatus resize(uint32_t width_px, uint32_t height_px, float scale) override;
   Size measure_text(const std::string& text, float font_size,
                     float max_width) override;
+  Size measure_text_layout(const std::string& text,
+                           const TextOptions& options, float max_width) override;
+  void draw_text_layout(const std::string& text, const Rect& rect,
+                        const TextOptions& options,
+                        const Color& color) override;
+  Rect text_caret_rect(const std::string& text, const Rect& rect,
+                       const TextOptions& options,
+                       size_t byte_offset) override;
+  size_t hit_test_text_position(const std::string& text, const Rect& rect,
+                                const TextOptions& options, float x,
+                                float y) override;
+  std::vector<Rect> text_selection_rects(
+      const std::string& text, const Rect& rect, const TextOptions& options,
+      size_t start_byte, size_t end_byte) override;
+  void stroke_rect(const Rect& rect, const Color& color, float radius,
+                   float stroke_width) override;
+  void fill_ellipse(const Rect& rect, const Color& color) override;
+  void stroke_ellipse(const Rect& rect, const Color& color,
+                      float stroke_width) override;
+  void draw_polyline(const std::vector<float>& points, const Color& color,
+                     float stroke_width) override;
   PnStatus begin_frame() override;
   void clear(const Color& color) override;
   void fill_rect(const Rect& rect, const Color& color, float radius) override;
@@ -41,7 +63,24 @@ class Win32Renderer final : public Renderer {
 
  private:
   PnStatus create_target();
-  IDWriteTextFormat* text_format(float font_size);
+  struct FormatKey {
+    int size_key = 0;
+    int line_height_key = 0;
+    bool wrap = false;
+    bool operator==(const FormatKey& other) const {
+      return size_key == other.size_key &&
+             line_height_key == other.line_height_key && wrap == other.wrap;
+    }
+  };
+  struct FormatKeyHash {
+    size_t operator()(const FormatKey& key) const {
+      return (std::hash<int>()(key.size_key) * 1315423911u) ^
+             (std::hash<int>()(key.line_height_key) * 2654435761u) ^
+             (key.wrap ? 0x9e3779b9u : 0u);
+    }
+  };
+  IDWriteTextFormat* text_format(float font_size, bool wrap = false,
+                                 float line_height = 0.0f);
   void set_brush(const Color& color);
 
   HWND hwnd_;
@@ -58,7 +97,51 @@ class Win32Renderer final : public Renderer {
   Microsoft::WRL::ComPtr<ID2D1Bitmap1> target_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
   Microsoft::WRL::ComPtr<IDWriteFactory> dwrite_factory_;
-  std::unordered_map<int, Microsoft::WRL::ComPtr<IDWriteTextFormat>> formats_;
+  std::unordered_map<FormatKey, Microsoft::WRL::ComPtr<IDWriteTextFormat>,
+                     FormatKeyHash> formats_;
+  struct LayoutKey {
+    std::string text;
+    float font_size = 0;
+    float line_height = 0;
+    float width = 0;
+    uint32_t align = 0;
+    bool wrap = false;
+    bool ellipsis = false;
+    uint32_t max_lines = 0;
+    bool operator==(const LayoutKey& other) const {
+      return font_size == other.font_size && line_height == other.line_height &&
+             width == other.width && align == other.align && wrap == other.wrap &&
+             ellipsis == other.ellipsis && max_lines == other.max_lines &&
+             text == other.text;
+    }
+  };
+  struct LayoutKeyHash {
+    size_t operator()(const LayoutKey& key) const {
+      size_t hash = std::hash<std::string>()(key.text);
+      auto combine = [&](size_t value) {
+        hash ^= value + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+      };
+      combine(std::hash<float>()(key.font_size));
+      combine(std::hash<float>()(key.line_height));
+      combine(std::hash<float>()(key.width));
+      combine(std::hash<uint32_t>()(key.align));
+      combine(std::hash<int>()(static_cast<int>(key.wrap)));
+      combine(std::hash<int>()(static_cast<int>(key.ellipsis)));
+      combine(std::hash<uint32_t>()(key.max_lines));
+      return hash;
+    }
+  };
+  struct CachedLayout {
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    Size size;
+    size_t byte_limit = 0;
+  };
+  CachedLayout layout_entry(const std::string& text,
+                            const TextOptions& options, float max_width);
+  float layout_origin_y(const CachedLayout& entry, const Rect& rect,
+                        const TextOptions& options) const;
+  std::unordered_map<LayoutKey, CachedLayout, LayoutKeyHash> text_layouts_;
+  Microsoft::WRL::ComPtr<ID2D1StrokeStyle> stroke_style_;
 };
 
 }  // namespace pywing::ui

@@ -83,6 +83,9 @@ def create_main_window(
     class_name: str | None = None,
 ) -> NativeWindow:
     """Create a top-level Win32 window centered on the primary screen."""
+    from pywing.platforms.win.dpi import ensure_dpi_awareness
+
+    ensure_dpi_awareness()
     hinstance = win32api.GetModuleHandle(None)
     resolved_class = class_name or f"pywing_host_{uuid.uuid4().hex}"
 

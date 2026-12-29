@@ -70,6 +70,16 @@ jobs:
         with:
           node-version: 20
       - run: uv sync --group dev
+      - name: Run headless native UI engine tests
+        run: uv run python scripts/test_native_engine.py
+      - name: Fetch WebView2 native SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: scripts/fetch_webview2_sdk.ps1
+      - name: Build Windows native UI DLL from source
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: scripts\build_native.bat
       # bridge.js behavior tests need Node; the rest are pure Python.
       - run: uv run pytest -q
 
@@ -103,7 +113,9 @@ jobs:
             'pyproject.toml' \
             'scripts/build_launcher.bat' \
             'scripts/build_launcher.sh' \
+            'scripts/build_native.bat' \
             'scripts/build_native.sh' \
+            'scripts/test_native_engine.py' \
             'scripts/smoke_fastbuild.py' \
             'src/pywing/cli.py' \
             'src/pywing/fastbuild/**' \
@@ -136,6 +148,8 @@ jobs:
       - name: Check the DLL was produced
         shell: cmd
         run: if not exist src\pywing\platforms\win\bin\pywing_native.dll exit /b 1
+      - name: Run headless native UI engine tests
+        run: python scripts/test_native_engine.py
 
   # Prebuilt fast-bundle launchers (PyInstaller-style). Artifacts feed publish.
   build-launchers:

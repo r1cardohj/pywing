@@ -22,6 +22,7 @@ from pywing.ui.automation import NativeAutomationDriver
 from pywing.ui.builder import UiBuilder
 from pywing.ui.native import (
     FEEDBACK_NEEDS_FRAME,
+    POINTER_CANCEL,
     POINTER_DOWN,
     POINTER_MOVE,
     POINTER_UP,
@@ -30,6 +31,7 @@ from pywing.ui.native import (
     VIEW_DRAW,
     VIEW_KEY_DOWN,
     VIEW_KEY_UP,
+    VIEW_POINTER_CANCEL,
     VIEW_POINTER_DOWN,
     VIEW_POINTER_MOVE,
     VIEW_POINTER_UP,
@@ -50,6 +52,7 @@ _POINTER_EVENTS = {
     VIEW_POINTER_DOWN: POINTER_DOWN,
     VIEW_POINTER_MOVE: POINTER_MOVE,
     VIEW_POINTER_UP: POINTER_UP,
+    VIEW_POINTER_CANCEL: POINTER_CANCEL,
 }
 
 

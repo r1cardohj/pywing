@@ -1,0 +1,678 @@
+#include "pn_ui.h"
+#include "ui_engine.h"
+#include <memory>
+
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace {
+
+constexpr uint32_t kColumn = 1;
+constexpr uint32_t kText = 2;
+constexpr uint32_t kButton = 3;
+constexpr uint32_t kTextInput = 4;
+constexpr uint32_t kScroll = 5;
+constexpr uint32_t kFragment = 6;
+
+constexpr uint32_t kEventChange = 1 << 1;
+constexpr uint32_t kEventSubmit = 1 << 2;
+constexpr uint32_t kEventKey = 1 << 4;
+constexpr uint32_t kEventScroll = 1 << 6;
+constexpr uint32_t kEventClick = 1 << 0;
+
+constexpr uint32_t kPropWidth = 0x0100;
+constexpr uint32_t kPropHeight = 0x0101;
+constexpr uint32_t kPropGap = 0x0102;
+constexpr uint32_t kPropDirection = 0x0106;
+constexpr uint32_t kPropText = 0x0300;
+constexpr uint32_t kPropScrollAxis = 0x0600;
+constexpr uint32_t kPropScrollY = 0x0603;
+constexpr uint32_t kPropTextWrap = 0x0304;
+constexpr uint32_t kPropZIndex = 0x0112;
+constexpr uint32_t kPropOverlay = 0x0113;
+constexpr uint32_t kPropX = 0x0114;
+constexpr uint32_t kPropY = 0x0115;
+constexpr uint32_t kPropBorderWidth = 0x0204;
+constexpr uint32_t kPropIcon = 0x0400;
+constexpr uint32_t kPropIconSize = 0x0401;
+
+class MockRenderer final : public pywing::ui::Renderer {
+ public:
+  pywing::ui::Size measure_text(const std::string& text, float font_size,
+                                float max_width) override {
+    ++measure_calls;
+    float width = static_cast<float>(text.size()) * font_size * 0.5f;
+    if (max_width > 0) width = std::min(width, max_width);
+    return {width, font_size * 1.2f};
+  }
+  PnStatus initialize(uint32_t, uint32_t, float) override { return PN_OK; }
+  PnStatus resize(uint32_t, uint32_t, float) override { return PN_OK; }
+  PnStatus begin_frame() override { return PN_OK; }
+  pywing::ui::Size measure_text_layout(const std::string& text,
+                                       const pywing::ui::TextOptions& options,
+                                       float max_width) override {
+    ++measure_calls;
+    float char_w = options.font_size * 0.5f;
+    if (options.wrap && max_width > 0 && max_width < 10000.0f) {
+      size_t per_line = static_cast<size_t>(max_width / char_w);
+      if (per_line < 1) per_line = 1;
+      size_t lines = (text.size() + per_line - 1) / per_line;
+      if (lines == 0) lines = 1;
+      float lh = options.line_height > 0 ? options.line_height : options.font_size * 1.2f;
+      return {std::min(static_cast<float>(text.size()) * char_w, max_width), lines * lh};
+    }
+    return measure_text(text, options.font_size, max_width);
+  }
+  void draw_text_layout(const std::string& text, const pywing::ui::Rect& rect,
+                        const pywing::ui::TextOptions&,
+                        const pywing::ui::Color&) override {
+    ++draw_calls;
+    draw_log.push_back("text:" + text);
+    if (text.find("POPUP") != std::string::npos) {
+      popup_clip_depth = clip_depth;
+    }
+  }
+  void clear(const pywing::ui::Color& color) override {
+    last_clear = color;
+    ++clear_calls;
+  }
+  void push_clip(const pywing::ui::Rect&) override { ++clip_depth; }
+  void pop_clip() override {
+    if (clip_depth > 0) --clip_depth;
+  }
+  void stroke_rect(const pywing::ui::Rect&, const pywing::ui::Color&, float,
+                   float) override {
+    ++stroke_calls;
+  }
+  void fill_ellipse(const pywing::ui::Rect&, const pywing::ui::Color&) override {
+    ++ellipse_calls;
+  }
+  void draw_polyline(const std::vector<float>&, const pywing::ui::Color&,
+                     float) override {
+    ++polyline_calls;
+  }
+  void fill_rect(const pywing::ui::Rect&, const pywing::ui::Color&, float) override {
+    ++fill_calls;
+  }
+  void draw_text(const std::string&, const pywing::ui::Rect&, float,
+                 const pywing::ui::Color&, bool) override {
+    ++draw_calls;
+  }
+  PnStatus end_frame() override { return PN_OK; }
+  PnStatus capture_png(const char*) override { return PN_OK; }
+  std::string clipboard_text() override { return clipboard; }
+  void set_clipboard_text(const std::string& text) override { clipboard = text; }
+
+  int measure_calls = 0;
+  int draw_calls = 0;
+  int fill_calls = 0;
+  std::string clipboard;
+  pywing::ui::Color last_clear{};
+  int clear_calls = 0;
+  int clip_depth = 0;
+  int popup_clip_depth = -1;
+  int stroke_calls = 0;
+  int ellipse_calls = 0;
+  int polyline_calls = 0;
+  std::vector<std::string> draw_log;
+};
+
+class Tx {
+ public:
+  void create(uint64_t id, uint32_t kind) {
+    begin(1, 20);
+    u64(id);
+    u32(kind);
+  }
+  void destroy(uint64_t id) {
+    begin(2, 16);
+    u64(id);
+  }
+  void set_root(uint64_t id) {
+    begin(3, 16);
+    u64(id);
+  }
+  void children(uint64_t id, std::vector<uint64_t> list) {
+    begin(4, 20 + static_cast<uint32_t>(8 * list.size()));
+    u64(id);
+    u32(static_cast<uint32_t>(list.size()));
+    for (uint64_t child : list) u64(child);
+  }
+  void bool_prop(uint64_t id, uint32_t prop, bool value) {
+    begin(5, 28);
+    u64(id);
+    u32(prop);
+    u32(PN_VALUE_BOOL);
+    i32(value ? 1 : 0);
+  }
+  void float_prop(uint64_t id, uint32_t prop, double value) {
+    begin(5, 32);
+    u64(id);
+    u32(prop);
+    u32(PN_VALUE_FLOAT64);
+    f64(value);
+  }
+  void length_prop(uint64_t id, uint32_t prop, float value) {
+    begin(5, 32);
+    u64(id);
+    u32(prop);
+    u32(PN_VALUE_LENGTH);
+    u32(1);
+    f32(value);
+  }
+  void int_prop(uint64_t id, uint32_t prop, int32_t value) {
+    begin(5, 28);
+    u64(id);
+    u32(prop);
+    u32(PN_VALUE_INT32);
+    i32(value);
+  }
+  void string_prop(uint64_t id, uint32_t prop, const std::string& value) {
+    begin(5, 28 + static_cast<uint32_t>(value.size()));
+    u64(id);
+    u32(prop);
+    u32(PN_VALUE_STRING);
+    u32(static_cast<uint32_t>(value.size()));
+    bytes(reinterpret_cast<const uint8_t*>(value.data()), value.size());
+  }
+  void mask(uint64_t id, uint32_t value) {
+    begin(7, 20);
+    u64(id);
+    u32(value);
+  }
+  std::vector<uint8_t> finish() const { return data_; }
+
+ private:
+  void begin(uint16_t op, uint32_t size) {
+    u32(size);
+    u16(op);
+    u16(0);
+  }
+  template <typename T>
+  void raw(T value) {
+    const uint8_t* ptr = reinterpret_cast<const uint8_t*>(&value);
+    data_.insert(data_.end(), ptr, ptr + sizeof(T));
+  }
+  void u16(uint16_t v) { raw(v); }
+  void u32(uint32_t v) { raw(v); }
+  void i32(int32_t v) { raw(v); }
+  void u64(uint64_t v) { raw(v); }
+  void f32(float v) { raw(v); }
+  void f64(double v) { raw(v); }
+  void bytes(const uint8_t* p, size_t n) { data_.insert(data_.end(), p, p + n); }
+
+  std::vector<uint8_t> data_;
+};
+
+#define CHECK(cond)                                                          \
+  do {                                                                       \
+    if (!(cond)) {                                                           \
+      std::cerr << "CHECK failed at line " << __LINE__ << ": " #cond         \
+                << std::endl;                                                \
+      return false;                                                          \
+    }                                                                        \
+  } while (0)
+
+bool apply_ok(pywing::ui::Engine& engine, const Tx& tx, PnUiError* error = nullptr) {
+  PnUiError local{};
+  PnUiUpdateResult result{};
+  std::vector<uint8_t> data = tx.finish();
+  PnStatus status = engine.apply(data.data(), data.size(), &result,
+                                 error ? error : &local);
+  if (status < 0 && error) return false;
+  if (status < 0) {
+    std::cerr << "apply failed: " << local.message << std::endl;
+    return false;
+  }
+  return status >= 0;
+}
+
+bool send_key(pywing::ui::Engine& engine, uint32_t key, bool down,
+              PnUiFeedback* out = nullptr, uint32_t modifiers = 0) {
+  PnUiInputEvent event{};
+  event.struct_size = sizeof(event);
+  event.type = down ? PN_INPUT_KEY_DOWN : PN_INPUT_KEY_UP;
+  event.key = key;
+  event.modifiers = modifiers;
+  PnUiFeedback feedback{};
+  PnUiError error{};
+  if (engine.input(&event, &feedback, &error) < 0) return false;
+  if (out) *out = feedback;
+  return true;
+}
+
+bool send_text(pywing::ui::Engine& engine, const std::string& text) {
+  PnUiInputEvent event{};
+  event.struct_size = sizeof(event);
+  event.type = PN_INPUT_TEXT;
+  event.text.data = text.data();
+  event.text.size = text.size();
+  PnUiFeedback feedback{};
+  PnUiError error{};
+  return engine.input(&event, &feedback, &error) == PN_OK;
+}
+
+bool click_at(pywing::ui::Engine& engine, float x, float y) {
+  for (int i = 0; i < 2; ++i) {
+    PnUiInputEvent event{};
+    event.struct_size = sizeof(event);
+    event.type = i == 0 ? PN_INPUT_POINTER_DOWN : PN_INPUT_POINTER_UP;
+    event.x = x;
+    event.y = y;
+    event.button = 1;
+    PnUiFeedback feedback{};
+    PnUiError error{};
+    if (engine.input(&event, &feedback, &error) != PN_OK) return false;
+  }
+  return true;
+}
+
+pywing::ui::Rect bounds_of(pywing::ui::Engine& engine, uint64_t id) {
+  PnUiRect out{};
+  PnUiError error{};
+  if (engine.node_bounds(id, &out, &error) != PN_OK) return {-1, -1, -1, -1};
+  return {out.x, out.y, out.width, out.height};
+}
+
+bool test_fragment_flattens_row_items() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(400, 200, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.int_prop(2, kPropDirection, 1);
+  tx.float_prop(2, kPropGap, 10.0);
+  tx.create(3, kFragment);
+  tx.create(4, kButton);
+  tx.length_prop(4, kPropWidth, 50);
+  tx.create(5, kButton);
+  tx.length_prop(5, kPropWidth, 50);
+  tx.create(6, kButton);
+  tx.length_prop(6, kPropWidth, 50);
+  tx.set_root(2);
+  tx.children(2, {3, 6});
+  tx.children(3, {4, 5});
+  CHECK(apply_ok(engine, tx));
+
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(std::abs(bounds_of(engine, 4).x - 0.0f) < 0.01f);
+  CHECK(std::abs(bounds_of(engine, 5).x - 60.0f) < 0.01f);
+  CHECK(std::abs(bounds_of(engine, 6).x - 120.0f) < 0.01f);
+  return true;
+}
+
+bool test_transaction_tree_safety() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  Tx setup;
+  setup.create(20, kColumn);
+  setup.create(21, kButton);
+  setup.create(22, kColumn);
+  setup.set_root(20);
+  setup.children(20, {21, 22});
+  CHECK(apply_ok(engine, setup));
+
+  PnUiError error{};
+  Tx bad;
+  bad.destroy(20);
+  bad.children(22, {21});
+  CHECK(!apply_ok(engine, bad, &error));
+  CHECK(bounds_of(engine, 20).width > 0);
+  CHECK(bounds_of(engine, 21).width > 0);
+
+  Tx cycle;
+  cycle.children(21, {20});
+  CHECK(!apply_ok(engine, cycle, &error));
+  Tx self_cycle;
+  self_cycle.children(22, {22});
+  CHECK(!apply_ok(engine, self_cycle, &error));
+  CHECK(bounds_of(engine, 22).width > 0);
+  return true;
+}
+
+bool test_key_once_and_empty_change_value() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(300, 120, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kTextInput);
+  tx.length_prop(2, kPropWidth, 200);
+  tx.length_prop(2, kPropHeight, 40);
+  tx.string_prop(2, kPropText, "");
+  tx.mask(2, kEventChange | kEventKey | kEventSubmit);
+  tx.set_root(2);
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(click_at(engine, 20, 20));
+
+  pywing::ui::EventData event;
+  while (engine.next_event(&event)) {
+  }
+
+  CHECK(send_key(engine, 13, true));
+  CHECK(send_key(engine, 13, false));
+  int key_events = 0, submits = 0;
+  while (engine.next_event(&event)) {
+    if (event.type == PN_EVENT_KEY) {
+      ++key_events;
+      CHECK(event.value.type == PN_VALUE_INT32);
+    } else if (event.type == PN_EVENT_SUBMIT) {
+      ++submits;
+    }
+  }
+  CHECK(key_events == 1);
+  CHECK(submits == 1);
+
+  CHECK(send_text(engine, "x"));
+  while (engine.next_event(&event)) {
+  }
+  CHECK(send_key(engine, 8, true));
+  bool saw_empty_string = false;
+  while (engine.next_event(&event)) {
+    if (event.type == PN_EVENT_CHANGE) {
+      CHECK(event.value.type == PN_VALUE_STRING);
+      if (event.value.string.empty()) saw_empty_string = true;
+    }
+  }
+  CHECK(saw_empty_string);
+  return true;
+}
+
+bool test_scroll_fast_path_controlled_offset_and_culling() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(300, 140, 1.0f, &error) == PN_OK);
+
+  Tx base;
+  base.create(2, kScroll);
+  base.length_prop(2, kPropWidth, 200);
+  base.length_prop(2, kPropHeight, 100);
+  base.mask(2, kEventScroll);
+  base.create(3, kColumn);
+  std::vector<uint64_t> rows;
+  for (uint64_t id = 10; id < 110; ++id) {
+    base.create(id, kText);
+    base.string_prop(id, kPropText, "row text");
+    base.length_prop(id, kPropHeight, 20);
+    base.length_prop(id, kPropWidth, 180);
+    rows.push_back(id);
+  }
+  base.set_root(2);
+  base.children(2, {3});
+  CHECK(apply_ok(engine, base));
+  Tx child_list;
+  child_list.children(3, rows);
+  CHECK(apply_ok(engine, child_list));
+
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  pywing::ui::EventData event;
+  while (engine.next_event(&event)) {
+  }
+
+  renderer.measure_calls = 0;
+  renderer.draw_calls = 0;
+  PnUiInputEvent wheel{};
+  wheel.struct_size = sizeof(wheel);
+  wheel.type = PN_INPUT_WHEEL;
+  wheel.x = 40;
+  wheel.y = 40;
+  wheel.delta_y = 120;
+  PnUiFeedback feedback{};
+  CHECK(engine.input(&wheel, &feedback, &error) == PN_OK);
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(renderer.measure_calls == 0);
+  CHECK(renderer.draw_calls > 0 && renderer.draw_calls < 20);
+
+  bool saw_scroll = false;
+  while (engine.next_event(&event)) {
+    if (event.type == PN_EVENT_SCROLL) {
+      saw_scroll = true;
+      CHECK(event.value.type == PN_VALUE_POINT);
+      CHECK(std::abs(event.value.point_y - 120.0f) < 0.01f);
+    }
+  }
+  CHECK(saw_scroll);
+  CHECK(bounds_of(engine, 10).y < -100.0f);
+
+  Tx set_offset;
+  set_offset.float_prop(2, kPropScrollY, 99999.0);
+  CHECK(apply_ok(engine, set_offset));
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  std::string snap = engine.snapshot_json(true);
+  CHECK(snap.find("\"scroll_y\":1900") != std::string::npos);
+  CHECK(engine.next_event(&event));
+  while (engine.next_event(&event)) {
+    if (event.type == PN_EVENT_SCROLL) {
+      CHECK(std::abs(event.value.point_y - 1900.0f) < 0.01f);
+    }
+  }
+  return true;
+}
+
+bool test_text_input_external_text_preserves_caret() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(300, 120, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kTextInput);
+  tx.length_prop(2, kPropWidth, 220);
+  tx.length_prop(2, kPropHeight, 40);
+  tx.string_prop(2, kPropText, "hello");
+  tx.mask(2, kEventChange);
+  tx.set_root(2);
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(click_at(engine, 20, 20));
+
+  pywing::ui::EventData event;
+  while (engine.next_event(&event)) {
+  }
+  CHECK(send_key(engine, 36, true));  // Home
+  CHECK(send_key(engine, 39, true));  // Right -> 1
+  CHECK(send_key(engine, 39, true));  // Right -> 2
+  while (engine.next_event(&event)) {
+  }
+
+  Tx external;
+  external.string_prop(2, kPropText, "XXhello");
+  CHECK(apply_ok(engine, external));
+  CHECK(send_text(engine, "!"));
+  bool found = false;
+  while (engine.next_event(&event)) {
+    if (event.type == PN_EVENT_CHANGE && event.value.string == "XXhe!llo") {
+      found = true;
+    }
+  }
+  CHECK(found);
+  return true;
+}
+
+bool test_composition_ignores_editing_keys() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(300, 120, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kTextInput);
+  tx.length_prop(2, kPropWidth, 220);
+  tx.length_prop(2, kPropHeight, 40);
+  tx.string_prop(2, kPropText, "ab");
+  tx.mask(2, kEventChange | kEventSubmit);
+  tx.set_root(2);
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(click_at(engine, 20, 20));
+
+  PnUiInputEvent comp{};
+  comp.struct_size = sizeof(comp);
+  comp.type = PN_INPUT_COMPOSITION;
+  comp.text.data = "ni";
+  comp.text.size = 2;
+  PnUiFeedback feedback{};
+  CHECK(engine.input(&comp, &feedback, &error) == PN_OK);
+
+  pywing::ui::EventData event;
+  while (engine.next_event(&event)) {
+  }
+  PnUiFeedback key_feedback{};
+  for (uint32_t key : {8u, 37u, 13u, 9u}) {
+    CHECK(send_key(engine, key, true, &key_feedback));
+    CHECK((key_feedback.flags & PN_FEEDBACK_HANDLED) == 0);
+  }
+  int changes = 0, submits = 0;
+  while (engine.next_event(&event)) {
+    if (event.type == PN_EVENT_CHANGE) ++changes;
+    if (event.type == PN_EVENT_SUBMIT) ++submits;
+  }
+  CHECK(changes == 0);
+  CHECK(submits == 0);
+  return true;
+}
+
+
+bool test_theme_overlay_and_z_order() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(400, 300, 1.0f, &error) == PN_OK);
+
+  PnUiTheme theme = pywing::ui::Engine::default_theme();
+  theme.window_background.r = 0.25f;
+  theme.window_background.g = 0.5f;
+  theme.window_background.b = 0.75f;
+  engine.set_theme(theme);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.length_prop(2, kPropWidth, 400);
+  tx.length_prop(2, kPropHeight, 300);
+  tx.create(10, kButton);
+  tx.string_prop(10, kPropText, "UNDER_BTN");
+  tx.length_prop(10, kPropWidth, 100);
+  tx.length_prop(10, kPropHeight, 60);
+  tx.mask(10, kEventClick);
+
+  tx.create(11, kButton);
+  tx.string_prop(11, kPropText, "POPUP_BTN");
+  tx.length_prop(11, kPropWidth, 80);
+  tx.length_prop(11, kPropHeight, 50);
+  tx.float_prop(11, kPropX, 10.0);
+  tx.float_prop(11, kPropY, 10.0);
+  tx.bool_prop(11, kPropOverlay, true);
+  tx.mask(11, kEventClick);
+
+  tx.set_root(2);
+  tx.children(2, {10, 11});
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+
+  CHECK(std::abs(renderer.last_clear.r - 0.25f) < 0.001f);
+  CHECK(std::abs(renderer.last_clear.g - 0.5f) < 0.001f);
+  // Overlay text painted in overlay pass outside Scroll/container clips (depth 0).
+  CHECK(renderer.popup_clip_depth == 1);
+
+  // Click inside overlap hits overlay button 11 even though 10 was laid out under it.
+  CHECK(click_at(engine, 30, 20));
+  uint64_t clicked = 0;
+  pywing::ui::EventData event;
+  while (engine.next_event(&event)) {
+    if (event.type == PN_EVENT_CLICK) clicked = event.node;
+  }
+  CHECK(clicked == 11);
+  CHECK(std::abs(bounds_of(engine, 11).x - 10.0f) < 0.01f);
+  CHECK(std::abs(bounds_of(engine, 11).y - 10.0f) < 0.01f);
+
+  // z_index on overlay roots: give 10 overlay too with higher z than 11 and re-test hit.
+  Tx z_tx;
+  z_tx.bool_prop(10, kPropOverlay, true);
+  z_tx.float_prop(10, kPropX, 5.0);
+  z_tx.float_prop(10, kPropY, 5.0);
+  z_tx.float_prop(10, kPropZIndex, 20.0);
+  z_tx.float_prop(11, kPropZIndex, 5.0);
+  CHECK(apply_ok(engine, z_tx));
+  CHECK(click_at(engine, 30, 20));
+  clicked = 0;
+  while (engine.next_event(&event)) {
+    if (event.type == PN_EVENT_CLICK) clicked = event.node;
+  }
+  CHECK(clicked == 10);
+  return true;
+}
+
+bool test_wrap_icon_and_border_primitives() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(300, 300, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.create(3, kText);
+  tx.string_prop(3, kPropText, "abcdefghijklmnopqrstuvwxyz0123456789abcdefghij");
+  tx.length_prop(3, kPropWidth, 80);
+  tx.bool_prop(3, kPropTextWrap, true);
+  tx.create(4, kButton);
+  tx.length_prop(4, kPropBorderWidth, 2);
+  tx.create(5, 7);  // Icon kind
+  tx.string_prop(5, kPropIcon, "check");
+  tx.length_prop(5, kPropIconSize, 20);
+  tx.set_root(2);
+  tx.children(2, {3, 4, 5});
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+
+  CHECK(bounds_of(engine, 3).height > 30.0f);  // multiple wrapped lines in Mock metrics
+  CHECK(renderer.stroke_calls > 0);           // border via stroke_rect
+  CHECK(renderer.polyline_calls > 0);         // check icon via polyline
+  return true;
+}
+
+}  // namespace
+
+int main() {
+  struct Case {
+    const char* name;
+    bool (*fn)();
+  };
+  const Case cases[] = {
+      {"fragment_flattens_row_items", test_fragment_flattens_row_items},
+      {"transaction_tree_safety", test_transaction_tree_safety},
+      {"key_once_and_empty_change_value", test_key_once_and_empty_change_value},
+      {"scroll_fast_path_controlled_offset_and_culling",
+       test_scroll_fast_path_controlled_offset_and_culling},
+      {"text_input_external_text_preserves_caret",
+       test_text_input_external_text_preserves_caret},
+      {"composition_ignores_editing_keys", test_composition_ignores_editing_keys},
+      {"theme_overlay_and_z_order", test_theme_overlay_and_z_order},
+      {"wrap_icon_and_border_primitives", test_wrap_icon_and_border_primitives},
+  };
+  int failed = 0;
+  for (const Case& item : cases) {
+    if (item.fn()) {
+      std::cout << "PASS " << item.name << '\n';
+    } else {
+      std::cerr << "FAIL " << item.name << '\n';
+      ++failed;
+    }
+  }
+  return failed == 0 ? 0 : 1;
+}

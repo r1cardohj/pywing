@@ -13,7 +13,17 @@ import time
 from typing import Any
 
 from pywing.ui.events import UiEvent
-from pywing.ui.protocol import ABI_MAJOR, EventType
+from pywing.ui.protocol import (
+    ABI_MAJOR,
+    Color,
+    EventType,
+    Insets,
+    Length,
+    LengthKind,
+    Point,
+    ValueType,
+)
+from pywing.ui.protocol import color as p_color
 
 c = ctypes
 
@@ -21,6 +31,9 @@ POINTER_DOWN = 1
 POINTER_MOVE = 2
 POINTER_UP = 3
 POINTER_CANCEL = 4
+POINTER_LEAVE = 12
+FOCUS_IN = 10
+FOCUS_OUT = 11
 
 FEEDBACK_HANDLED = 1 << 0
 FEEDBACK_NEEDS_FRAME = 1 << 1
@@ -146,6 +159,10 @@ class PnUiInsets(c.Structure):
     ]
 
 
+class PnUiPoint(c.Structure):
+    _fields_ = [("x", c.c_float), ("y", c.c_float)]
+
+
 class PnUiColor(c.Structure):
     _fields_ = [
         ("r", c.c_float),
@@ -153,6 +170,26 @@ class PnUiColor(c.Structure):
         ("b", c.c_float),
         ("a", c.c_float),
     ]
+
+
+class PnUiTheme(c.Structure):
+    _fields_ = [
+        ("struct_size", c.c_uint32),
+        ("window_background", PnUiColor),
+        ("surface_background", PnUiColor),
+        ("input_background", PnUiColor),
+        ("text_primary", PnUiColor),
+        ("text_secondary", PnUiColor),
+        ("accent", PnUiColor),
+        ("border", PnUiColor),
+        ("disabled_border", PnUiColor),
+        ("selection_background", PnUiColor),
+        ("scrollbar_thumb", PnUiColor),
+        ("scrollbar_thumb_active", PnUiColor),
+        ("focus_ring_width", c.c_float),
+        ("border_width", c.c_float),
+    ]
+
 
 
 class PnUiValueData(c.Union):
@@ -165,6 +202,7 @@ class PnUiValueData(c.Union):
         ("color", PnUiColor),
         ("length", PnUiLength),
         ("insets", PnUiInsets),
+        ("point", PnUiPoint),
     ]
 
 
@@ -206,7 +244,7 @@ class NativeUiContext:
             return
         message = error.message.decode("utf-8", errors="replace")
         detail = message or f"status {status}"
-        if error.operation_index:
+        if error.operation_index or status in (-2, -3):
             detail = f"{detail} (operation {error.operation_index})"
         raise NativeUiError(f"{operation} failed: {detail}")
 
@@ -253,6 +291,14 @@ class NativeUiContext:
             modifiers=modifiers,
         )
         return self._send_input(event, "UI key input")
+
+    def focus(self, focused: bool) -> PnUiFeedback:
+        event = PnUiInputEvent(
+            struct_size=c.sizeof(PnUiInputEvent),
+            type=FOCUS_IN if focused else FOCUS_OUT,
+            timestamp_ns=time.monotonic_ns(),
+        )
+        return self._send_input(event, "UI focus input")
 
     def text(self, text: str) -> PnUiFeedback:
         encoded = text.encode("utf-8")
@@ -317,22 +363,80 @@ class NativeUiContext:
             raise NativeUiError(f"UI event dequeue failed: status {status}")
         try:
             event = pointer.contents
-            value = None
-            if event.value.type == 5 and event.value.data.string.data:
-                value = c.string_at(
-                    event.value.data.string.data, event.value.data.string.size
-                ).decode("utf-8")
-            elif event.value.type in (2, 4):
-                value = event.value.data.int32_value
             return UiEvent(
                 type=EventType(event.type),
                 node=event.node,
                 sequence=event.sequence,
                 detail=event.detail,
-                value=value,
+                value=self._decode_value(event.value),
             )
         finally:
             self._dll.pn_ui_event_release(self._handle, pointer)
+
+    @staticmethod
+    def _decode_value(value: PnUiValue) -> Any:
+        kind = value.type
+        if kind == ValueType.NONE:
+            return None
+        if kind == ValueType.BOOL:
+            return bool(value.data.boolean)
+        if kind == ValueType.INT32:
+            return value.data.int32_value
+        if kind == ValueType.FLOAT64:
+            return value.data.float64_value
+        if kind == ValueType.ENUM:
+            return value.data.enum_value
+        if kind == ValueType.STRING:
+            if not value.data.string.size:
+                return ""
+            if not value.data.string.data:
+                return ""
+            return c.string_at(value.data.string.data, value.data.string.size).decode(
+                "utf-8", errors="replace"
+            )
+        if kind == ValueType.COLOR:
+            raw = value.data.color
+            return Color(raw.r, raw.g, raw.b, raw.a)
+        if kind == ValueType.LENGTH:
+            raw = value.data.length
+            return Length(LengthKind(raw.kind), raw.value)
+        if kind == ValueType.INSETS:
+            raw = value.data.insets
+            return Insets(raw.left, raw.top, raw.right, raw.bottom)
+        if kind == ValueType.POINT:
+            raw = value.data.point
+            return Point(raw.x, raw.y)
+        raise NativeUiError(f"unsupported native UI event value type: {kind}")
+
+    def set_theme(self, theme: Any) -> bool:
+        fn = getattr(self._dll, "pn_ui_set_theme", None)
+        if fn is None:
+            return False
+
+        def to_color(value: Any) -> PnUiColor:
+            resolved = value if isinstance(value, Color) else p_color(value)
+            return PnUiColor(resolved.r, resolved.g, resolved.b, resolved.a)
+
+        native = PnUiTheme(
+            struct_size=c.sizeof(PnUiTheme),
+            window_background=to_color(theme.window_background),
+            surface_background=to_color(theme.surface_background),
+            input_background=to_color(theme.input_background),
+            text_primary=to_color(theme.text_primary),
+            text_secondary=to_color(theme.text_secondary),
+            accent=to_color(theme.accent),
+            border=to_color(theme.border),
+            disabled_border=to_color(theme.disabled_border),
+            selection_background=to_color(theme.selection_background),
+            scrollbar_thumb=to_color(theme.scrollbar_thumb),
+            scrollbar_thumb_active=to_color(theme.scrollbar_thumb_active),
+            focus_ring_width=float(theme.focus_ring_width),
+            border_width=float(theme.border_width),
+        )
+        status = fn(self._handle, c.byref(native))
+        if status < 0:
+            raise NativeUiError(f"UI set_theme failed: status {status}")
+        return True
 
     def frame(self) -> PnUiFrameResult:
         result = PnUiFrameResult(struct_size=c.sizeof(PnUiFrameResult))
@@ -423,6 +527,7 @@ class _OptionalExports:
         "pn_ui_set_view_callback",
         "pn_ui_request_redraw",
         "pn_ui_get_features",
+        "pn_ui_set_theme",
     )
 
     def __init__(self, dll: Any) -> None:
@@ -521,6 +626,7 @@ class NativeUi:
             ("pn_ui_set_view_callback", [c.c_void_p, VIEW_CALLBACK, c.c_void_p]),
             ("pn_ui_request_redraw", [c.c_void_p]),
             ("pn_ui_get_features", []),
+            ("pn_ui_set_theme", [c.c_void_p, c.POINTER(PnUiTheme)]),
         ):
             fn = getattr(d, name, None)
             if fn is not None:

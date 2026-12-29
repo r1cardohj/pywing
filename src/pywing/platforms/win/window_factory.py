@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import ctypes
 import logging
 import os
+from ctypes import wintypes
 from pathlib import Path
 
 import win32con
@@ -9,6 +11,7 @@ import win32gui
 
 from pywing.menu import Menu
 from pywing.platforms.win.dev import WM_PYWING_IPC_REPLY, WM_PYWING_RELOAD_UI
+from pywing.platforms.win.dpi import WM_DPICHANGED, ensure_dpi_awareness
 from pywing.platforms.win.window_controller import WM_PYWING_WIN_OP
 from pywing.platforms.win.windows_host_common import (
     BACKGROUND_TIMER_ID,
@@ -59,6 +62,9 @@ class WindowFactoryMixin:
                 win32con.WM_KEYDOWN,
                 win32con.WM_KEYUP,
                 win32con.WM_CHAR,
+                win32con.WM_SETFOCUS,
+                win32con.WM_KILLFOCUS,
+                getattr(win32con, "WM_MOUSELEAVE", 0x02A3),
             ):
                 state = self.windows.get(hwnd)
                 native_ui = state.get("native_ui") if state else None
@@ -101,6 +107,27 @@ class WindowFactoryMixin:
                 if renderer is not None and not state.get("view"):
                     renderer.advance()
                     win32gui.InvalidateRect(hwnd, None, False)
+                return 0
+
+            if msg == WM_DPICHANGED:
+                state = self.windows.get(hwnd)
+                native_ui = state.get("native_ui") if state else None
+                if lparam:
+                    suggested = ctypes.cast(
+                        lparam, ctypes.POINTER(wintypes.RECT)
+                    ).contents
+                    win32gui.SetWindowPos(
+                        hwnd,
+                        0,
+                        suggested.left,
+                        suggested.top,
+                        suggested.right - suggested.left,
+                        suggested.bottom - suggested.top,
+                        win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE,
+                    )
+                if native_ui is not None:
+                    width, height = self.get_client_size(hwnd)
+                    native_ui.resize(width, height)
                 return 0
 
             if msg == win32con.WM_SIZE:
@@ -225,6 +252,7 @@ class WindowFactoryMixin:
 
             return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
 
+        ensure_dpi_awareness()
         _startup_trace("win32-create-window-begin")
         native_window = self.create_main_window(
             title=options.title,

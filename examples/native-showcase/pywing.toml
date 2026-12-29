@@ -1,0 +1,13 @@
+[app]
+name = "pywing-native-showcase"
+ui = "native"
+entry = "src-pywing/main.py"
+title = "pywing Native UI 新能力演示"
+width = 1080
+height = 740
+url = "about:blank"
+
+[build]
+output = "dist"
+frontend_dir = "src"
+frontend_dist = "src"

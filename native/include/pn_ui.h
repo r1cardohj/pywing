@@ -65,6 +65,23 @@ typedef struct PnUiColor {
   float a;
 } PnUiColor;
 
+typedef struct PnUiTheme {
+  uint32_t struct_size;
+  PnUiColor window_background;
+  PnUiColor surface_background;
+  PnUiColor input_background;
+  PnUiColor text_primary;
+  PnUiColor text_secondary;
+  PnUiColor accent;
+  PnUiColor border;
+  PnUiColor disabled_border;
+  PnUiColor selection_background;
+  PnUiColor scrollbar_thumb;
+  PnUiColor scrollbar_thumb_active;
+  float focus_ring_width;
+  float border_width;
+} PnUiTheme;
+
 typedef struct PnUiError {
   uint32_t struct_size;
   PnStatus code;
@@ -107,6 +124,7 @@ typedef enum PnUiInputType {
   PN_INPUT_COMPOSITION = 9,
   PN_INPUT_FOCUS_IN = 10,
   PN_INPUT_FOCUS_OUT = 11,
+  PN_INPUT_POINTER_LEAVE = 12,
 } PnUiInputType;
 
 typedef struct PnUiInputEvent {
@@ -142,6 +160,7 @@ typedef enum PnUiValueType {
   PN_VALUE_COLOR = 6,
   PN_VALUE_LENGTH = 7,
   PN_VALUE_INSETS = 8,
+  PN_VALUE_POINT = 9,
 } PnUiValueType;
 
 typedef struct PnUiValue {
@@ -163,6 +182,10 @@ typedef struct PnUiValue {
       float right;
       float bottom;
     } insets;
+    struct {
+      float x;
+      float y;
+    } point;
   } data;
 } PnUiValue;
 
@@ -175,6 +198,7 @@ typedef enum PnUiEventType {
   PN_EVENT_POINTER = 6,
   PN_EVENT_CANVAS_DIRTY = 7,
   PN_EVENT_ACCESSIBILITY_ACTION = 8,
+  PN_EVENT_SCROLL = 9,
 } PnUiEventType;
 
 typedef struct PnUiEvent {
@@ -248,6 +272,10 @@ typedef enum PnUiViewEventType {
 PN_EXPORT PnStatus PN_CALL pn_ui_set_view_callback(
     PnUiContext* context, PnUiViewCallback callback, void* user_data);
 PN_EXPORT PnStatus PN_CALL pn_ui_request_redraw(PnUiContext* context);
+
+PN_EXPORT void PN_CALL pn_ui_get_default_theme(PnUiTheme* out_theme);
+PN_EXPORT PnStatus PN_CALL pn_ui_set_theme(PnUiContext* context,
+                                           const PnUiTheme* theme);
 
 #ifdef __cplusplus
 }

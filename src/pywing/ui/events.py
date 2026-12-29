@@ -20,3 +20,9 @@ class KeyEvent:
     key: int
     modifiers: int
     repeat: bool = False
+
+
+@dataclass(frozen=True)
+class ScrollEvent:
+    x: float
+    y: float

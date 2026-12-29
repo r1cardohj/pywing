@@ -7,8 +7,9 @@ from typing import Any
 
 from pywing.ui import protocol as p
 from pywing.ui.elements import Element
-from pywing.ui.events import KeyEvent, UiEvent
+from pywing.ui.events import KeyEvent, ScrollEvent, UiEvent
 from pywing.ui.protocol import Transaction
+from pywing.ui.signal import as_binding
 from pywing.ui.structure import Branch, For, Show
 from pywing.ui.view import NativeView
 
@@ -47,8 +48,27 @@ class UiBuilder:
         self._structure_subscriptions: dict[int, Callable[[], None]] = {}
         self._pending_subscriptions: list[Callable[[], None]] = []
         self._closed = False
+        self._theme_subscription: Any = None
+
+    def set_theme(self, theme: Any) -> None:
+        setter = getattr(self._native, "set_theme", None)
+        if callable(setter):
+            setter(theme)
+            self._changed()
 
     def attach(self, view: NativeView) -> None:
+        set_theme = getattr(self._native, "set_theme", None)
+        if view.theme is not None and callable(set_theme):
+            binding = as_binding(view.theme)
+            if binding is not None:
+                set_theme(binding.value)
+                self._theme_subscription = binding.subscribe(
+                    lambda _value: self._post(
+                        lambda: self.set_theme(binding.value)
+                    )
+                )
+            else:
+                set_theme(view.theme)
         transaction = Transaction()
         root = self._build(view.build(), transaction)
         transaction.set_root_child(root)
@@ -168,6 +188,9 @@ class UiBuilder:
         transaction = Transaction()
         transaction.set_property(node, prop, binding.value)
         self._commit(transaction)
+        element = self._elements.get(node)
+        if element is not None:
+            element.properties[prop] = binding.value
 
     def _update_show(self, node: int) -> None:
         if self._closed:
@@ -348,9 +371,25 @@ class UiBuilder:
                         repeat=bool(raw & p.MOD_REPEAT),
                     )
                 )
+        elif event.type == p.EventType.SCROLL:
+            raw = event.value
+            x = float(getattr(raw, "x", 0.0))
+            y = float(getattr(raw, "y", 0.0))
+            scroll_x_signal = getattr(element, "scroll_x_signal", None)
+            scroll_y_signal = getattr(element, "scroll_y_signal", None)
+            if scroll_x_signal is not None:
+                scroll_x_signal.set(x)
+            if scroll_y_signal is not None:
+                scroll_y_signal.set(y)
+            handler = element.handlers.get("scroll")
+            if handler is not None:
+                handler(ScrollEvent(x, y))
 
     def close(self) -> None:
         self._closed = True
+        if self._theme_subscription is not None:
+            self._theme_subscription()
+            self._theme_subscription = None
         for unsubscribe in self._property_subscriptions.values():
             unsubscribe()
         for unsubscribe in self._structure_subscriptions.values():

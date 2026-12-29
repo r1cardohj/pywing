@@ -118,3 +118,26 @@ def test_non_text_focus_does_not_set_candidate_position(fake_imm) -> None:
     ime_controller = WindowsIme(7, EmptyContext(), scale=1.0)
     assert not ime_controller.position()
     assert fake_imm == []
+
+
+def test_button_focus_caret_rect_error_does_not_escape(fake_imm) -> None:
+    from pywing.ui.native import NativeUiError
+
+    class ButtonContext:
+        def focused_node(self) -> int:
+            return 42
+
+        def caret_rect(self, node: int) -> dict[str, float]:
+            raise NativeUiError("UI caret rect failed: node is not a text input")
+
+    ime_controller = WindowsIme(7, ButtonContext(), scale=1.0)
+    assert not ime_controller.position()
+    assert ime_controller.last_position is None
+    assert fake_imm == []
+    assert not ime_controller.handle_message(
+        ime.WM_IME_STARTCOMPOSITION,
+        0,
+        0,
+        lambda _text: None,
+        lambda _text, _cursor: None,
+    )

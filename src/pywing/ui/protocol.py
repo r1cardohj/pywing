@@ -15,6 +15,8 @@ class NodeKind(IntEnum):
     BUTTON = 3
     TEXT_INPUT = 4
     SCROLL = 5
+    FRAGMENT = 6
+    ICON = 7
 
 
 class OpCode(IntEnum):
@@ -37,6 +39,7 @@ class ValueType(IntEnum):
     COLOR = 6
     LENGTH = 7
     INSETS = 8
+    POINT = 9
 
 
 class LengthKind(IntEnum):
@@ -55,6 +58,8 @@ class EventType(IntEnum):
     KEY = 5
     POINTER = 6
     CANVAS_DIRTY = 7
+    ACCESSIBILITY_ACTION = 8
+    SCROLL = 9
 
 
 EVENT_CLICK = 1 << 0
@@ -62,6 +67,7 @@ EVENT_CHANGE = 1 << 1
 EVENT_SUBMIT = 1 << 2
 EVENT_FOCUS_CHANGED = 1 << 3
 EVENT_KEY = 1 << 4
+EVENT_SCROLL = 1 << 6
 
 MOD_SHIFT = 1
 MOD_CTRL = 2
@@ -88,17 +94,32 @@ PROP_FLEX_BASIS = 0x010E
 PROP_ALIGN_SELF = 0x010F
 PROP_WRAP = 0x0110
 PROP_ALIGN_CONTENT = 0x0111
+PROP_Z_INDEX = 0x0112
+PROP_OVERLAY = 0x0113
+PROP_X = 0x0114
+PROP_Y = 0x0115
 PROP_COLOR = 0x0200
 PROP_BACKGROUND = 0x0201
 PROP_RADIUS = 0x0202
+PROP_BORDER_COLOR = 0x0203
+PROP_BORDER_WIDTH = 0x0204
 PROP_TEXT = 0x0300
 PROP_FONT_SIZE = 0x0301
 PROP_PLACEHOLDER = 0x0302
+PROP_TEXT_ALIGN = 0x0303
+PROP_TEXT_WRAP = 0x0304
+PROP_ELLIPSIS = 0x0305
+PROP_LINE_HEIGHT = 0x0306
+PROP_TEXT_VALIGN = 0x0307
+PROP_ICON = 0x0400
+PROP_ICON_SIZE = 0x0401
 PROP_EVENT_MASK = 0x0500
 PROP_FOCUSABLE = 0x0501
 PROP_READ_ONLY = 0x0502
 PROP_SCROLL_AXIS = 0x0600
 PROP_SHOW_SCROLLBAR = 0x0601
+PROP_SCROLL_X = 0x0602
+PROP_SCROLL_Y = 0x0603
 
 SCROLL_VERTICAL = 0
 SCROLL_HORIZONTAL = 1
@@ -123,6 +144,12 @@ SPACE_BETWEEN = 3
 SPACE_AROUND = 4
 SPACE_EVENLY = 5
 ALIGN_CONTENT_STRETCH = 6
+
+
+@dataclass(frozen=True)
+class Point:
+    x: float
+    y: float
 
 
 @dataclass(frozen=True)
@@ -253,6 +280,8 @@ class Transaction:
             return struct.pack("<I4f", ValueType.COLOR, value.r, value.g, value.b, value.a)
         if isinstance(value, Length):
             return struct.pack("<IIf", ValueType.LENGTH, value.kind, value.value)
+        if isinstance(value, Point):
+            return struct.pack("<I2f", ValueType.POINT, value.x, value.y)
         if isinstance(value, Insets):
             return struct.pack(
                 "<I4f",

@@ -2,6 +2,8 @@
 
 #include "png_writer.h"
 
+#include "text_layout_utils.h"
+
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -114,6 +116,10 @@ PnStatus Win32Renderer::initialize(uint32_t width_px, uint32_t height_px, float 
   ComPtr<IDXGIDevice> dxgi_device;
   hr = d3d_device_.As(&dxgi_device);
   if (FAILED(hr)) return hr;
+  ComPtr<IDXGIDevice1> dxgi_device1;
+  if (SUCCEEDED(d3d_device_.As(&dxgi_device1))) {
+    dxgi_device1->SetMaximumFrameLatency(1);
+  }
   ComPtr<IDXGIAdapter> adapter;
   hr = dxgi_device->GetAdapter(adapter.GetAddressOf());
   if (FAILED(hr)) return hr;
@@ -146,6 +152,15 @@ PnStatus Win32Renderer::initialize(uint32_t width_px, uint32_t height_px, float 
                                            brush_.GetAddressOf());
   if (FAILED(hr)) return hr;
   trace_native("d2d-context-and-brush-ready");
+  D2D1_STROKE_STYLE_PROPERTIES stroke_props = D2D1::StrokeStyleProperties(
+      D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+      D2D1_LINE_JOIN_ROUND, 10.0f, D2D1_DASH_STYLE_SOLID, 0.0f);
+  ComPtr<ID2D1Factory> context_factory;
+  d2d_context_->GetFactory(context_factory.GetAddressOf());
+  if (context_factory) {
+    context_factory->CreateStrokeStyle(
+        stroke_props, nullptr, 0, stroke_style_.GetAddressOf());
+  }
   PnStatus target_status = resize(width_px, height_px, scale);
   trace_native("d3d-initialize-complete");
   return target_status;
@@ -182,33 +197,324 @@ PnStatus Win32Renderer::resize(uint32_t width_px, uint32_t height_px, float scal
   return status;
 }
 
-IDWriteTextFormat* Win32Renderer::text_format(float font_size) {
-  int key = static_cast<int>(std::round(std::clamp(font_size, 1.0f, 512.0f) * 10));
+IDWriteTextFormat* Win32Renderer::text_format(float font_size, bool wrap,
+                                              float line_height) {
+  FormatKey key{static_cast<int>(std::round(std::clamp(font_size, 1.0f, 512.0f) * 10)),
+                static_cast<int>(std::round(line_height * 10.0f)), wrap};
   auto it = formats_.find(key);
   if (it != formats_.end()) return it->second.Get();
   ComPtr<IDWriteTextFormat> format;
   HRESULT hr = dwrite_factory_->CreateTextFormat(
       L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-      DWRITE_FONT_STRETCH_NORMAL, key / 10.0f, L"en-us", format.GetAddressOf());
+      DWRITE_FONT_STRETCH_NORMAL, key.size_key / 10.0f, L"en-us", format.GetAddressOf());
   if (FAILED(hr)) return nullptr;
-  format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+  format->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+  if (line_height > 0.0f) {
+    format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, line_height,
+                           line_height * 0.8f);
+  }
   auto [inserted, ok] = formats_.emplace(key, format);
   return inserted->second.Get();
 }
 
+namespace {
+DWRITE_TEXT_ALIGNMENT dwrite_align(uint32_t align) {
+  if (align == 1) return DWRITE_TEXT_ALIGNMENT_CENTER;
+  if (align == 2) return DWRITE_TEXT_ALIGNMENT_TRAILING;
+  return DWRITE_TEXT_ALIGNMENT_LEADING;
+}
+
+std::vector<size_t> utf8_boundaries(const std::string& text) {
+  std::vector<size_t> result;
+  for (size_t i = 0; i <= text.size(); ++i) {
+    if (i == text.size() || (static_cast<unsigned char>(text[i]) & 0xC0) != 0x80) {
+      result.push_back(i);
+    }
+  }
+  return result;
+}
+}  // namespace
+
+Win32Renderer::CachedLayout Win32Renderer::layout_entry(
+    const std::string& text, const TextOptions& options, float max_width) {
+  bool fixed_width = options.wrap || options.ellipsis || options.align != 0;
+  float width = std::max(1.0f, max_width);
+  float layout_box_width = fixed_width ? width : 1000000.0f;
+  LayoutKey key{text, std::round(options.font_size * 10.0f) / 10.0f,
+                std::round(options.line_height * 10.0f) / 10.0f,
+                fixed_width ? std::round(width * 4.0f) / 4.0f : 0.0f,
+                options.align, options.wrap, options.ellipsis,
+                options.max_lines};
+  auto cached = text_layouts_.find(key);
+  if (cached != text_layouts_.end()) return cached->second;
+
+  auto make_layout = [&](const std::string& content) -> ComPtr<IDWriteTextLayout> {
+    ComPtr<IDWriteTextLayout> layout;
+    IDWriteTextFormat* format = text_format(options.font_size, options.wrap,
+                                            options.line_height);
+    if (!format) return nullptr;
+    std::wstring wide = widen(content);
+    if (FAILED(dwrite_factory_->CreateTextLayout(
+            wide.data(), static_cast<UINT32>(wide.size()), format, layout_box_width, 100000.0f,
+            layout.GetAddressOf()))) {
+      return nullptr;
+    }
+    layout->SetTextAlignment(dwrite_align(options.align));
+    layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    return layout;
+  };
+
+  CachedLayout entry;
+  std::string layout_text = text;
+  size_t byte_limit = text.size();
+  ComPtr<IDWriteTextLayout> layout = make_layout(layout_text);
+
+  auto line_count_for = [](IDWriteTextLayout* l) -> UINT32 {
+    UINT32 count = 0;
+    l->GetLineMetrics(nullptr, 0, &count);
+    return count;
+  };
+  auto measure_width = [&](const std::string& content) -> float {
+    IDWriteTextFormat* format = text_format(options.font_size, false, 0);
+    if (!format) return 0;
+    std::wstring wide = widen(content);
+    ComPtr<IDWriteTextLayout> temp;
+    if (FAILED(dwrite_factory_->CreateTextLayout(
+            wide.data(), static_cast<UINT32>(wide.size()), format, 1000000.0f,
+            4096.0f, temp.GetAddressOf()))) {
+      return 0;
+    }
+    DWRITE_TEXT_METRICS m{};
+    temp->GetMetrics(&m);
+    return m.widthIncludingTrailingWhitespace;
+  };
+
+  if (layout && options.ellipsis) {
+    UINT32 lines = line_count_for(layout.Get());
+    bool truncated_lines = options.max_lines > 0 && lines > options.max_lines;
+    DWRITE_TEXT_METRICS initial_metrics{};
+    layout->GetMetrics(&initial_metrics);
+    bool too_wide =
+        !options.wrap && initial_metrics.widthIncludingTrailingWhitespace > width + 0.5f;
+    if (too_wide || truncated_lines) {
+      size_t candidate_end = text.size();
+      if (truncated_lines) {
+        UINT32 visible_lines = options.max_lines;
+        std::vector<DWRITE_LINE_METRICS> metrics(lines);
+        UINT32 fetched = lines;
+        layout->GetLineMetrics(metrics.data(), lines, &fetched);
+        size_t u16_end = 0;
+        for (UINT32 i = 0; i < visible_lines && i < fetched; ++i) {
+          u16_end += metrics[i].length;
+          if (i + 1 == visible_lines) u16_end -= metrics[i].newlineLength;
+        }
+        candidate_end = utf16_to_utf8_offset(text, u16_end);
+      }
+      std::vector<size_t> boundaries = utf8_boundaries(text);
+      size_t hi_idx = 0;
+      for (size_t i = 0; i < boundaries.size(); ++i) {
+        if (boundaries[i] <= candidate_end) hi_idx = i;
+      }
+      size_t best = 0;
+      size_t low = 0, high = hi_idx;
+      while (low <= high) {
+        size_t mid = (low + high) / 2;
+        size_t candidate_byte = boundaries[mid];
+        std::string candidate = text.substr(0, candidate_byte) + "\xE2\x80\xA6";
+        if (measure_width(candidate) <= width + 0.25f) {
+          best = candidate_byte;
+          if (mid == hi_idx) break;
+          low = mid + 1;
+        } else {
+          if (mid == 0) break;
+          high = mid - 1;
+        }
+      }
+      if (best < candidate_end) {
+        byte_limit = best;
+        layout_text = text.substr(0, best) + "\xE2\x80\xA6";
+        layout = make_layout(layout_text);
+      }
+    }
+  }
+
+  entry.layout = layout;
+  entry.byte_limit = byte_limit;
+  if (layout) {
+    DWRITE_TEXT_METRICS m{};
+    layout->GetMetrics(&m);
+    UINT32 lines = line_count_for(layout.Get());
+    float height = m.height;
+    if (options.max_lines > 0 && lines > options.max_lines) {
+      std::vector<DWRITE_LINE_METRICS> metrics(lines);
+      UINT32 fetched = lines;
+      layout->GetLineMetrics(metrics.data(), lines, &fetched);
+      float sum_h = 0;
+      for (UINT32 i = 0; i < options.max_lines && i < fetched; ++i) sum_h += metrics[i].height;
+      height = sum_h;
+    }
+    entry.size = Size{options.wrap ? std::min(m.width, width) : m.widthIncludingTrailingWhitespace,
+                      std::max(height, options.font_size)};
+  } else {
+    entry.size = Size{0, options.font_size * 1.2f};
+  }
+  if (text_layouts_.size() >= 8192) text_layouts_.clear();
+  auto [it, inserted] = text_layouts_.emplace(std::move(key), std::move(entry));
+  (void)inserted;
+  return it->second;
+}
+
+float Win32Renderer::layout_origin_y(const CachedLayout& entry, const Rect& rect,
+                                     const TextOptions& options) const {
+  if (options.valign == 1) return (rect.height - entry.size.height) * 0.5f;
+  return 0.0f;
+}
+
+Size Win32Renderer::measure_text_layout(const std::string& text,
+                                        const TextOptions& options, float max_width) {
+  return layout_entry(text, options, max_width).size;
+}
+
 Size Win32Renderer::measure_text(const std::string& text, float font_size,
                                  float max_width) {
-  IDWriteTextFormat* format = text_format(font_size);
-  if (!format) return Size{0, font_size * 1.2f};
-  std::wstring wide = widen(text);
-  ComPtr<IDWriteTextLayout> layout;
-  HRESULT hr = dwrite_factory_->CreateTextLayout(
-      wide.data(), static_cast<UINT32>(wide.size()), format,
-      std::max(1.0f, max_width), 4096.0f, layout.GetAddressOf());
-  if (FAILED(hr)) return Size{0, font_size * 1.2f};
-  DWRITE_TEXT_METRICS metrics{};
-  if (FAILED(layout->GetMetrics(&metrics))) return Size{0, font_size * 1.2f};
-  return Size{metrics.widthIncludingTrailingWhitespace, std::max(metrics.height, font_size)};
+  TextOptions options;
+  options.font_size = font_size;
+  return measure_text_layout(text, options, max_width);
+}
+
+void Win32Renderer::draw_text_layout(const std::string& text, const Rect& rect,
+                                     const TextOptions& options,
+                                     const Color& color) {
+  if (rect.width <= 0 || rect.height <= 0 || text.empty()) return;
+  CachedLayout entry = layout_entry(text, options, rect.width);
+  if (!entry.layout) return;
+  float origin_y = layout_origin_y(entry, rect, options);
+  set_brush(color);
+  push_clip(rect);
+  d2d_context_->DrawTextLayout(D2D1::Point2F(rect.x, rect.y + origin_y),
+                               entry.layout.Get(), brush_.Get(),
+                               D2D1_DRAW_TEXT_OPTIONS_NONE);
+  pop_clip();
+}
+
+void Win32Renderer::draw_text(const std::string& text, const Rect& rect,
+                              float font_size, const Color& color, bool centered) {
+  TextOptions options;
+  options.font_size = font_size;
+  options.align = centered ? 1 : 0;
+  options.valign = centered ? 1 : 0;
+  draw_text_layout(text, rect, options, color);
+}
+
+Rect Win32Renderer::text_caret_rect(const std::string& text, const Rect& rect,
+                                    const TextOptions& options, size_t byte_offset) {
+  CachedLayout entry = layout_entry(text, options, rect.width);
+  if (!entry.layout) return Rect{rect.x, rect.y, 1.0f, options.font_size * 1.2f};
+  size_t clamped_byte = std::min(byte_offset, entry.byte_limit);
+  UINT32 u16_pos = static_cast<UINT32>(
+      utf8_to_utf16_offset(text, clamped_byte));
+  float x = 0, y = 0;
+  DWRITE_HIT_TEST_METRICS hit{};
+  if (FAILED(entry.layout->HitTestTextPosition(u16_pos, FALSE, &x, &y, &hit))) {
+    return Rect{rect.x, rect.y, 1.0f, options.font_size * 1.2f};
+  }
+  float origin_y = layout_origin_y(entry, rect, options);
+  return Rect{rect.x + x, rect.y + origin_y + hit.top, 1.0f,
+              std::max(hit.height, options.font_size)};
+}
+
+size_t Win32Renderer::hit_test_text_position(const std::string& text,
+                                             const Rect& rect,
+                                             const TextOptions& options, float x,
+                                             float y) {
+  CachedLayout entry = layout_entry(text, options, rect.width);
+  if (!entry.layout) return 0;
+  float origin_y = layout_origin_y(entry, rect, options);
+  BOOL trailing = FALSE;
+  BOOL inside = FALSE;
+  DWRITE_HIT_TEST_METRICS hit{};
+  if (FAILED(entry.layout->HitTestPoint(x - rect.x, y - rect.y - origin_y, &trailing,
+                                        &inside, &hit))) {
+    return 0;
+  }
+  size_t u16_pos = static_cast<size_t>(hit.textPosition) + (trailing ? 1 : 0);
+  size_t total_u16 = utf8_to_utf16_offset(text, text.size());
+  if (u16_pos > total_u16) u16_pos = total_u16;
+  size_t byte_offset = utf16_to_utf8_offset(text, u16_pos);
+  if (byte_offset > entry.byte_limit) byte_offset = entry.byte_limit;
+  return std::min(byte_offset, text.size());
+}
+
+std::vector<Rect> Win32Renderer::text_selection_rects(
+    const std::string& text, const Rect& rect, const TextOptions& options,
+    size_t start_byte, size_t end_byte) {
+  if (end_byte <= start_byte) return {};
+  CachedLayout entry = layout_entry(text, options, rect.width);
+  if (!entry.layout) return {};
+  size_t s = std::min({start_byte, end_byte, entry.byte_limit});
+  size_t e = std::min(end_byte, entry.byte_limit);
+  if (e <= s) return {};
+  UINT32 u16_start = static_cast<UINT32>(utf8_to_utf16_offset(text, s));
+  UINT32 u16_end = static_cast<UINT32>(utf8_to_utf16_offset(text, e));
+  UINT32 range_count = 0;
+  entry.layout->HitTestTextRange(u16_start, u16_end - u16_start, 0, 0, nullptr, 0,
+                                 &range_count);
+  if (range_count == 0) return {};
+  std::vector<DWRITE_HIT_TEST_METRICS> hits(range_count);
+  if (FAILED(entry.layout->HitTestTextRange(u16_start, u16_end - u16_start, 0, 0,
+                                            hits.data(), range_count, &range_count))) {
+    return {};
+  }
+  float origin_y = layout_origin_y(entry, rect, options);
+  std::vector<Rect> result;
+  for (UINT32 i = 0; i < range_count; ++i) {
+    result.push_back(Rect{rect.x + hits[i].left, rect.y + origin_y + hits[i].top,
+                         hits[i].width, hits[i].height});
+  }
+  return result;
+}
+
+void Win32Renderer::stroke_rect(const Rect& rect, const Color& color, float radius,
+                                float stroke_width) {
+  if (rect.width <= 0 || rect.height <= 0 || stroke_width <= 0) return;
+  float w = std::min(stroke_width, std::min(rect.width, rect.height) * 0.5f);
+  float inset = w * 0.5f;
+  D2D1_ROUNDED_RECT rounded{d2d_rect(Rect{rect.x + inset, rect.y + inset,
+                                         rect.width - w, rect.height - w}),
+                            std::max(0.0f, radius - inset),
+                            std::max(0.0f, radius - inset)};
+  set_brush(color);
+  d2d_context_->DrawRoundedRectangle(rounded, brush_.Get(), w);
+}
+
+void Win32Renderer::fill_ellipse(const Rect& rect, const Color& color) {
+  if (rect.width <= 0 || rect.height <= 0) return;
+  D2D1_ELLIPSE ellipse{rect.x + rect.width * 0.5f, rect.y + rect.height * 0.5f,
+                       rect.width * 0.5f, rect.height * 0.5f};
+  set_brush(color);
+  d2d_context_->FillEllipse(ellipse, brush_.Get());
+}
+
+void Win32Renderer::stroke_ellipse(const Rect& rect, const Color& color,
+                                   float stroke_width) {
+  if (rect.width <= 0 || rect.height <= 0 || stroke_width <= 0) return;
+  float w = std::min(stroke_width, std::min(rect.width, rect.height) * 0.5f);
+  D2D1_ELLIPSE ellipse{rect.x + rect.width * 0.5f, rect.y + rect.height * 0.5f,
+                       std::max(0.0f, rect.width * 0.5f - w * 0.5f),
+                       std::max(0.0f, rect.height * 0.5f - w * 0.5f)};
+  set_brush(color);
+  d2d_context_->DrawEllipse(ellipse, brush_.Get(), w);
+}
+
+void Win32Renderer::draw_polyline(const std::vector<float>& points,
+                                  const Color& color, float stroke_width) {
+  if (points.size() < 4 || stroke_width <= 0) return;
+  set_brush(color);
+  for (size_t i = 0; i + 3 < points.size(); i += 2) {
+    d2d_context_->DrawLine(D2D1::Point2F(points[i], points[i + 1]),
+                           D2D1::Point2F(points[i + 2], points[i + 3]),
+                           brush_.Get(), stroke_width, stroke_style_.Get());
+  }
 }
 
 void Win32Renderer::set_brush(const Color& color) {
@@ -243,26 +549,6 @@ void Win32Renderer::fill_rect(const Rect& rect, const Color& color, float radius
   }
 }
 
-void Win32Renderer::draw_text(const std::string& text, const Rect& rect,
-                              float font_size, const Color& color, bool centered) {
-  if (rect.width <= 0 || rect.height <= 0) return;
-  IDWriteTextFormat* format = text_format(font_size);
-  if (!format) return;
-  format->SetTextAlignment(centered ? DWRITE_TEXT_ALIGNMENT_CENTER
-                                    : DWRITE_TEXT_ALIGNMENT_LEADING);
-  format->SetParagraphAlignment(centered ? DWRITE_PARAGRAPH_ALIGNMENT_CENTER
-                                         : DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-  std::wstring wide = widen(text);
-  ComPtr<IDWriteTextLayout> layout;
-  HRESULT hr = dwrite_factory_->CreateTextLayout(
-      wide.data(), static_cast<UINT32>(wide.size()), format, rect.width, rect.height,
-      layout.GetAddressOf());
-  if (FAILED(hr)) return;
-  set_brush(color);
-  d2d_context_->DrawTextLayout(D2D1::Point2F(rect.x, rect.y), layout.Get(), brush_.Get(),
-                               D2D1_DRAW_TEXT_OPTIONS_CLIP);
-}
-
 void Win32Renderer::push_clip(const Rect& rect) {
   d2d_context_->PushAxisAlignedClip(d2d_rect(rect), D2D1_ANTIALIAS_MODE_ALIASED);
   ++clip_depth_;
@@ -275,8 +561,18 @@ void Win32Renderer::pop_clip() {
   }
 }
 
+namespace {
+bool open_clipboard_with_retry(HWND hwnd) {
+  for (int attempt = 0; attempt < 6; ++attempt) {
+    if (OpenClipboard(hwnd)) return true;
+    Sleep(5);
+  }
+  return false;
+}
+}  // namespace
+
 std::string Win32Renderer::clipboard_text() {
-  if (!OpenClipboard(hwnd_)) return {};
+  if (!open_clipboard_with_retry(hwnd_)) return {};
   HANDLE data = GetClipboardData(CF_UNICODETEXT);
   std::wstring wide;
   if (data) {
@@ -298,7 +594,7 @@ std::string Win32Renderer::clipboard_text() {
 }
 
 void Win32Renderer::set_clipboard_text(const std::string& text) {
-  if (!OpenClipboard(hwnd_)) return;
+  if (!open_clipboard_with_retry(hwnd_)) return;
   EmptyClipboard();
   if (!text.empty()) {
     std::wstring wide = widen(text);
@@ -328,7 +624,7 @@ PnStatus Win32Renderer::end_frame() {
     return PN_E_DEVICE_LOST;
   }
   if (FAILED(hr)) return hr;
-  hr = swap_chain_->Present(1, 0);
+  hr = swap_chain_->Present(0, 0);
   if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
     return PN_E_DEVICE_LOST;
   }

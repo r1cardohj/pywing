@@ -14,7 +14,11 @@ from pywing.automation_driver import (
     unregister_automation_driver,
 )
 from pywing.platforms.win.ime import WindowsIme
-from pywing.platforms.win.native_ui import NativeUi, NativeUiContext
+from pywing.platforms.win.native_ui import (
+    POINTER_LEAVE,
+    NativeUi,
+    NativeUiContext,
+)
 from pywing.startup_trace import trace as _trace
 from pywing.ui.builder import UiBuilder
 from pywing.ui.view import NativeView
@@ -37,8 +41,25 @@ FEEDBACK_CAPTURE_POINTER = 1 << 3
 FEEDBACK_RELEASE_POINTER = 1 << 4
 
 WM_MOUSEHWHEEL = 0x020E
+WM_MOUSELEAVE = getattr(win32con, "WM_MOUSELEAVE", 0x02A3)
+_TME_LEAVE = 0x00000002
+
+
+class _TrackMouseEvent(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", ctypes.c_uint32),
+        ("dwFlags", ctypes.c_uint32),
+        ("hwndTrack", ctypes.c_void_p),
+        ("dwHoverTime", ctypes.c_uint32),
+    ]
+
 
 _user32 = ctypes.windll.user32
+_track_mouse_event = getattr(_user32, "TrackMouseEvent", None)
+if _track_mouse_event is not None:
+    _track_mouse_event.argtypes = [ctypes.POINTER(_TrackMouseEvent)]
+    _track_mouse_event.restype = ctypes.c_bool
+
 _get_dpi_for_window = getattr(_user32, "GetDpiForWindow", None)
 if _get_dpi_for_window is not None:
     _get_dpi_for_window.argtypes = [ctypes.c_void_p]
@@ -75,6 +96,7 @@ class NativeUiBackend:
         )
         _trace("native-backend-context-ready")
         self._high_surrogate: int | None = None
+        self._tracking_mouse_leave = False
         self.ime = WindowsIme(hwnd, self.context, self.scale)
         self.builder = UiBuilder(
             self.context,
@@ -105,6 +127,7 @@ class NativeUiBackend:
             return
         self.scale = _scale(self.hwnd)
         self.ime.scale = self.scale
+        self.ime._last_rect = None
         self.context.resize(max(1, width), max(1, height), self.scale)
         _trace("native-backend-resize-complete")
         self.ime.position()
@@ -120,7 +143,14 @@ class NativeUiBackend:
         }
         if message == win32con.WM_CAPTURECHANGED:
             feedback = self.context.pointer(POINTER_CANCEL, 0, 0)
+        elif message == WM_MOUSELEAVE:
+            self._tracking_mouse_leave = False
+            feedback = self.context.pointer(POINTER_LEAVE, 0.0, 0.0)
+        elif message in (win32con.WM_SETFOCUS, win32con.WM_KILLFOCUS):
+            feedback = self.context.focus(message == win32con.WM_SETFOCUS)
         elif message in event_types:
+            if message == win32con.WM_MOUSEMOVE:
+                self._track_leave()
             if message == win32con.WM_LBUTTONDOWN:
                 try:
                     win32gui.SetFocus(self.hwnd)
@@ -133,6 +163,8 @@ class NativeUiBackend:
                 1 if message in (win32con.WM_LBUTTONDOWN, win32con.WM_LBUTTONUP) else 0,
             )
         elif message in (win32con.WM_KEYDOWN, win32con.WM_KEYUP):
+            if getattr(self.ime, "composing", False):
+                return False
             modifiers = self._modifiers(repeat=bool(lparam & (1 << 30)))
             feedback = self.context.key(
                 int(wparam), modifiers, down=message == win32con.WM_KEYDOWN
@@ -187,7 +219,21 @@ class NativeUiBackend:
         if feedback.flags & FEEDBACK_NEEDS_FRAME:
             self.invalidate()
         self.ime.position()
+        if message in (win32con.WM_SETFOCUS, win32con.WM_KILLFOCUS):
+            return False
         return bool(feedback.flags & FEEDBACK_HANDLED)
+
+    def _track_leave(self) -> None:
+        if getattr(self, "_tracking_mouse_leave", False) or _track_mouse_event is None:
+            return
+        track = _TrackMouseEvent(
+            cbSize=ctypes.sizeof(_TrackMouseEvent),
+            dwFlags=_TME_LEAVE,
+            hwndTrack=self.hwnd,
+            dwHoverTime=0,
+        )
+        if _track_mouse_event(ctypes.byref(track)):
+            self._tracking_mouse_leave = True
 
     @staticmethod
     def _modifiers(*, repeat: bool = False) -> int:

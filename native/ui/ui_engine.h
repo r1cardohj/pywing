@@ -51,6 +51,8 @@ struct Value {
   Color color;
   Length length;
   Insets insets;
+  float point_x = 0;
+  float point_y = 0;
 };
 
 struct TextSnapshot {
@@ -84,7 +86,33 @@ struct Node {
   Size measured;
 };
 
+struct TextOptions {
+  float font_size = 16.0f;
+  float line_height = 0.0f;
+  uint32_t align = 0;    // 0 = left, 1 = center, 2 = right
+  uint32_t valign = 0;   // 0 = top, 1 = center
+  bool wrap = false;
+  bool ellipsis = false;
+  uint32_t max_lines = 0;  // 0 = unlimited
+};
+
 class Engine;
+
+struct ThemeColors {
+  Color window_background;
+  Color surface_background;
+  Color input_background;
+  Color text_primary;
+  Color text_secondary;
+  Color accent;
+  Color border;
+  Color disabled_border;
+  Color selection_background;
+  Color scrollbar_thumb;
+  Color scrollbar_thumb_active;
+  float focus_ring_width = 2.0f;
+  float border_width = 1.0f;
+};
 
 class Renderer {
  public:
@@ -98,6 +126,27 @@ class Renderer {
   virtual void fill_rect(const Rect& rect, const Color& color, float radius) = 0;
   virtual void draw_text(const std::string& text, const Rect& rect, float font_size,
                          const Color& color, bool centered) = 0;
+  virtual Size measure_text_layout(const std::string& text,
+                                   const TextOptions& options, float max_width);
+  virtual void draw_text_layout(const std::string& text, const Rect& rect,
+                                const TextOptions& options,
+                                const Color& color);
+  virtual Rect text_caret_rect(const std::string& text, const Rect& rect,
+                               const TextOptions& options, size_t byte_offset);
+  virtual size_t hit_test_text_position(const std::string& text,
+                                        const Rect& rect,
+                                        const TextOptions& options, float x,
+                                        float y);
+  virtual std::vector<Rect> text_selection_rects(
+      const std::string& text, const Rect& rect, const TextOptions& options,
+      size_t start_byte, size_t end_byte);
+  virtual void stroke_rect(const Rect& rect, const Color& color, float radius,
+                           float stroke_width);
+  virtual void fill_ellipse(const Rect& rect, const Color& color);
+  virtual void stroke_ellipse(const Rect& rect, const Color& color,
+                              float stroke_width);
+  virtual void draw_polyline(const std::vector<float>& points,
+                             const Color& color, float stroke_width);
   virtual void push_clip(const Rect& rect) { (void)rect; }
   virtual void pop_clip() {}
   virtual std::string clipboard_text() { return {}; }
@@ -117,8 +166,7 @@ struct EventData {
   PnNodeId node = 0;
   uint64_t sequence = 0;
   uint32_t detail = 0;
-  std::string text;
-  uint32_t modifiers = 0;
+  Value value;
 };
 
 class Engine {
@@ -132,6 +180,8 @@ class Engine {
   PnStatus input(const PnUiInputEvent* event, PnUiFeedback* feedback,
                  PnUiError* error);
   PnStatus frame(PnUiFrameResult* result, PnUiError* error);
+  void set_theme(const PnUiTheme& theme);
+  static PnUiTheme default_theme();
   bool next_event(EventData* event);
   PnStatus node_bounds(PnNodeId id, PnUiRect* out, PnUiError* error);
   PnNodeId focused_node() const { return focused_; }
@@ -143,22 +193,36 @@ class Engine {
   void layout();
   Size measure(Node& node, float available_width, float available_height);
   void arrange(Node& node, const Rect& bounds);
-  void paint(Node& node);
+  void paint(Node& node, const Rect& clip, bool overlay_pass = false);
+  void paint_icon(const Node& node);
   void paint_scrollbars(Node& node, const Rect& inner);
+  std::vector<Node*> ordered_children(Node& node, bool descending = false);
+  void arrange_overlays(Node& node);
+  void collect_overlay_roots(Node& node, std::vector<Node*>* out);
+  void layout_children(Node& parent, std::vector<Node*>* out);
+  void sync_fragment_bounds(Node& node);
+  bool set_scroll_offset(Node& node, float x, float y, PnUiFeedback* feedback = nullptr);
+  void emit_scroll(Node& node);
   bool scrollbar_parts(const Node& node, const Rect& inner, Rect* v_thumb,
                        Rect* h_thumb) const;
   void update_bar_hover(float x, float y);
   Node* scrollbar_hit(Node& node, float x, float y, const Rect& clip,
-                      bool* vertical, Rect* out_thumb, Rect* out_inner);
+                      bool* vertical, Rect* out_thumb, Rect* out_inner,
+                      bool include_overlays = false);
   void arrange_scroll(Node& node, const Rect& bounds);
   Size measure_scroll_content(Node& node, float viewport_w, float viewport_h);
-  bool scroll_wheel(Node& node, float x, float y, const Rect& clip, float dx, float dy);
+  bool scroll_wheel(Node& node, float x, float y, const Rect& clip, float dx,
+                    float dy, bool include_overlays = false);
   Node* find(PnNodeId id);
   const Node* find(PnNodeId id) const;
   Node* hit_test(float x, float y);
-  Node* hit_test(Node& node, float x, float y, const Rect& clip);
+  Node* hit_test(Node& node, float x, float y, const Rect& clip,
+                 bool include_overlays = false);
+  TextOptions text_options_for(const Node& node, bool button_like = false) const;
   bool is_button(const Node* node) const;
+  bool is_enabled(const Node* node) const;
   bool is_focusable(const Node* node) const;
+  void prune_interaction_state();
   void set_focus(PnNodeId id);
   void focus_next(int direction);
   void collect_focusable(PnNodeId id, std::vector<PnNodeId>* nodes) const;
@@ -175,6 +239,7 @@ class Engine {
   void collect_subtree(PnNodeId id, std::vector<PnNodeId>* ids) const;
 
   Renderer* renderer_;
+  ThemeColors theme_;
   std::unordered_map<PnNodeId, Node> nodes_;
   PnNodeId root_child_ = 0;
   uint32_t width_px_ = 1;
@@ -182,6 +247,7 @@ class Engine {
   float scale_ = 1;
   bool layout_dirty_ = true;
   bool paint_dirty_ = true;
+  bool window_focused_ = true;
   PnNodeId hovered_ = 0;
   PnNodeId pressed_ = 0;
   PnNodeId selecting_ = 0;

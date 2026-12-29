@@ -28,7 +28,7 @@ def test_native_ui_config_skips_frontend_requirements(tmp_path: Path) -> None:
 
 
 def test_native_examples_are_marked_native_ui() -> None:
-    for name in ("native-counter", "native-greeting", "native-gallery"):
+    for name in ("native-counter", "native-greeting", "native-gallery", "native-showcase"):
         project = load_project(Path("examples") / name)
         assert project.is_native_ui
         assert not project.uses_dev_server

@@ -1,5 +1,7 @@
 #include "ui_engine.h"
 
+#include "text_layout_utils.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -16,14 +18,19 @@ constexpr uint32_t kText = 2;
 constexpr uint32_t kButton = 3;
 constexpr uint32_t kTextInput = 4;
 constexpr uint32_t kScroll = 5;
+constexpr uint32_t kFragment = 6;
+constexpr uint32_t kIcon = 7;
 constexpr uint32_t kEventClick = 1 << 0;
 constexpr uint32_t kEventChange = 1 << 1;
 constexpr uint32_t kEventSubmit = 1 << 2;
 constexpr uint32_t kEventFocus = 1 << 3;
 constexpr uint32_t kEventKey = 1 << 4;
+constexpr uint32_t kEventPointer = 1 << 5;
+constexpr uint32_t kEventScroll = 1 << 6;
 
 constexpr uint32_t kModShift = 1 << 0;
 constexpr uint32_t kModCtrl = 1 << 1;
+constexpr uint32_t kModRepeat = 1 << 20;
 
 constexpr uint32_t kPropVisible = 0x0001;
 constexpr uint32_t kPropEnabled = 0x0002;
@@ -45,16 +52,31 @@ constexpr uint32_t kPropFlexBasis = 0x010E;
 constexpr uint32_t kPropAlignSelf = 0x010F;
 constexpr uint32_t kPropWrap = 0x0110;
 constexpr uint32_t kPropAlignContent = 0x0111;
+constexpr uint32_t kPropZIndex = 0x0112;
+constexpr uint32_t kPropOverlay = 0x0113;
+constexpr uint32_t kPropX = 0x0114;
+constexpr uint32_t kPropY = 0x0115;
 constexpr uint32_t kPropColor = 0x0200;
 constexpr uint32_t kPropBackground = 0x0201;
 constexpr uint32_t kPropRadius = 0x0202;
+constexpr uint32_t kPropBorderColor = 0x0203;
+constexpr uint32_t kPropBorderWidth = 0x0204;
 constexpr uint32_t kPropText = 0x0300;
 constexpr uint32_t kPropFontSize = 0x0301;
 constexpr uint32_t kPropPlaceholder = 0x0302;
+constexpr uint32_t kPropTextAlign = 0x0303;
+constexpr uint32_t kPropTextWrap = 0x0304;
+constexpr uint32_t kPropEllipsis = 0x0305;
+constexpr uint32_t kPropLineHeight = 0x0306;
+constexpr uint32_t kPropTextValign = 0x0307;
+constexpr uint32_t kPropIcon = 0x0400;
+constexpr uint32_t kPropIconSize = 0x0401;
 constexpr uint32_t kPropFocusable = 0x0501;
 constexpr uint32_t kPropReadOnly = 0x0502;
 constexpr uint32_t kPropScrollAxis = 0x0600;
 constexpr uint32_t kPropShowScrollbar = 0x0601;
+constexpr uint32_t kPropScrollX = 0x0602;
+constexpr uint32_t kPropScrollY = 0x0603;
 
 constexpr uint32_t kAlignStart = 0;
 constexpr uint32_t kAlignCenter = 1;
@@ -136,6 +158,8 @@ bool parse_value(Reader* reader, Value* value) {
     case PN_VALUE_INSETS:
       return reader->read(&value->insets.left) && reader->read(&value->insets.top) &&
              reader->read(&value->insets.right) && reader->read(&value->insets.bottom);
+    case PN_VALUE_POINT:
+      return reader->read(&value->point_x) && reader->read(&value->point_y);
     default:
       return false;
   }
@@ -145,6 +169,7 @@ bool parse_operations(const uint8_t* data, size_t size,
                       std::vector<Operation>* operations, uint32_t* bad_index) {
   size_t offset = 0;
   while (offset < size) {
+    *bad_index = static_cast<uint32_t>(operations->size());
     if (size - offset < 8) return false;
     uint32_t operation_size = 0;
     uint16_t opcode = 0;
@@ -194,9 +219,9 @@ bool parse_operations(const uint8_t* data, size_t size,
         return false;
     }
     if (reader.offset != reader.size) return false;
+    *bad_index = static_cast<uint32_t>(operations->size());
     operations->push_back(std::move(operation));
     offset += operation_size;
-    *bad_index = static_cast<uint32_t>(operations->size());
   }
   return true;
 }
@@ -393,6 +418,32 @@ size_t byte_offset_for_chars(const std::string& text, size_t characters) {
   return offset;
 }
 
+EventData simple_event(PnUiEventType type, PnNodeId node, uint64_t sequence,
+                       uint32_t detail = 0) {
+  EventData event;
+  event.type = type;
+  event.node = node;
+  event.sequence = sequence;
+  event.detail = detail;
+  return event;
+}
+
+EventData string_event(PnUiEventType type, PnNodeId node, uint64_t sequence,
+                       const std::string& text) {
+  EventData event = simple_event(type, node, sequence);
+  event.value.type = PN_VALUE_STRING;
+  event.value.string = text;
+  return event;
+}
+
+EventData key_event(PnNodeId node, uint64_t sequence, uint32_t key,
+                    uint32_t modifiers) {
+  EventData event = simple_event(PN_EVENT_KEY, node, sequence, key);
+  event.value.type = PN_VALUE_INT32;
+  event.value.int32_value = static_cast<int32_t>(modifiers);
+  return event;
+}
+
 struct CompositionDisplay {
   std::string text;
   size_t caret = 0;
@@ -420,14 +471,183 @@ CompositionDisplay composition_display(const Node& node) {
   return display;
 }
 
+bool is_utf8_continuation(char ch) {
+  return (static_cast<unsigned char>(ch) & 0xC0) == 0x80;
+}
+
+size_t remap_text_position(const std::string& old_text,
+                           const std::string& new_text, size_t pos) {
+  size_t old_len = old_text.size();
+  size_t new_len = new_text.size();
+  pos = std::min(pos, old_len);
+  size_t prefix = 0;
+  size_t max_prefix = std::min(old_len, new_len);
+  while (prefix < max_prefix && old_text[prefix] == new_text[prefix]) ++prefix;
+  while (prefix > 0 && prefix < old_len && is_utf8_continuation(old_text[prefix])) {
+    --prefix;
+  }
+  size_t suffix = 0;
+  while (suffix < old_len - prefix && suffix < new_len - prefix &&
+         old_text[old_len - 1 - suffix] == new_text[new_len - 1 - suffix]) {
+    ++suffix;
+  }
+  while (suffix > 0 && is_utf8_continuation(old_text[old_len - suffix])) {
+    --suffix;
+  }
+  size_t mapped = 0;
+  if (pos >= old_len - suffix) {
+    long long delta = static_cast<long long>(new_len) - static_cast<long long>(old_len);
+    long long candidate = static_cast<long long>(pos) + delta;
+    long long lo = static_cast<long long>(prefix);
+    long long hi = static_cast<long long>(new_len);
+    mapped = static_cast<size_t>(std::clamp(candidate, lo, hi));
+  } else if (pos <= prefix) {
+    mapped = pos;
+  } else {
+    mapped = prefix + (new_len - prefix - suffix);
+  }
+  mapped = std::min(mapped, new_len);
+  while (mapped > 0 && mapped < new_len && is_utf8_continuation(new_text[mapped])) {
+    --mapped;
+  }
+  return mapped;
+}
+
+Rect text_input_box(const Node& node, float content_width, float font_size,
+                    float scroll_x) {
+  float inner_x = node.bounds.x + 8.0f - scroll_x;
+  float visible_w = std::max(1.0f, node.bounds.width - 16.0f);
+  float text_y =
+      node.bounds.y + std::max(4.0f, (node.bounds.height - font_size * 1.2f) * 0.5f);
+  float box_h = std::max(font_size * 1.25f, font_size * 1.2f);
+  return Rect{inner_x, text_y, std::max(visible_w, content_width + 16.0f), box_h};
+}
+
+EventData scroll_event(const Node& node, uint64_t sequence) {
+  EventData event = simple_event(PN_EVENT_SCROLL, node.id, sequence);
+  event.value.type = PN_VALUE_POINT;
+  event.value.point_x = node.scroll_x;
+  event.value.point_y = node.scroll_y;
+  return event;
+}
+
 }  // namespace
 
-Engine::Engine(Renderer* renderer) : renderer_(renderer) {
+PnUiTheme Engine::default_theme() {
+  PnUiTheme theme{};
+  theme.struct_size = sizeof(PnUiTheme);
+  auto set_color = [](PnUiColor& target, float r, float g, float b, float a) {
+    target.r = r;
+    target.g = g;
+    target.b = b;
+    target.a = a;
+  };
+  set_color(theme.window_background, 1, 1, 1, 1);
+  set_color(theme.surface_background, 1, 1, 1, 1);
+  set_color(theme.input_background, 1, 1, 1, 1);
+  set_color(theme.text_primary, 0.067f, 0.094f, 0.153f, 1);
+  set_color(theme.text_secondary, 0.58f, 0.64f, 0.72f, 1);
+  set_color(theme.accent, 0.15f, 0.39f, 0.92f, 1);
+  set_color(theme.border, 0.58f, 0.65f, 0.72f, 1);
+  set_color(theme.disabled_border, 0.75f, 0.78f, 0.82f, 1);
+  set_color(theme.selection_background, 0.75f, 0.86f, 1, 1);
+  set_color(theme.scrollbar_thumb, 0.45f, 0.48f, 0.52f, 0.55f);
+  set_color(theme.scrollbar_thumb_active, 0.34f, 0.37f, 0.42f, 0.85f);
+  theme.focus_ring_width = 2.0f;
+  theme.border_width = 1.0f;
+  return theme;
+}
+
+namespace {
+ThemeColors to_theme_colors(const PnUiTheme& c) {
+  auto col = [](const PnUiColor& v) { return Color{v.r, v.g, v.b, v.a}; };
+  return ThemeColors{col(c.window_background), col(c.surface_background),
+                     col(c.input_background), col(c.text_primary),
+                     col(c.text_secondary), col(c.accent), col(c.border),
+                     col(c.disabled_border), col(c.selection_background),
+                     col(c.scrollbar_thumb), col(c.scrollbar_thumb_active),
+                     c.focus_ring_width, c.border_width};
+}
+}  // namespace
+
+void Engine::set_theme(const PnUiTheme& theme) {
+  theme_ = to_theme_colors(theme);
+  paint_dirty_ = true;
+}
+
+Engine::Engine(Renderer* renderer)
+    : renderer_(renderer), theme_(to_theme_colors(default_theme())) {
   Node root;
   root.id = PN_UI_ROOT_ID;
   root.kind = kColumn;
   nodes_.emplace(root.id, std::move(root));
 }
+
+Size Renderer::measure_text_layout(const std::string& text,
+                                   const TextOptions& options, float max_width) {
+  return measure_text(text, options.font_size, max_width);
+}
+
+void Renderer::draw_text_layout(const std::string& text, const Rect& rect,
+                                const TextOptions& options,
+                                const Color& color) {
+  draw_text(text, rect, options.font_size, color,
+            options.align == 1 && options.valign == 1);
+}
+
+Rect Renderer::text_caret_rect(const std::string& text, const Rect& rect,
+                               const TextOptions& options, size_t byte_offset) {
+  byte_offset = std::min(byte_offset, text.size());
+  Size before = measure_text(text.substr(0, byte_offset), options.font_size, 1000000);
+  float y = rect.y + (options.valign == 1 ? std::max(0.0f, rect.height - options.font_size) * 0.5f : 0.0f);
+  return Rect{rect.x + before.width, y, 1.0f, options.font_size * 1.25f};
+}
+
+size_t Renderer::hit_test_text_position(const std::string& text, const Rect& rect,
+                                        const TextOptions& options, float x,
+                                        float y) {
+  (void)y;
+  float local_x = x - rect.x;
+  size_t best = 0;
+  float best_distance = std::numeric_limits<float>::infinity();
+  for (size_t offset = 0;; offset = next_utf8(text, offset)) {
+    float width = measure_text(text.substr(0, offset), options.font_size, 1000000).width;
+    float distance = std::abs(width - local_x);
+    if (distance < best_distance) {
+      best_distance = distance;
+      best = offset;
+    }
+    if (offset >= text.size()) break;
+  }
+  return best;
+}
+
+std::vector<Rect> Renderer::text_selection_rects(
+    const std::string& text, const Rect& rect, const TextOptions& options,
+    size_t start_byte, size_t end_byte) {
+  if (end_byte <= start_byte) return {};
+  Rect first = text_caret_rect(text, rect, options, start_byte);
+  Rect last = text_caret_rect(text, rect, options, end_byte);
+  return {Rect{first.x, first.y, std::max(0.0f, last.x - first.x), first.height}};
+}
+
+void Renderer::stroke_rect(const Rect& rect, const Color& color, float radius,
+                           float stroke_width) {
+  (void)radius;
+  float width = std::max(0.5f, std::min(stroke_width, std::min(rect.width, rect.height) * 0.5f));
+  if (rect.width <= 0 || rect.height <= 0) return;
+  fill_rect(Rect{rect.x, rect.y, rect.width, width}, color, 0);
+  fill_rect(Rect{rect.x, rect.y + rect.height - width, rect.width, width}, color, 0);
+  fill_rect(Rect{rect.x, rect.y + width, width, rect.height - 2 * width}, color, 0);
+  fill_rect(Rect{rect.x + rect.width - width, rect.y + width, width,
+                rect.height - 2 * width}, color, 0);
+}
+
+void Renderer::fill_ellipse(const Rect&, const Color&) {}
+
+void Renderer::stroke_ellipse(const Rect&, const Color&, float) {}
+
+void Renderer::draw_polyline(const std::vector<float>&, const Color&, float) {}
 
 Node* Engine::find(PnNodeId id) {
   auto it = nodes_.find(id);
@@ -437,6 +657,18 @@ Node* Engine::find(PnNodeId id) {
 const Node* Engine::find(PnNodeId id) const {
   auto it = nodes_.find(id);
   return it == nodes_.end() ? nullptr : &it->second;
+}
+
+TextOptions Engine::text_options_for(const Node& node, bool button_like) const {
+  TextOptions options;
+  options.font_size = static_cast<float>(number(node, kPropFontSize, button_like ? 14 : 16));
+  options.line_height = static_cast<float>(number(node, kPropLineHeight, 0));
+  options.align = enumeration(node, kPropTextAlign, button_like ? 1 : 0);
+  options.valign = enumeration(node, kPropTextValign, button_like ? 1 : 0);
+  options.wrap = button_like ? false : boolean(node, kPropTextWrap, false);
+  options.ellipsis = boolean(node, kPropEllipsis, button_like);
+  options.max_lines = 0;
+  return options;
 }
 
 void Engine::invalidate_layout() {
@@ -461,40 +693,120 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
   }
 
   std::unordered_set<PnNodeId> alive;
+  std::unordered_map<PnNodeId, PnNodeId> parent_of;
+  std::unordered_map<PnNodeId, std::vector<PnNodeId>> children_of;
   alive.reserve(nodes_.size() + operations.size());
-  for (const auto& [id, node] : nodes_) alive.insert(id);
+  parent_of.reserve(nodes_.size() + operations.size());
+  children_of.reserve(nodes_.size() + operations.size());
+  for (const auto& [id, node] : nodes_) {
+    alive.insert(id);
+    parent_of[id] = node.parent;
+    children_of[id] = node.children;
+  }
+  PnNodeId simulated_root_child = root_child_;
+
+  auto detach_simulated = [&](PnNodeId child_id) {
+    auto parent_it = parent_of.find(child_id);
+    if (parent_it == parent_of.end() || parent_it->second == 0) return;
+    auto siblings_it = children_of.find(parent_it->second);
+    if (siblings_it != children_of.end()) {
+      auto& siblings = siblings_it->second;
+      siblings.erase(std::remove(siblings.begin(), siblings.end(), child_id),
+                     siblings.end());
+    }
+    parent_it->second = 0;
+  };
+
   for (size_t index = 0; index < operations.size(); ++index) {
     const Operation& op = operations[index];
+    auto fail_tx = [&](PnStatus status, const char* message) {
+      return fail(error, status, static_cast<uint32_t>(index), message);
+    };
     if (op.opcode == 1) {
       if (op.node <= PN_UI_ROOT_ID || alive.count(op.node) ||
           (op.kind != kColumn && op.kind != kText && op.kind != kButton &&
-           op.kind != kTextInput && op.kind != kScroll)) {
-        return fail(error, PN_E_INVALID_TRANSACTION, static_cast<uint32_t>(index),
-                    "invalid node creation");
+           op.kind != kTextInput && op.kind != kScroll && op.kind != kFragment &&
+           op.kind != kIcon)) {
+        return fail_tx(PN_E_INVALID_TRANSACTION, "invalid node creation");
       }
       alive.insert(op.node);
+      parent_of[op.node] = 0;
+      children_of[op.node] = {};
       continue;
     }
     if (!alive.count(op.node)) {
-      return fail(error, PN_E_STALE_NODE, static_cast<uint32_t>(index), "stale node id");
+      return fail_tx(PN_E_STALE_NODE, "stale node id");
     }
     if (op.opcode == 2) {
       if (op.node == PN_UI_ROOT_ID) {
-        return fail(error, PN_E_INVALID_TRANSACTION, static_cast<uint32_t>(index),
-                    "cannot destroy root");
+        return fail_tx(PN_E_INVALID_TRANSACTION, "cannot destroy root");
       }
-      alive.erase(op.node);
-    } else if (op.opcode == 4) {
-      std::unordered_set<PnNodeId> unique;
-      for (PnNodeId child : op.children) {
-        if (child == PN_UI_ROOT_ID || !alive.count(child) || !unique.insert(child).second) {
-          return fail(error, PN_E_INVALID_TRANSACTION, static_cast<uint32_t>(index),
-                      "invalid child list");
+      std::vector<PnNodeId> removed;
+      std::vector<PnNodeId> stack{op.node};
+      while (!stack.empty()) {
+        PnNodeId id = stack.back();
+        stack.pop_back();
+        if (!alive.count(id)) continue;
+        removed.push_back(id);
+        for (PnNodeId child : children_of[id]) stack.push_back(child);
+      }
+      detach_simulated(op.node);
+      if (std::find(removed.begin(), removed.end(), simulated_root_child) != removed.end()) {
+        simulated_root_child = 0;
+      }
+      for (PnNodeId id : removed) {
+        alive.erase(id);
+        parent_of.erase(id);
+        children_of.erase(id);
+      }
+    } else if (op.opcode == 3) {
+      if (op.node == PN_UI_ROOT_ID) {
+        return fail_tx(PN_E_INVALID_TRANSACTION, "cannot use root as root child");
+      }
+      detach_simulated(op.node);
+      for (PnNodeId old_child : children_of[PN_UI_ROOT_ID]) {
+        if (old_child != op.node && parent_of.count(old_child)) {
+          parent_of[old_child] = 0;
         }
       }
+      children_of[PN_UI_ROOT_ID] = {op.node};
+      parent_of[op.node] = PN_UI_ROOT_ID;
+      simulated_root_child = op.node;
+    } else if (op.opcode == 4) {
+      if (op.node == PN_UI_ROOT_ID) {
+        return fail_tx(PN_E_INVALID_TRANSACTION, "root children must use SET_ROOT_CHILD");
+      }
+      std::unordered_set<PnNodeId> unique;
+      for (PnNodeId child : op.children) {
+        if (child == PN_UI_ROOT_ID || !alive.count(child) ||
+            !unique.insert(child).second) {
+          return fail_tx(PN_E_INVALID_TRANSACTION, "invalid child list");
+        }
+        size_t steps = 0;
+        for (PnNodeId ancestor = op.node; ancestor != 0 && steps <= alive.size();
+             ancestor = parent_of[ancestor], ++steps) {
+          if (ancestor == child) {
+            return fail_tx(PN_E_INVALID_TRANSACTION, "child list creates a cycle");
+          }
+        }
+        if (steps > alive.size()) {
+          return fail_tx(PN_E_INVALID_TRANSACTION, "invalid parent chain");
+        }
+      }
+      std::vector<PnNodeId> old_children = children_of[op.node];
+      for (PnNodeId child : op.children) detach_simulated(child);
+      for (PnNodeId old_child : old_children) {
+        if (!unique.count(old_child) && parent_of.count(old_child) &&
+            parent_of[old_child] == op.node) {
+          parent_of[old_child] = 0;
+        }
+      }
+      children_of[op.node] = op.children;
+      for (PnNodeId child : op.children) parent_of[child] = op.node;
     }
   }
 
+  bool dirty_layout = false;
   for (const Operation& op : operations) {
     if (op.opcode == 1) {
       Node node;
@@ -503,7 +815,14 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
       nodes_.emplace(node.id, std::move(node));
     } else if (op.opcode == 2) {
       Node* node = find(op.node);
-      if (node && node->parent) {
+      if (!node) {
+        return fail(error, PN_E_STALE_NODE, 0, "node disappeared during transaction");
+      }
+      std::vector<PnNodeId> ids;
+      collect_subtree(op.node, &ids);
+      std::unordered_set<PnNodeId> subtree(ids.begin(), ids.end());
+      if (subtree.count(focused_)) set_focus(0);
+      if (node->parent) {
         Node* parent = find(node->parent);
         if (parent) {
           parent->children.erase(
@@ -511,38 +830,54 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
               parent->children.end());
         }
       }
-      std::vector<PnNodeId> ids;
-      collect_subtree(op.node, &ids);
       for (PnNodeId id : ids) {
         nodes_.erase(id);
         if (hovered_ == id) hovered_ = 0;
         if (pressed_ == id) pressed_ = 0;
+        if (selecting_ == id) selecting_ = 0;
+        if (bar_drag_node_ == id) bar_drag_node_ = 0;
+        if (bar_hover_node_ == id) bar_hover_node_ = 0;
       }
       if (root_child_ == op.node) root_child_ = 0;
-      bool focused_deleted = false;
-      for (PnNodeId id : ids) {
-        if (focused_ == id) focused_deleted = true;
-      }
-      if (focused_deleted) {
-        focused_ = 0;
-        focus_next(1);
-      }
     } else if (op.opcode == 3) {
-      root_child_ = op.node;
       Node* root = find(PN_UI_ROOT_ID);
+      Node* target = find(op.node);
+      if (!root || !target) {
+        return fail(error, PN_E_STALE_NODE, 0, "root child target missing");
+      }
+      if (target->parent && target->parent != PN_UI_ROOT_ID) {
+        if (Node* old_parent = find(target->parent)) {
+          old_parent->children.erase(
+              std::remove(old_parent->children.begin(), old_parent->children.end(), op.node),
+              old_parent->children.end());
+        }
+      }
+      for (PnNodeId old_id : root->children) {
+        if (old_id != op.node) {
+          if (Node* old_child = find(old_id)) old_child->parent = 0;
+        }
+      }
       root->children = {op.node};
-      find(op.node)->parent = PN_UI_ROOT_ID;
+      root_child_ = op.node;
+      target->parent = PN_UI_ROOT_ID;
     } else if (op.opcode == 4) {
       Node* parent = find(op.node);
-      for (PnNodeId old_child : parent->children) {
-        if (Node* child = find(old_child)) child->parent = 0;
+      if (!parent) {
+        return fail(error, PN_E_STALE_NODE, 0, "child list parent missing");
       }
-      parent->children = op.children;
+      std::vector<PnNodeId> old_children = parent->children;
+      for (PnNodeId old_child_id : old_children) {
+        if (Node* old_child = find(old_child_id)) {
+          if (old_child->parent == op.node) old_child->parent = 0;
+        }
+      }
       for (PnNodeId child_id : op.children) {
         Node* child = find(child_id);
+        if (!child) {
+          return fail(error, PN_E_STALE_NODE, 0, "child node missing during execution");
+        }
         if (child->parent && child->parent != op.node) {
-          Node* old_parent = find(child->parent);
-          if (old_parent) {
+          if (Node* old_parent = find(child->parent)) {
             old_parent->children.erase(
                 std::remove(old_parent->children.begin(), old_parent->children.end(), child_id),
                 old_parent->children.end());
@@ -550,30 +885,64 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
         }
         child->parent = op.node;
       }
+      parent->children = op.children;
     } else if (op.opcode == 5) {
       Node* target = find(op.node);
+      if (!target) return fail(error, PN_E_STALE_NODE, 0, "property target missing");
       const Value* current_text = property(*target, kPropText);
       if (op.property == kPropText && target->kind == kTextInput && current_text &&
           current_text->type == PN_VALUE_STRING && op.value.type == PN_VALUE_STRING &&
           current_text->string == op.value.string) {
         continue;
       }
-      target->properties[op.property] = op.value;
       if (op.property == kPropText && target->kind == kTextInput) {
+        if (op.value.type != PN_VALUE_STRING) continue;
+        std::string old_text = text(*target);
+        push_undo(*target);
+        size_t next_caret = remap_text_position(old_text, op.value.string, target->caret);
+        size_t next_anchor = remap_text_position(old_text, op.value.string, target->anchor);
+        target->properties[op.property] = op.value;
+        target->caret = next_caret;
+        target->anchor = next_anchor;
         target->composition.clear();
         target->composition_cursor = 0;
-        target->undo_stack.clear();
-        target->redo_stack.clear();
-        target->caret = target->anchor = text(*target).size();
+      } else {
+        target->properties[op.property] = op.value;
+        if (target->kind == kScroll &&
+            (op.property == kPropScrollX || op.property == kPropScrollY)) {
+          float current = op.property == kPropScrollX ? target->scroll_x : target->scroll_y;
+          double incoming = op.value.type == PN_VALUE_FLOAT64
+                                ? op.value.number
+                                : (op.value.type == PN_VALUE_INT32
+                                       ? static_cast<double>(op.value.int32_value)
+                                       : current);
+          if (std::abs(static_cast<double>(current) - incoming) < 0.001) continue;
+          if (op.value.type == PN_VALUE_FLOAT64) {
+            float value = static_cast<float>(op.value.number);
+            if (op.property == kPropScrollX) target->scroll_x = value;
+            else target->scroll_y = value;
+          } else if (op.value.type == PN_VALUE_INT32) {
+            float value = static_cast<float>(op.value.int32_value);
+            if (op.property == kPropScrollX) target->scroll_x = value;
+            else target->scroll_y = value;
+          }
+        }
       }
     } else if (op.opcode == 6) {
-      find(op.node)->properties.erase(op.property);
+      Node* target = find(op.node);
+      if (!target) return fail(error, PN_E_STALE_NODE, 0, "property target missing");
+      target->properties.erase(op.property);
     } else if (op.opcode == 7) {
-      find(op.node)->event_mask = op.mask;
+      Node* target = find(op.node);
+      if (!target) return fail(error, PN_E_STALE_NODE, 0, "event target missing");
+      target->event_mask = op.mask;
+      paint_dirty_ = true;
     }
+    if (op.opcode != 7) dirty_layout = true;
   }
 
-  invalidate_layout();
+  prune_interaction_state();
+  if (dirty_layout) invalidate_layout();
   if (result) {
     result->struct_size = sizeof(PnUiUpdateResult);
     result->change_flags = PN_FEEDBACK_NEEDS_FRAME |
@@ -597,11 +966,26 @@ PnStatus Engine::resize(uint32_t width_px, uint32_t height_px, float scale,
 Size Engine::measure(Node& node, float available_width, float available_height) {
   float font_size = static_cast<float>(number(node, kPropFontSize, 16));
   Size desired;
-  if (node.kind == kText || node.kind == kButton || node.kind == kTextInput) {
+  if (node.kind == kText) {
+    TextOptions options = text_options_for(node);
+    Length wl = length(node, kPropWidth);
+    float text_max_width = available_width;
+    if (wl.kind == 1 || wl.kind == 2) {
+      text_max_width = resolve_length(wl, available_width, available_width);
+    }
+    desired = renderer_->measure_text_layout(
+        text(node), options, std::max(1.0f, text_max_width));
+  } else if (node.kind == kIcon) {
+    float icon_size = static_cast<float>(number(node, kPropIconSize, 16));
+    desired = Size{icon_size, icon_size};
+  } else if (node.kind == kButton || node.kind == kTextInput) {
     std::string content = node.kind == kTextInput && text(node).empty()
                               ? placeholder(node)
                               : text(node);
-    desired = renderer_->measure_text(content, font_size, available_width);
+    TextOptions measure_options = node.kind == kTextInput
+                                      ? text_options_for(node)
+                                      : text_options_for(node, true);
+    desired = renderer_->measure_text_layout(content, measure_options, available_width);
     if (node.kind == kButton) {
       desired.width += 32;
       desired.height = std::max(36.0f, desired.height + 16);
@@ -625,10 +1009,10 @@ Size Engine::measure(Node& node, float available_width, float available_height) 
     float gap = static_cast<float>(number(node, kPropGap, 0));
     float main_content = 0;
     float cross_content = 0;
-    size_t count = 0;
-    for (PnNodeId child_id : node.children) {
-      Node* child = find(child_id);
-      if (!child || !boolean(*child, kPropVisible, true)) continue;
+    std::vector<Node*> children;
+    layout_children(node, &children);
+    size_t count = children.size();
+    for (Node* child : children) {
       Size child_size = measure(*child, inner_width, inner_height);
       Insets margin = insets(*child, kPropMargin);
       float child_main = horizontal ? child_size.width : child_size.height;
@@ -674,10 +1058,9 @@ void Engine::arrange(Node& node, const Rect& bounds) {
   uint32_t wrap_mode = enumeration(node, kPropWrap, 0);
 
   std::vector<FlexItem> items;
-  for (PnNodeId child_id : node.children) {
-    Node* child = find(child_id);
-    if (!child || !boolean(*child, kPropVisible, true)) continue;
-    measure(*child, inner.width, inner.height);
+  std::vector<Node*> children;
+  layout_children(node, &children);
+  for (Node* child : children) {
     Length main_length = length(*child, horizontal ? kPropWidth : kPropHeight);
     Length cross_length = length(*child, horizontal ? kPropHeight : kPropWidth);
     Length basis = length(*child, kPropFlexBasis);
@@ -865,6 +1248,12 @@ void Engine::arrange(Node& node, const Rect& bounds) {
       float y = horizontal ? inner.y + cross_offset : inner.y + main_offset;
       float width = horizontal ? item.main : cross_size;
       float height = horizontal ? cross_size : item.main;
+      if (item.node->kind == kText && boolean(*item.node, kPropTextWrap, false) &&
+          length(*item.node, kPropHeight).kind == 0) {
+        Size ts = renderer_->measure_text_layout(text(*item.node),
+                                                 text_options_for(*item.node), width);
+        height = ts.height;
+      }
       arrange(*item.node, Rect{x, y, width, height});
       cursor += outer + gap + extra_between;
     }
@@ -878,7 +1267,98 @@ void Engine::layout() {
   float height = height_px_ / scale_;
   measure(*root, width, height);
   arrange(*root, Rect{0, 0, width, height});
+  arrange_overlays(*root);
+  sync_fragment_bounds(*root);
   layout_dirty_ = false;
+}
+
+void Engine::arrange_overlays(Node& node) {
+  float screen_w = width_px_ / scale_;
+  float screen_h = height_px_ / scale_;
+  for (PnNodeId child_id : node.children) {
+    Node* child = find(child_id);
+    if (!child || !boolean(*child, kPropVisible, true)) continue;
+    if (boolean(*child, kPropOverlay, false)) {
+      measure(*child, screen_w, screen_h);
+      float x = static_cast<float>(number(*child, kPropX, 0));
+      float y = static_cast<float>(number(*child, kPropY, 0));
+      float w = resolve_length(length(*child, kPropWidth), screen_w, child->measured.width);
+      float h = resolve_length(length(*child, kPropHeight), screen_h, child->measured.height);
+      if (w <= 0) w = child->measured.width;
+      if (h <= 0) h = child->measured.height;
+      arrange(*child, Rect{node.bounds.x + x, node.bounds.y + y, w, h});
+    }
+    arrange_overlays(*child);
+  }
+}
+
+void Engine::collect_overlay_roots(Node& node, std::vector<Node*>* out) {
+  if (!boolean(node, kPropVisible, true)) return;
+  if (node.id != PN_UI_ROOT_ID && boolean(node, kPropOverlay, false)) {
+    out->push_back(&node);
+    return;
+  }
+  for (PnNodeId child_id : node.children) {
+    if (Node* child = find(child_id)) collect_overlay_roots(*child, out);
+  }
+}
+
+std::vector<Node*> Engine::ordered_children(Node& node, bool descending) {
+  std::vector<Node*> result;
+  for (PnNodeId child_id : node.children) {
+    if (Node* child = find(child_id)) result.push_back(child);
+  }
+  std::stable_sort(result.begin(), result.end(), [](const Node* a, const Node* b) {
+    int za = static_cast<int>(number(*a, kPropZIndex, 0));
+    int zb = static_cast<int>(number(*b, kPropZIndex, 0));
+    return za < zb;
+  });
+  if (descending) std::reverse(result.begin(), result.end());
+  return result;
+}
+
+void Engine::layout_children(Node& parent, std::vector<Node*>* out) {
+  for (PnNodeId id : parent.children) {
+    Node* child = find(id);
+    if (!child || !boolean(*child, kPropVisible, true)) continue;
+    if (boolean(*child, kPropOverlay, false)) continue;
+    if (child->kind == kFragment) layout_children(*child, out);
+    else out->push_back(child);
+  }
+}
+
+void Engine::sync_fragment_bounds(Node& node) {
+  for (PnNodeId child_id : node.children) {
+    if (Node* child = find(child_id)) sync_fragment_bounds(*child);
+  }
+  if (node.kind != kFragment) return;
+  bool any = false;
+  float min_x = node.bounds.x, min_y = node.bounds.y;
+  float max_x = min_x, max_y = min_y;
+  for (PnNodeId child_id : node.children) {
+    Node* child = find(child_id);
+    if (!child || !boolean(*child, kPropVisible, true)) continue;
+    const Rect& b = child->bounds;
+    if (!any) {
+      min_x = b.x;
+      min_y = b.y;
+      max_x = b.x + b.width;
+      max_y = b.y + b.height;
+      any = true;
+    } else {
+      min_x = std::min(min_x, b.x);
+      min_y = std::min(min_y, b.y);
+      max_x = std::max(max_x, b.x + b.width);
+      max_y = std::max(max_y, b.y + b.height);
+    }
+  }
+  if (any) {
+    node.bounds = Rect{min_x, min_y, std::max(0.0f, max_x - min_x),
+                      std::max(0.0f, max_y - min_y)};
+  } else {
+    node.bounds.width = 0;
+    node.bounds.height = 0;
+  }
 }
 
 Size Engine::measure_scroll_content(Node& node, float viewport_w, float viewport_h) {
@@ -887,9 +1367,9 @@ Size Engine::measure_scroll_content(Node& node, float viewport_w, float viewport
   float child_aw = axis == 0 ? viewport_w : 1000000.0f;
   float child_ah = axis == 1 ? viewport_h : 1000000.0f;
   float total_w = 0, total_h = 0;
-  for (PnNodeId id : node.children) {
-    Node* child = find(id);
-    if (!child || !boolean(*child, kPropVisible, true)) continue;
+  std::vector<Node*> children;
+  layout_children(node, &children);
+  for (Node* child : children) {
     Size s = measure(*child, child_aw, child_ah);
     Insets m = insets(*child, kPropMargin);
     if (horizontal) {
@@ -904,6 +1384,7 @@ Size Engine::measure_scroll_content(Node& node, float viewport_w, float viewport
 }
 
 void Engine::arrange_scroll(Node& node, const Rect& bounds) {
+  float prev_x = node.scroll_x, prev_y = node.scroll_y;
   node.bounds = bounds;
   uint32_t axis = enumeration(node, kPropScrollAxis, 0);
   bool horizontal = axis == 1;
@@ -918,9 +1399,9 @@ void Engine::arrange_scroll(Node& node, const Rect& bounds) {
   };
   std::vector<Placed> placed;
   float content_w = 0, content_h = 0, cursor = 0;
-  for (PnNodeId id : node.children) {
-    Node* child = find(id);
-    if (!child || !boolean(*child, kPropVisible, true)) continue;
+  std::vector<Node*> children;
+  layout_children(node, &children);
+  for (Node* child : children) {
     Length wl = length(*child, kPropWidth);
     Length hl = length(*child, kPropHeight);
     float w = child->measured.width, h = child->measured.height;
@@ -935,7 +1416,7 @@ void Engine::arrange_scroll(Node& node, const Rect& bounds) {
       placed.push_back(Placed{child, inner.x + m.left + cursor, inner.y + m.top, w, h});
       cursor += w + m.left + m.right;
     } else {
-      if (wl.kind == 0 || wl.kind == 3) {
+      if (axis != 2 && (wl.kind == 0 || wl.kind == 3)) {
         w = constrain_size(*child, inner.width - m.left - m.right, inner.width,
                            kPropMinWidth, kPropMaxWidth);
       }
@@ -955,6 +1436,35 @@ void Engine::arrange_scroll(Node& node, const Rect& bounds) {
   for (const Placed& item : placed) {
     arrange(*item.node, Rect{item.x - node.scroll_x, item.y - node.scroll_y, item.w, item.h});
   }
+  if (prev_x != node.scroll_x || prev_y != node.scroll_y) emit_scroll(node);
+}
+
+void Engine::emit_scroll(Node& node) {
+  if (!(node.event_mask & kEventScroll)) return;
+  events_.push_back(scroll_event(node, ++event_sequence_));
+}
+
+bool Engine::set_scroll_offset(Node& node, float x, float y, PnUiFeedback* feedback) {
+  Insets padding = insets(node, kPropPadding);
+  float inner_w = std::max(0.0f, node.bounds.width - padding.left - padding.right);
+  float inner_h = std::max(0.0f, node.bounds.height - padding.top - padding.bottom);
+  float max_sx = std::max(0.0f, node.content_size.width - inner_w);
+  float max_sy = std::max(0.0f, node.content_size.height - inner_h);
+  float next_x = std::clamp(x, 0.0f, max_sx);
+  float next_y = std::clamp(y, 0.0f, max_sy);
+  if (std::abs(next_x - node.scroll_x) < 0.01f &&
+      std::abs(next_y - node.scroll_y) < 0.01f) {
+    return false;
+  }
+  node.scroll_x = next_x;
+  node.scroll_y = next_y;
+  arrange_scroll(node, node.bounds);
+  arrange_overlays(node);
+  sync_fragment_bounds(node);
+  emit_scroll(node);
+  paint_dirty_ = true;
+  if (feedback) feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_NEEDS_FRAME;
+  return true;
 }
 
 bool Engine::scrollbar_parts(const Node& node, const Rect& inner, Rect* v_thumb,
@@ -993,8 +1503,8 @@ bool Engine::scrollbar_parts(const Node& node, const Rect& inner, Rect* v_thumb,
 void Engine::paint_scrollbars(Node& node, const Rect& inner) {
   Rect v_thumb, h_thumb;
   if (!scrollbar_parts(node, inner, &v_thumb, &h_thumb)) return;
-  Color normal{0.45f, 0.48f, 0.52f, 0.55f};
-  Color active{0.34f, 0.37f, 0.42f, 0.85f};
+  Color normal = theme_.scrollbar_thumb;
+  Color active = theme_.scrollbar_thumb_active;
   if (v_thumb.height > 0) {
     renderer_->fill_rect(v_thumb, (node.drag_vbar || node.hover_vbar) ? active : normal,
                          v_thumb.width / 2.0f);
@@ -1036,24 +1546,27 @@ void Engine::update_bar_hover(float x, float y) {
 }
 
 Node* Engine::scrollbar_hit(Node& node, float x, float y, const Rect& clip,
-                            bool* vertical, Rect* out_thumb, Rect* out_inner) {
+                            bool* vertical, Rect* out_thumb, Rect* out_inner,
+                            bool include_overlays) {
   if (!boolean(node, kPropVisible, true)) return nullptr;
-  Rect visible = intersect_rect(clip, node.bounds);
+  Insets node_padding = insets(node, kPropPadding);
+  Rect scroll_inner{
+      node.bounds.x + node_padding.left, node.bounds.y + node_padding.top,
+      std::max(0.0f, node.bounds.width - node_padding.left - node_padding.right),
+      std::max(0.0f, node.bounds.height - node_padding.top - node_padding.bottom)};
+  Rect visible = intersect_rect(
+      clip, node.kind == kScroll ? scroll_inner : node.bounds);
   if (visible.width <= 0 || visible.height <= 0 || !contains(visible, x, y)) return nullptr;
   const Rect& child_clip = node.kind == kScroll ? visible : clip;
-  for (auto it = node.children.rbegin(); it != node.children.rend(); ++it) {
-    Node* child = find(*it);
-    if (child) {
-      if (Node* hit = scrollbar_hit(*child, x, y, child_clip, vertical, out_thumb, out_inner)) {
-        return hit;
-      }
+  for (Node* child : ordered_children(node, true)) {
+    if (!include_overlays && boolean(*child, kPropOverlay, false)) continue;
+    if (Node* hit = scrollbar_hit(*child, x, y, child_clip, vertical, out_thumb,
+                                  out_inner, include_overlays)) {
+      return hit;
     }
   }
-  if (node.kind != kScroll) return nullptr;
-  Insets padding = insets(node, kPropPadding);
-  Rect inner{node.bounds.x + padding.left, node.bounds.y + padding.top,
-             std::max(0.0f, node.bounds.width - padding.left - padding.right),
-             std::max(0.0f, node.bounds.height - padding.top - padding.bottom)};
+  if (node.kind != kScroll || !is_enabled(&node)) return nullptr;
+  const Rect& inner = scroll_inner;
   Rect v_thumb, h_thumb;
   scrollbar_parts(node, inner, &v_thumb, &h_thumb);
   Rect v_zone{inner.x + inner.width - 14.0f, inner.y, 14.0f, inner.height};
@@ -1074,21 +1587,26 @@ Node* Engine::scrollbar_hit(Node& node, float x, float y, const Rect& clip,
 }
 
 bool Engine::scroll_wheel(Node& node, float x, float y, const Rect& clip, float dx,
-                          float dy) {
+                          float dy, bool include_overlays) {
   if (!boolean(node, kPropVisible, true)) return false;
-  Rect visible = intersect_rect(clip, node.bounds);
+  Insets padding = insets(node, kPropPadding);
+  Rect scroll_inner{
+      node.bounds.x + padding.left, node.bounds.y + padding.top,
+      std::max(0.0f, node.bounds.width - padding.left - padding.right),
+      std::max(0.0f, node.bounds.height - padding.top - padding.bottom)};
+  Rect visible = intersect_rect(
+      clip, node.kind == kScroll ? scroll_inner : node.bounds);
   if (visible.width <= 0 || visible.height <= 0 || !contains(visible, x, y)) return false;
   const Rect& child_clip = node.kind == kScroll ? visible : clip;
-  for (auto it = node.children.rbegin(); it != node.children.rend(); ++it) {
-    Node* child = find(*it);
-    if (child && scroll_wheel(*child, x, y, child_clip, dx, dy)) return true;
+  for (Node* child : ordered_children(node, true)) {
+    if (!include_overlays && boolean(*child, kPropOverlay, false)) continue;
+    if (scroll_wheel(*child, x, y, child_clip, dx, dy, include_overlays)) return true;
   }
   if (node.kind != kScroll) return false;
 
   uint32_t axis = enumeration(node, kPropScrollAxis, 0);
-  Insets padding = insets(node, kPropPadding);
-  float vw = std::max(1.0f, node.bounds.width - padding.left - padding.right);
-  float vh = std::max(1.0f, node.bounds.height - padding.top - padding.bottom);
+  float vw = std::max(1.0f, scroll_inner.width);
+  float vh = std::max(1.0f, scroll_inner.height);
   float use_dx = (axis == 1 || axis == 2) ? dx : 0.0f;
   float use_dy = (axis == 0 || axis == 2) ? dy : 0.0f;
   if (axis == 1 && use_dx == 0.0f) use_dx = dy;
@@ -1097,118 +1615,191 @@ bool Engine::scroll_wheel(Node& node, float x, float y, const Rect& clip, float 
   float max_sy = std::max(0.0f, node.content_size.height - vh);
   float next_x = std::clamp(node.scroll_x + use_dx, 0.0f, max_sx);
   float next_y = std::clamp(node.scroll_y + use_dy, 0.0f, max_sy);
-  if (std::abs(next_x - node.scroll_x) < 0.01f &&
-      std::abs(next_y - node.scroll_y) < 0.01f) {
-    return false;
-  }
-  node.scroll_x = next_x;
-  node.scroll_y = next_y;
-  invalidate_layout();
-  paint_dirty_ = true;
-  return true;
+  return set_scroll_offset(node, next_x, next_y);
 }
 
-void Engine::paint(Node& node) {
+void Engine::paint_icon(const Node& node) {
+  Color icon_color = color(node, kPropColor, theme_.text_primary);
+  const Rect& r = node.bounds;
+  float size = std::min(r.width, r.height);
+  if (size <= 0) return;
+  float stroke = std::max(1.2f, size * 0.1f);
+  std::string name;
+  const Value* prop = property(node, kPropIcon);
+  if (prop && prop->type == PN_VALUE_STRING) name = prop->string;
+
+  auto emit_line = [&](std::initializer_list<float> coords) {
+    renderer_->draw_polyline(std::vector<float>(coords), icon_color, stroke);
+  };
+  if (name == "check") {
+    emit_line({r.x + r.width * 0.20f, r.y + r.height * 0.54f,
+               r.x + r.width * 0.43f, r.y + r.height * 0.76f,
+               r.x + r.width * 0.82f, r.y + r.height * 0.26f});
+  } else if (name == "chevron-down") {
+    emit_line({r.x + r.width * 0.24f, r.y + r.height * 0.36f,
+               r.x + r.width * 0.50f, r.y + r.height * 0.64f,
+               r.x + r.width * 0.76f, r.y + r.height * 0.36f});
+  } else if (name == "chevron-up") {
+    emit_line({r.x + r.width * 0.24f, r.y + r.height * 0.64f,
+               r.x + r.width * 0.50f, r.y + r.height * 0.36f,
+               r.x + r.width * 0.76f, r.y + r.height * 0.64f});
+  } else if (name == "chevron-right") {
+    emit_line({r.x + r.width * 0.36f, r.y + r.height * 0.24f,
+               r.x + r.width * 0.64f, r.y + r.height * 0.50f,
+               r.x + r.width * 0.36f, r.y + r.height * 0.76f});
+  } else if (name == "close") {
+    emit_line({r.x + r.width * 0.26f, r.y + r.height * 0.26f,
+               r.x + r.width * 0.74f, r.y + r.height * 0.74f});
+    emit_line({r.x + r.width * 0.74f, r.y + r.height * 0.26f,
+               r.x + r.width * 0.26f, r.y + r.height * 0.74f});
+  } else if (name == "circle" || name == "dot") {
+    float inset = name == "dot" ? size * 0.25f : size * 0.1f;
+    renderer_->fill_ellipse(Rect{r.x + inset, r.y + inset, r.width - 2 * inset,
+                                r.height - 2 * inset}, icon_color);
+  } else if (name == "radio") {
+    float inset = size * 0.12f;
+    renderer_->stroke_ellipse(Rect{r.x + inset, r.y + inset, r.width - 2 * inset,
+                                  r.height - 2 * inset}, icon_color, stroke);
+  }
+}
+
+void Engine::paint(Node& node, const Rect& clip, bool overlay_pass) {
   if (!boolean(node, kPropVisible, true)) return;
-  Color background = color(node, kPropBackground, Color{1, 1, 1, 1});
+  if (!overlay_pass && boolean(node, kPropOverlay, false)) return;
+  if (node.kind == kScroll || node.kind == kText || node.kind == kButton ||
+      node.kind == kTextInput || node.kind == kIcon) {
+    Rect own_visible = intersect_rect(node.bounds, clip);
+    if (own_visible.width <= 0 || own_visible.height <= 0) return;
+  }
+  float radius = static_cast<float>(number(node, kPropRadius, 0));
+  float border_width = static_cast<float>(number(node, kPropBorderWidth, 0.0));
+  const Value* explicit_border_color = property(node, kPropBorderColor);
+  auto draw_border = [&]() {
+    if (border_width > 0) {
+      Color bc = explicit_border_color ? color(node, kPropBorderColor, theme_.border)
+                                       : theme_.border;
+      renderer_->stroke_rect(node.bounds, bc, radius, border_width);
+    }
+  };
+
   if (node.kind == kScroll) {
-    layout();
+    Color background = color(node, kPropBackground, theme_.surface_background);
     if (property(node, kPropBackground)) {
-      renderer_->fill_rect(node.bounds, background,
-                           static_cast<float>(number(node, kPropRadius, 0)));
+      renderer_->fill_rect(node.bounds, background, radius);
     }
     Insets padding = insets(node, kPropPadding);
     Rect inner{node.bounds.x + padding.left, node.bounds.y + padding.top,
                std::max(0.0f, node.bounds.width - padding.left - padding.right),
                std::max(0.0f, node.bounds.height - padding.top - padding.bottom)};
     renderer_->push_clip(inner);
-    for (PnNodeId child_id : node.children) {
-      if (Node* child = find(child_id)) paint(*child);
+    Rect child_clip = intersect_rect(clip, inner);
+    for (Node* child : ordered_children(node)) {
+      paint(*child, child_clip, overlay_pass);
     }
     renderer_->pop_clip();
+    draw_border();
     paint_scrollbars(node, inner);
     return;
   }
+  bool enabled = is_enabled(&node);
   if (node.kind == kButton) {
-    if (node.id == pressed_) background = shade(background, 0.78f);
+    Color background = color(node, kPropBackground, theme_.accent);
+    if (!enabled) {
+      Color disabled{0.55f, 0.6f, 0.68f, 1};
+      background = Color{background.r * 0.45f + disabled.r * 0.55f,
+                         background.g * 0.45f + disabled.g * 0.55f,
+                         background.b * 0.45f + disabled.b * 0.55f, 1};
+    } else if (node.id == pressed_) background = shade(background, 0.78f);
     else if (node.id == hovered_) background = shade(background, 1.08f);
-    float radius = static_cast<float>(number(node, kPropRadius, 6));
+    float btn_radius = static_cast<float>(number(node, kPropRadius, 6));
+    renderer_->fill_rect(node.bounds, background, btn_radius);
+    draw_border();
     if (focused_ == node.id) {
-      renderer_->fill_rect(node.bounds, Color{0.15f, 0.39f, 0.92f, 1}, radius);
-      renderer_->fill_rect(Rect{node.bounds.x + 2, node.bounds.y + 2,
-                                node.bounds.width - 4, node.bounds.height - 4},
-                           background, radius);
-    } else {
-      renderer_->fill_rect(node.bounds, background, radius);
+      renderer_->stroke_rect(node.bounds, theme_.accent, btn_radius,
+                             std::max(2.0f, theme_.focus_ring_width));
     }
-    renderer_->draw_text(text(node), node.bounds,
-                         static_cast<float>(number(node, kPropFontSize, 14)),
-                         color(node, kPropColor, Color{1, 1, 1, 1}), true);
+    renderer_->push_clip(node.bounds);
+    renderer_->draw_text_layout(text(node), node.bounds,
+                                text_options_for(node, true),
+                                color(node, kPropColor, Color{1, 1, 1, 1}));
+    renderer_->pop_clip();
   } else if (node.kind == kTextInput) {
     float font_size = static_cast<float>(number(node, kPropFontSize, 16));
     bool focused = focused_ == node.id;
-    Color border = focused ? Color{0.15f, 0.39f, 0.92f, 1}
-                           : Color{0.58f, 0.65f, 0.72f, 1};
-    renderer_->fill_rect(node.bounds, border, 6);
-    renderer_->fill_rect(Rect{node.bounds.x + 1, node.bounds.y + 1,
-                              node.bounds.width - 2, node.bounds.height - 2},
-                         background, 5);
-    float text_y = node.bounds.y + std::max(4.0f, (node.bounds.height - font_size * 1.2f) / 2);
-    float text_h = font_size * 1.25f;
+    float input_radius = static_cast<float>(number(node, kPropRadius, 6));
+    Color background = color(node, kPropBackground, theme_.input_background);
+    renderer_->fill_rect(node.bounds, background, input_radius);
+    Color border_color = explicit_border_color
+                             ? color(node, kPropBorderColor, theme_.border)
+                             : (!enabled ? theme_.disabled_border
+                                         : focused ? theme_.accent : theme_.border);
+    float input_border_w = static_cast<float>(number(node, kPropBorderWidth, theme_.border_width));
+    renderer_->stroke_rect(node.bounds, border_color, input_radius,
+                           focused ? std::max(1.5f, input_border_w) : input_border_w);
+
     float inner_x = node.bounds.x + 8.0f;
     float visible_w = std::max(1.0f, node.bounds.width - 16.0f);
     if (!focused) node.text_scroll = 0.0f;
     CompositionDisplay display = composition_display(node);
+    TextOptions options = text_options_for(node);
+    options.wrap = false;
+    Size full = renderer_->measure_text_layout(display.text, options, 1000000.0f);
     update_text_scroll(node, display.text, font_size);
     float scroll = node.text_scroll;
+    Rect box = text_input_box(node, full.width, font_size, scroll);
     bool has_composition = !node.composition.empty();
     renderer_->push_clip(Rect{inner_x, node.bounds.y + 2.0f, visible_w,
                               std::max(1.0f, node.bounds.height - 4.0f)});
     if (has_selection(node) && !has_composition && !display.text.empty()) {
       size_t start = std::min(node.caret, node.anchor);
       size_t end = std::max(node.caret, node.anchor);
-      Size before = renderer_->measure_text(display.text.substr(0, start), font_size, 100000);
-      Size selected = renderer_->measure_text(display.text.substr(start, end - start), font_size, 100000);
-      renderer_->fill_rect(Rect{inner_x - scroll + before.width, text_y, selected.width, text_h},
-                           Color{0.75f, 0.86f, 1, 1}, 0);
+      for (const Rect& sel : renderer_->text_selection_rects(display.text, box, options, start, end)) {
+        renderer_->fill_rect(sel, theme_.selection_background, 0);
+      }
     }
     if (!display.text.empty()) {
-      Size full = renderer_->measure_text(display.text, font_size, 1000000);
-      renderer_->draw_text(display.text,
-                           Rect{inner_x - scroll, text_y, std::max(visible_w, full.width + 32.0f), text_h},
-                           font_size, color(node, kPropColor, Color{0.06f, 0.09f, 0.16f, 1}), false);
+      renderer_->draw_text_layout(display.text, box, options,
+                                  color(node, kPropColor, theme_.text_primary));
     } else {
-      renderer_->draw_text(placeholder(node),
-                           Rect{inner_x, text_y, visible_w, text_h},
-                           font_size, Color{0.58f, 0.64f, 0.72f, 1}, false);
+      renderer_->draw_text_layout(placeholder(node),
+                                  Rect{inner_x, box.y, visible_w, box.height},
+                                  options, theme_.text_secondary);
     }
     if (has_composition) {
-      Size underline_before = renderer_->measure_text(
-          display.text.substr(0, display.underline_start), font_size, 100000);
-      Size underline = renderer_->measure_text(
-          display.text.substr(display.underline_start,
-                              display.underline_end - display.underline_start),
-          font_size, 100000);
-      renderer_->fill_rect(
-          Rect{inner_x - scroll + underline_before.width, text_y + text_h - 1,
-               underline.width, 1.2f},
-          Color{0.15f, 0.39f, 0.92f, 1}, 0);
+      Rect start_caret = renderer_->text_caret_rect(
+          display.text, box, options, std::min(display.underline_start, display.text.size()));
+      Rect end_caret = renderer_->text_caret_rect(
+          display.text, box, options, std::min(display.underline_end, display.text.size()));
+      renderer_->fill_rect(Rect{start_caret.x, end_caret.y + end_caret.height - 2.0f,
+                                std::max(0.0f, end_caret.x - start_caret.x), 1.2f},
+                           theme_.accent, 0);
     }
-    if (focused && (has_composition || !has_selection(node))) {
-      Size before = renderer_->measure_text(display.text.substr(0, display.caret), font_size, 100000);
-      float x = std::clamp(inner_x - scroll + before.width, inner_x, inner_x + visible_w - 1.5f);
-      renderer_->fill_rect(Rect{x, text_y, 1.5f, text_h}, Color{0.15f, 0.39f, 0.92f, 1}, 0);
+    if (window_focused_ && focused && (has_composition || !has_selection(node))) {
+      Rect caret = renderer_->text_caret_rect(
+          display.text, box, options, std::min(display.caret, display.text.size()));
+      float cx = std::clamp(caret.x, inner_x, inner_x + visible_w - 1.5f);
+      renderer_->fill_rect(Rect{cx, caret.y, 1.5f, caret.height}, theme_.accent, 0);
     }
     renderer_->pop_clip();
   } else if (node.kind == kText) {
-    renderer_->draw_text(text(node), node.bounds,
-                         static_cast<float>(number(node, kPropFontSize, 16)),
-                         color(node, kPropColor, Color{0.067f, 0.094f, 0.153f, 1}), false);
-  } else if (property(node, kPropBackground)) {
-    renderer_->fill_rect(node.bounds, background, 0);
+    Color background = color(node, kPropBackground, theme_.surface_background);
+    if (property(node, kPropBackground)) {
+      renderer_->fill_rect(node.bounds, background, radius);
+    }
+    renderer_->push_clip(node.bounds);
+    renderer_->draw_text_layout(text(node), node.bounds, text_options_for(node),
+                                color(node, kPropColor, theme_.text_primary));
+    renderer_->pop_clip();
+    draw_border();
+  } else {
+    if (property(node, kPropBackground)) {
+      renderer_->fill_rect(node.bounds, color(node, kPropBackground, theme_.surface_background), radius);
+    }
+    if (node.kind == kIcon) paint_icon(node);
+    draw_border();
   }
-  for (PnNodeId child_id : node.children) {
-    if (Node* child = find(child_id)) paint(*child);
+  for (Node* child : ordered_children(node)) {
+    paint(*child, clip, overlay_pass);
   }
 }
 
@@ -1216,9 +1807,19 @@ PnStatus Engine::frame(PnUiFrameResult* result, PnUiError* error) {
   layout();
   PnStatus status = renderer_->begin_frame();
   if (status < 0) return fail(error, status, 0, "begin frame failed");
-  renderer_->clear(Color{1, 1, 1, 1});
+  renderer_->clear(theme_.window_background);
+  Rect screen{0, 0, width_px_ / scale_, height_px_ / scale_};
   if (root_child_) {
-    if (Node* root = find(root_child_)) paint(*root);
+    if (Node* root = find(root_child_)) paint(*root, screen, false);
+  }
+  if (Node* tree_root = find(PN_UI_ROOT_ID)) {
+    std::vector<Node*> overlays;
+    collect_overlay_roots(*tree_root, &overlays);
+    std::stable_sort(overlays.begin(), overlays.end(), [](const Node* a, const Node* b) {
+      return static_cast<int>(number(*a, kPropZIndex, 0)) <
+             static_cast<int>(number(*b, kPropZIndex, 0));
+    });
+    for (Node* overlay : overlays) paint(*overlay, screen, true);
   }
   status = renderer_->end_frame();
   if (status < 0) return fail(error, status, 0, "present frame failed");
@@ -1232,16 +1833,41 @@ PnStatus Engine::frame(PnUiFrameResult* result, PnUiError* error) {
 }
 
 bool Engine::is_button(const Node* node) const {
-  return node && node->kind == kButton && boolean(*node, kPropEnabled, true);
+  return node && node->kind == kButton && is_enabled(node);
+}
+
+bool Engine::is_enabled(const Node* node) const {
+  const Node* current = node;
+  size_t steps = 0;
+  while (current) {
+    if (!boolean(*current, kPropEnabled, true)) return false;
+    if (!current->parent || current->parent == current->id) break;
+    if (++steps > nodes_.size()) return false;
+    current = find(current->parent);
+  }
+  return node != nullptr;
 }
 
 bool Engine::is_focusable(const Node* node) const {
-  if (!node || !boolean(*node, kPropVisible, true) ||
-      !boolean(*node, kPropEnabled, true)) {
-    return false;
+  if (!node || !is_enabled(node)) return false;
+  const Node* current = node;
+  size_t steps = 0;
+  while (current) {
+    if (!boolean(*current, kPropVisible, true)) return false;
+    if (!current->parent || current->parent == current->id) break;
+    if (++steps > nodes_.size()) return false;
+    current = find(current->parent);
   }
   return boolean(*node, kPropFocusable,
                  node->kind == kButton || node->kind == kTextInput);
+}
+
+void Engine::prune_interaction_state() {
+  if (focused_ && !is_focusable(find(focused_))) set_focus(0);
+  if (hovered_ && !is_enabled(find(hovered_))) hovered_ = 0;
+  if (pressed_ && !is_enabled(find(pressed_))) pressed_ = 0;
+  if (selecting_ && !is_enabled(find(selecting_))) selecting_ = 0;
+  if (bar_drag_node_ && !is_enabled(find(bar_drag_node_))) bar_drag_node_ = 0;
 }
 
 void Engine::set_focus(PnNodeId id) {
@@ -1251,15 +1877,15 @@ void Engine::set_focus(PnNodeId id) {
     previous->composition.clear();
     previous->composition_cursor = 0;
     if (previous->event_mask & kEventFocus) {
-      events_.push_back(EventData{PN_EVENT_FOCUS_CHANGED, previous->id,
-                                 ++event_sequence_, 0, {}, 0});
+      events_.push_back(simple_event(PN_EVENT_FOCUS_CHANGED, previous->id,
+                                    ++event_sequence_, 0));
     }
   }
   focused_ = id;
   if (Node* current = find(focused_)) {
     if (current->event_mask & kEventFocus) {
-      events_.push_back(EventData{PN_EVENT_FOCUS_CHANGED, current->id,
-                                 ++event_sequence_, 1, {}, 0});
+      events_.push_back(simple_event(PN_EVENT_FOCUS_CHANGED, current->id,
+                                    ++event_sequence_, 1));
     }
   }
   paint_dirty_ = true;
@@ -1293,15 +1919,18 @@ void Engine::focus_next(int direction) {
 
 void Engine::emit_change(Node& node) {
   if (node.event_mask & kEventChange) {
-    EventData event{PN_EVENT_CHANGE, node.id, ++event_sequence_, 0, text(node), 0};
-    events_.push_back(std::move(event));
+    events_.push_back(
+        string_event(PN_EVENT_CHANGE, node.id, ++event_sequence_, text(node)));
   }
   invalidate_layout();
 }
 
 void Engine::insert_text(Node& node, const std::string& input_text,
                          PnUiFeedback* feedback) {
-  if (node.kind != kTextInput || boolean(node, kPropReadOnly, false)) return;
+  if (node.kind != kTextInput || boolean(node, kPropReadOnly, false) ||
+      !is_enabled(&node)) {
+    return;
+  }
   std::string filtered;
   for (unsigned char ch : input_text) {
     if (ch >= 32 && ch != 127) filtered.push_back(static_cast<char>(ch));
@@ -1320,6 +1949,7 @@ void Engine::insert_text(Node& node, const std::string& input_text,
 
 void Engine::queue_key(Node& node, uint32_t key, uint32_t modifiers,
                        PnUiFeedback* feedback) {
+  if (!is_enabled(&node)) return;
   bool changed = false;
   bool handled = false;
   bool shift = (modifiers & kModShift) != 0;
@@ -1422,21 +2052,20 @@ void Engine::queue_key(Node& node, uint32_t key, uint32_t modifiers,
       handled = true;
     } else if (key == 13) {  // Return
       if (node.event_mask & kEventSubmit) {
-        events_.push_back(EventData{PN_EVENT_SUBMIT, node.id, ++event_sequence_, 0, {}, 0});
+        events_.push_back(simple_event(PN_EVENT_SUBMIT, node.id, ++event_sequence_));
       }
       handled = true;
     }
   } else if (node.kind == kButton && (key == 13 || key == 32)) {
-    if (node.event_mask & kEventClick) {
-      events_.push_back(EventData{PN_EVENT_CLICK, node.id, ++event_sequence_, 0, {}, 0});
+    if ((node.event_mask & kEventClick) && (modifiers & kModRepeat) == 0) {
+      events_.push_back(simple_event(PN_EVENT_CLICK, node.id, ++event_sequence_));
     }
     handled = true;
   }
   if (changed) emit_change(node);
   if (handled) paint_dirty_ = true;
   if (node.event_mask & kEventKey) {
-    EventData event{PN_EVENT_KEY, node.id, ++event_sequence_, key, {}, modifiers};
-    events_.push_back(std::move(event));
+    events_.push_back(key_event(node.id, ++event_sequence_, key, modifiers));
   }
   if (feedback && (handled || node.event_mask & kEventKey)) {
     feedback->flags |= PN_FEEDBACK_HANDLED;
@@ -1445,16 +2074,17 @@ void Engine::queue_key(Node& node, uint32_t key, uint32_t modifiers,
 
 void Engine::update_text_scroll(Node& node, const std::string& visible_text, float font_size) {
   float visible_w = std::max(1.0f, node.bounds.width - 16.0f);
-  size_t caret_offset = std::min(node.caret, visible_text.size());
-  if (!node.composition.empty()) {
-    CompositionDisplay display = composition_display(node);
-    caret_offset = std::min(display.caret, visible_text.size());
-  }
-  float caret_px =
-      renderer_->measure_text(visible_text.substr(0, caret_offset), font_size, 1000000).width;
-  float text_px = renderer_->measure_text(visible_text, font_size, 1000000).width;
-  float max_scroll = std::max(0.0f, text_px - visible_w);
+  CompositionDisplay display = composition_display(node);
+  size_t caret_offset = std::min(display.caret, visible_text.size());
+  TextOptions options = text_options_for(node);
+  options.wrap = false;
+  float full_w = renderer_->measure_text_layout(visible_text, options, 1000000.0f).width;
+  float max_scroll = std::max(0.0f, full_w - visible_w + 4.0f);
   node.text_scroll = std::clamp(node.text_scroll, 0.0f, max_scroll);
+  Rect zero_box = text_input_box(node, full_w, font_size, 0.0f);
+  Rect caret = renderer_->text_caret_rect(visible_text, zero_box, options, caret_offset);
+  float inner_x = node.bounds.x + 8.0f;
+  float caret_px = caret.x - inner_x;
   if (caret_px - node.text_scroll > visible_w - 2.0f) {
     node.text_scroll = std::min(max_scroll, caret_px - visible_w + 4.0f);
   } else if (caret_px - node.text_scroll < 0.0f) {
@@ -1514,23 +2144,24 @@ std::string Engine::selected_text(const Node& node) const {
 
 size_t Engine::caret_offset_for_x(Node& node, float x) {
   const std::string content = text(node);
-  const std::string visible_text = composition_display(node).text;
+  CompositionDisplay display = composition_display(node);
   float font_size = static_cast<float>(number(node, kPropFontSize, 16));
-  update_text_scroll(node, visible_text, font_size);
-  float target_x = x - (node.bounds.x + 8.0f - node.text_scroll);
-  size_t best = 0;
-  float best_distance = std::numeric_limits<float>::infinity();
-  for (size_t offset = 0;; offset = next_utf8(visible_text, offset)) {
-    float width =
-        renderer_->measure_text(visible_text.substr(0, offset), font_size, 1000000).width;
-    float distance = std::abs(width - target_x);
-    if (distance < best_distance) {
-      best_distance = distance;
-      best = offset;
-    }
-    if (offset >= visible_text.size()) break;
-  }
-  return std::min(best, content.size());
+  update_text_scroll(node, display.text, font_size);
+  TextOptions options = text_options_for(node);
+  options.wrap = false;
+  float full_w = renderer_->measure_text_layout(display.text, options, 1000000.0f).width;
+  Rect box = text_input_box(node, full_w, font_size, node.text_scroll);
+  size_t best = renderer_->hit_test_text_position(display.text, box, options, x,
+                                                  box.y + box.height * 0.5f);
+  best = std::min(best, display.text.size());
+  if (node.composition.empty()) return std::min(best, content.size());
+
+  size_t comp_start = has_selection(node) ? std::min(node.caret, node.anchor) : node.caret;
+  comp_start = std::min(comp_start, content.size());
+  size_t comp_end = comp_start + node.composition.size();
+  if (best <= comp_start) return std::min(best, content.size());
+  if (best >= comp_end) return std::min(best - node.composition.size(), content.size());
+  return comp_start;
 }
 
 void Engine::set_caret_from_x(Node& node, float x) {
@@ -1540,24 +2171,44 @@ void Engine::set_caret_from_x(Node& node, float x) {
   paint_dirty_ = true;
 }
 
-Node* Engine::hit_test(Node& node, float x, float y, const Rect& clip) {
+Node* Engine::hit_test(Node& node, float x, float y, const Rect& clip,
+                       bool include_overlays) {
   if (!boolean(node, kPropVisible, true) || !contains(node.bounds, x, y) ||
       !contains(clip, x, y)) {
     return nullptr;
   }
-  Rect child_clip = node.kind == kScroll ? intersect_rect(clip, node.bounds) : clip;
-  for (auto it = node.children.rbegin(); it != node.children.rend(); ++it) {
-    if (Node* child = find(*it)) {
-      if (Node* hit = hit_test(*child, x, y, child_clip)) return hit;
-    }
+  Rect child_clip = clip;
+  if (node.kind == kScroll) {
+    Insets pad = insets(node, kPropPadding);
+    Rect inner{node.bounds.x + pad.left, node.bounds.y + pad.top,
+               std::max(0.0f, node.bounds.width - pad.left - pad.right),
+               std::max(0.0f, node.bounds.height - pad.top - pad.bottom)};
+    child_clip = intersect_rect(clip, inner);
   }
-  return is_focusable(&node) ? &node : nullptr;
+  for (Node* child : ordered_children(node, true)) {
+    if (!include_overlays && boolean(*child, kPropOverlay, false)) continue;
+    if (Node* hit = hit_test(*child, x, y, child_clip, include_overlays)) return hit;
+  }
+  if (!is_enabled(&node)) return nullptr;
+  bool clickable = (node.event_mask & kEventClick) != 0;
+  return (is_focusable(&node) || is_button(&node) || clickable) ? &node : nullptr;
 }
 
 Node* Engine::hit_test(float x, float y) {
   Node* root = find(root_child_);
   Rect bounds{0, 0, width_px_ / scale_, height_px_ / scale_};
-  return root ? hit_test(*root, x, y, bounds) : nullptr;
+  if (Node* tree_root = find(PN_UI_ROOT_ID)) {
+    std::vector<Node*> overlays;
+    collect_overlay_roots(*tree_root, &overlays);
+    std::stable_sort(overlays.begin(), overlays.end(), [](const Node* a, const Node* b) {
+      return static_cast<int>(number(*a, kPropZIndex, 0)) <
+             static_cast<int>(number(*b, kPropZIndex, 0));
+    });
+    for (auto it = overlays.rbegin(); it != overlays.rend(); ++it) {
+      if (Node* hit = hit_test(**it, x, y, bounds, true)) return hit;
+    }
+  }
+  return root ? hit_test(*root, x, y, bounds, false) : nullptr;
 }
 
 PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
@@ -1579,12 +2230,21 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       dx = dy;
       dy = 0.0f;
     }
-    if (Node* root_node = find(root_child_)) {
-      Rect bounds{0, 0, width_px_ / scale_, height_px_ / scale_};
-      if (scroll_wheel(*root_node, event->x, event->y, bounds, dx, dy)) {
-        feedback->flags |= PN_FEEDBACK_HANDLED;
+    Rect screen{0, 0, width_px_ / scale_, height_px_ / scale_};
+    bool scrolled = false;
+    if (Node* tree_root = find(PN_UI_ROOT_ID)) {
+      std::vector<Node*> overlays;
+      collect_overlay_roots(*tree_root, &overlays);
+      for (auto it = overlays.rbegin(); it != overlays.rend() && !scrolled; ++it) {
+        scrolled = scroll_wheel(**it, event->x, event->y, screen, dx, dy, true);
       }
     }
+    if (!scrolled) {
+      if (Node* root_node = find(root_child_)) {
+        scrolled = scroll_wheel(*root_node, event->x, event->y, screen, dx, dy, false);
+      }
+    }
+    if (scrolled) feedback->flags |= PN_FEEDBACK_HANDLED;
   } else if (event->type == PN_INPUT_POINTER_MOVE && bar_drag_node_ != 0) {
     if (Node* bar_node = find(bar_drag_node_)) {
       Insets padding = insets(*bar_node, kPropPadding);
@@ -1603,14 +2263,19 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
                         : std::max(0.0f, bar_node->content_size.width - inner.width);
       float thumb_start = travel > 0.0f ? pos - origin - bar_drag_grab_offset_ : 0.0f;
       float value = travel > 0.0f ? (thumb_start / travel) * max_s : 0.0f;
-      if (bar_drag_vertical_) bar_node->scroll_y = std::clamp(value, 0.0f, max_s);
-      else bar_node->scroll_x = std::clamp(value, 0.0f, max_s);
-      invalidate_layout();
-      paint_dirty_ = true;
+      if (bar_drag_vertical_) {
+        set_scroll_offset(*bar_node, bar_node->scroll_x, value, feedback);
+      } else {
+        set_scroll_offset(*bar_node, value, bar_node->scroll_y, feedback);
+      }
       feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_NEEDS_FRAME;
     } else {
       bar_drag_node_ = 0;
     }
+  } else if (event->type == PN_INPUT_POINTER_LEAVE) {
+    hovered_ = 0;
+    update_bar_hover(-1.0f, -1.0f);
+    paint_dirty_ = true;
   } else if (event->type == PN_INPUT_POINTER_MOVE) {
     hovered_ = hit ? hit->id : 0;
     if (selecting_) {
@@ -1631,8 +2296,17 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       Rect bounds{0, 0, width_px_ / scale_, height_px_ / scale_};
       bool vertical = true;
       Rect thumb, inner;
-      Node* bar_node =
-          scrollbar_hit(*root_node, event->x, event->y, bounds, &vertical, &thumb, &inner);
+      Node* bar_node = nullptr;
+      std::vector<Node*> overlays;
+      collect_overlay_roots(*find(PN_UI_ROOT_ID), &overlays);
+      for (auto it = overlays.rbegin(); it != overlays.rend() && !bar_node; ++it) {
+        bar_node = scrollbar_hit(**it, event->x, event->y, bounds, &vertical,
+                                  &thumb, &inner, true);
+      }
+      if (!bar_node) {
+        bar_node = scrollbar_hit(*root_node, event->x, event->y, bounds, &vertical,
+                                  &thumb, &inner, false);
+      }
       if (bar_node) {
         handled_bar = true;
         pressed_ = 0;
@@ -1651,15 +2325,16 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
           bar_hover_node_ = 0;
           feedback->flags |= PN_FEEDBACK_CAPTURE_POINTER;
         } else {
-          float max_s = vertical
-                            ? std::max(0.0f, bar_node->content_size.height - inner.height)
-                            : std::max(0.0f, bar_node->content_size.width - inner.width);
           float page = (vertical ? inner.height : inner.width) * 0.85f;
           bool before = vertical ? (event->y < thumb.y) : (event->x < thumb.x);
           float delta = before ? -page : page;
-          if (vertical) bar_node->scroll_y = std::clamp(bar_node->scroll_y + delta, 0.0f, max_s);
-          else bar_node->scroll_x = std::clamp(bar_node->scroll_x + delta, 0.0f, max_s);
-          invalidate_layout();
+          if (vertical) {
+            set_scroll_offset(*bar_node, bar_node->scroll_x,
+                              bar_node->scroll_y + delta, feedback);
+          } else {
+            set_scroll_offset(*bar_node, bar_node->scroll_x + delta,
+                              bar_node->scroll_y, feedback);
+          }
         }
         paint_dirty_ = true;
         feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_NEEDS_FRAME;
@@ -1669,7 +2344,7 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       if (hit) {
         set_focus(hit->id);
         hovered_ = hit->id;
-        if (is_button(hit)) {
+        if (is_button(hit) || (hit->event_mask & kEventClick)) {
           pressed_ = hit->id;
           feedback->flags |= PN_FEEDBACK_CAPTURE_POINTER;
         } else if (hit->kind == kTextInput) {
@@ -1699,7 +2374,7 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
     feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_RELEASE_POINTER;
     Node* source = find(activated);
     if (hit && hit->id == activated && source && (source->event_mask & kEventClick)) {
-      events_.push_back(EventData{PN_EVENT_CLICK, activated, ++event_sequence_, 0, {}, 0});
+      events_.push_back(simple_event(PN_EVENT_CLICK, activated, ++event_sequence_));
     }
   } else if (event->type == PN_INPUT_POINTER_UP && event->button == 1 && selecting_) {
     selecting_ = 0;
@@ -1716,22 +2391,42 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
     selecting_ = 0;
     hovered_ = 0;
     feedback->flags |= PN_FEEDBACK_RELEASE_POINTER;
+    } else if (event->type == PN_INPUT_FOCUS_IN) {
+    window_focused_ = true;
+    paint_dirty_ = true;
+  } else if (event->type == PN_INPUT_FOCUS_OUT) {
+    window_focused_ = false;
+    bool had_capture = pressed_ != 0 || selecting_ != 0 || bar_drag_node_ != 0;
+    pressed_ = 0;
+    selecting_ = 0;
+    bar_drag_node_ = 0;
+    bar_hover_node_ = 0;
+    hovered_ = 0;
+    if (Node* focused = find(focused_)) {
+      focused->composition.clear();
+      focused->composition_cursor = 0;
+    }
+    for (auto& [id, node] : nodes_) {
+      (void)id;
+      node.hover_vbar = false;
+      node.hover_hbar = false;
+      node.drag_vbar = false;
+      node.drag_hbar = false;
+    }
+    paint_dirty_ = true;
+    if (had_capture) feedback->flags |= PN_FEEDBACK_RELEASE_POINTER;
   } else if (event->type == PN_INPUT_KEY_DOWN) {
-    if (event->key == 9) {
+    Node* focused = find(focused_);
+    bool composing = focused && focused->kind == kTextInput &&
+                     !focused->composition.empty();
+    if (!composing && event->key == 9) {
       focus_next((event->modifiers & kModShift) ? -1 : 1);
       feedback->flags |= PN_FEEDBACK_HANDLED;
-    } else if (Node* focused = find(focused_)) {
+    } else if (!composing && focused && is_enabled(focused)) {
       queue_key(*focused, event->key, event->modifiers, feedback);
     }
   } else if (event->type == PN_INPUT_KEY_UP) {
-    if (Node* focused = find(focused_)) {
-      if (focused->event_mask & kEventKey) {
-        EventData key_event{PN_EVENT_KEY, focused->id, ++event_sequence_, event->key, {},
-                            event->modifiers};
-        events_.push_back(std::move(key_event));
-        feedback->flags |= PN_FEEDBACK_HANDLED;
-      }
-    }
+    // KEY events are emitted once per keydown; repeat is flagged via kModRepeat.
   } else if (event->type == PN_INPUT_TEXT) {
     if (Node* focused = find(focused_)) {
       std::string input_text = event->text.data && event->text.size
@@ -1741,7 +2436,7 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
     }
   } else if (event->type == PN_INPUT_COMPOSITION) {
     if (Node* focused = find(focused_)) {
-      if (focused->kind == kTextInput &&
+      if (focused->kind == kTextInput && is_enabled(focused) &&
           !boolean(*focused, kPropReadOnly, false)) {
         focused->composition = event->text.data && event->text.size
                                    ? std::string(event->text.data, event->text.size)
@@ -1752,7 +2447,10 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       }
     }
   }
-  if (hit) feedback->flags |= PN_FEEDBACK_HANDLED;
+  if (event->type == PN_INPUT_POINTER_DOWN && hit &&
+      !(feedback->flags & PN_FEEDBACK_HANDLED)) {
+    feedback->flags |= PN_FEEDBACK_HANDLED;
+  }
   if (hovered_ != previous_hover || pressed_ != previous_pressed ||
       focused_ != previous_focus || paint_dirty_) {
     paint_dirty_ = true;
@@ -1810,6 +2508,7 @@ std::string Engine::snapshot_json(bool full) {
                        : node->kind == kText ? "text"
                        : node->kind == kTextInput ? "textbox"
                        : node->kind == kScroll   ? "scroll"
+                       : node->kind == kIcon     ? "icon"
                                                  : "group";
     if (!first) out.push_back(',');
     first = false;
@@ -1869,15 +2568,19 @@ PnStatus Engine::caret_rect(PnNodeId id, PnUiRect* out, PnUiError* error) {
   }
   float font_size = static_cast<float>(number(*node, kPropFontSize, 16));
   CompositionDisplay display = composition_display(*node);
+  TextOptions options = text_options_for(*node);
+  options.wrap = false;
   update_text_scroll(*node, display.text, font_size);
-  float offset = renderer_->measure_text(display.text.substr(0, display.caret), font_size, 1000000).width;
-  float y = node->bounds.y + std::max(4.0f, (node->bounds.height - font_size * 1.2f) / 2);
+  float full_w = renderer_->measure_text_layout(display.text, options, 1000000.0f).width;
+  Rect box = text_input_box(*node, full_w, font_size, node->text_scroll);
+  Rect caret = renderer_->text_caret_rect(display.text, box, options,
+                                         std::min(display.caret, display.text.size()));
   float inner_x = node->bounds.x + 8.0f;
   float visible_w = std::max(1.0f, node->bounds.width - 16.0f);
-  out->x = std::clamp(inner_x + offset - node->text_scroll, inner_x, inner_x + visible_w - 2.0f);
-  out->y = y;
+  out->x = std::clamp(caret.x, inner_x, inner_x + visible_w - 1.5f);
+  out->y = caret.y;
   out->width = 2;
-  out->height = font_size * 1.25f;
+  out->height = caret.height;
   return PN_OK;
 }
 

@@ -134,22 +134,55 @@ PnStatus pn_ui_next_event(PnUiContext* context, const PnUiEvent** out_event) {
   if (!context->engine.next_event(&data)) return PN_NO_EVENT;
   PnAllocatedEvent* allocated = new (std::nothrow) PnAllocatedEvent{};
   if (!allocated) return PN_E_INVALID_TRANSACTION;
-  allocated->text = data.text;
+  allocated->text = data.value.string;
   PnUiEvent* event = &allocated->event;
   event->struct_size = sizeof(PnUiEvent);
   event->type = static_cast<PnUiEventType>(data.type);
   event->node = data.node;
   event->sequence = data.sequence;
   event->detail = data.detail;
-  if (!allocated->text.empty()) {
-    event->value.type = PN_VALUE_STRING;
-    event->value.data.string.data = allocated->text.data();
-    event->value.data.string.size = allocated->text.size();
-  } else if (data.type == PN_EVENT_KEY) {
-    event->value.type = PN_VALUE_INT32;
-    event->value.data.int32_value = static_cast<int32_t>(data.modifiers);
-  } else {
-    event->value.type = PN_VALUE_NONE;
+  event->value.type = data.value.type;
+  switch (data.value.type) {
+    case PN_VALUE_BOOL:
+      event->value.data.boolean = data.value.boolean ? 1 : 0;
+      break;
+    case PN_VALUE_INT32:
+      event->value.data.int32_value = data.value.int32_value;
+      break;
+    case PN_VALUE_FLOAT64:
+      event->value.data.float64_value = data.value.number;
+      break;
+    case PN_VALUE_ENUM:
+      event->value.data.enum_value = data.value.enum_value;
+      break;
+    case PN_VALUE_STRING:
+      event->value.data.string.data =
+          allocated->text.empty() ? nullptr : allocated->text.data();
+      event->value.data.string.size = allocated->text.size();
+      break;
+    case PN_VALUE_COLOR:
+      event->value.data.color.r = data.value.color.r;
+      event->value.data.color.g = data.value.color.g;
+      event->value.data.color.b = data.value.color.b;
+      event->value.data.color.a = data.value.color.a;
+      break;
+    case PN_VALUE_LENGTH:
+      event->value.data.length.kind = data.value.length.kind;
+      event->value.data.length.value = data.value.length.value;
+      break;
+    case PN_VALUE_INSETS:
+      event->value.data.insets.left = data.value.insets.left;
+      event->value.data.insets.top = data.value.insets.top;
+      event->value.data.insets.right = data.value.insets.right;
+      event->value.data.insets.bottom = data.value.insets.bottom;
+      break;
+    case PN_VALUE_POINT:
+      event->value.data.point.x = data.value.point_x;
+      event->value.data.point.y = data.value.point_y;
+      break;
+    default:
+      event->value.type = PN_VALUE_NONE;
+      break;
   }
   *out_event = event;
   return PN_OK;
@@ -250,6 +283,21 @@ PnStatus pn_ui_set_view_callback(PnUiContext* context, PnUiViewCallback callback
                                  void* user_data) {
   if (!context) return PN_E_INVALID_ARGUMENT;
   context->renderer.set_event_callback(callback, user_data);
+  return PN_OK;
+}
+
+void pn_ui_get_default_theme(PnUiTheme* out_theme) {
+  if (!out_theme) return;
+  *out_theme = pywing::ui::Engine::default_theme();
+}
+
+PnStatus pn_ui_set_theme(PnUiContext* context, const PnUiTheme* theme) {
+  if (!context || !theme) return fail(nullptr, PN_E_INVALID_ARGUMENT, "missing theme");
+  if (theme->struct_size < sizeof(PnUiTheme)) {
+    return PN_E_INVALID_ARGUMENT;
+  }
+  context->engine.set_theme(*theme);
+  context->renderer.request_redraw();
   return PN_OK;
 }
 

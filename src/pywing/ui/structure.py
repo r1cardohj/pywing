@@ -14,7 +14,7 @@ Branch = Element | Callable[[], Element | None] | None
 class Show(Element):
     """A transparent container that switches its child when a condition changes."""
 
-    kind = p.NodeKind.COLUMN
+    kind = p.NodeKind.FRAGMENT
 
     def __init__(
         self,
@@ -36,7 +36,7 @@ class Show(Element):
 class For(Element, Generic[T]):
     """A transparent container that reconciles keyed children from a collection."""
 
-    kind = p.NodeKind.COLUMN
+    kind = p.NodeKind.FRAGMENT
 
     def __init__(
         self,

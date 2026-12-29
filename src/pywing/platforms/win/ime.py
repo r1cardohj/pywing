@@ -5,6 +5,7 @@ from collections.abc import Callable
 from typing import Any
 
 from pywing.platforms.win.native import NativeError
+from pywing.ui.native import NativeUiError
 
 CFS_POINT = 0x0002
 CFS_FORCE_POSITION = 0x0020
@@ -88,28 +89,35 @@ class WindowsIme:
         self.hwnd = hwnd
         self.context = context
         self.scale = scale
+        self.composing = False
         self.last_position: tuple[int, int] | None = None
+        self._last_rect: tuple[int, int, int, int] | None = None
 
     def position(self) -> bool:
         node = self.context.focused_node()
         if not node:
             self.last_position = None
+            self._last_rect = None
             return False
         try:
             caret = self.context.caret_rect(node)
-        except NativeError:
+        except (NativeError, NativeUiError):
             self.last_position = None
-            return False
-        himc = _imm32.ImmGetContext(ctypes.c_void_p(self.hwnd))
-        if not himc:
-            self.last_position = None
+            self._last_rect = None
             return False
 
         x = max(0, round(caret["x"] * self.scale))
         top = max(0, round(caret["y"] * self.scale))
         bottom = max(0, round((caret["y"] + caret["height"]) * self.scale))
         width = max(1, round(caret["width"] * self.scale))
+        rect = (x, top, bottom, width)
         y = bottom + 4
+        if rect == self._last_rect and self.last_position == (x, y):
+            return True
+        himc = _imm32.ImmGetContext(ctypes.c_void_p(self.hwnd))
+        if not himc:
+            self.last_position = None
+            return False
         composition = _CompositionForm(
             dwStyle=CFS_POINT | CFS_FORCE_POSITION,
             ptCurrentPos=_Point(x, top),
@@ -123,6 +131,7 @@ class WindowsIme:
         )
         _imm32.ImmSetCompositionWindow(himc, ctypes.byref(composition))
         _imm32.ImmSetCandidateWindow(himc, ctypes.byref(candidate))
+        self._last_rect = rect
         self.last_position = (x, y)
         return True
 
@@ -134,6 +143,7 @@ class WindowsIme:
         on_text: Callable[[str], None],
         on_composition: Callable[[str, int], None],
     ) -> bool:
+        self._last_rect = None
         if message == WM_IME_COMPOSITION:
             himc = _imm32.ImmGetContext(ctypes.c_void_p(self.hwnd))
             if lparam & GCS_RESULTSTR:
@@ -157,9 +167,12 @@ class WindowsIme:
             self.position()
             return True
         if message == WM_IME_ENDCOMPOSITION:
+            self.composing = False
             on_composition("", 0)
             self.position()
             return False
         if message in (WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION):
+            if message == WM_IME_STARTCOMPOSITION:
+                self.composing = True
             self.position()
         return False

@@ -33,6 +33,38 @@ _WRAP = {
 }
 
 
+_BoolProp = bool | Signal[bool] | Binding[bool]
+_TextAlign = {"left": 0, "center": 1, "right": 2}
+_TextVAlign = {"top": 0, "center": 1}
+
+
+def _set_common_props(
+    element: Element,
+    enabled: _BoolProp,
+    visible: _BoolProp,
+    *,
+    z_index: int = 0,
+    overlay: bool = False,
+    x: float = 0.0,
+    y: float = 0.0,
+    border_color: str | p.Color | None = None,
+    border_width: float | None = None,
+    radius: float | None = None,
+) -> None:
+    element._property(p.PROP_ENABLED, enabled)
+    element._property(p.PROP_VISIBLE, visible)
+    element._property(p.PROP_Z_INDEX, int(z_index))
+    element._property(p.PROP_OVERLAY, bool(overlay))
+    element._property(p.PROP_X, float(x))
+    element._property(p.PROP_Y, float(y))
+    if border_color is not None:
+        element._property(p.PROP_BORDER_COLOR, p.color(border_color))
+    if border_width is not None:
+        element._property(p.PROP_BORDER_WIDTH, float(border_width))
+    if radius is not None:
+        element._property(p.PROP_RADIUS, float(radius))
+
+
 class Element:
     kind: p.NodeKind
     children: tuple[Element, ...] = ()
@@ -63,6 +95,12 @@ class Element:
             mask |= p.EVENT_FOCUS_CHANGED
         if "key" in self.handlers:
             mask |= p.EVENT_KEY
+        if (
+            "scroll" in self.handlers
+            or getattr(self, "scroll_x_signal", None) is not None
+            or getattr(self, "scroll_y_signal", None) is not None
+        ):
+            mask |= p.EVENT_SCROLL
         return mask
 
 
@@ -91,6 +129,16 @@ class Column(Element):
         align_self: str = "auto",
         wrap: bool | str = False,
         align_content: str = "stretch",
+        on_click: Callable[[], Any] | None = None,
+        enabled: _BoolProp = True,
+        visible: _BoolProp = True,
+        z_index: int = 0,
+        overlay: bool = False,
+        x: float = 0.0,
+        y: float = 0.0,
+        border_color: str | p.Color | None = None,
+        border_width: float | None = None,
+        radius: float | None = None,
     ) -> None:
         super().__init__()
         if len(children) == 1 and not isinstance(children[0], Element):
@@ -134,6 +182,12 @@ class Column(Element):
         self._property(p.PROP_WRAP, wrap_value)
         if background is not None:
             self._property(p.PROP_BACKGROUND, p.color(background))
+        _set_common_props(
+            self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
+            border_color=border_color, border_width=border_width, radius=radius,
+        )
+        if on_click is not None:
+            self.handlers["click"] = on_click
 
 
 class Row(Column):
@@ -178,7 +232,7 @@ class Text(Element):
         text: str | Signal[str] | Binding[str],
         *,
         font_size: float = 16,
-        color: str | p.Color = "#111827",
+        color: str | p.Color | None = None,
         width: float | str | p.Length | None = None,
         height: float | str | p.Length | None = None,
         margin: float | tuple[float, ...] | p.Insets = 0,
@@ -190,12 +244,39 @@ class Text(Element):
         flex_shrink: float = 1,
         flex_basis: float | str | p.Length | None = None,
         align_self: str = "auto",
+        align: str = "left",
+        valign: str = "top",
+        wrap: bool = False,
+        ellipsis: bool = False,
+        line_height: float | None = None,
+        enabled: _BoolProp = True,
+        visible: _BoolProp = True,
+        z_index: int = 0,
+        overlay: bool = False,
+        x: float = 0.0,
+        y: float = 0.0,
+        border_color: str | p.Color | None = None,
+        border_width: float | None = None,
+        radius: float | None = None,
     ) -> None:
         super().__init__()
         self.children: tuple[Element, ...] = ()
+        _set_common_props(
+            self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
+            border_color=border_color, border_width=border_width, radius=radius,
+        )
+        if align not in _TextAlign or valign not in _TextVAlign:
+            raise ValueError("Text align must be left/center/right and valign top/center")
+        self._property(p.PROP_TEXT_ALIGN, _TextAlign[align])
+        self._property(p.PROP_TEXT_VALIGN, _TextVAlign[valign])
+        self._property(p.PROP_TEXT_WRAP, bool(wrap))
+        self._property(p.PROP_ELLIPSIS, bool(ellipsis))
+        if line_height is not None:
+            self._property(p.PROP_LINE_HEIGHT, float(line_height))
         self._property(p.PROP_TEXT, text)
         self._property(p.PROP_FONT_SIZE, float(font_size))
-        self._property(p.PROP_COLOR, p.color(color))
+        if color is not None:
+            self._property(p.PROP_COLOR, p.color(color))
         self._property(p.PROP_WIDTH, p.length(width))
         self._property(p.PROP_HEIGHT, p.length(height))
         _set_item_constraints(
@@ -238,9 +319,21 @@ class Button(Element):
         flex_shrink: float = 1,
         flex_basis: float | str | p.Length | None = None,
         align_self: str = "auto",
+        enabled: _BoolProp = True,
+        visible: _BoolProp = True,
+        z_index: int = 0,
+        overlay: bool = False,
+        x: float = 0.0,
+        y: float = 0.0,
+        border_color: str | p.Color | None = None,
+        border_width: float | None = None,
     ) -> None:
         super().__init__()
         self.children: tuple[Element, ...] = ()
+        _set_common_props(
+            self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
+            border_color=border_color, border_width=border_width, radius=radius,
+        )
         self._property(p.PROP_TEXT, text)
         self._property(p.PROP_FONT_SIZE, float(font_size))
         self._property(p.PROP_COLOR, p.color(color))
@@ -287,8 +380,8 @@ class TextInput(Element):
         on_key: Callable[[Any], Any] | None = None,
         placeholder: str = "",
         font_size: float = 16,
-        color: str | p.Color = "#0f172a",
-        background: str | p.Color = "#ffffff",
+        color: str | p.Color | None = None,
+        background: str | p.Color | None = None,
         width: float | str | p.Length | None = None,
         height: float | str | p.Length | None = None,
         read_only: bool = False,
@@ -301,17 +394,34 @@ class TextInput(Element):
         flex_shrink: float = 1,
         flex_basis: float | str | p.Length | None = None,
         align_self: str = "auto",
+        enabled: _BoolProp = True,
+        visible: _BoolProp = True,
+        z_index: int = 0,
+        overlay: bool = False,
+        x: float = 0.0,
+        y: float = 0.0,
+        border_color: str | p.Color | None = None,
+        border_width: float | None = None,
+        radius: float | None = None,
     ) -> None:
         if not isinstance(value, (str, Signal)):
             raise TypeError("TextInput value must be a string or Signal[str]")
         super().__init__()
         self.children: tuple[Element, ...] = ()
+        _set_common_props(
+            self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
+            border_color=border_color,
+            border_width=1.0 if border_width is None else border_width,
+            radius=radius,
+        )
         self.value_signal = value if isinstance(value, Signal) else None
         self._property(p.PROP_TEXT, value)
         self._property(p.PROP_PLACEHOLDER, placeholder)
         self._property(p.PROP_FONT_SIZE, float(font_size))
-        self._property(p.PROP_COLOR, p.color(color))
-        self._property(p.PROP_BACKGROUND, p.color(background))
+        if color is not None:
+            self._property(p.PROP_COLOR, p.color(color))
+        if background is not None:
+            self._property(p.PROP_BACKGROUND, p.color(background))
         self._property(p.PROP_FOCUSABLE, True)
         self._property(p.PROP_READ_ONLY, read_only)
         self._property(p.PROP_WIDTH, p.length(width))
@@ -354,6 +464,9 @@ class Scroll(Element):
         padding: float | tuple[float, ...] | p.Insets = 0,
         background: str | p.Color | None = None,
         show_scrollbar: bool = True,
+        scroll_x: float | Signal[float] = 0.0,
+        scroll_y: float | Signal[float] = 0.0,
+        on_scroll: Callable[[Any], Any] | None = None,
         margin: float | tuple[float, ...] | p.Insets = 0,
         min_width: float | str | p.Length | None = None,
         min_height: float | str | p.Length | None = None,
@@ -363,8 +476,21 @@ class Scroll(Element):
         flex_shrink: float = 1,
         flex_basis: float | str | p.Length | None = None,
         align_self: str = "auto",
+        enabled: _BoolProp = True,
+        visible: _BoolProp = True,
+        z_index: int = 0,
+        overlay: bool = False,
+        x: float = 0.0,
+        y: float = 0.0,
+        border_color: str | p.Color | None = None,
+        border_width: float | None = None,
+        radius: float | None = None,
     ) -> None:
         super().__init__()
+        _set_common_props(
+            self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
+            border_color=border_color, border_width=border_width, radius=radius,
+        )
         axes = {
             "vertical": p.SCROLL_VERTICAL,
             "horizontal": p.SCROLL_HORIZONTAL,
@@ -375,12 +501,25 @@ class Scroll(Element):
         if len(children) == 1 and isinstance(children[0], Element):
             self.children = (children[0],)
         elif children:
-            self.children = (Column(*children),)
+            self.children = (Row(*children) if orientation == "horizontal" else Column(*children),)
         else:
             self.children = ()
+        self.scroll_x_signal = scroll_x if isinstance(scroll_x, Signal) else None
+        self.scroll_y_signal = scroll_y if isinstance(scroll_y, Signal) else None
+        for offset_value in (scroll_x, scroll_y):
+            if not isinstance(offset_value, (int, float, Signal)) or isinstance(offset_value, bool):
+                raise TypeError("scroll_x and scroll_y must be numbers or Signal[float]")
 
         self._property(p.PROP_SCROLL_AXIS, axes[orientation])
         self._property(p.PROP_SHOW_SCROLLBAR, bool(show_scrollbar))
+        self._property(
+            p.PROP_SCROLL_X, scroll_x if isinstance(scroll_x, Signal) else float(scroll_x)
+        )
+        self._property(
+            p.PROP_SCROLL_Y, scroll_y if isinstance(scroll_y, Signal) else float(scroll_y)
+        )
+        if on_scroll is not None:
+            self.handlers["scroll"] = on_scroll
         self._property(p.PROP_WIDTH, p.length(width))
         self._property(p.PROP_HEIGHT, p.length(height))
         self._property(p.PROP_PADDING, p.insets(padding))
@@ -389,6 +528,59 @@ class Scroll(Element):
         if flex_basis is None and flex_grow is None and height == "fill":
             flex_grow = 1.0
             flex_basis = 0
+        _set_item_constraints(
+            self,
+            margin=margin,
+            min_width=min_width,
+            min_height=min_height,
+            max_width=max_width,
+            max_height=max_height,
+            flex_grow=flex_grow,
+            flex_shrink=flex_shrink,
+            flex_basis=flex_basis,
+            align_self=align_self,
+        )
+
+class Icon(Element):
+    kind = p.NodeKind.ICON
+
+    def __init__(
+        self,
+        name: str,
+        *,
+        size: float = 16,
+        color: str | p.Color | None = None,
+        margin: float | tuple[float, ...] | p.Insets = 0,
+        min_width: float | str | p.Length | None = None,
+        min_height: float | str | p.Length | None = None,
+        max_width: float | str | p.Length | None = None,
+        max_height: float | str | p.Length | None = None,
+        flex_grow: float | None = None,
+        flex_shrink: float = 1,
+        flex_basis: float | str | p.Length | None = None,
+        align_self: str = "auto",
+        enabled: _BoolProp = True,
+        visible: _BoolProp = True,
+        z_index: int = 0,
+        overlay: bool = False,
+        x: float = 0.0,
+        y: float = 0.0,
+        border_color: str | p.Color | None = None,
+        border_width: float | None = None,
+        radius: float | None = None,
+    ) -> None:
+        if not isinstance(name, str) or not name:
+            raise ValueError("Icon name must be a non-empty string")
+        super().__init__()
+        self.children: tuple[Element, ...] = ()
+        _set_common_props(
+            self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
+            border_color=border_color, border_width=border_width, radius=radius,
+        )
+        self._property(p.PROP_ICON, name)
+        self._property(p.PROP_ICON_SIZE, float(size))
+        if color is not None:
+            self._property(p.PROP_COLOR, p.color(color))
         _set_item_constraints(
             self,
             margin=margin,
