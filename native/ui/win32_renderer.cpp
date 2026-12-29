@@ -1,5 +1,9 @@
 #include "win32_renderer.h"
 
+#include <wincodec.h>
+
+#pragma comment(lib, "windowscodecs.lib")
+
 #include "png_writer.h"
 
 #include "text_layout_utils.h"
@@ -207,15 +211,19 @@ PnStatus Win32Renderer::resize(uint32_t width_px, uint32_t height_px, float scal
 }
 
 IDWriteTextFormat* Win32Renderer::text_format(float font_size, bool wrap,
-                                              float line_height) {
+                                              float line_height, uint32_t weight,
+                                              const std::string& family) {
   FormatKey key{static_cast<int>(std::round(std::clamp(font_size, 1.0f, 512.0f) * 10)),
-                static_cast<int>(std::round(line_height * 10.0f)), wrap};
+                static_cast<int>(std::round(line_height * 10.0f)), wrap,
+                static_cast<int>(weight), family};
   auto it = formats_.find(key);
   if (it != formats_.end()) return it->second.Get();
   ComPtr<IDWriteTextFormat> format;
+  std::wstring family_wide = family.empty() ? L"Segoe UI" : widen(family);
   HRESULT hr = dwrite_factory_->CreateTextFormat(
-      L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-      DWRITE_FONT_STRETCH_NORMAL, key.size_key / 10.0f, L"en-us", format.GetAddressOf());
+      family_wide.c_str(), nullptr, static_cast<DWRITE_FONT_WEIGHT>(weight),
+      DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, key.size_key / 10.0f,
+      L"en-us", format.GetAddressOf());
   if (FAILED(hr)) return nullptr;
   format->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
   if (line_height > 0.0f) {
@@ -242,35 +250,117 @@ std::vector<size_t> utf8_boundaries(const std::string& text) {
   }
   return result;
 }
+
+std::vector<uint32_t> u16_prefix_table(const std::string& text) {
+  std::vector<uint32_t> table(text.size() + 1, 0);
+  size_t index = 0;
+  uint32_t units = 0;
+  while (index < text.size()) {
+    size_t len = utf8_char_length(static_cast<unsigned char>(text[index]));
+    if (index + len > text.size()) len = 1;
+    for (size_t k = 0; k < len; ++k) table[index + k] = units;
+    units += (len == 4 ? 2 : 1);
+    index += len;
+  }
+  table[text.size()] = units;
+  return table;
+}
+
+bool span_u16_range(const std::vector<uint32_t>& u16_prefix, size_t text_size,
+                    const TextSpan& span, DWRITE_TEXT_RANGE* range) {
+  size_t start_byte = std::min(span.start_byte, text_size);
+  size_t end_byte = std::min(span.end_byte, text_size);
+  if (end_byte <= start_byte) return false;
+  uint32_t start = u16_prefix[start_byte];
+  uint32_t end = u16_prefix[end_byte];
+  if (end <= start) return false;
+  *range = DWRITE_TEXT_RANGE{start, end - start};
+  return true;
+}
+
+void apply_span_effects(ID2D1DeviceContext* context, IDWriteTextLayout* layout,
+                        const std::vector<uint32_t>& u16_prefix,
+                        size_t text_size, const std::vector<TextSpan>& spans,
+                        float base_alpha,
+                        std::vector<ComPtr<ID2D1SolidColorBrush>>* out_brushes) {
+  if (!out_brushes || !context || !layout) return;
+  for (const TextSpan& span : spans) {
+    if (!span.has_color) continue;
+    DWRITE_TEXT_RANGE range{};
+    if (!span_u16_range(u16_prefix, text_size, span, &range)) continue;
+    Color c{span.color.r, span.color.g, span.color.b,
+            std::clamp(span.color.a * base_alpha, 0.0f, 1.0f)};
+    ComPtr<ID2D1SolidColorBrush> brush;
+    if (SUCCEEDED(context->CreateSolidColorBrush(d2d_color(c),
+                                                 brush.GetAddressOf())) &&
+        brush) {
+      layout->SetDrawingEffect(brush.Get(), range);
+      out_brushes->push_back(std::move(brush));
+    }
+  }
+}
 }  // namespace
+
+Microsoft::WRL::ComPtr<IDWriteTextLayout> Win32Renderer::create_layout(
+    const std::string& text, const TextOptions& options, float max_width,
+    std::vector<Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>>* out_brushes,
+    float base_alpha) {
+  ComPtr<IDWriteTextLayout> layout;
+  float width = std::max(1.0f, max_width);
+  bool fixed_width = options.wrap || options.ellipsis || options.align != 0;
+  float layout_box_width = fixed_width ? width : 1000000.0f;
+  IDWriteTextFormat* format = text_format(
+      options.font_size, options.wrap, options.line_height, options.font_weight,
+      options.font_family);
+  if (!format) return nullptr;
+  std::wstring wide = widen(text);
+  if (FAILED(dwrite_factory_->CreateTextLayout(
+          wide.data(), static_cast<UINT32>(wide.size()), format,
+          layout_box_width, 100000.0f, layout.GetAddressOf()))) {
+    return nullptr;
+  }
+  layout->SetTextAlignment(dwrite_align(options.align));
+  layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+  if (!options.spans.empty()) {
+    std::vector<uint32_t> u16_prefix = u16_prefix_table(text);
+    for (const TextSpan& span : options.spans) {
+      DWRITE_TEXT_RANGE range{};
+      if (!span_u16_range(u16_prefix, text.size(), span, &range)) continue;
+      if (span.font_size > 0.0f) layout->SetFontSize(span.font_size, range);
+      if (span.font_weight > 0) {
+        layout->SetFontWeight(
+            static_cast<DWRITE_FONT_WEIGHT>(span.font_weight), range);
+      }
+      if (!span.font_family.empty()) {
+        std::wstring family_wide = widen(span.font_family);
+        layout->SetFontFamilyName(family_wide.c_str(), range);
+      }
+    }
+    // Color drawing effects are applied per draw call so brush COM pointers never
+    // outlive their lifetime; measure/layout only needs font metric ranges above.
+    (void)base_alpha;
+    (void)out_brushes;
+  }
+  return layout;
+}
 
 Win32Renderer::CachedLayout Win32Renderer::layout_entry(
     const std::string& text, const TextOptions& options, float max_width) {
   bool fixed_width = options.wrap || options.ellipsis || options.align != 0;
   float width = std::max(1.0f, max_width);
-  float layout_box_width = fixed_width ? width : 1000000.0f;
+  bool use_cache = options.spans.empty();
   LayoutKey key{text, std::round(options.font_size * 10.0f) / 10.0f,
                 std::round(options.line_height * 10.0f) / 10.0f,
                 fixed_width ? std::round(width * 4.0f) / 4.0f : 0.0f,
                 options.align, options.wrap, options.ellipsis,
-                options.max_lines};
-  auto cached = text_layouts_.find(key);
-  if (cached != text_layouts_.end()) return cached->second;
+                options.max_lines, options.font_weight, options.font_family};
+  if (use_cache) {
+    auto cached = text_layouts_.find(key);
+    if (cached != text_layouts_.end()) return cached->second;
+  }
 
   auto make_layout = [&](const std::string& content) -> ComPtr<IDWriteTextLayout> {
-    ComPtr<IDWriteTextLayout> layout;
-    IDWriteTextFormat* format = text_format(options.font_size, options.wrap,
-                                            options.line_height);
-    if (!format) return nullptr;
-    std::wstring wide = widen(content);
-    if (FAILED(dwrite_factory_->CreateTextLayout(
-            wide.data(), static_cast<UINT32>(wide.size()), format, layout_box_width, 100000.0f,
-            layout.GetAddressOf()))) {
-      return nullptr;
-    }
-    layout->SetTextAlignment(dwrite_align(options.align));
-    layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    return layout;
+    return create_layout(content, options, width);
   };
 
   CachedLayout entry;
@@ -284,7 +374,9 @@ Win32Renderer::CachedLayout Win32Renderer::layout_entry(
     return count;
   };
   auto measure_width = [&](const std::string& content) -> float {
-    IDWriteTextFormat* format = text_format(options.font_size, false, 0);
+    IDWriteTextFormat* format = text_format(options.font_size, false, 0.0f,
+                                           options.font_weight,
+                                           options.font_family);
     if (!format) return 0;
     std::wstring wide = widen(content);
     ComPtr<IDWriteTextLayout> temp;
@@ -367,8 +459,9 @@ Win32Renderer::CachedLayout Win32Renderer::layout_entry(
   } else {
     entry.size = Size{0, options.font_size * 1.2f};
   }
+  if (!use_cache) return entry;
   if (text_layouts_.size() >= 8192) text_layouts_.clear();
-  auto [it, inserted] = text_layouts_.emplace(std::move(key), std::move(entry));
+  auto [it, inserted] = text_layouts_.emplace(std::move(key), entry);
   (void)inserted;
   return it->second;
 }
@@ -399,6 +492,12 @@ void Win32Renderer::draw_text_layout(const std::string& text, const Rect& rect,
   if (!entry.layout) return;
   float origin_y = layout_origin_y(entry, rect, options);
   set_brush(color);
+  std::vector<ComPtr<ID2D1SolidColorBrush>> span_brushes;
+  if (!options.spans.empty()) {
+    std::vector<uint32_t> u16_prefix = u16_prefix_table(text);
+    apply_span_effects(d2d_context_.Get(), entry.layout.Get(), u16_prefix,
+                       text.size(), options.spans, color.a, &span_brushes);
+  }
   push_clip(rect);
   d2d_context_->DrawTextLayout(D2D1::Point2F(rect.x, rect.y + origin_y),
                                entry.layout.Get(), brush_.Get(),
@@ -528,6 +627,113 @@ void Win32Renderer::draw_polyline(const std::vector<float>& points,
 
 void Win32Renderer::set_brush(const Color& color) {
   brush_->SetColor(d2d_color(color));
+}
+
+void Win32Renderer::draw_image(const std::string& source, const Rect& rect,
+                               float radius, float opacity) {
+  if (!d2d_context_ || !d2d_factory_ || source.empty() || rect.width <= 0.0f ||
+      rect.height <= 0.0f || opacity <= 0.0f) {
+    return;
+  }
+  if (!wic_factory_) {
+    HRESULT hr = CoCreateInstance(
+        CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(wic_factory_.GetAddressOf()));
+    if (hr == CO_E_NOTINITIALIZED) {
+      CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+      hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                            IID_PPV_ARGS(wic_factory_.GetAddressOf()));
+    }
+    if (FAILED(hr) || !wic_factory_) return;
+  }
+
+  std::wstring wide_path = widen(source);
+  WIN32_FILE_ATTRIBUTE_DATA attr{};
+  uint64_t file_size = 0;
+  int64_t mtime = 0;
+  bool stat_ok = GetFileAttributesExW(wide_path.c_str(), GetFileExInfoStandard,
+                                      &attr) != FALSE;
+  if (stat_ok) {
+    file_size = (static_cast<uint64_t>(attr.nFileSizeHigh) << 32) |
+                attr.nFileSizeLow;
+    mtime = (static_cast<int64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) |
+            attr.ftLastWriteTime.dwLowDateTime;
+  }
+
+  auto cached = images_.find(source);
+  if (cached != images_.end() && cached->second.size == file_size &&
+      cached->second.mtime == mtime) {
+    if (!cached->second.bitmap) return;
+  } else {
+    CachedImage decoded;
+    decoded.size = file_size;
+    decoded.mtime = mtime;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    ComPtr<IWICFormatConverter> converter;
+    UINT width = 0, height = 0;
+    bool ok = stat_ok &&
+              SUCCEEDED(wic_factory_->CreateDecoderFromFilename(
+                  wide_path.c_str(), nullptr, GENERIC_READ,
+                  WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf())) &&
+              SUCCEEDED(decoder->GetFrame(0, frame.GetAddressOf())) &&
+              SUCCEEDED(wic_factory_->CreateFormatConverter(
+                  converter.GetAddressOf())) &&
+              SUCCEEDED(converter->Initialize(
+                  frame.Get(), GUID_WICPixelFormat32bppPBGRA,
+                  WICBitmapDitherTypeNone, nullptr, 0.0,
+                  WICBitmapPaletteTypeMedianCut)) &&
+              SUCCEEDED(converter->GetSize(&width, &height)) && width > 0 &&
+              height > 0;
+    if (ok) {
+      UINT stride = width * 4;
+      std::vector<uint8_t> pixels(static_cast<size_t>(stride) * height);
+      ok = SUCCEEDED(converter->CopyPixels(nullptr, stride,
+                                          static_cast<UINT>(pixels.size()),
+                                          pixels.data()));
+      if (ok) {
+        D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_NONE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                              D2D1_ALPHA_MODE_PREMULTIPLIED));
+        ok = SUCCEEDED(d2d_context_->CreateBitmap(
+            D2D1::SizeU(width, height), pixels.data(), stride, &props,
+            decoded.bitmap.GetAddressOf()));
+      }
+    }
+    auto [it, inserted] = images_.insert_or_assign(source, std::move(decoded));
+    (void)inserted;
+    cached = it;
+    if (!cached->second.bitmap) return;
+  }
+
+  D2D1_SIZE_F bmp_size = cached->second.bitmap->GetSize();
+  if (bmp_size.width <= 0.0f || bmp_size.height <= 0.0f) return;
+  ComPtr<ID2D1BitmapBrush1> brush;
+  D2D1_BITMAP_BRUSH_PROPERTIES1 brush_props = D2D1::BitmapBrushProperties1(
+      D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP,
+      D2D1_INTERPOLATION_MODE_LINEAR);
+  if (FAILED(d2d_context_->CreateBitmapBrush(cached->second.bitmap.Get(),
+                                             &brush_props, nullptr,
+                                             brush.GetAddressOf())) ||
+      !brush) {
+    return;
+  }
+  brush->SetInterpolationMode(D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+  brush->SetOpacity(std::clamp(opacity, 0.0f, 1.0f));
+  brush->SetTransform(D2D1::Matrix3x2F::Scale(rect.width / bmp_size.width,
+                                             rect.height / bmp_size.height) *
+                      D2D1::Matrix3x2F::Translation(rect.x, rect.y));
+  ComPtr<ID2D1RoundedRectangleGeometry> geometry;
+  ComPtr<ID2D1Factory> ctx_factory;
+  float r = std::max(0.0f, std::min(radius, std::min(rect.width, rect.height) * 0.5f));
+  d2d_context_->GetFactory(ctx_factory.GetAddressOf());
+  if (ctx_factory &&
+      SUCCEEDED(ctx_factory->CreateRoundedRectangleGeometry(
+          D2D1::RoundedRect(d2d_rect(rect), r, r), geometry.GetAddressOf())) &&
+      geometry) {
+    d2d_context_->FillGeometry(geometry.Get(), brush.Get());
+  }
 }
 
 PnStatus Win32Renderer::begin_frame() {

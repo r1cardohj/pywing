@@ -20,6 +20,7 @@ SW_MAXIMIZE = 3
 SW_RESTORE = 9
 
 WS_POPUP = 0x80000000
+WS_VISIBLE = 0x10000000
 WS_OVERLAPPEDWINDOW = 0x00CF0000
 WS_THICKFRAME = 0x00040000
 WS_SYSMENU = 0x00080000
@@ -36,6 +37,15 @@ SWP_NOZORDER = 0x0004
 SWP_FRAMECHANGED = 0x0020
 
 WM_CLOSE = 0x0010
+WM_SETICON = 0x0080
+ICON_SMALL = 0
+ICON_BIG = 1
+IMAGE_ICON = 1
+LR_LOADFROMFILE = 0x00000010
+SM_CXICON = 11
+SM_CYICON = 12
+SM_CXSMICON = 49
+SM_CYSMICON = 50
 MONITOR_DEFAULTTONEAREST = 0x00000002
 SPI_GETWORKAREA = 0x0030
 
@@ -108,6 +118,17 @@ if user32 is not None:
     _SystemParametersInfoW = _bind(
         user32.SystemParametersInfoW, [wintypes.UINT, wintypes.UINT, c.c_void_p, wintypes.UINT], wintypes.BOOL
     )
+    _LoadImageW = _bind(
+        user32.LoadImageW,
+        [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, c.c_int, c.c_int, wintypes.UINT],
+        wintypes.HANDLE,
+    )
+    _SendMessageW = _bind(
+        user32.SendMessageW,
+        [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM],
+        c.c_ssize_t,
+    )
+    _GetSystemMetrics = _bind(user32.GetSystemMetrics, [c.c_int], c.c_int)
 
 
 def _style(hwnd: int) -> int:
@@ -243,6 +264,7 @@ class HostWindowController(WindowController):
         self._resizable = bool(getattr(options, "resizable", True))
         self._saved_bounds: dict[str, int] | None = None
         self._on_open = on_open
+        self._icon_handles: list[int] = []
         self.close_requests = CloseRequestRegistry()
         self.window_states: dict[int, dict[str, Any]] = {}
         if self.hwnd:
@@ -381,7 +403,7 @@ class HostWindowController(WindowController):
         icon: str | Path | None = None,
         content: Any = None,
     ) -> int:
-        if self._on_open is None or content is not None:
+        if self._on_open is None:
             raise NotSupportedError(
                 "additional windows are not supported by the C++ native host"
             )
@@ -406,6 +428,7 @@ class HostWindowController(WindowController):
                     "fullscreen": fullscreen,
                     "theme": theme,
                     "icon": icon,
+                    "content": content,
                 }
             )
         )
@@ -571,7 +594,11 @@ class HostWindowController(WindowController):
         if want:
             saved = get_window_bounds(hwnd)
             self.window_states.setdefault(hwnd, {})["saved_bounds"] = saved
-        _SetWindowLongW(hwnd, GWL_STYLE, desired_window_style(True, True, want))
+        _SetWindowLongW(
+            hwnd,
+            GWL_STYLE,
+            desired_window_style(True, True, want) | (_style(hwnd) & WS_VISIBLE),
+        )
         if hwnd in self.window_states:
             self.window_states[hwnd]["fullscreen"] = want
         if hwnd == self.hwnd:
@@ -604,7 +631,8 @@ class HostWindowController(WindowController):
                 bool(self._wval(hwnd, "decorations", self._decorations)),
                 bool(self._wval(hwnd, "resizable", self._resizable)),
                 bool(self._wval(hwnd, "fullscreen", self._fullscreen)),
-            ),
+            )
+            | (_style(hwnd) & WS_VISIBLE),
         )
         _SetWindowPos(
             hwnd,
@@ -683,6 +711,37 @@ class HostWindowController(WindowController):
             self.window_states[hwnd]["icon"] = value
         if hwnd == self.hwnd:
             self._icon = value
+        if not value or _LoadImageW is None:
+            return
+        path = Path(value).expanduser()
+        if not path.is_absolute() and not path.exists():
+            base_dir = getattr(self._app, "base_dir", None)
+            if base_dir is not None:
+                candidate = Path(base_dir) / path
+                if candidate.exists():
+                    path = candidate
+        if not path.is_file():
+            return
+        path_str = str(path.resolve())
+        small_w = int(_GetSystemMetrics(SM_CXSMICON)) or 16
+        small_h = int(_GetSystemMetrics(SM_CYSMICON)) or 16
+        big_w = int(_GetSystemMetrics(SM_CXICON)) or 32
+        big_h = int(_GetSystemMetrics(SM_CYICON)) or 32
+        hicon_small = int(
+            _LoadImageW(None, path_str, IMAGE_ICON, small_w, small_h, LR_LOADFROMFILE)
+            or 0
+        )
+        hicon_big = int(
+            _LoadImageW(None, path_str, IMAGE_ICON, big_w, big_h, LR_LOADFROMFILE)
+            or 0
+        )
+        for hicon in (hicon_small, hicon_big):
+            if hicon:
+                self._icon_handles.append(hicon)
+        if hicon_small:
+            _SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
+        if hicon_big:
+            _SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
 
     def is_focused(self, *, window: WindowRef = None) -> bool:
         hwnd = self.resolve_window(window)
@@ -762,7 +821,8 @@ class HostWindowController(WindowController):
             return str(
                 wv.capture_preview(str(path), wait_timeout=15.0)
             )
-        if self._context is None:
+        context = self._wstate(hwnd).get("context") or self._context
+        if context is None:
             raise NotSupportedError("native context is unavailable")
-        self._context.capture_png(str(path))
+        context.capture_png(str(path))
         return str(path)

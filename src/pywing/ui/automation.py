@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -320,14 +321,41 @@ class NativeAutomationDriver:
         settled = not any(node.get("composing") for node in nodes)
         return json.dumps(nodes, sort_keys=True), settled
 
+    def _context_closed(self) -> bool:
+        context = self._backend.context
+        if context is None or bool(getattr(context, "_closed", False)):
+            return True
+        if sys.platform == "win32":
+            hwnd = int(getattr(self._backend, "hwnd", 0) or 0)
+            if hwnd:
+                import ctypes
+
+                return not bool(
+                    ctypes.windll.user32.IsWindow(ctypes.c_void_p(hwnd))  # type: ignore[attr-defined]
+                )
+        return False
+
     def action(self, action: str, *, session: str, params: dict[str, Any]) -> dict[str, Any]:
         interactive = bool(params.get("interactive", False))
         full = bool(params.get("full", False))
-        result = self._post(lambda: self._perform(action, session, params))
+        closed_result = {"entries": [], "settled": False, "window_closed": True}
+        try:
+            result = self._post(lambda: self._perform(action, session, params))
+        except Exception as exc:
+            if self._context_closed():
+                return closed_result if action != "text" else {}
+            raise exc
         if action == "text":
             return result
         if params.get("settle"):
-            entries = self._wait_for_idle(session, interactive, full)
+            if self._context_closed():
+                return closed_result
+            try:
+                entries = self._wait_for_idle(session, interactive, full)
+            except Exception:
+                if self._context_closed():
+                    return closed_result
+                raise
             return {"entries": entries, "settled": True}
         return result
 

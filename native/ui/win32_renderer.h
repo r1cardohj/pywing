@@ -10,6 +10,7 @@
 #include <dwrite.h>
 #include <dxgi1_2.h>
 #include <windows.h>
+#include <wincodec.h>
 #include <wrl.h>
 
 #include <string>
@@ -47,6 +48,8 @@ class Win32Renderer final : public Renderer {
                       float stroke_width) override;
   void draw_polyline(const std::vector<float>& points, const Color& color,
                      float stroke_width) override;
+  void draw_image(const std::string& source, const Rect& rect, float radius,
+                  float opacity = 1.0f) override;
   PnStatus begin_frame() override;
   void clear(const Color& color) override;
   void fill_rect(const Rect& rect, const Color& color, float radius) override;
@@ -68,20 +71,28 @@ class Win32Renderer final : public Renderer {
     int size_key = 0;
     int line_height_key = 0;
     bool wrap = false;
+    int weight_key = 400;
+    std::string family;
     bool operator==(const FormatKey& other) const {
       return size_key == other.size_key &&
-             line_height_key == other.line_height_key && wrap == other.wrap;
+             line_height_key == other.line_height_key && wrap == other.wrap &&
+             weight_key == other.weight_key && family == other.family;
     }
   };
   struct FormatKeyHash {
     size_t operator()(const FormatKey& key) const {
-      return (std::hash<int>()(key.size_key) * 1315423911u) ^
-             (std::hash<int>()(key.line_height_key) * 2654435761u) ^
-             (key.wrap ? 0x9e3779b9u : 0u);
+      size_t hash = (std::hash<int>()(key.size_key) * 1315423911u) ^
+                    (std::hash<int>()(key.line_height_key) * 2654435761u) ^
+                    (key.wrap ? 0x9e3779b9u : 0u) ^
+                    (std::hash<int>()(key.weight_key) * 0x85ebca6bu);
+      hash ^= std::hash<std::string>()(key.family) + 0x9e3779b9 + (hash << 6) +
+              (hash >> 2);
+      return hash;
     }
   };
   IDWriteTextFormat* text_format(float font_size, bool wrap = false,
-                                 float line_height = 0.0f);
+                                 float line_height = 0.0f, uint32_t weight = 400,
+                                 const std::string& family = "");
   void set_brush(const Color& color);
 
   HWND hwnd_;
@@ -110,11 +121,14 @@ class Win32Renderer final : public Renderer {
     bool wrap = false;
     bool ellipsis = false;
     uint32_t max_lines = 0;
+    uint32_t weight = 400;
+    std::string family;
     bool operator==(const LayoutKey& other) const {
       return font_size == other.font_size && line_height == other.line_height &&
              width == other.width && align == other.align && wrap == other.wrap &&
              ellipsis == other.ellipsis && max_lines == other.max_lines &&
-             text == other.text;
+             text == other.text && weight == other.weight &&
+             family == other.family;
     }
   };
   struct LayoutKeyHash {
@@ -130,6 +144,8 @@ class Win32Renderer final : public Renderer {
       combine(std::hash<int>()(static_cast<int>(key.wrap)));
       combine(std::hash<int>()(static_cast<int>(key.ellipsis)));
       combine(std::hash<uint32_t>()(key.max_lines));
+      combine(std::hash<uint32_t>()(key.weight));
+      combine(std::hash<std::string>()(key.family));
       return hash;
     }
   };
@@ -138,12 +154,24 @@ class Win32Renderer final : public Renderer {
     Size size;
     size_t byte_limit = 0;
   };
+  Microsoft::WRL::ComPtr<IDWriteTextLayout> create_layout(
+      const std::string& text, const TextOptions& options, float max_width,
+      std::vector<Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>>* out_brushes =
+          nullptr,
+      float base_alpha = 1.0f);
   CachedLayout layout_entry(const std::string& text,
                             const TextOptions& options, float max_width);
   float layout_origin_y(const CachedLayout& entry, const Rect& rect,
                         const TextOptions& options) const;
   std::unordered_map<LayoutKey, CachedLayout, LayoutKeyHash> text_layouts_;
   Microsoft::WRL::ComPtr<ID2D1StrokeStyle> stroke_style_;
+  Microsoft::WRL::ComPtr<IWICImagingFactory> wic_factory_;
+  struct CachedImage {
+    Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
+    uint64_t size = 0;
+    int64_t mtime = 0;
+  };
+  std::unordered_map<std::string, CachedImage> images_;
 };
 
 }  // namespace pywing::ui

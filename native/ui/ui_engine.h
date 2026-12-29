@@ -90,6 +90,23 @@ struct Node {
   float measured_ah = 0;
   int virtual_start = -1;
   int virtual_end = -1;
+  float progress_display = -1.0f;
+  float progress_from = 0.0f;
+  double progress_anim_start_ns = 0.0;
+  float progress_target = 0.0f;
+  bool progress_seeded = false;
+  bool progress_anim_pending = false;
+  bool progress_anim_active = false;
+};
+
+struct TextSpan {
+  size_t start_byte = 0;
+  size_t end_byte = 0;
+  float font_size = 0.0f;
+  uint32_t font_weight = 0;
+  std::string font_family;
+  Color color{};
+  bool has_color = false;
 };
 
 struct TextOptions {
@@ -100,6 +117,9 @@ struct TextOptions {
   bool wrap = false;
   bool ellipsis = false;
   uint32_t max_lines = 0;  // 0 = unlimited
+  uint32_t font_weight = 400;
+  std::string font_family;
+  std::vector<TextSpan> spans;
 };
 
 class Engine;
@@ -153,6 +173,10 @@ class Renderer {
                               float stroke_width);
   virtual void draw_polyline(const std::vector<float>& points,
                              const Color& color, float stroke_width);
+  virtual void draw_image(const std::string& source, const Rect& rect,
+                          float radius, float opacity = 1.0f) {
+    (void)source; (void)rect; (void)radius; (void)opacity;
+  }
   virtual void push_clip(const Rect& rect) { (void)rect; }
   virtual void pop_clip() {}
   virtual std::string clipboard_text() { return {}; }
@@ -186,7 +210,8 @@ class Engine {
                   PnUiError* error);
   PnStatus input(const PnUiInputEvent* event, PnUiFeedback* feedback,
                  PnUiError* error);
-  PnStatus frame(PnUiFrameResult* result, PnUiError* error);
+  PnStatus frame(PnUiFrameResult* result, PnUiError* error,
+                 uint64_t now_ns = 0);
   void set_theme(const PnUiTheme& theme);
   void mark_full_damage();
   static PnUiTheme default_theme();
@@ -209,6 +234,9 @@ class Engine {
   void paint(Node& node, const Rect& clip, bool overlay_pass = false);
   void paint_icon(const Node& node);
   void paint_scrollbars(Node& node, const Rect& inner);
+  bool is_visible_in_tree(const Node* node) const;
+  void update_progress_animations(uint64_t now_ns);
+  bool has_active_progress_frame() const;
   std::vector<Node*> ordered_children(Node& node, bool descending = false);
   void arrange_overlays(Node& node);
   void collect_overlay_roots(Node& node, std::vector<Node*>* out);
@@ -296,6 +324,9 @@ class Engine {
   bool bar_drag_vertical_ = true;
   float bar_drag_grab_offset_ = 0;
   PnNodeId focused_ = 0;
+  bool focus_visible_ = true;
+  float paint_opacity_ = 1.0f;
+  uint64_t current_frame_ns_ = 0;
   uint64_t event_sequence_ = 0;
   std::deque<EventData> events_;
 };

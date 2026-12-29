@@ -45,6 +45,7 @@ from pywing.host.menus import (
     menu_bar_to_host_json,
     popup_menu_to_host_json,
 )
+from pywing.host.native_children import NativeChildManager
 from pywing.host.services import create_host_services
 from pywing.host.webview_backend import HostWebviewBackend, WebHostEvent
 from pywing.host.window_ops import (
@@ -63,6 +64,7 @@ from pywing.menu_api import (
     install_menu_controller,
     reset_menu_controller,
 )
+from pywing.platforms.capabilities import NotSupportedError
 from pywing.project import load_project
 from pywing.protocol import (
     PYWING_CORS_ORIGIN,
@@ -129,6 +131,12 @@ class _WebViewSession:
         self._menu_cmd_map: dict[int, MenuItem] = {}
         self._menu_ids: set[str] = set()
         self._win_seq = 0
+        self._native_children = NativeChildManager(
+            dll=self.dll,
+            app=self.app,
+            parent_host_ptr=self.host_ptr,
+            label_factory=self._next_window_label,
+        )
         self._tray_added = False
         self._last_reload_check = 0.0
         self.background_destroy_after = app.background_destroy_after
@@ -198,6 +206,11 @@ class _WebViewSession:
             self.controller.set_fullscreen(True)
         if options.x is not None or options.y is not None:
             self.controller.set_bounds(x=options.x, y=options.y)
+        if options.icon:
+            try:
+                self.controller.set_icon(options.icon)
+            except Exception:  # noqa: BLE001
+                logger.debug("primary window icon unsupported", exc_info=True)
 
         if not getattr(self.app, "_pywing_host_prepared", False):
             self.app.prepare()
@@ -724,7 +737,34 @@ class _WebViewSession:
                 return candidate
 
     def _open_child_from_controller(self, kwargs: dict[str, Any]) -> int:
-        return int(self.post(lambda: self._open_child_sync(kwargs)))
+        if kwargs.get("content") is not None:
+            return self._open_native_child_from_controller(kwargs)
+        clean = {k: v for k, v in kwargs.items() if k != "content"}
+        return int(self.post(lambda: self._open_child_sync(clean)))
+
+    def _open_native_child_from_controller(self, kwargs: dict[str, Any]) -> int:
+        from pywing.ui.view import NativeView
+
+        content = kwargs.get("content")
+        if not isinstance(content, NativeView):
+            raise NotSupportedError(
+                "secondary window content must be a NativeView"
+            )
+        controller = self.controller
+        if controller is None:
+            raise RuntimeError("window controller is not ready")
+        return int(
+            self.post(
+                lambda: self._native_children.open_native(
+                    self.host_ptr,
+                    kwargs,
+                    content,
+                    controller,
+                    self.post,
+                    dll=self.dll,
+                )
+            )
+        )
 
     def _open_child_sync(self, kwargs: dict[str, Any]) -> int:
         options = self.app.options
@@ -814,6 +854,8 @@ class _WebViewSession:
                 controller.set_bounds(
                     x=kwargs.get("x"), y=kwargs.get("y"), window=child_hwnd
                 )
+            if st["icon"]:
+                controller.set_icon(st["icon"], window=child_hwnd)
         except Exception:  # noqa: BLE001
             logger.exception("failed to apply child window style options")
 
@@ -858,6 +900,9 @@ class _WebViewSession:
         return child_hwnd
 
     def _on_window_closed(self, hwnd: int) -> None:
+        if self._native_children.owns(hwnd):
+            self._native_children.close_cleanup(hwnd)
+            return
         wmap = self._wmap()
         st = wmap.pop(hwnd, None)
         controller = self.controller
@@ -1009,6 +1054,7 @@ class _WebViewSession:
                 break
             if self.dll.pn_host_app_quitting():
                 break
+            native_worked = self._native_children.pump()
             alive = any(_IsWindow(h) for h in list(self._wmap()))
             if not alive:
                 break
@@ -1018,7 +1064,7 @@ class _WebViewSession:
                 if self.dll.pn_host_app_quitting():
                     break
                 raise
-            if self._drain_posted(max_items=200) > 0:
+            if self._drain_posted(max_items=200) > 0 or native_worked:
                 worked = True
             now = time.monotonic()
             if now - last_poll >= 0.05:
@@ -1066,6 +1112,7 @@ class _WebViewSession:
             except Exception:  # noqa: BLE001
                 logger.debug("webview host cleanup step failed", exc_info=True)
 
+        attempt(self._native_children.close_all)
         wmap = self._wmap()
         for hwnd in list(wmap):
             if hwnd != self.hwnd:

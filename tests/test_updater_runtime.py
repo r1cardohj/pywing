@@ -440,6 +440,7 @@ def test_open_update_window_creates_focuses_reopens(keypair, monkeypatch):
     install_window_controller(ctrl)
     try:
         plugin = _make_plugin(keypair, "https://example.com/feed")
+        monkeypatch.setattr(plugin, "_use_native_window", lambda: False)
         wid = plugin.open_window(auto_check=True)
         assert wid == 55
         url = ctrl.open.call_args.kwargs["url"]

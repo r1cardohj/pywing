@@ -26,11 +26,13 @@ from pywing.host.context import (
     HostUiContext,
     load_host_library,
 )
+from pywing.host.native_children import NativeChildManager
 from pywing.host.window_ops import (
     HostWindowController,
     set_client_size,
     set_window_title,
 )
+from pywing.platforms.capabilities import NotSupportedError
 from pywing.project import load_project
 from pywing.ui.automation import NativeAutomationDriver
 from pywing.ui.native import NativeUiError, PnUiRect
@@ -77,6 +79,7 @@ class _WorkerSession:
         self.backend: HostNativeBackend | None = None
         self.driver: NativeAutomationDriver | None = None
         self.controller: HostWindowController | None = None
+        self._native_children: NativeChildManager | None = None
 
     def post(self, fn: Callable[[], Any]) -> Any:
         if self.thread_id is not None and threading.get_ident() == self.thread_id:
@@ -116,6 +119,12 @@ class _WorkerSession:
             context=self.context,
             host_ptr=self.host_ptr,
             dll=self.dll,
+            on_open=self._open_child_from_controller,
+        )
+        self._native_children = NativeChildManager(
+            dll=self.dll,
+            app=self.app,
+            parent_host_ptr=self.host_ptr,
         )
         install_window_controller(self.controller)
         if not options.decorations:
@@ -124,6 +133,11 @@ class _WorkerSession:
             self.controller.set_resizable(False)
         if options.always_on_top:
             self.controller.set_always_on_top(True)
+        if options.icon:
+            try:
+                self.controller.set_icon(options.icon)
+            except Exception:  # noqa: BLE001
+                logger.debug("primary window icon unsupported", exc_info=True)
 
         self.backend = HostNativeBackend(
             self.hwnd,
@@ -189,20 +203,64 @@ class _WorkerSession:
                 return False
         return False
 
+    def _open_child_from_controller(self, kwargs: dict[str, Any]) -> int:
+        content = kwargs.get("content")
+        if content is None:
+            raise NotSupportedError(
+                "secondary WebView windows are not supported in a native session; "
+                "pass content=NativeView(...)"
+            )
+        if not isinstance(content, NativeView):
+            raise NotSupportedError(
+                "secondary window content must be a NativeView"
+            )
+        return int(self.post(lambda: self._open_native_child_sync(kwargs, content)))
+
+    def _open_native_child_sync(
+        self, kwargs: dict[str, Any], content: NativeView
+    ) -> int:
+        if self._native_children is None or self.controller is None:
+            raise RuntimeError("native child manager is not ready")
+        return self._native_children.open_native(
+            self.host_ptr,
+            kwargs,
+            content,
+            self.controller,
+            self.post,
+            dll=self.dll,
+        )
+
     def _loop(self) -> None:
+        from pywing.host.window_ops import _IsWindow
+
         assert self.backend is not None
         while not self._stopping.is_set():
             if self._external_stop_requested():
                 break
-            if self.dll.pn_host_should_quit(self.host_ptr):
+            if self.dll.pn_host_app_quitting():
                 break
-            try:
-                dispatched = self.backend.drain_events()
-            except NativeUiError:
-                if self.dll.pn_host_should_quit(self.host_ptr):
-                    break
-                raise
-            worked = dispatched > 0
+            native_worked = (
+                self._native_children.pump() if self._native_children is not None else 0
+            )
+            has_native_children = (
+                self._native_children.has_live()
+                if self._native_children is not None
+                else False
+            )
+            primary_quit = bool(self.dll.pn_host_should_quit(self.host_ptr))
+            primary_alive = bool(_IsWindow(self.hwnd))
+            if (primary_quit or not primary_alive) and not has_native_children:
+                break
+            dispatched = 0
+            if primary_alive and not primary_quit:
+                try:
+                    dispatched = self.backend.drain_events()
+                except NativeUiError:
+                    if self.dll.pn_host_should_quit(self.host_ptr) and not has_native_children:
+                        break
+                    if not self._native_children or not self._native_children.has_live():
+                        raise
+            worked = native_worked > 0 or dispatched > 0
             if self._drain_posted(max_items=200) > 0:
                 worked = True
             if not worked:
@@ -253,6 +311,8 @@ class _WorkerSession:
                 logger.debug("native host cleanup step failed", exc_info=True)
 
         attempt(lambda: unregister_automation_driver(self.hwnd))
+        if self._native_children is not None:
+            attempt(self._native_children.close_all)
         if self.backend is not None:
             attempt(self.backend.destroy)
         if self._plugins_started:

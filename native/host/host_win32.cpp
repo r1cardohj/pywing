@@ -793,7 +793,8 @@ bool run_sync_request(PnHost* host, const std::shared_ptr<SyncRequest>& req) {
   }
   if (req->status < 0 && req->status != PN_E_DEVICE_LOST) {
     std::fprintf(stderr, "pn_host sync request failed: status=%d op=%u %s\n",
-                 req->status, req->error.operation_index, req->error.message);
+                 req->status, static_cast<unsigned>(req->op),
+                 req->error.message);
   }
   return true;
 }

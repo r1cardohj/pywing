@@ -42,6 +42,15 @@ def _bind(dll: Any, name: str, argtypes: list[Any], restype: Any) -> Any:
 
 _OpenClipboard = _bind(_user32, "OpenClipboard", [wintypes.HWND], wintypes.BOOL)
 _CloseClipboard = _bind(_user32, "CloseClipboard", [], wintypes.BOOL)
+
+
+def _open_clipboard_retry(attempts: int = 10, delay_s: float = 0.02) -> bool:
+    for index in range(attempts):
+        if _OpenClipboard(None):
+            return True
+        if index + 1 < attempts:
+            time.sleep(delay_s)
+    return False
 _EmptyClipboard = _bind(_user32, "EmptyClipboard", [], wintypes.BOOL)
 _IsClipboardFormatAvailable = _bind(
     _user32, "IsClipboardFormatAvailable", [wintypes.UINT], wintypes.BOOL
@@ -74,7 +83,7 @@ class HostClipboardService:
                 return c.string_at(ptr).decode("utf-8", errors="replace")
             finally:
                 self._dll.pn_host_free_string(self._host_ptr, ptr)
-        if not _OpenClipboard(None):
+        if not _open_clipboard_retry():
             return ""
         try:
             if not _IsClipboardFormatAvailable(CF_UNICODETEXT):
@@ -110,7 +119,7 @@ class HostClipboardService:
             raise RuntimeError("GlobalLock failed for clipboard text")
         c.memmove(ptr, data, len(data))
         _GlobalUnlock(handle)
-        if not _OpenClipboard(None):
+        if not _open_clipboard_retry():
             _GlobalFree(handle)
             raise RuntimeError("OpenClipboard failed")
         try:

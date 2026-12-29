@@ -17,6 +17,9 @@ constexpr uint32_t kButton = 3;
 constexpr uint32_t kTextInput = 4;
 constexpr uint32_t kScroll = 5;
 constexpr uint32_t kFragment = 6;
+constexpr uint32_t kImage = 8;
+constexpr uint32_t kRichText = 9;
+constexpr uint32_t kProgress = 10;
 
 constexpr uint32_t kEventChange = 1 << 1;
 constexpr uint32_t kEventSubmit = 1 << 2;
@@ -57,6 +60,22 @@ constexpr uint32_t kPropPlacementOffset = 0x0119;
 constexpr uint32_t kPropRole = 0x0505;
 constexpr uint32_t kPropChecked = 0x0506;
 constexpr uint32_t kPropNumericValue = 0x0509;
+constexpr uint32_t kPropOpacity = 0x011A;
+constexpr uint32_t kPropShadow = 0x011B;
+constexpr uint32_t kPropHoverFactor = 0x011C;
+constexpr uint32_t kPropPressedFactor = 0x011D;
+constexpr uint32_t kPropDisabledOpacity = 0x011E;
+constexpr uint32_t kPropFocusOutlineOffset = 0x011F;
+constexpr uint32_t kPropFontWeight = 0x0308;
+constexpr uint32_t kPropFontFamily = 0x0309;
+constexpr uint32_t kPropTextSpans = 0x030A;
+constexpr uint32_t kPropSelectable = 0x030B;
+constexpr uint32_t kPropImageSource = 0x0402;
+constexpr uint32_t kPropProgress = 0x0700;
+constexpr uint32_t kPropProgressTrack = 0x0701;
+constexpr uint32_t kPropProgressFill = 0x0702;
+constexpr uint32_t kPropBackground = 0x0201;
+constexpr uint32_t kPropRadius = 0x0202;
 
 class MockRenderer final : public pywing::ui::Renderer {
  public:
@@ -77,6 +96,8 @@ class MockRenderer final : public pywing::ui::Renderer {
                                        const pywing::ui::TextOptions& options,
                                        float max_width) override {
     ++measure_calls;
+    measured_texts.push_back(text);
+    measured_options.push_back(options);
     float char_w = options.font_size * 0.5f;
     if (options.wrap && max_width > 0 && max_width < 10000.0f) {
       size_t per_line = static_cast<size_t>(max_width / char_w);
@@ -89,10 +110,14 @@ class MockRenderer final : public pywing::ui::Renderer {
     return measure_text(text, options.font_size, max_width);
   }
   void draw_text_layout(const std::string& text, const pywing::ui::Rect& rect,
-                        const pywing::ui::TextOptions&,
-                        const pywing::ui::Color&) override {
+                        const pywing::ui::TextOptions& options,
+                        const pywing::ui::Color& color) override {
+    (void)rect;
     ++draw_calls;
     draw_log.push_back("text:" + text);
+    drawn_texts.push_back(text);
+    drawn_options.push_back(options);
+    draw_colors.push_back(color);
     if (text.find("POPUP") != std::string::npos) {
       popup_clip_depth = clip_depth;
     }
@@ -108,9 +133,13 @@ class MockRenderer final : public pywing::ui::Renderer {
   void pop_clip() override {
     if (clip_depth > 0) --clip_depth;
   }
-  void stroke_rect(const pywing::ui::Rect&, const pywing::ui::Color&, float,
-                   float) override {
+  void stroke_rect(const pywing::ui::Rect& rect, const pywing::ui::Color& color,
+                   float radius, float width) override {
+    (void)radius;
+    (void)width;
     ++stroke_calls;
+    stroke_rects.push_back(rect);
+    stroke_colors.push_back(color);
   }
   void fill_ellipse(const pywing::ui::Rect&, const pywing::ui::Color&) override {
     ++ellipse_calls;
@@ -119,8 +148,19 @@ class MockRenderer final : public pywing::ui::Renderer {
                      float) override {
     ++polyline_calls;
   }
-  void fill_rect(const pywing::ui::Rect&, const pywing::ui::Color&, float) override {
+  void fill_rect(const pywing::ui::Rect& rect, const pywing::ui::Color& color,
+                 float radius) override {
+    (void)radius;
     ++fill_calls;
+    fill_rects.push_back(rect);
+    fill_colors.push_back(color);
+  }
+  void draw_image(const std::string& source, const pywing::ui::Rect& rect,
+                  float radius, float opacity) override {
+    (void)radius;
+    image_sources.push_back(source);
+    image_rects.push_back(rect);
+    image_opacities.push_back(opacity);
   }
   void draw_text(const std::string&, const pywing::ui::Rect&, float,
                  const pywing::ui::Color&, bool) override {
@@ -151,6 +191,34 @@ class MockRenderer final : public pywing::ui::Renderer {
   int ellipse_calls = 0;
   int polyline_calls = 0;
   std::vector<std::string> draw_log;
+  std::vector<std::string> measured_texts;
+  std::vector<pywing::ui::TextOptions> measured_options;
+  std::vector<std::string> drawn_texts;
+  std::vector<pywing::ui::TextOptions> drawn_options;
+  std::vector<pywing::ui::Color> draw_colors;
+  std::vector<pywing::ui::Rect> stroke_rects;
+  std::vector<pywing::ui::Color> stroke_colors;
+  std::vector<pywing::ui::Rect> fill_rects;
+  std::vector<pywing::ui::Color> fill_colors;
+  std::vector<std::string> image_sources;
+  std::vector<pywing::ui::Rect> image_rects;
+  std::vector<float> image_opacities;
+
+  void clear_records() {
+    measured_texts.clear();
+    measured_options.clear();
+    drawn_texts.clear();
+    drawn_options.clear();
+    draw_colors.clear();
+    stroke_rects.clear();
+    stroke_colors.clear();
+    fill_rects.clear();
+    fill_colors.clear();
+    image_sources.clear();
+    image_rects.clear();
+    image_opacities.clear();
+    clips.clear();
+  }
 };
 
 class Tx {
@@ -1184,6 +1252,388 @@ bool test_anchor_popup_flip_clamp_and_semantic_snapshot() {
   return true;
 }
 
+bool has_stroke_width(const MockRenderer& renderer, float expected_width) {
+  for (const auto& r : renderer.stroke_rects) {
+    if (std::abs(r.width - expected_width) < 0.05f) return true;
+  }
+  return false;
+}
+
+bool send_mouse(pywing::ui::Engine& engine, PnUiInputType type, float x,
+                float y, uint32_t button = 1, uint32_t modifiers = 0) {
+  PnUiInputEvent event{};
+  event.struct_size = sizeof(event);
+  event.type = type;
+  event.x = x;
+  event.y = y;
+  event.button = button;
+  event.modifiers = modifiers;
+  PnUiFeedback feedback{};
+  PnUiError error{};
+  return engine.input(&event, &feedback, &error) == PN_OK;
+}
+
+bool test_updater_primitives_layout_spans_and_snapshot() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(800, 400, 1.0f, &error) == PN_OK);
+
+  const std::string fs(1, '\x1f');
+  const std::string rs(1, '\x1e');
+  std::string spans_prop =
+      "Hello " + fs + "0" + fs + "0" + fs + "" + fs + "" + rs +
+      std::string("\xE4\xB8\x96\xE7\x95\x8C") + fs + "18" + fs + "600" + fs +
+      "Consolas" + fs + "#ff000080";
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.length_prop(2, kPropWidth, 700);
+  tx.length_prop(2, kPropHeight, 380);
+  tx.int_prop(2, 0x0106, 1);  // direction row
+  tx.int_prop(2, 0x0104, 0);  // align start (avoid cross-axis stretch)
+
+  tx.create(10, kImage);
+  tx.string_prop(10, kPropImageSource, "logo.png");
+  tx.float_prop(10, kPropOpacity, 0.5);
+
+  tx.create(11, kImage);
+  tx.string_prop(11, kPropImageSource, "wide.png");
+  tx.length_prop(11, kPropWidth, 120);
+  tx.length_prop(11, kPropHeight, 48);
+
+  tx.create(12, kProgress);
+  tx.float_prop(12, kPropProgress, 0.25);
+  tx.length_prop(12, kPropWidth, 200);
+
+  tx.create(13, kRichText);
+  tx.string_prop(13, kPropTextSpans, spans_prop);
+  tx.float_prop(13, 0x0301, 14.0);
+  tx.length_prop(13, kPropWidth, 220);
+  tx.bool_prop(13, 0x030B, true);
+
+  tx.set_root(2);
+  tx.children(2, {10, 11, 12, 13});
+  CHECK(apply_ok(engine, tx));
+
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+
+  auto b10 = bounds_of(engine, 10);
+  auto b11 = bounds_of(engine, 11);
+  auto b12 = bounds_of(engine, 12);
+  CHECK(std::abs(b10.width - 64.0f) < 0.01f && std::abs(b10.height - 64.0f) < 0.01f);
+  CHECK(std::abs(b11.width - 120.0f) < 0.01f && std::abs(b11.height - 48.0f) < 0.01f);
+  CHECK(std::abs(b12.width - 200.0f) < 0.01f && std::abs(b12.height - 8.0f) < 0.01f);
+
+  CHECK(!renderer.image_sources.empty());
+  bool drew_logo = false;
+  for (size_t i = 0; i < renderer.image_sources.size(); ++i) {
+    if (renderer.image_sources[i] == "logo.png" &&
+        std::abs(renderer.image_opacities[i] - 0.5f) < 0.001f) {
+      drew_logo = true;
+    }
+  }
+  CHECK(drew_logo);
+
+  std::string plain = std::string("Hello ") + "\xE4\xB8\x96\xE7\x95\x8C";
+  CHECK(!renderer.drawn_texts.empty());
+  bool found_rich = false;
+  for (size_t i = 0; i < renderer.drawn_texts.size(); ++i) {
+    if (renderer.drawn_texts[i] != plain) continue;
+    found_rich = true;
+    const auto& opts = renderer.drawn_options[i];
+    CHECK(opts.spans.size() == 2);
+    CHECK(opts.spans[0].start_byte == 0 && opts.spans[0].end_byte == 6);
+    CHECK(opts.spans[0].font_size == 0.0f && opts.spans[0].font_weight == 0);
+    CHECK(!opts.spans[0].has_color && opts.spans[0].font_family.empty());
+    CHECK(opts.spans[1].start_byte == 6 && opts.spans[1].end_byte == 12);
+    CHECK(opts.spans[1].font_size > 17.99f && opts.spans[1].font_size < 18.01f);
+    CHECK(opts.spans[1].font_weight == 600);
+    CHECK(opts.spans[1].font_family == "Consolas");
+    CHECK(opts.spans[1].has_color);
+    CHECK(std::abs(opts.spans[1].color.r - 1.0f) < 0.001f);
+    CHECK(opts.spans[1].color.g < 0.001f);
+    CHECK(opts.spans[1].color.a > 0.49f && opts.spans[1].color.a < 0.51f);
+  }
+  CHECK(found_rich);
+  CHECK(!renderer.measured_texts.empty());
+  bool measured_rich = false;
+  for (size_t i = 0; i < renderer.measured_texts.size(); ++i) {
+    if (renderer.measured_texts[i] == plain) {
+      measured_rich = true;
+      CHECK(renderer.measured_options[i].spans.size() == 2);
+    }
+  }
+  CHECK(measured_rich);
+
+  std::string snap = engine.snapshot_json(true);
+  CHECK(snap.find("\"role\":\"image\"") != std::string::npos);
+  CHECK(snap.find("\"role\":\"progressbar\"") != std::string::npos);
+  CHECK(snap.find("\"numeric_value\":0.250000") != std::string::npos);
+  CHECK(snap.find("\"text\":\"" + plain + "\"") != std::string::npos);
+  return true;
+}
+
+bool test_progress_animations_synthetic_time_and_visibility() {
+  {
+    MockRenderer renderer;
+    pywing::ui::Engine engine(&renderer);
+    PnUiError error{};
+    CHECK(engine.resize(300, 100, 1.0f, &error) == PN_OK);
+    Tx tx;
+    tx.create(2, kProgress);
+    tx.float_prop(2, kPropProgress, -1.0);
+    tx.length_prop(2, kPropWidth, 200);
+    tx.length_prop(2, kPropHeight, 8);
+    tx.set_root(2);
+    CHECK(apply_ok(engine, tx));
+
+    PnUiFrameResult f{};
+    CHECK(engine.frame(&f, &error, 1000000000ULL) == PN_OK);
+    CHECK(f.next_frame_ns > 0);
+    CHECK(renderer.fill_rects.size() >= 2);
+    float first_x = renderer.fill_rects.back().x;
+
+    renderer.clear_records();
+    CHECK(engine.frame(&f, &error, 1300000000ULL) == PN_OK);
+    CHECK(f.next_frame_ns > 0);
+    CHECK(renderer.fill_rects.size() >= 2);
+    float second_x = renderer.fill_rects.back().x;
+    CHECK(std::abs(second_x - first_x) > 1.0f);
+    float seg_width = renderer.fill_rects.back().width;
+    CHECK(seg_width > 60.0f && seg_width < 90.0f);
+
+    Tx hide;
+    hide.bool_prop(2, kPropVisible, false);
+    CHECK(apply_ok(engine, hide));
+    renderer.clear_records();
+    CHECK(engine.frame(&f, &error, 1400000000ULL) == PN_OK);
+    CHECK(f.next_frame_ns == 0);
+    CHECK(engine.frame(&f, &error, 1500000000ULL) == PN_OK);
+    CHECK(f.next_frame_ns == 0);
+    CHECK((f.flags & PN_FRAME_PRESENTED) == 0);
+  }
+
+  {
+    MockRenderer renderer;
+    pywing::ui::Engine engine(&renderer);
+    PnUiError error{};
+    CHECK(engine.resize(300, 100, 1.0f, &error) == PN_OK);
+    Tx tx;
+    tx.create(2, kProgress);
+    tx.float_prop(2, kPropProgress, 0.0);
+    tx.color_prop(2, kPropProgressFill, 0.0f, 0.48f, 1.0f, 1.0f);
+    tx.length_prop(2, kPropWidth, 200);
+    tx.length_prop(2, kPropHeight, 10);
+    tx.set_root(2);
+    CHECK(apply_ok(engine, tx));
+
+    const uint64_t t0 = 10000000000ULL;
+    PnUiFrameResult f{};
+    CHECK(engine.frame(&f, &error, t0) == PN_OK);
+    CHECK(f.next_frame_ns == 0);
+
+    Tx update;
+    update.float_prop(2, kPropProgress, 1.0);
+    PnUiUpdateResult upd = apply_result(engine, update);
+    CHECK((upd.change_flags & PN_FEEDBACK_NEEDS_FRAME) != 0);
+    CHECK(upd.next_frame_ns > 0);
+
+    renderer.clear_records();
+    CHECK(engine.frame(&f, &error, t0) == PN_OK);
+    CHECK(f.next_frame_ns > 0);
+
+    renderer.clear_records();
+    CHECK(engine.frame(&f, &error, t0 + 75000000ULL) == PN_OK);
+    CHECK(f.next_frame_ns > 0);
+    CHECK(!renderer.fill_rects.empty());
+    float mid_w = renderer.fill_rects.back().width;
+    CHECK(mid_w > 100.0f && mid_w < 199.0f);
+
+    renderer.clear_records();
+    CHECK(engine.frame(&f, &error, t0 + 160000000ULL) == PN_OK);
+    CHECK(f.next_frame_ns == 0);
+    CHECK(!renderer.fill_rects.empty());
+    float end_w = renderer.fill_rects.back().width;
+    CHECK(std::abs(end_w - 200.0f) < 0.01f);
+
+    renderer.clear_records();
+    CHECK(engine.frame(&f, &error, t0 + 200000000ULL) == PN_OK);
+    CHECK(f.next_frame_ns == 0);
+    CHECK((f.flags & PN_FRAME_PRESENTED) == 0);
+  }
+  return true;
+}
+
+bool test_button_factors_disabled_opacity_opacity_stack_and_focus_visible() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(300, 200, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.length_prop(2, kPropWidth, 300);
+  tx.length_prop(2, kPropHeight, 200);
+  tx.create(10, kButton);
+  tx.string_prop(10, kPropText, "First");
+  tx.color_prop(10, kPropColor, 1.0f, 1.0f, 1.0f, 1.0f);
+  tx.color_prop(10, kPropBackground, 0.2f, 0.4f, 0.6f, 1.0f);
+  tx.length_prop(10, kPropWidth, 100);
+  tx.length_prop(10, kPropHeight, 40);
+  tx.float_prop(10, kPropHoverFactor, 1.25);
+  tx.float_prop(10, kPropPressedFactor, 0.5);
+  tx.float_prop(10, kPropDisabledOpacity, 0.5);
+  tx.float_prop(10, kPropFocusOutlineOffset, 3.0);
+  tx.float_prop(10, kPropOpacity, 0.8);
+  tx.mask(10, kEventClick);
+
+  tx.create(11, kButton);
+  tx.string_prop(11, kPropText, "Second");
+  tx.length_prop(11, kPropWidth, 100);
+  tx.length_prop(11, kPropHeight, 40);
+  tx.mask(11, kEventClick);
+
+  tx.set_root(2);
+  tx.children(2, {10, 11});
+  CHECK(apply_ok(engine, tx));
+
+  PnUiFrameResult f{};
+  CHECK(engine.focus_node(10, &error) == PN_OK);
+  renderer.clear_records();
+  CHECK(engine.frame(&f, &error) == PN_OK);
+  CHECK(has_stroke_width(renderer, 106.0f));  // expanded by focus_outline_offset=3
+
+  // Pointer click focuses button without keyboard focus-visible ring.
+  CHECK(send_mouse(engine, PN_INPUT_POINTER_DOWN, 20.0f, 20.0f));
+  CHECK(engine.focused_node() == 10);
+  renderer.clear_records();
+  CHECK(engine.frame(&f, &error) == PN_OK);
+  CHECK(!has_stroke_width(renderer, 106.0f));
+
+  // Pressed shade factor (0.5) on background with node opacity 0.8.
+  bool pressed_found = false;
+  for (size_t i = 0; i < renderer.fill_colors.size(); ++i) {
+    const auto& c = renderer.fill_colors[i];
+    if (std::abs(c.r - 0.1f) < 0.01f && std::abs(c.g - 0.2f) < 0.01f &&
+        std::abs(c.b - 0.3f) < 0.01f && std::abs(c.a - 0.8f) < 0.01f) {
+      pressed_found = true;
+    }
+  }
+  CHECK(pressed_found);
+
+  CHECK(send_mouse(engine, PN_INPUT_POINTER_UP, 20.0f, 20.0f));
+  pywing::ui::EventData ev;
+  int clicks = 0;
+  while (engine.next_event(&ev)) {
+    if (ev.type == PN_EVENT_CLICK && ev.node == 10) ++clicks;
+  }
+  CHECK(clicks == 1);
+
+  // Hover shade factor (1.25).
+  CHECK(send_mouse(engine, PN_INPUT_POINTER_MOVE, 30.0f, 20.0f, 0));
+  renderer.clear_records();
+  CHECK(engine.frame(&f, &error) == PN_OK);
+  bool hover_found = false;
+  for (const auto& c : renderer.fill_colors) {
+    if (std::abs(c.r - 0.25f) < 0.01f && std::abs(c.g - 0.5f) < 0.01f &&
+        std::abs(c.b - 0.75f) < 0.01f && std::abs(c.a - 0.8f) < 0.01f) {
+      hover_found = true;
+    }
+  }
+  CHECK(hover_found);
+
+  // Disabled opacity uses normal background rgb and multiplies alpha by 0.5.
+  Tx disable;
+  disable.bool_prop(10, kPropEnabled, false);
+  CHECK(apply_ok(engine, disable));
+  renderer.clear_records();
+  CHECK(engine.frame(&f, &error) == PN_OK);
+  bool disabled_fill = false;
+  for (const auto& c : renderer.fill_colors) {
+    if (std::abs(c.r - 0.2f) < 0.01f && std::abs(c.g - 0.4f) < 0.01f &&
+        std::abs(c.b - 0.6f) < 0.01f && std::abs(c.a - 0.4f) < 0.01f) {
+      disabled_fill = true;
+    }
+  }
+  CHECK(disabled_fill);
+  bool disabled_text = false;
+  for (size_t i = 0; i < renderer.drawn_texts.size(); ++i) {
+    if (renderer.drawn_texts[i] == "First" &&
+        std::abs(renderer.draw_colors[i].a - 0.4f) < 0.01f) {
+      disabled_text = true;
+    }
+  }
+  CHECK(disabled_text);
+
+  // Re-enable and verify Tab keyboard navigation restores focus-visible ring.
+  Tx enable;
+  enable.bool_prop(10, kPropEnabled, true);
+  CHECK(apply_ok(engine, enable));
+  CHECK(engine.focus_node(11, &error) == PN_OK);
+  CHECK(send_key(engine, 9, true, nullptr, 1u << 0));  // Shift+Tab wraps to 10
+  CHECK(engine.focused_node() == 10);
+  renderer.clear_records();
+  CHECK(engine.frame(&f, &error) == PN_OK);
+  CHECK(has_stroke_width(renderer, 106.0f));
+
+  // Non-button focusable container also draws a focus ring when focus-visible.
+  Tx box_tx;
+  box_tx.create(20, kColumn);
+  box_tx.length_prop(20, kPropWidth, 60);
+  box_tx.length_prop(20, kPropHeight, 30);
+  box_tx.bool_prop(20, 0x0501, true);  // kPropFocusable
+  box_tx.length_prop(2, kPropHeight, 170);
+  CHECK(apply_ok(engine, box_tx));
+  Tx children_tx;
+  children_tx.children(2, {10, 11, 20});
+  CHECK(apply_ok(engine, children_tx));
+  CHECK(engine.focus_node(20, &error) == PN_OK);
+  renderer.clear_records();
+  CHECK(engine.frame(&f, &error) == PN_OK);
+  CHECK(has_stroke_width(renderer, 60.0f));
+  return true;
+}
+
+bool test_selectable_text_mouse_drag_and_clipboard_copy() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(300, 100, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kText);
+  tx.string_prop(2, 0x0300, "hello world");
+  tx.float_prop(2, 0x0301, 10.0);
+  tx.bool_prop(2, kPropSelectable, true);
+  tx.length_prop(2, kPropWidth, 200);
+  tx.length_prop(2, kPropHeight, 30);
+  tx.set_root(2);
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult f{};
+  CHECK(engine.frame(&f, &error) == PN_OK);
+
+  CHECK(send_mouse(engine, PN_INPUT_POINTER_DOWN, 2.0f, 5.0f));
+  CHECK(send_mouse(engine, PN_INPUT_POINTER_MOVE, 27.0f, 5.0f, 0));
+  CHECK(send_mouse(engine, PN_INPUT_POINTER_UP, 27.0f, 5.0f, 1));
+  CHECK(renderer.clipboard.empty());
+  CHECK(send_key(engine, 'c', true, nullptr, 2u));  // kModCtrl = 2
+  CHECK(renderer.clipboard == "hello");
+
+  // Ctrl+Shift+C and Ctrl+A select/copy behavior.
+  CHECK(send_key(engine, 'C', true, nullptr, 2u | 1u));
+  CHECK(renderer.clipboard == "hello");
+  CHECK(send_key(engine, 'a', true, nullptr, 2u));
+  CHECK(send_key(engine, 'c', true, nullptr, 2u));
+  CHECK(renderer.clipboard == "hello world");
+
+  renderer.clear_records();
+  CHECK(engine.frame(&f, &error) == PN_OK);
+  CHECK(!renderer.fill_colors.empty());  // selection highlight painted
+  return true;
+}
+
 }  // namespace
 
 int main() {
@@ -1214,6 +1664,14 @@ int main() {
        test_native_virtual_scroll_window_and_content_size},
       {"anchor_popup_flip_clamp_and_semantic_snapshot",
        test_anchor_popup_flip_clamp_and_semantic_snapshot},
+      {"updater_primitives_layout_spans_and_snapshot",
+       test_updater_primitives_layout_spans_and_snapshot},
+      {"progress_animations_synthetic_time_and_visibility",
+       test_progress_animations_synthetic_time_and_visibility},
+      {"button_factors_disabled_opacity_opacity_stack_and_focus_visible",
+       test_button_factors_disabled_opacity_opacity_stack_and_focus_visible},
+      {"selectable_text_mouse_drag_and_clipboard_copy",
+       test_selectable_text_mouse_drag_and_clipboard_copy},
   };
   int failed = 0;
   for (const Case& item : cases) {

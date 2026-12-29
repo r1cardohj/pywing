@@ -17,6 +17,9 @@ class NodeKind(IntEnum):
     SCROLL = 5
     FRAGMENT = 6
     ICON = 7
+    IMAGE = 8
+    RICH_TEXT = 9
+    PROGRESS = 10
 
 
 class OpCode(IntEnum):
@@ -104,6 +107,12 @@ PROP_ANCHOR = 0x0116
 PROP_PLACEMENT = 0x0117
 PROP_PLACEMENT_ALIGN = 0x0118
 PROP_PLACEMENT_OFFSET = 0x0119
+PROP_OPACITY = 0x011A
+PROP_SHADOW = 0x011B
+PROP_HOVER_FACTOR = 0x011C
+PROP_PRESSED_FACTOR = 0x011D
+PROP_DISABLED_OPACITY = 0x011E
+PROP_FOCUS_OUTLINE_OFFSET = 0x011F
 PROP_COLOR = 0x0200
 PROP_BACKGROUND = 0x0201
 PROP_RADIUS = 0x0202
@@ -117,8 +126,13 @@ PROP_TEXT_WRAP = 0x0304
 PROP_ELLIPSIS = 0x0305
 PROP_LINE_HEIGHT = 0x0306
 PROP_TEXT_VALIGN = 0x0307
+PROP_FONT_WEIGHT = 0x0308
+PROP_FONT_FAMILY = 0x0309
+PROP_TEXT_SPANS = 0x030A
+PROP_SELECTABLE = 0x030B
 PROP_ICON = 0x0400
 PROP_ICON_SIZE = 0x0401
+PROP_IMAGE_SOURCE = 0x0402
 PROP_EVENT_MASK = 0x0500
 PROP_FOCUSABLE = 0x0501
 PROP_READ_ONLY = 0x0502
@@ -138,6 +152,9 @@ PROP_ITEM_EXTENT = 0x0605
 PROP_OVERSCAN = 0x0606
 PROP_ITEM_INDEX = 0x0607
 PROP_ITEM_GAP = 0x0608
+PROP_PROGRESS = 0x0700
+PROP_PROGRESS_TRACK = 0x0701
+PROP_PROGRESS_FILL = 0x0702
 
 SCROLL_VERTICAL = 0
 SCROLL_HORIZONTAL = 1
@@ -242,6 +259,23 @@ def color(value: str | Color) -> Color:
     if len(channels) == 3:
         channels.append(1.0)
     return Color(*channels)
+
+
+def encode_spans(spans: list[dict[str, Any]]) -> str:
+    records: list[str] = []
+    for span in spans:
+        raw_text = span["text"]
+        if not isinstance(raw_text, str):
+            raise TypeError("span 'text' must be a string")
+        text = raw_text.replace("\x1e", "").replace("\x1f", "")
+        size = span.get("size", 0)
+        size_text = f"{float(size):g}" if size is not None else "0"
+        weight = span.get("weight", 0)
+        weight_text = str(int(weight)) if weight is not None else "0"
+        family = str(span.get("family") or "").replace("\x1e", "").replace("\x1f", "")
+        color_value = str(span.get("color") or "").replace("\x1e", "").replace("\x1f", "")
+        records.append("\x1f".join((text, size_text, weight_text, family, color_value)))
+    return "\x1e".join(records)
 
 
 class Transaction:

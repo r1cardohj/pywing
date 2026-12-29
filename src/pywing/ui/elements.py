@@ -64,6 +64,36 @@ def _length_value(value: Any) -> Any:
     return p.length(value)
 
 
+def _float_value(value: Any) -> Any:
+    if isinstance(value, (Signal, Binding)):
+        return value.map(float)
+    return float(value)
+
+
+_FONT_WEIGHTS = {
+    "normal": 400,
+    "regular": 400,
+    "light": 300,
+    "medium": 500,
+    "semibold": 600,
+    "demi_bold": 600,
+    "demibold": 600,
+    "bold": 700,
+    "extra_bold": 800,
+    "extrabold": 800,
+    "black": 900,
+}
+
+
+def _font_weight_value(value: int | float | str) -> int:
+    if isinstance(value, str):
+        key = value.strip().lower().replace("-", "_")
+        if key in _FONT_WEIGHTS:
+            return _FONT_WEIGHTS[key]
+        return max(100, min(900, int(round(float(value)))))
+    return max(100, min(900, int(round(float(value)))))
+
+
 def _cursor_value(value: str | int) -> int:
     if isinstance(value, str):
         if value not in _CURSORS:
@@ -99,6 +129,8 @@ def _set_common_props(
     expanded: Any = None,
     selected: Any = None,
     numeric_value: Any = None,
+    opacity: Any = None,
+    shadow: bool = False,
 ) -> None:
     element._property(p.PROP_ENABLED, enabled)
     element._property(p.PROP_VISIBLE, visible)
@@ -140,6 +172,10 @@ def _set_common_props(
         element._property(p.PROP_BORDER_WIDTH, float(border_width))
     if radius is not None:
         element._property(p.PROP_RADIUS, float(radius))
+    if opacity is not None:
+        element._property(p.PROP_OPACITY, _float_value(opacity))
+    if shadow:
+        element._property(p.PROP_SHADOW, True)
 
 
 class Element:
@@ -233,6 +269,8 @@ class Column(Element):
         border_color: str | p.Color | None = None,
         border_width: float | None = None,
         radius: float | None = None,
+        opacity: float | Signal | Binding | None = None,
+        shadow: bool = False,
     ) -> None:
         super().__init__()
         if len(children) == 1 and not isinstance(children[0], Element):
@@ -283,6 +321,7 @@ class Column(Element):
             anchor=anchor, placement=placement, placement_align=placement_align,
             placement_offset=placement_offset, role=role, checked=checked,
             expanded=expanded, selected=selected, numeric_value=numeric_value,
+            opacity=opacity, shadow=shadow,
         )
         if on_click is not None:
             self.handlers["click"] = on_click
@@ -362,6 +401,9 @@ class Text(Element):
         border_color: str | p.Color | None = None,
         border_width: float | None = None,
         radius: float | None = None,
+        font_weight: int | float | str | None = None,
+        font_family: str | None = None,
+        selectable: bool = False,
     ) -> None:
         super().__init__()
         self.children: tuple[Element, ...] = ()
@@ -370,6 +412,12 @@ class Text(Element):
             border_color=border_color, border_width=border_width, radius=radius,
             cursor=cursor,
         )
+        if font_weight is not None:
+            self._property(p.PROP_FONT_WEIGHT, _font_weight_value(font_weight))
+        if font_family is not None:
+            self._property(p.PROP_FONT_FAMILY, font_family)
+        if selectable:
+            self._property(p.PROP_SELECTABLE, True)
         if on_pointer is not None:
             self.handlers["pointer"] = on_pointer
         if align not in _TextAlign or valign not in _TextVAlign:
@@ -442,6 +490,13 @@ class Button(Element):
         y: float = 0.0,
         border_color: str | p.Color | None = None,
         border_width: float | None = None,
+        font_weight: int | float | str | None = None,
+        hover_factor: float | None = None,
+        pressed_factor: float | None = None,
+        disabled_opacity: float | None = None,
+        opacity: float | Signal | Binding | None = None,
+        shadow: bool = False,
+        focus_outline_offset: float | None = None,
     ) -> None:
         super().__init__()
         self.children: tuple[Element, ...] = ()
@@ -450,7 +505,18 @@ class Button(Element):
             border_color=border_color, border_width=border_width, radius=radius,
             focus_scope=focus_scope, cursor=cursor, role=role, checked=checked,
             selected=selected, expanded=expanded, numeric_value=numeric_value,
+            opacity=opacity, shadow=shadow,
         )
+        if font_weight is not None:
+            self._property(p.PROP_FONT_WEIGHT, _font_weight_value(font_weight))
+        if hover_factor is not None:
+            self._property(p.PROP_HOVER_FACTOR, float(hover_factor))
+        if pressed_factor is not None:
+            self._property(p.PROP_PRESSED_FACTOR, float(pressed_factor))
+        if disabled_opacity is not None:
+            self._property(p.PROP_DISABLED_OPACITY, float(disabled_opacity))
+        if focus_outline_offset is not None:
+            self._property(p.PROP_FOCUS_OUTLINE_OFFSET, float(focus_outline_offset))
         self._property(p.PROP_TEXT, text)
         self._property(p.PROP_FONT_SIZE, float(font_size))
         self._property(p.PROP_COLOR, _color_value(color))
@@ -714,6 +780,166 @@ class Icon(Element):
         self._property(p.PROP_ICON_SIZE, float(size))
         if color is not None:
             self._property(p.PROP_COLOR, _color_value(color))
+        _set_item_constraints(
+            self,
+            margin=margin,
+            min_width=min_width,
+            min_height=min_height,
+            max_width=max_width,
+            max_height=max_height,
+            flex_grow=flex_grow,
+            flex_shrink=flex_shrink,
+            flex_basis=flex_basis,
+            align_self=align_self,
+        )
+
+
+class Image(Element):
+    kind = p.NodeKind.IMAGE
+
+    def __init__(
+        self,
+        source: str | Signal[str] | Binding[str],
+        *,
+        width: float | str | p.Length | None = 64.0,
+        height: float | str | p.Length | None = 64.0,
+        radius: float = 0.0,
+        margin: float | tuple[float, ...] | p.Insets = 0,
+        min_width: float | str | p.Length | None = None,
+        min_height: float | str | p.Length | None = None,
+        max_width: float | str | p.Length | None = None,
+        max_height: float | str | p.Length | None = None,
+        flex_grow: float | None = None,
+        flex_shrink: float = 1,
+        flex_basis: float | str | p.Length | None = None,
+        align_self: str = "auto",
+        enabled: _BoolProp = True,
+        visible: _BoolProp = True,
+        opacity: float | Signal | Binding | None = None,
+    ) -> None:
+        super().__init__()
+        self.children: tuple[Element, ...] = ()
+        _set_common_props(self, enabled, visible, opacity=opacity)
+        if isinstance(source, (Signal, Binding)):
+            self._property(p.PROP_IMAGE_SOURCE, source.map(str))
+        else:
+            self._property(p.PROP_IMAGE_SOURCE, str(source))
+        self._property(p.PROP_WIDTH, _length_value(width))
+        self._property(p.PROP_HEIGHT, _length_value(height))
+        self._property(p.PROP_RADIUS, float(radius))
+        _set_item_constraints(
+            self,
+            margin=margin,
+            min_width=min_width,
+            min_height=min_height,
+            max_width=max_width,
+            max_height=max_height,
+            flex_grow=flex_grow,
+            flex_shrink=flex_shrink,
+            flex_basis=flex_basis,
+            align_self=align_self,
+        )
+
+
+class RichText(Element):
+    kind = p.NodeKind.RICH_TEXT
+
+    def __init__(
+        self,
+        spans: list[dict[str, Any]] | Signal | Binding,
+        *,
+        font_size: float = 12.0,
+        line_height: float | None = None,
+        wrap: bool = True,
+        color: str | p.Color | None = None,
+        selectable: bool = False,
+        width: float | str | p.Length | None = "fill",
+        height: float | str | p.Length | None = None,
+        margin: float | tuple[float, ...] | p.Insets = 0,
+        min_width: float | str | p.Length | None = None,
+        min_height: float | str | p.Length | None = None,
+        max_width: float | str | p.Length | None = None,
+        max_height: float | str | p.Length | None = None,
+        flex_grow: float | None = None,
+        flex_shrink: float = 1,
+        flex_basis: float | str | p.Length | None = None,
+        align_self: str = "auto",
+        enabled: _BoolProp = True,
+        visible: _BoolProp = True,
+    ) -> None:
+        super().__init__()
+        self.children: tuple[Element, ...] = ()
+        _set_common_props(self, enabled, visible)
+        if isinstance(spans, (Signal, Binding)):
+            self._property(p.PROP_TEXT_SPANS, spans.map(p.encode_spans))
+        else:
+            self._property(p.PROP_TEXT_SPANS, p.encode_spans(spans))
+        self._property(p.PROP_FONT_SIZE, float(font_size))
+        if line_height is not None:
+            self._property(p.PROP_LINE_HEIGHT, float(line_height))
+        self._property(p.PROP_TEXT_WRAP, bool(wrap))
+        if color is not None:
+            self._property(p.PROP_COLOR, _color_value(color))
+        self._property(p.PROP_SELECTABLE, bool(selectable))
+        self._property(p.PROP_WIDTH, _length_value(width))
+        self._property(p.PROP_HEIGHT, _length_value(height))
+        _set_item_constraints(
+            self,
+            margin=margin,
+            min_width=min_width,
+            min_height=min_height,
+            max_width=max_width,
+            max_height=max_height,
+            flex_grow=flex_grow,
+            flex_shrink=flex_shrink,
+            flex_basis=flex_basis,
+            align_self=align_self,
+        )
+
+
+class ProgressBar(Element):
+    kind = p.NodeKind.PROGRESS
+
+    def __init__(
+        self,
+        value: float | Signal[float] | Binding | None = None,
+        *,
+        track_color: str = "#0000001a",
+        fill_color: str = "#007aff",
+        width: float | str | p.Length | None = "fill",
+        height: float = 8.0,
+        radius: float | None = None,
+        margin: float | tuple[float, ...] | p.Insets = 0,
+        min_width: float | str | p.Length | None = None,
+        min_height: float | str | p.Length | None = None,
+        max_width: float | str | p.Length | None = None,
+        max_height: float | str | p.Length | None = None,
+        flex_grow: float | None = None,
+        flex_shrink: float = 1,
+        flex_basis: float | str | p.Length | None = None,
+        align_self: str = "auto",
+        enabled: _BoolProp = True,
+        visible: _BoolProp = True,
+    ) -> None:
+        super().__init__()
+        self.children: tuple[Element, ...] = ()
+        _set_common_props(self, enabled, visible)
+        if isinstance(value, (Signal, Binding)):
+            progress_value: Any = value.map(lambda v: -1.0 if v is None else float(v))
+        else:
+            progress_value = -1.0 if value is None else float(value)
+        self._property(p.PROP_PROGRESS, progress_value)
+        self._property(p.PROP_WIDTH, _length_value(width))
+        self._property(p.PROP_HEIGHT, _length_value(height))
+        if radius is not None:
+            resolved_radius = float(radius)
+        elif isinstance(height, (int, float)) and not isinstance(height, bool):
+            resolved_radius = float(height) / 2.0
+        else:
+            resolved_radius = 999.0
+        self._property(p.PROP_RADIUS, resolved_radius)
+        self._property(p.PROP_PROGRESS_TRACK, _color_value(track_color))
+        self._property(p.PROP_PROGRESS_FILL, _color_value(fill_color))
         _set_item_constraints(
             self,
             margin=margin,
