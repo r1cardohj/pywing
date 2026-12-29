@@ -349,14 +349,18 @@ PythonRuntime evaluate_python_home(const std::string& raw_path, int depth) {
   return result;
 }
 
-std::vector<std::string> default_home_candidates(bool packaged, const std::string& resources_dir) {
+std::vector<std::string> default_home_candidates(bool packaged, const std::string& resources_dir,
+                                                  const std::string& exe_dir) {
   std::vector<std::string> out;
   std::string env_home = get_env("PYWING_HOST_PYTHON_HOME");
-  if (!env_home.empty()) out.push_back(env_home);
-  if (packaged && !resources_dir.empty()) {
-    out.push_back(resources_dir + "/runtime");
-    out.push_back(resources_dir);
+  if (packaged) {
+    std::string runtime_dir = !resources_dir.empty()
+                                  ? resources_dir + "/runtime"
+                                  : exe_dir + "/runtime";
+    out.push_back(runtime_dir);
+    if (!resources_dir.empty()) out.push_back(resources_dir);
   }
+  if (!env_home.empty()) out.push_back(env_home);
   std::string conda = get_env("CONDA_PREFIX");
   if (!conda.empty()) out.push_back(conda);
 
@@ -856,7 +860,7 @@ int main(int argc, char** argv) {
     if (!python_home_arg.empty()) runtime = evaluate_python_home(python_home_arg);
     if (runtime.lib.empty()) runtime = evaluate_python_home(get_env("PYWING_HOST_PYTHON_HOME"));
     if (runtime.lib.empty()) {
-      for (const auto& cand : default_home_candidates(packaged_app, resources_dir)) {
+      for (const auto& cand : default_home_candidates(packaged_app, resources_dir, exe_dir)) {
         runtime = evaluate_python_home(cand);
         if (!runtime.lib.empty() && runtime.minor > 0) break;
       }
