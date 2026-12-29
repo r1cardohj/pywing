@@ -30,6 +30,12 @@ PN_EXPORT void PN_CALL pn_host_release_events(PnHost* host,
 PN_EXPORT void PN_CALL pn_host_post_theme(PnHost* host, const PnUiTheme* theme);
 PN_EXPORT int PN_CALL pn_host_should_quit(PnHost* host);
 PN_EXPORT void PN_CALL pn_host_post_quit(PnHost* host);
+PN_EXPORT int PN_CALL pn_host_app_quitting(void);
+PN_EXPORT void* PN_CALL pn_host_create_child_window(PnHost* host,
+                                                    const char* title_utf8,
+                                                    int width_px, int height_px);
+PN_EXPORT int PN_CALL pn_host_set_close_interception(PnHost* window_host,
+                                                     int enabled);
 PN_EXPORT void PN_CALL pn_host_destroy(PnHost* host);
 PN_EXPORT void PN_CALL pn_host_free(PnHost* host);
 
@@ -94,6 +100,8 @@ PN_EXPORT void PN_CALL pn_host_request_redraw(PnHost* host);
 #define PN_HOST_TRAY_ICON 6
 #define PN_HOST_HOTKEY 7
 #define PN_HOST_MENU_COMMAND 8
+#define PN_HOST_CLOSE_REQUESTED 9
+#define PN_HOST_WINDOW_CLOSED 10
 
 typedef struct PnHostWebEvent {
   int32_t type;
@@ -221,8 +229,16 @@ PN_EXPORT void PN_CALL pn_host_webview_respond_resource(
  * delivered asynchronously as PN_HOST_MENU_COMMAND events. */
 PN_EXPORT int PN_CALL pn_host_menu_popup_at_cursor(PnHost* host,
                                                    const char* items_json_utf8);
+PN_EXPORT int PN_CALL pn_host_menu_popup(PnHost* host,
+                                         const char* items_json_utf8,
+                                         int has_pos, int x, int y);
+PN_EXPORT PnStatus PN_CALL pn_host_menu_item_state(
+    PnHost* host, uint32_t cmd, int has_checked, int checked,
+    int has_enabled, int enabled);
 PN_EXPORT PnStatus PN_CALL pn_host_menu_bar_set(PnHost* host,
                                                 const char* items_json_utf8);
+PN_EXPORT PnStatus PN_CALL pn_host_webview_set_browser_accelerator_keys(
+    PnHost* host, int enabled);
 
 /* Tray icon: UI-thread synchronous. Uses NIM_ADD / NIM_DELETE with uID=1 and
  * loads icon_path_utf8 (.ico) or the application icon. Removes on host destroy. */

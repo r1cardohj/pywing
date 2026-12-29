@@ -47,6 +47,8 @@ PN_HOST_WEB_RESOURCE_REQUESTED = 5
 PN_HOST_TRAY_ICON = 6
 PN_HOST_HOTKEY = 7
 PN_HOST_MENU_COMMAND = 8
+PN_HOST_CLOSE_REQUESTED = 9
+PN_HOST_WINDOW_CLOSED = 10
 
 _DLL_DIRECTORY_HANDLES: list[Any] = []
 
@@ -140,8 +142,16 @@ def bind_webview_host_abi(dll: Any) -> Any:
     d.pn_host_webview_complete_resource.restype = c.c_int32
     d.pn_host_menu_popup_at_cursor.argtypes = [h, c.c_char_p]
     d.pn_host_menu_popup_at_cursor.restype = c.c_int
+    d.pn_host_menu_popup.argtypes = [h, c.c_char_p, c.c_int, c.c_int, c.c_int]
+    d.pn_host_menu_popup.restype = c.c_int
+    d.pn_host_menu_item_state.argtypes = [
+        h, c.c_uint32, c.c_int, c.c_int, c.c_int, c.c_int,
+    ]
+    d.pn_host_menu_item_state.restype = c.c_int32
     d.pn_host_menu_bar_set.argtypes = [h, c.c_char_p]
     d.pn_host_menu_bar_set.restype = c.c_int32
+    d.pn_host_webview_set_browser_accelerator_keys.argtypes = [h, c.c_int]
+    d.pn_host_webview_set_browser_accelerator_keys.restype = c.c_int32
     d.pn_host_tray_add.argtypes = [h, c.c_char_p, c.c_char_p]
     d.pn_host_tray_add.restype = c.c_int32
     d.pn_host_tray_remove.argtypes = [h]
@@ -192,6 +202,12 @@ def bind_host_abi(dll: Any) -> Any:
     d.pn_host_destroy.restype = None
     d.pn_host_free.argtypes = [c.c_void_p]
     d.pn_host_free.restype = None
+    d.pn_host_app_quitting.argtypes = []
+    d.pn_host_app_quitting.restype = c.c_int
+    d.pn_host_create_child_window.argtypes = [c.c_void_p, c.c_char_p, c.c_int, c.c_int]
+    d.pn_host_create_child_window.restype = c.c_void_p
+    d.pn_host_set_close_interception.argtypes = [c.c_void_p, c.c_int]
+    d.pn_host_set_close_interception.restype = c.c_int32
 
     d.pn_host_apply_sync.argtypes = [c.c_void_p, c.c_void_p, c.c_size_t]
     d.pn_host_apply_sync.restype = PnUiUpdateResult

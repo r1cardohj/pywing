@@ -1,6 +1,5 @@
 #define WINVER 0x0A00
 #define _WIN32_WINNT 0x0A00
-#include <Python.h>
 #include <windows.h>
 #include <shellapi.h>
 
@@ -18,6 +17,7 @@
 #include "pn_host.h"
 
 #pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "advapi32.lib")
 
 namespace {
 
@@ -75,21 +75,139 @@ std::wstring normalize_dir(const std::wstring& path) {
   return out;
 }
 
+using PyInitializeFn = void(__cdecl*)(void);
+using PyIsInitializedFn = int(__cdecl*)(void);
+using PyRunSimpleStringFn = int(__cdecl*)(const char*);
+using PyFinalizeExFn = int(__cdecl*)(void);
+using PySetPythonHomeFn = void(__cdecl*)(const wchar_t*);
+
+PyInitializeFn g_py_initialize = nullptr;
+PyIsInitializedFn g_py_is_initialized = nullptr;
+PyRunSimpleStringFn g_py_run_simple_string = nullptr;
+PyFinalizeExFn g_py_finalize_ex = nullptr;
+PySetPythonHomeFn g_py_set_python_home = nullptr;
+
+bool bind_python_functions(HMODULE module) {
+  g_py_initialize = reinterpret_cast<PyInitializeFn>(
+      GetProcAddress(module, "Py_Initialize"));
+  g_py_is_initialized = reinterpret_cast<PyIsInitializedFn>(
+      GetProcAddress(module, "Py_IsInitialized"));
+  g_py_run_simple_string = reinterpret_cast<PyRunSimpleStringFn>(
+      GetProcAddress(module, "PyRun_SimpleString"));
+  g_py_finalize_ex = reinterpret_cast<PyFinalizeExFn>(
+      GetProcAddress(module, "Py_FinalizeEx"));
+  g_py_set_python_home = reinterpret_cast<PySetPythonHomeFn>(
+      GetProcAddress(module, "Py_SetPythonHome"));
+  return g_py_initialize && g_py_is_initialized && g_py_run_simple_string &&
+         g_py_finalize_ex;
+}
+
+int python_dll_minor(const std::wstring& filename) {
+  std::wstring lower;
+  for (wchar_t ch : filename) {
+    lower.push_back(ch >= L'A' && ch <= L'Z' ? wchar_t(ch + 32) : ch);
+  }
+  const std::wstring suffix = L".dll";
+  if (lower.size() <= 7 + suffix.size()) return 0;
+  if (lower.compare(lower.size() - suffix.size(), suffix.size(), suffix) != 0) {
+    return 0;
+  }
+  if (lower.compare(0, 7, L"python3") != 0) return 0;
+  std::wstring digits = lower.substr(7, lower.size() - 7 - suffix.size());
+  if (!digits.empty() && digits.back() == L't') digits.pop_back();
+  if (digits.empty()) return 0;
+  for (wchar_t ch : digits) {
+    if (ch < L'0' || ch > L'9') return 0;
+  }
+  try {
+    return std::stoi(digits);
+  } catch (...) {
+    return 0;
+  }
+}
+
+bool is_free_threaded_dll(const std::wstring& filename) {
+  std::wstring lower = filename;
+  for (wchar_t& ch : lower) {
+    if (ch >= L'A' && ch <= L'Z') ch = wchar_t(ch + 32);
+  }
+  return lower.size() > 4 && lower.compare(lower.size() - 5, 5, L"t.dll") == 0 &&
+         python_dll_minor(filename) > 0;
+}
+
+std::wstring find_python_dll_in_dir(const std::wstring& dir) {
+  WIN32_FIND_DATAW fd{};
+  HANDLE find = FindFirstFileW((dir + L"/python3*.dll").c_str(), &fd);
+  if (find == INVALID_HANDLE_VALUE) return {};
+  std::wstring best;
+  int best_minor = 0;
+  bool best_free_threaded = true;
+  do {
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+    const int minor = python_dll_minor(fd.cFileName);
+    if (minor < 12) continue;
+    const bool ft = is_free_threaded_dll(fd.cFileName);
+    const bool better =
+        best.empty() || (ft == best_free_threaded && minor > best_minor) ||
+        (ft < best_free_threaded);
+    if (better) {
+      best = normalize_dir(dir + L"/" + fd.cFileName);
+      best_minor = minor;
+      best_free_threaded = ft;
+    }
+  } while (FindNextFileW(find, &fd));
+  FindClose(find);
+  return best;
+}
+
 bool valid_python_home(const std::wstring& dir) {
-  return directory_exists(dir) &&
-         file_exists(dir + L"/include/Python.h") &&
-         file_exists(dir + L"/python312.dll");
+  return directory_exists(dir + L"/Lib") &&
+         !find_python_dll_in_dir(dir).empty();
+}
+
+bool registry_python_home_for(HKEY root, const wchar_t* subkey,
+                              std::wstring& out) {
+  wchar_t buf[MAX_PATH * 2]{};
+  DWORD size = sizeof(buf);
+  LONG rc = RegGetValueW(root, subkey, L"", RRF_RT_REG_SZ, nullptr, buf, &size);
+  if (rc != ERROR_SUCCESS || buf[0] == L'\0') return false;
+  std::wstring candidate = normalize_dir(buf);
+  if (valid_python_home(candidate)) {
+    out = candidate;
+    return true;
+  }
+  return false;
+}
+
+std::wstring registry_python_home() {
+  const wchar_t* minors[] = {L"3.14", L"3.13", L"3.12"};
+  HKEY roots[] = {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+  const wchar_t* prefixes[] = {L"Software\\Python\\PythonCore\\",
+                               L"Software\\WOW6432Node\\Python\\PythonCore\\"};
+  for (HKEY root : roots) {
+    for (const wchar_t* prefix : prefixes) {
+      for (const wchar_t* minor : minors) {
+        std::wstring subkey = std::wstring(prefix) + minor + L"\\InstallPath";
+        std::wstring out;
+        if (registry_python_home_for(root, subkey.c_str(), out)) return out;
+      }
+    }
+  }
+  return {};
 }
 
 std::wstring default_python_home() {
   std::wstring from_env = get_env_wide(L"PYWING_HOST_PYTHON_HOME");
   if (!from_env.empty() && valid_python_home(from_env)) return normalize_dir(from_env);
 
+  std::wstring conda = get_env_wide(L"CONDA_PREFIX");
+  if (!conda.empty() && valid_python_home(conda)) return normalize_dir(conda);
+
   std::wstring appdata = get_env_wide(L"APPDATA");
   if (!appdata.empty()) {
     std::wstring uv_root = appdata + L"/uv/python";
     WIN32_FIND_DATAW fd{};
-    HANDLE find = FindFirstFileW((uv_root + L"/cpython-3.12.*-windows-x86_64-none").c_str(), &fd);
+    HANDLE find = FindFirstFileW((uv_root + L"/cpython-3.*-windows-x86_64-none").c_str(), &fd);
     if (find != INVALID_HANDLE_VALUE) {
       std::wstring best;
       do {
@@ -103,7 +221,7 @@ std::wstring default_python_home() {
     }
   }
 
-  return {};
+  return registry_python_home();
 }
 
 std::wstring exe_directory_wide() {
@@ -162,8 +280,41 @@ void set_env_utf8(const char* name, const std::string& value) {
 }
 
 bool runtime_python_home(const std::wstring& dir) {
-  return directory_exists(dir + L"/Lib") &&
-         file_exists(dir + L"/python312.dll");
+  return valid_python_home(dir);
+}
+
+std::string json_quote_utf8(const std::string& text) {
+  std::string out = "\"";
+  static const char* hex = "0123456789abcdef";
+  for (unsigned char ch : text) {
+    switch (ch) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (ch < 0x20) {
+          out += "\\u00";
+          out += hex[(ch >> 4) & 0xF];
+          out += hex[ch & 0xF];
+        } else {
+          out += static_cast<char>(ch);
+        }
+    }
+  }
+  out += "\"";
+  return out;
+}
+
+std::string build_args_json(const std::vector<std::string>& args) {
+  std::string out = "[";
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (i) out += ",";
+    out += json_quote_utf8(args[i]);
+  }
+  out += "]";
+  return out;
 }
 
 struct WorkerArgs {
@@ -172,14 +323,18 @@ struct WorkerArgs {
   std::string script_dir;
   bool app_mode = false;
   std::string app_root;
+  bool packaged = false;
+  std::string args_json;
 };
 
 const char* kAppWorkerCode = R"PY(
-import os, sys, site, traceback
+import os, sys, site, traceback, json, runpy
 app_root = os.path.abspath(os.environ.pop("_PYWING_APP_ROOT", "") or os.getcwd())
 project_root = os.path.abspath(os.environ.pop("_PYWING_PROJECT_ROOT", "") or app_root)
 repo_src = os.environ.pop("_PYWING_REPO_SRC", "")
 site_pkgs = os.environ.pop("_PYWING_SITE_PACKAGES", "")
+app_args = json.loads(os.environ.pop("_PYWING_APP_ARGS_JSON", "[]") or "[]")
+packaged = os.environ.pop("_PYWING_PACKAGED", "0") == "1"
 host_ptr = int(os.environ.pop("_PYWING_HOST_PTR", "0"))
 stop_ptr = int(os.environ.pop("_PYWING_STOP_PTR", "0"))
 site_dirs = [p for p in site_pkgs.split(os.pathsep) if p and os.path.isdir(p)]
@@ -193,22 +348,26 @@ for entry in reversed(site_dirs):
         sys.path.remove(entry)
     sys.path.insert(0, entry)
 os.environ["PYWING_PROJECT_ROOT"] = project_root
-sys.argv = ["pywing-host", app_root]
-print("[py-worker] app_root=%s project_root=%s sys.path[0:4]=%r" % (app_root, project_root, sys.path[:4]), file=sys.stderr, flush=True)
+sys.argv = [app_root, *app_args]
 try:
-    from pywing.host import app_runner
-except Exception as exc:
-    print("[py-worker] ERROR: pywing.host.app_runner is not available: %r" % (exc,), file=sys.stderr, flush=True)
-    raise RuntimeError("pywing.host.app_runner is not available: %r" % (exc,))
-run_fn = getattr(app_runner, "run_app", None)
-if not callable(run_fn):
-    print("[py-worker] ERROR: pywing.host.app_runner has no callable run_app", file=sys.stderr, flush=True)
-    raise RuntimeError("pywing.host.app_runner has no callable run_app")
-try:
-    run_fn(host_ptr, stop_ptr, app_root)
+    if packaged:
+        bundle_root = os.path.dirname(os.path.normpath(app_root))
+        bp = os.path.join(bundle_root, "bootstrap.pyc")
+        if not os.path.isfile(bp):
+            bp = os.path.join(bundle_root, "bootstrap.py")
+        sys.argv = ["pywing-host", *app_args]
+        runpy.run_path(bp, run_name="__main__")
+    else:
+        from pywing.host import app_runner
+        app_runner.run_app(host_ptr, stop_ptr, app_root, app_args)
+except SystemExit as exc:
+    code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+    if exc.code is not None and not isinstance(exc.code, int):
+        print(exc.code, file=sys.stderr)
+    os.environ["_PYWING_WORKER_RC"] = str(code)
 except Exception:
     traceback.print_exc(file=sys.stderr)
-    raise
+    os.environ["_PYWING_WORKER_RC"] = "1"
 )PY";
 
 unsigned __stdcall python_worker(void* param) {
@@ -217,15 +376,34 @@ unsigned __stdcall python_worker(void* param) {
   std::string site_pkgs;
   if (args->app_mode) {
     std::vector<std::string> site_dirs;
+    auto push_unique = [&site_dirs](const std::string& dir) {
+      for (const auto& existing : site_dirs) {
+        if (_stricmp(existing.c_str(), dir.c_str()) == 0) return;
+      }
+      site_dirs.push_back(dir);
+    };
     if (!app_root.empty()) {
-      site_dirs.push_back(app_root + "/site-packages");
-      site_dirs.push_back(app_root + "/.venv/Lib/site-packages");
+      push_unique(app_root + "/site-packages");
     }
-    std::string repo_src = find_repo_src();
+    const std::string env_site = wide_to_utf8(get_env_wide(L"PYWING_HOST_SITE_PACKAGES"));
+    size_t start = 0;
+    while (start <= env_site.size() && !env_site.empty()) {
+      size_t sep = env_site.find(';', start);
+      std::string item = env_site.substr(
+          start, sep == std::string::npos ? std::string::npos : sep - start);
+      if (!item.empty()) push_unique(item);
+      if (sep == std::string::npos) break;
+      start = sep + 1;
+    }
+    if (!app_root.empty()) {
+      push_unique(app_root + "/.venv/Lib/site-packages");
+    }
+    std::string repo_src =
+        (!args->packaged && env_site.empty()) ? find_repo_src() : "";
     if (!repo_src.empty()) {
       size_t slash = repo_src.find_last_of('/');
       std::string repo_root = slash == std::string::npos ? repo_src : repo_src.substr(0, slash);
-      site_dirs.push_back(repo_root + "/.venv/Lib/site-packages");
+      push_unique(repo_root + "/.venv/Lib/site-packages");
     }
     std::string joined;
     for (const auto& dir : site_dirs) {
@@ -240,17 +418,17 @@ unsigned __stdcall python_worker(void* param) {
                  std::to_string(reinterpret_cast<unsigned long long>(&g_worker_stop)));
     set_env_utf8("_PYWING_APP_ROOT", app_root);
     set_env_utf8("_PYWING_PROJECT_ROOT", app_root);
-    set_env_utf8("_PYWING_REPO_SRC", find_repo_src());
+    set_env_utf8("_PYWING_REPO_SRC", repo_src);
     set_env_utf8("_PYWING_SITE_PACKAGES", site_pkgs);
+    set_env_utf8("_PYWING_APP_ARGS_JSON", args->args_json);
+    set_env_utf8("_PYWING_PACKAGED", args->packaged ? "1" : "0");
   }
   if (!args->home.empty()) {
-#pragma warning(push)
-#pragma warning(disable : 4996)
-    Py_SetPythonHome(args->home.c_str());
-#pragma warning(pop)
+    SetEnvironmentVariableW(L"PYTHONHOME", args->home.c_str());
+    if (g_py_set_python_home) g_py_set_python_home(args->home.c_str());
   }
-  Py_Initialize();
-  if (!Py_IsInitialized()) {
+  g_py_initialize();
+  if (!g_py_is_initialized()) {
     std::fprintf(stderr, "Py_Initialize failed\n");
     return 2;
   }
@@ -259,19 +437,28 @@ unsigned __stdcall python_worker(void* param) {
   if (args->app_mode) {
     std::fprintf(stderr, "[py-worker] starting embedded Python for %s\n",
                  app_root.c_str());
-    rc = PyRun_SimpleString(kAppWorkerCode);
+    int run_rc = g_py_run_simple_string(kAppWorkerCode);
+    std::wstring env_rc = get_env_wide(L"_PYWING_WORKER_RC");
+    rc = run_rc;
+    if (!env_rc.empty()) {
+      try {
+        rc = std::stoi(wide_to_utf8(env_rc));
+      } catch (...) {
+        rc = 1;
+      }
+    }
     set_env_utf8("_PYWING_HOST_PTR", "");
     set_env_utf8("_PYWING_STOP_PTR", "");
     set_env_utf8("_PYWING_APP_ROOT", "");
     set_env_utf8("_PYWING_PROJECT_ROOT", "");
     set_env_utf8("_PYWING_REPO_SRC", "");
     set_env_utf8("_PYWING_SITE_PACKAGES", "");
+    set_env_utf8("_PYWING_APP_ARGS_JSON", "");
+    set_env_utf8("_PYWING_WORKER_RC", "");
     if (rc != 0) {
       std::fprintf(stderr,
                    "[py-worker] app worker failed (code %d); stopping host UI\n",
                    rc);
-    } else {
-      std::fprintf(stderr, "[py-worker] app worker exited cleanly\n");
     }
     if (!pn_host_should_quit(args->host)) pn_host_post_quit(args->host);
   } else {
@@ -286,14 +473,14 @@ unsigned __stdcall python_worker(void* param) {
         std::to_string(reinterpret_cast<unsigned long long>(
             &g_worker_stop)) + ")\n";
     std::fprintf(stderr, "[py-worker] starting embedded Python demo\n");
-    rc = PyRun_SimpleString(code.c_str());
+    rc = g_py_run_simple_string(code.c_str());
     if (rc != 0) {
       std::fprintf(stderr, "[py-worker] bootstrap exited with code %d\n", rc);
     } else {
       std::fprintf(stderr, "[py-worker] bootstrap exited cleanly\n");
     }
   }
-  Py_FinalizeEx();
+  g_py_finalize_ex();
   std::fprintf(stderr, "[py-worker] Py_FinalizeEx done\n");
   std::fflush(stderr);
   return rc == 0 ? 0u : 1u;
@@ -588,10 +775,14 @@ int APIENTRY WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
   bool webview_smoke = false;
   std::wstring python_home_arg;
   std::string project_path;
+  std::vector<std::string> app_args;
 
   for (int i = 1; i < argc; ++i) {
     std::wstring arg = argv[i];
-    if (arg == L"--path" && i + 1 < argc) {
+    if (arg == L"--") {
+      while (i + 1 < argc) app_args.push_back(wide_to_utf8(argv[++i]));
+      break;
+    } else if (arg == L"--path" && i + 1 < argc) {
       project_path = wide_to_utf8(argv[++i]);
       project_path = wide_to_utf8(normalize_dir(utf8_to_wide(project_path)));
     } else if (arg == L"--python-home" && i + 1 < argc) {
@@ -605,7 +796,7 @@ int APIENTRY WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     } else if (arg == L"--webview-smoke") {
       webview_smoke = true;
     } else {
-      std::fprintf(stderr, "warning: unrecognized argument\n");
+      app_args.push_back(wide_to_utf8(arg));
     }
   }
   if (argv) LocalFree(argv);
@@ -620,11 +811,13 @@ int APIENTRY WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
   bool app_mode = !project_path.empty() && !force_demo && !webview_smoke;
   if (smoke_flag) SetEnvironmentVariableW(L"PYWING_HOST_SMOKE", L"1");
 
+  bool packaged_app = false;
   if (app_mode) {
     std::wstring root_w = utf8_to_wide(project_path);
     bool packaged =
         directory_exists(root_w + L"/site-packages/pywing") &&
-        file_exists(exe_dir_w + L"/runtime/python312.dll");
+        !find_python_dll_in_dir(exe_dir_w + L"/runtime").empty();
+    packaged_app = packaged;
     set_env_utf8("PYWING_PROJECT_ROOT", project_path);
     if (packaged) {
       SetEnvironmentVariableW(L"PYWING_DEV", nullptr);
@@ -656,24 +849,33 @@ int APIENTRY WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         home = default_python_home();
       }
     }
-    if (!home.empty()) {
-      // python312.dll is delay-loaded; load it explicitly from Python home so
-      // bundles keep a single copy under runtime/ and dev runs use uv's copy.
-      SetDllDirectoryW(home.c_str());
-      AddDllDirectory(home.c_str());
-      std::wstring dll_path = home + L"/python312.dll";
-      HMODULE py_module = LoadLibraryExW(
-          dll_path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-      if (!py_module) {
-        std::fprintf(stderr, "failed to load python312.dll from Python home\n");
-        pn_host_destroy(host);
-        pn_host_free(host);
-        return 1;
-      }
+    std::wstring dll_path =
+        home.empty() ? std::wstring() : find_python_dll_in_dir(home);
+    if (dll_path.empty()) {
+      std::fprintf(stderr,
+                   "no Python 3.12+ runtime DLL found; pass --python-home or "
+                   "set PYWING_HOST_PYTHON_HOME\n");
+      pn_host_destroy(host);
+      pn_host_free(host);
+      return 1;
     }
+    SetDllDirectoryW(home.c_str());
+    AddDllDirectory(home.c_str());
+    HMODULE py_module = LoadLibraryExW(
+        dll_path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!py_module || !bind_python_functions(py_module)) {
+      std::fprintf(stderr, "failed to load Python DLL %s (err=%lu)\n",
+                   wide_to_utf8(dll_path).c_str(),
+                   static_cast<unsigned long>(GetLastError()));
+      pn_host_destroy(host);
+      pn_host_free(host);
+      return 1;
+    }
+    std::fprintf(stderr, "[py-host] Python DLL: %s\n",
+                 wide_to_utf8(dll_path).c_str());
     WorkerArgs* args =
         new WorkerArgs{host, home, exe_directory_forward_slashes(), app_mode,
-                       project_path};
+                       project_path, packaged_app, build_args_json(app_args)};
     uintptr_t thread_handle = _beginthreadex(nullptr, 0, python_worker, args, 0,
                                              nullptr);
     if (!thread_handle) {
@@ -726,6 +928,7 @@ int APIENTRY WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     CloseHandle(webview_thread);
   }
   pn_host_free(host);
-  if (worker_exit != 0 || sync_exit != 0 || webview_exit != 0) return 1;
+  if (worker_exit != 0) return static_cast<int>(worker_exit);
+  if (sync_exit != 0 || webview_exit != 0) return 1;
   return rc;
 }

@@ -26,6 +26,7 @@ from pywing.devprotocol import (
 )
 from pywing.events import EMITTER
 from pywing.host.context import (
+    PN_HOST_CLOSE_REQUESTED,
     PN_HOST_HOTKEY,
     PN_HOST_MENU_COMMAND,
     PN_HOST_TRAY_ICON,
@@ -34,10 +35,12 @@ from pywing.host.context import (
     PN_HOST_WEB_NAVIGATION_STARTING,
     PN_HOST_WEB_NEW_WINDOW,
     PN_HOST_WEB_RESOURCE_REQUESTED,
+    PN_HOST_WINDOW_CLOSED,
     bind_webview_host_abi,
     load_host_library,
 )
 from pywing.host.menus import (
+    client_css_to_screen,
     find_menu_item_ids,
     menu_bar_to_host_json,
     popup_menu_to_host_json,
@@ -77,6 +80,7 @@ from pywing.security import (
     resolve_trusted_url,
 )
 from pywing.ui.native import NativeUiError
+from pywing.window import normalize_theme
 from pywing.window_api import (
     SELF_WINDOW,
     install_window_controller,
@@ -124,6 +128,7 @@ class _WebViewSession:
         self._menu_overrides: dict[str, dict[str, bool]] = {}
         self._menu_cmd_map: dict[int, MenuItem] = {}
         self._menu_ids: set[str] = set()
+        self._win_seq = 0
         self._tray_added = False
         self._last_reload_check = 0.0
         self.background_destroy_after = app.background_destroy_after
@@ -179,7 +184,9 @@ class _WebViewSession:
             dll=self.dll,
             webview=self.backend,
             on_background=self._on_controller_background,
+            on_open=self._open_child_from_controller,
         )
+        self.controller.window_states[self.hwnd]["url"] = self.target_url
         install_window_controller(self.controller)
         if not options.decorations:
             self.controller.set_decorations(False)
@@ -197,6 +204,8 @@ class _WebViewSession:
             self.app._pywing_host_prepared = True
 
         self._init_menus_and_tray()
+        if self.controller._close_to_tray_enabled(self.hwnd):
+            self.dll.pn_host_set_close_interception(self.host_ptr, 1)
         if self.app.splash is not None:
             title = self.app.splash.text or str(options.title)
             subtitle = self.app.splash.subtitle or ""
@@ -288,6 +297,14 @@ class _WebViewSession:
             origin=PYWING_ORIGIN,
             background_mode=bool(background_mode),
         )
+        accel_status = int(
+            self.dll.pn_host_webview_set_browser_accelerator_keys(
+                self.host_ptr,
+                1 if (options.debug or options.browser_accelerator_keys) else 0,
+            )
+        )
+        if accel_status < 0:
+            logger.debug("browser accelerator setting unsupported: %s", accel_status)
         self.page_ready = False
         if not background_mode:
             self.backend.set_visible(True)
@@ -370,10 +387,23 @@ class _WebViewSession:
             raise RuntimeError(f"menu bar update failed: status {status}")
         self._menu_cmd_map = cmd_map
 
+    def _cmd_for_item_id(self, item_id: str) -> int | None:
+        for cmd, item in self._menu_cmd_map.items():
+            if getattr(item, "id", None) == item_id and getattr(item, "submenu", None) is None:
+                return int(cmd)
+        return None
+
     def _apply_menu_checked(self, item_id: str, checked: bool) -> bool:
         if item_id not in self._menu_ids:
             return False
         self._menu_overrides.setdefault(item_id, {})["checked"] = bool(checked)
+        cmd = self._cmd_for_item_id(item_id)
+        if cmd is not None and int(
+            self.dll.pn_host_menu_item_state(
+                self.host_ptr, cmd, 1, 1 if checked else 0, 0, 0
+            )
+        ) >= 0:
+            return True
         self._apply_menu_bar()
         return True
 
@@ -381,20 +411,36 @@ class _WebViewSession:
         if item_id not in self._menu_ids:
             return False
         self._menu_overrides.setdefault(item_id, {})["enabled"] = bool(enabled)
+        cmd = self._cmd_for_item_id(item_id)
+        if cmd is not None and int(
+            self.dll.pn_host_menu_item_state(
+                self.host_ptr, cmd, 0, 0, 1, 1 if enabled else 0
+            )
+        ) >= 0:
+            return True
         self._apply_menu_bar()
         return True
 
     def _apply_popup(
         self, model: Any, x: float | None, y: float | None
     ) -> str | None:
-        del x, y
         menu_model = model if isinstance(model, Menu) else None
         if menu_model is None:
             return None
         payload, cmd_map = popup_menu_to_host_json(menu_model, start_id=7000)
+        use_pos = 1 if (x is not None and y is not None) else 0
+        sx, sy = (
+            client_css_to_screen(self.hwnd, float(x or 0), float(y or 0))
+            if use_pos
+            else (0, 0)
+        )
         cmd = int(
-            self.dll.pn_host_menu_popup_at_cursor(
-                self.host_ptr, json.dumps(payload).encode("utf-8")
+            self.dll.pn_host_menu_popup(
+                self.host_ptr,
+                json.dumps(payload).encode("utf-8"),
+                use_pos,
+                int(sx),
+                int(sy),
             )
             or 0
         )
@@ -435,11 +481,34 @@ class _WebViewSession:
         if item is not None:
             self._run_menu_action(item)
 
+    def _wmap(self) -> dict[int, dict[str, Any]]:
+        if self.controller is not None:
+            return self.controller.window_states
+        return {}
+
+    def _backend_for(self, hwnd: int | None) -> HostWebviewBackend | None:
+        if hwnd is None or int(hwnd) == self.hwnd:
+            return self.backend
+        st = self._wmap().get(int(hwnd))
+        if st is not None:
+            return st.get("webview")
+        return None
+
     def post_response(self, hwnd: int | None, payload: dict[str, Any]) -> None:
-        target = self.hwnd if hwnd is None else int(hwnd)
-        if target != self.hwnd:
+        if hwnd is None:
+            targets = [st.get("webview") for st in list(self._wmap().values())]
+            targets = [b for b in targets if b is not None]
+            if not targets:
+                targets = [self.backend]
+            for backend in targets:
+                try:
+                    backend.post_response(payload)
+                except Exception:  # noqa: BLE001 — broadcast best-effort
+                    logger.debug("broadcast event delivery failed", exc_info=True)
             return
-        self.backend.post_response(payload)
+        backend = self._backend_for(int(hwnd))
+        if backend is not None:
+            backend.post_response(payload)
 
     def flush_early_events(self) -> None:
         self.backend.flush_early_events()
@@ -447,28 +516,31 @@ class _WebViewSession:
     def queue_ipc_reply(self, hwnd: int | None, payload: dict[str, Any]) -> None:
         self.post_response(hwnd, payload)
 
-    def inject_bridge(self, uri: str | None = None) -> None:
-        current = uri if uri is not None else self.backend.document_uri()
+    def inject_bridge(
+        self, uri: str | None = None, *, backend: HostWebviewBackend | None = None
+    ) -> None:
+        target = backend or self.backend
+        current = uri if uri is not None else target.document_uri()
         if self.policy.is_trusted_url(current):
-            self.backend.execute_script(self.bridge_code())
+            target.execute_script(self.bridge_code())
 
     def reload_ui(self, hwnd: int | None = None) -> None:
-        if hwnd is not None and int(hwnd) != self.hwnd:
-            return
-        if not self.backend.is_created:
+        backend = self._backend_for(self.hwnd if hwnd is None else int(hwnd))
+        if backend is None or not backend.is_created:
             return
         try:
-            self.backend.reload()
+            backend.reload()
         except Exception:  # noqa: BLE001
             logger.exception("dev: WebView reload failed")
 
-    def on_web_resource_requested(self, uri: str, request_id: int) -> None:
+    def _resource_reply(self, host_ptr: int, uri: str, request_id: int) -> None:
         status = 0
         headers = ""
         file_path = ""
         try:
-            if self.asset_root is not None and is_pywing_url(uri):
-                path = map_pywing_uri(uri, self.asset_root)
+            if is_pywing_url(uri):
+                root = self.asset_root or Path(self.app.base_dir)
+                path = map_pywing_uri(uri, root)
                 if path is None or not path.is_file():
                     status = 404
                 else:
@@ -485,18 +557,28 @@ class _WebViewSession:
             headers = ""
             file_path = ""
         self.dll.pn_host_webview_complete_resource(
-            self.host_ptr,
+            host_ptr,
             int(request_id),
             int(status),
             headers.encode("utf-8"),
             file_path.encode("utf-8"),
         )
 
+    def on_web_resource_requested(self, uri: str, request_id: int) -> None:
+        self._resource_reply(self.host_ptr, uri, request_id)
+
     def _handle_web_event(self, event: WebHostEvent) -> None:
         etype = event.type
+        win = int(event.window or self.hwnd)
+        st = self._wmap().get(win)
+        host_ptr = int((st or {}).get("host_ptr") or self.host_ptr)
+        backend = (st or {}).get("webview") or (
+            self.backend if win == self.hwnd else None
+        )
+
         if etype == PN_HOST_WEB_RESOURCE_REQUESTED:
             if event.request_id:
-                self.on_web_resource_requested(event.text, event.request_id)
+                self._resource_reply(host_ptr, event.text, event.request_id)
             return
         if etype == PN_HOST_WEB_NAVIGATION_STARTING:
             uri = event.text
@@ -504,20 +586,31 @@ class _WebViewSession:
                 allowed = bool(self.policy.allow_toplevel_navigation(uri))
             except Exception:  # noqa: BLE001
                 allowed = False
-            if not allowed:
-                logger.warning("cancelled untrusted navigation: %s", uri)
-                cancel_window_for_app(self.app, self.hwnd)
-            else:
-                self.page_ready = False
             if event.request_id:
                 self.dll.pn_host_webview_complete_navigation(
-                    self.host_ptr, int(event.request_id), 1 if allowed else 0
+                    host_ptr, int(event.request_id), 1 if allowed else 0
                 )
+            if not allowed:
+                logger.warning("cancelled untrusted navigation: %s", uri)
+                cancel_window_for_app(self.app, win)
+            elif backend is not None:
+                backend.page_ready = False
+            return
+        if etype == PN_HOST_CLOSE_REQUESTED:
+            self._on_close_requested(win)
+            return
+        if etype == PN_HOST_WINDOW_CLOSED:
+            self._on_window_closed(win)
+            return
+        if backend is None and etype in (
+            PN_HOST_WEB_MESSAGE,
+            PN_HOST_WEB_NAVIGATION_COMPLETED,
+        ):
             return
         if etype == PN_HOST_WEB_MESSAGE:
-            self._on_web_message(event.text, event.source)
+            self._on_web_message(event.text, event.source, hwnd=win)
         elif etype == PN_HOST_WEB_NAVIGATION_COMPLETED:
-            self._on_navigation_completed(event.text)
+            self._on_navigation_completed(event.text, hwnd=win)
         elif etype == PN_HOST_WEB_NEW_WINDOW:
             handle_new_window(event.text)
         elif etype == PN_HOST_TRAY_ICON:
@@ -529,9 +622,12 @@ class _WebViewSession:
             if item is not None:
                 self._run_menu_action(item)
 
-    def _on_web_message(self, raw: str, source: str | None) -> None:
+    def _on_web_message(
+        self, raw: str, source: str | None, *, hwnd: int | None = None
+    ) -> None:
         if drop_untrusted_ipc(source, self.policy):
             return
+        target_hwnd = self.hwnd if hwnd is None else int(hwnd)
         try:
             message = json.loads(raw)
             if isinstance(message, str):
@@ -541,27 +637,251 @@ class _WebViewSession:
             args = message.get("args")
             if isinstance(args, dict) and args.get("window") == SELF_WINDOW:
                 args = dict(args)
-                args["window"] = self.hwnd
+                args["window"] = target_hwnd
                 message = dict(message)
                 message["args"] = args
             self.app.router.dispatch(
-                tag_caller_window(message, self.hwnd),
+                tag_caller_window(message, target_hwnd),
                 runtime=self.ensure_runtime(),
-                on_done=lambda payload, h=self.hwnd: self.queue_ipc_reply(
+                on_done=lambda payload, h=target_hwnd: self.queue_ipc_reply(
                     h, payload
                 ),
             )
         except Exception:  # noqa: BLE001
             logger.exception("failed to handle web message")
 
-    def _on_navigation_completed(self, uri: str) -> None:
-        self.page_ready = False
+    def _on_navigation_completed(
+        self, uri: str, *, hwnd: int | None = None
+    ) -> None:
+        target_hwnd = self.hwnd if hwnd is None else int(hwnd)
+        backend = self._backend_for(target_hwnd)
+        if backend is None:
+            return
+        backend.page_ready = False
         try:
-            self.inject_bridge(uri or None)
+            self.inject_bridge(uri or None, backend=backend)
         except Exception:  # noqa: BLE001
             logger.exception("failed to inject pywing bridge")
-        self.page_ready = True
-        self.flush_early_events()
+        backend.page_ready = True
+        backend.flush_early_events()
+
+    def _emit_close_request(self, hwnd: int) -> bool:
+        controller = self.controller
+        if controller is None:
+            return False
+        request_id = controller.close_requests.begin(hwnd)
+        if request_id is None:
+            return True
+        label = ""
+        try:
+            label = controller.get_label(window=hwnd)
+        except Exception:  # noqa: BLE001
+            pass
+        sent = EMITTER.emit(
+            "close-requested",
+            {
+                "windowId": hwnd,
+                "label": label,
+                "requestId": request_id,
+            },
+            window=hwnd,
+        )
+        if not sent:
+            controller.close_requests.resolve(hwnd, request_id, False)
+            return False
+        return True
+
+    def _on_close_requested(self, hwnd: int) -> None:
+        controller = self.controller
+        if controller is None:
+            return
+        from pywing.host.window_ops import _IsWindow
+
+        if hwnd not in self._wmap() and not _IsWindow(hwnd):
+            return
+        if (
+            controller._close_to_tray_enabled(hwnd)
+            and not self.dll.pn_host_app_quitting()
+            and not self.dll.pn_host_should_quit(self.host_ptr)
+        ):
+            controller.close_requests.clear(hwnd)
+            controller.hide(window=hwnd)
+            return
+        if not controller.close_requests.is_js_enabled(hwnd):
+            controller.close(window=hwnd, force=True)
+            return
+        if not self._emit_close_request(hwnd):
+            controller.close(window=hwnd, force=True)
+
+    def _next_window_label(self) -> str:
+        labels = {
+            st.get("label") for st in self._wmap().values()
+        }
+        while True:
+            self._win_seq += 1
+            candidate = f"window-{self._win_seq}"
+            if candidate not in labels:
+                return candidate
+
+    def _open_child_from_controller(self, kwargs: dict[str, Any]) -> int:
+        return int(self.post(lambda: self._open_child_sync(kwargs)))
+
+    def _open_child_sync(self, kwargs: dict[str, Any]) -> int:
+        options = self.app.options
+        label = kwargs.get("label") or self._next_window_label()
+        title = str(kwargs.get("title") or "pywing")
+        width = max(1, int(kwargs.get("width") or 720))
+        height = max(1, int(kwargs.get("height") or 480))
+
+        parent_ptr = self.host_ptr
+        if not self._wmap().get(self.hwnd, {}).get("webview"):
+            for hwnd, st in self._wmap().items():
+                if hwnd != self.hwnd and st.get("webview"):
+                    parent_ptr = int(st.get("host_ptr") or self.host_ptr)
+                    break
+
+        child_host_ptr = int(
+            self.dll.pn_host_create_child_window(
+                parent_ptr, title.encode("utf-8"), width, height
+            )
+            or 0
+        )
+        if not child_host_ptr:
+            raise NativeUiError("pn_host_create_child_window failed")
+        child_hwnd = int(self.dll.pn_host_hwnd(child_host_ptr) or 0)
+        if not child_hwnd:
+            self.dll.pn_host_destroy(child_host_ptr)
+            self.dll.pn_host_free(child_host_ptr)
+            raise NativeUiError("child host window handle is missing")
+
+        raw_url = kwargs.get("url") or self.target_url
+        try:
+            resolved_url = resolve_trusted_url(
+                raw_url,
+                self.app.base_dir,
+                asset_root=self.asset_root,
+                policy=self.policy,
+                what="window URL",
+            )
+        except Exception:
+            self.dll.pn_host_destroy(child_host_ptr)
+            self.dll.pn_host_free(child_host_ptr)
+            raise
+
+        child_backend = HostWebviewBackend(
+            child_hwnd,
+            host_ptr=child_host_ptr,
+            dll=self.dll,
+            bridge_js=self.backend.bridge_js,
+        )
+        min_w, min_h = kwargs.get("min_width"), kwargs.get("min_height")
+        max_w, max_h = kwargs.get("max_width"), kwargs.get("max_height")
+        icon = kwargs.get("icon")
+        st = {
+            "label": str(label),
+            "host_ptr": child_host_ptr,
+            "webview": child_backend,
+            "url": resolved_url,
+            "min_size": (
+                (max(0, int(min_w or 0)), max(0, int(min_h or 0)))
+                if (min_w is not None or min_h is not None)
+                else None
+            ),
+            "max_size": (
+                (max(0, int(max_w or 0)), max(0, int(max_h or 0)))
+                if (max_w is not None or max_h is not None)
+                else None
+            ),
+            "theme": normalize_theme(kwargs.get("theme") or "system"),
+            "icon": str(icon) if icon is not None else None,
+            "fullscreen": bool(kwargs.get("fullscreen", False)),
+            "decorations": bool(kwargs.get("decorations", True)),
+            "resizable": bool(kwargs.get("resizable", True)),
+            "saved_bounds": None,
+        }
+        self._wmap()[child_hwnd] = st
+
+        controller = self.controller
+        assert controller is not None
+        try:
+            controller.set_decorations(st["decorations"], window=child_hwnd)
+            controller.set_resizable(st["resizable"], window=child_hwnd)
+            if kwargs.get("always_on_top"):
+                controller.set_always_on_top(True, window=child_hwnd)
+            if st["fullscreen"]:
+                controller.set_fullscreen(True, window=child_hwnd)
+            if kwargs.get("x") is not None or kwargs.get("y") is not None:
+                controller.set_bounds(
+                    x=kwargs.get("x"), y=kwargs.get("y"), window=child_hwnd
+                )
+        except Exception:  # noqa: BLE001
+            logger.exception("failed to apply child window style options")
+
+        debug = (
+            bool(options.debug)
+            if kwargs.get("debug") is None
+            else bool(kwargs.get("debug"))
+        )
+        try:
+            child_backend.create(
+                resolved_url,
+                devtools=debug,
+                context_menus=debug,
+                bridge_js=self.bridge_code(),
+                scheme=PYWING_SCHEME,
+                origin=PYWING_ORIGIN,
+                background_mode=False,
+            )
+            child_backend.set_visible(True)
+            self.dll.pn_host_webview_set_browser_accelerator_keys(
+                child_host_ptr,
+                1 if (debug or options.browser_accelerator_keys) else 0,
+            )
+            if self.app.background_rgb is not None:
+                child_backend.set_background(self.app.background_rgb)
+        except Exception:
+            try:
+                child_backend.destroy()
+            except Exception:  # noqa: BLE001
+                pass
+            self._wmap().pop(child_hwnd, None)
+            try:
+                self.dll.pn_host_webview_close(child_host_ptr)
+            except Exception:  # noqa: BLE001
+                pass
+            from pywing.host.window_ops import WM_CLOSE, _PostMessageW
+
+            _PostMessageW(child_hwnd, WM_CLOSE, 1, 0)
+            raise
+
+        self.app.plugins.window_ready(child_hwnd)
+        return child_hwnd
+
+    def _on_window_closed(self, hwnd: int) -> None:
+        wmap = self._wmap()
+        st = wmap.pop(hwnd, None)
+        controller = self.controller
+        if controller is not None:
+            controller.close_requests.clear(hwnd)
+        cancel_window_for_app(self.app, hwnd)
+        if st is None:
+            return
+        backend = st.get("webview")
+        if backend is not None:
+            try:
+                if hwnd == self.hwnd:
+                    backend.close()
+                else:
+                    backend.destroy()
+            except Exception:  # noqa: BLE001
+                logger.debug("child webview close failed", exc_info=True)
+        # Child PnHost structs are owned and freed by C++ on WM_NCDESTROY.
+        if hwnd == self.hwnd and self._tray_added:
+            try:
+                self.dll.pn_host_tray_remove(self.host_ptr)
+            except Exception:  # noqa: BLE001
+                pass
+            self._tray_added = False
 
     def _on_tray_icon(self, mouse_msg: int) -> None:
         if self.controller is None:
@@ -595,20 +915,29 @@ class _WebViewSession:
                 )
         else:
             self.cancel_background_destroy()
-            if not self.backend.is_created and not self.dll.pn_host_should_quit(
-                self.host_ptr
+            from pywing.host.window_ops import _IsWindow
+
+            if (
+                not self.backend.is_created
+                and _IsWindow(self.hwnd)
+                and not self.dll.pn_host_app_quitting()
             ):
                 self._create_webview(background_mode=False)
                 self.page_ready = False
+        from pywing.host.window_ops import _IsWindow
+
+        if not _IsWindow(self.hwnd):
+            return
         if self.backend.is_created and self.backend.view_background != background:
             try:
                 self.backend.set_background_mode(background)
             except Exception:  # noqa: BLE001
-                logger.exception("failed to update WebView2 background mode")
+                logger.debug("WebView2 background mode update skipped", exc_info=True)
                 try:
-                    self.backend.set_visible(not background)
+                    if _IsWindow(self.hwnd):
+                        self.backend.set_visible(not background)
                 except Exception:  # noqa: BLE001
-                    logger.exception("failed to update WebView2 visibility")
+                    logger.debug("WebView2 visibility fallback skipped", exc_info=True)
             self.backend.view_background = background
         elif background and self.backend.is_created:
             try:
@@ -617,14 +946,22 @@ class _WebViewSession:
                 pass
 
     def _poll_window_state(self) -> None:
-        from pywing.host.window_ops import _IsIconic, _IsWindowVisible
-
-        minimized_or_hidden = bool(
-            _IsIconic(self.hwnd) or not _IsWindowVisible(self.hwnd)
+        from pywing.host.window_ops import (
+            _IsIconic,
+            _IsWindow,
+            _IsWindowVisible,
         )
-        if minimized_or_hidden != self._last_window_background:
-            self._last_window_background = minimized_or_hidden
-            self.apply_background_mode(minimized_or_hidden)
+
+        for hwnd in list(self._wmap()):
+            if not _IsWindow(hwnd):
+                self._on_window_closed(hwnd)
+        if _IsWindow(self.hwnd):
+            minimized_or_hidden = bool(
+                _IsIconic(self.hwnd) or not _IsWindowVisible(self.hwnd)
+            )
+            if minimized_or_hidden != self._last_window_background:
+                self._last_window_background = minimized_or_hidden
+                self.apply_background_mode(minimized_or_hidden)
         if (
             self._background
             and self._background_deadline is not None
@@ -664,16 +1001,21 @@ class _WebViewSession:
         return False
 
     def _loop(self) -> None:
+        from pywing.host.window_ops import _IsWindow
+
         last_poll = 0.0
         while not self._stopping.is_set():
             if self._external_stop_requested():
                 break
-            if self.dll.pn_host_should_quit(self.host_ptr):
+            if self.dll.pn_host_app_quitting():
+                break
+            alive = any(_IsWindow(h) for h in list(self._wmap()))
+            if not alive:
                 break
             try:
                 worked = self.backend.drain_events() > 0
             except NativeUiError:
-                if self.dll.pn_host_should_quit(self.host_ptr):
+                if self.dll.pn_host_app_quitting():
                     break
                 raise
             if self._drain_posted(max_items=200) > 0:
@@ -724,26 +1066,27 @@ class _WebViewSession:
             except Exception:  # noqa: BLE001
                 logger.debug("webview host cleanup step failed", exc_info=True)
 
+        wmap = self._wmap()
+        for hwnd in list(wmap):
+            if hwnd != self.hwnd:
+                wmap.pop(hwnd, None)
+
+        attempt(lambda: self.dll.pn_host_post_quit(self.host_ptr))
+
         attempt(lambda: reset_window_controller())
         attempt(lambda: reset_menu_controller())
         attempt(lambda: EMITTER.set_transport(None))
         attempt(lambda: cancel_all_for_app(self.app))
         if self._plugins_started:
             attempt(self.app.plugins.shutdown)
-        host_quitting = bool(self.dll.pn_host_should_quit(self.host_ptr))
-        if not host_quitting and self.backend.is_created:
-            attempt(self.backend.close)
-        if not host_quitting and self._tray_added:
-            attempt(lambda: self.dll.pn_host_tray_remove(self.host_ptr))
+        attempt(lambda: self.dll.pn_host_tray_remove(self.host_ptr))
         self._tray_added = False
         if self.services is not None and self.services.global_shortcut is not None:
             shortcut = self.services.global_shortcut
-            if host_quitting:
-                shortcut._by_shortcut.clear()
-                shortcut._callbacks.clear()
-                shortcut._pressed.clear()
-            else:
-                attempt(shortcut.unregister_all)
+            shortcut._by_shortcut.clear()
+            shortcut._callbacks.clear()
+            shortcut._pressed.clear()
+            attempt(shortcut.unregister_all)
         if self.runtime is not None:
             attempt(self.runtime.stop)
         attempt(self.backend.destroy)
@@ -757,7 +1100,7 @@ class _WebViewSession:
                     )
                 )
             )
-        if not host_quitting and not self.dll.pn_host_should_quit(self.host_ptr):
+        if not self.dll.pn_host_app_quitting():
             attempt(lambda: self.dll.pn_host_post_quit(self.host_ptr))
 
 

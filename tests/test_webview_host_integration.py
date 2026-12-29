@@ -503,3 +503,59 @@ def test_webview_secondary_windows_unsupported_placeholder() -> None:
 )
 def test_webview_set_zoom_and_show_devtools_unsupported_placeholder() -> None:
     pass
+
+
+def test_close_to_tray_hides_primary_and_force_close_exits(
+    tmp_path: Path, host_exe: Path
+) -> None:
+    app_dir = tmp_path / "close-tray-app"
+    (app_dir / "src-pywing").mkdir(parents=True)
+    (app_dir / "src").mkdir()
+    (app_dir / "pywing.toml").write_text(
+        '[app]\nname = "close-tray-test"\nentry = "src-pywing/main.py"\n'
+        'title = "Close Tray Test"\nwidth = 520\nheight = 360\n'
+        'url = "pywing://localhost/"\n'
+        '[build]\nfrontend_dir = "src"\nfrontend_dist = "src"\n',
+        encoding="utf-8",
+    )
+    (app_dir / "src" / "index.html").write_text(
+        "<!doctype html><html><body><h1>close tray</h1></body></html>",
+        encoding="utf-8",
+    )
+    (app_dir / "src-pywing" / "main.py").write_text(
+        "from pywing import App\n"
+        "if __name__ == '__main__':\n"
+        "    App(title='Close Tray Test', close_to_tray=True, splash=False).run()\n",
+        encoding="utf-8",
+    )
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    hwnd_ptr = lambda hwnd: ctypes.c_void_p(int(hwnd))  # noqa: E731
+    with launch(
+        executable=host_exe,
+        args=["--path", str(app_dir)],
+        env={"PYWING_AUTOMATION": "1"},
+        startup_timeout=45.0,
+    ) as app:
+        hwnd = int(app.windows()[0]["id"])
+        assert user32.IsWindow(hwnd_ptr(hwnd))
+        assert user32.PostMessageW(hwnd_ptr(hwnd), 0x0010, 0, 0)
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            if user32.IsWindow(hwnd_ptr(hwnd)) and not user32.IsWindowVisible(
+                hwnd_ptr(hwnd)
+            ):
+                break
+            time.sleep(0.1)
+        assert user32.IsWindow(hwnd_ptr(hwnd)), (
+            "close-to-tray destroyed the primary window"
+        )
+        assert not user32.IsWindowVisible(hwnd_ptr(hwnd)), (
+            "close-to-tray did not hide the window"
+        )
+        assert app.eval("1 + 1") == 2
+
+        assert user32.PostMessageW(hwnd_ptr(hwnd), 0x0010, 1, 0)
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline and user32.IsWindow(hwnd_ptr(hwnd)):
+            time.sleep(0.1)
+        assert not user32.IsWindow(hwnd_ptr(hwnd))

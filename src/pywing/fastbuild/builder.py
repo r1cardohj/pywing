@@ -57,7 +57,11 @@ from .signing import (
 )
 from .stdlib import find_stdlib_layout, prune_runtime_stdlib
 from .update_feed import write_update_feed, write_update_runtime_info
-from .winapp import resolve_publisher, validate_windows_icon
+from .winapp import (
+    resolve_publisher,
+    validate_windows_icon,
+    windows_version_info,
+)
 from .wininstaller import create_inno_installer
 
 BUNDLE_FORMATS = frozenset({"dir", "app", "dmg", "zip", "installer"})
@@ -153,8 +157,10 @@ def _pe_import_names(path: Path) -> set[str]:
     return names
 
 
-def _prune_unreferenced_dlls(dlls_dir: Path, python_dll: Path) -> None:
-    if not dlls_dir.is_dir() or not python_dll.is_file():
+def _prune_unreferenced_dlls(
+    dlls_dir: Path, python_dll: Path | None
+) -> None:
+    if python_dll is None or not dlls_dir.is_dir() or not python_dll.is_file():
         return
     dll_map = {
         f.name.lower(): f
@@ -183,9 +189,15 @@ def _slim_native_host_bundle(site_packages: Path, runtime_bundle: Path) -> None:
     libs_dir = runtime_bundle / "libs"
     if libs_dir.is_dir():
         shutil.rmtree(libs_dir, ignore_errors=True)
-    _prune_unreferenced_dlls(
-        runtime_bundle / "DLLs", runtime_bundle / "python312.dll"
+    python_dll = next(
+        (
+            f
+            for f in sorted(runtime_bundle.glob("python3*.dll"))
+            if f.name[7:-4].rstrip("t").isdigit() and f.name[7:-4].rstrip("t")
+        ),
+        None,
     )
+    _prune_unreferenced_dlls(runtime_bundle / "DLLs", python_dll)
 
     # Stdlib pruning removes .py files first; drop non-code data (venv scripts,
     # activation shells, etc.) left in directories that no longer hold modules.
@@ -676,8 +688,17 @@ def build_fast(
         else:
             launcher_dest = staging / launcher_name
         if native_host_build:
+            from .winres import apply_windows_host_resources
+
             host_exe = ensure_host_exe()
             shutil.copy2(host_exe, launcher_dest)
+            apply_windows_host_resources(
+                launcher_dest,
+                windows_version_info(
+                    project, options, launcher_name=launcher_dest.name
+                ),
+                windows_icon,
+            )
             _slim_native_host_bundle(site_packages, bundle_root / "runtime")
             loader_candidates = (
                 host_exe.parent / "WebView2Loader.dll",

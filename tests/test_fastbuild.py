@@ -4425,3 +4425,54 @@ def test_prune_pywin32_skips_on_parse_error(tmp_path: Path) -> None:
     assert any("pywin32 pruning skipped" in warning for warning in result.warnings)
     assert (site / "pythonwin" / "win32ui.pyd").is_file()
     assert (site / "PyWin32.chm").is_file()
+
+
+def test_winres_version_and_icon_builders(tmp_path: Path) -> None:
+    import struct
+
+    from pywing.fastbuild import winres
+    from pywing.fastbuild.winapp import WindowsVersionInfo
+
+    info = WindowsVersionInfo(
+        product_name="Demo",
+        file_description="Demo App",
+        company_name="Acme",
+        internal_name="demo",
+        original_filename="demo.exe",
+        file_version=(1, 2, 3, 4),
+        version_string="1.2.3",
+    )
+    raw = winres.build_version_resource(info)
+    length, value_len, kind = struct.unpack_from("<HHH", raw, 0)
+    assert length == len(raw)
+    assert value_len == 52
+    assert kind == 0
+    assert b"\x00V\x00S\x00_\x00V\x00E\x00R\x00S\x00I\x00O\x00N" in raw[:64]
+
+    ico = tmp_path / "app.ico"
+    payload = b"\x89PNG\r\n\x1a\nfake-png-bytes"
+    ico_data = (
+        struct.pack("<HHH", 0, 1, 1)
+        + struct.pack("<BBBBHHII", 32, 32, 0, 0, 1, 32, len(payload), 22)
+        + payload
+    )
+    ico.write_bytes(ico_data)
+    group, images = winres.build_icon_resources(ico)
+    assert struct.unpack_from("<HHH", group, 0) == (0, 1, 1)
+    assert len(group) == 20
+    assert struct.unpack_from("<BBBBHHIH", group, 6)[-1] == 1
+    assert images == [(1, payload)]
+
+
+def test_native_host_env_passes_python_home_and_site(tmp_path: Path) -> None:
+    import sys
+    import sysconfig
+
+    from pywing.host.launcher import native_host_env
+
+    project = load_project(_demo_project(tmp_path / "env-proj"))
+    env = native_host_env(project)
+    assert env["PYWING_HOST_PYTHON_HOME"] == str(Path(sys.base_prefix))
+    purelib = sysconfig.get_paths().get("purelib")
+    if purelib and Path(purelib).is_dir():
+        assert purelib in env["PYWING_HOST_SITE_PACKAGES"].split(os.pathsep)

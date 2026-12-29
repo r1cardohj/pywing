@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
+import sysconfig
 import threading
 import time
 from collections.abc import Callable
@@ -20,30 +22,40 @@ def repo_root() -> Path:
     return _REPO_ROOT
 
 
-def host_exe_path() -> Path:
-    packaged = (
+def _packaged_host_exe() -> Path:
+    return (
         Path(__file__).resolve().parent.parent
         / "platforms"
         / "win"
         / "bin"
         / "pywing_host.exe"
     )
+
+
+def _build_script() -> Path:
+    return _REPO_ROOT / "scripts" / "build_host.bat"
+
+
+def host_exe_path() -> Path:
+    packaged = _packaged_host_exe()
     built = _REPO_ROOT / "native" / "build" / "host" / "pywing_host.exe"
-    if built.is_file():
+    if _build_script().is_file() and built.is_file():
         return built
     if packaged.is_file():
         return packaged
-    return built
+    return built if _build_script().is_file() else packaged
 
 
 def ensure_host_exe(*, build: bool = True) -> Path:
     exe = host_exe_path()
     if exe.is_file():
         return exe
-    script = _REPO_ROOT / "scripts" / "build_host.bat"
+    script = _build_script()
     if not build or not script.is_file():
         raise RuntimeError(
-            f"pywing_host.exe not found at {exe}; run scripts/build_host.bat"
+            f"pywing_host.exe not found at {exe}; the pywing wheel should bundle "
+            "it (reinstall pywing), or run scripts/build_host.bat in a source "
+            "checkout"
         )
     result = subprocess.run(
         ["cmd.exe", "/c", str(script)],
@@ -61,6 +73,17 @@ def native_host_env(
     env = os.environ.copy()
     env["PYWING_DEV"] = "1"
     env["PYWING_PROJECT_ROOT"] = str(project.root)
+    # Embed the same CPython build that runs pyw, and make its site-packages
+    # (including venvs outside project root) visible to the worker thread.
+    env["PYWING_HOST_PYTHON_HOME"] = str(Path(sys.base_prefix))
+    paths = sysconfig.get_paths()
+    site_dirs: list[str] = []
+    for key in ("purelib", "platlib"):
+        value = paths.get(key)
+        if value and value not in site_dirs and os.path.isdir(value):
+            site_dirs.append(value)
+    if site_dirs:
+        env["PYWING_HOST_SITE_PACKAGES"] = os.pathsep.join(site_dirs)
     if dev_url:
         env["PYWING_DEV_URL"] = dev_url
     else:

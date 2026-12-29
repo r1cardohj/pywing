@@ -276,9 +276,24 @@ class _POINT(c.Structure):
 def client_css_to_screen(
     hwnd: int, x: float, y: float
 ) -> tuple[int, int]:
-    pt = _POINT(int(round(x)), int(round(y)))
-    _ClientToScreen(int(hwnd), c.byref(pt))
-    return int(pt.x), int(pt.y)
+    origin = _POINT(0, 0)
+    setter = getattr(user32, "SetThreadDpiAwarenessContext", None) if user32 else None
+    get_dpi = getattr(user32, "GetDpiForWindow", None) if user32 else None
+    if setter is None or get_dpi is None:
+        _ClientToScreen(int(hwnd), c.byref(origin))
+        return int(origin.x) + round(x), int(origin.y) + round(y)
+    setter.argtypes = [c.c_void_p]
+    setter.restype = c.c_void_p
+    get_dpi.argtypes = [wintypes.HWND]
+    get_dpi.restype = wintypes.UINT
+    old_ctx = setter(c.c_void_p(-4))
+    try:
+        dpi = get_dpi(wintypes.HWND(int(hwnd))) or 96
+        _ClientToScreen(int(hwnd), c.byref(origin))
+    finally:
+        setter(c.c_void_p(old_ctx) if old_ctx else c.c_void_p(0))
+    scale = dpi / 96.0
+    return int(origin.x) + round(x * scale), int(origin.y) + round(y * scale)
 
 
 __all__ = [

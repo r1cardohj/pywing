@@ -8,6 +8,7 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import Any
 
+from pywing.close_request import CloseRequestRegistry
 from pywing.platforms.base import WindowController, WindowRef
 from pywing.platforms.capabilities import NotSupportedError
 from pywing.window import WindowNotFoundError, normalize_theme
@@ -208,6 +209,7 @@ class HostWindowController(WindowController):
         label: str = "main",
         webview: Any = None,
         on_background: Any = None,
+        on_open: Any = None,
     ) -> None:
         self.hwnd = int(hwnd)
         self._app = app
@@ -240,6 +242,30 @@ class HostWindowController(WindowController):
         self._decorations = bool(getattr(options, "decorations", True))
         self._resizable = bool(getattr(options, "resizable", True))
         self._saved_bounds: dict[str, int] | None = None
+        self._on_open = on_open
+        self.close_requests = CloseRequestRegistry()
+        self.window_states: dict[int, dict[str, Any]] = {}
+        if self.hwnd:
+            self.window_states[self.hwnd] = {
+                "label": self._label,
+                "host_ptr": self._host_ptr,
+                "webview": self._webview,
+                "min_size": self._min_size,
+                "max_size": self._max_size,
+                "theme": self._theme,
+                "icon": self._icon,
+                "fullscreen": self._fullscreen,
+                "decorations": self._decorations,
+                "resizable": self._resizable,
+                "saved_bounds": None,
+            }
+
+    def _wstate(self, hwnd: int) -> dict[str, Any]:
+        return self.window_states.get(hwnd, {})
+
+    def _wval(self, hwnd: int, key: str, default: Any) -> Any:
+        st = self.window_states.get(hwnd)
+        return st.get(key, default) if st else default
 
     def _is_alive(self, hwnd: int) -> bool:
         return bool(hwnd and _IsWindow(hwnd))
@@ -248,26 +274,43 @@ class HostWindowController(WindowController):
         if ref is None:
             if self._is_alive(self.hwnd):
                 return self.hwnd
-            raise WindowNotFoundError("no primary window")
+            for hwnd in list(self.window_states):
+                if self._is_alive(hwnd):
+                    return hwnd
+            raise WindowNotFoundError("no open windows")
         if isinstance(ref, bool):
             raise TypeError("window must be a window id, label or None")
         if isinstance(ref, int):
-            if ref == self.hwnd and self._is_alive(ref):
+            if ref in self.window_states and self._is_alive(ref):
                 return ref
             raise WindowNotFoundError(f"no window with id {ref}")
         if isinstance(ref, str):
-            if ref == self._label and self._is_alive(self.hwnd):
-                return self.hwnd
+            for hwnd, st in list(self.window_states.items()):
+                if st.get("label") == ref and self._is_alive(hwnd):
+                    return hwnd
             raise WindowNotFoundError(f"no window with label {ref!r}")
         raise TypeError("window must be a window id, label or None")
 
-    def _notify_background(self, background: bool) -> None:
+    def _close_to_tray_enabled(self, hwnd: int) -> bool:
+        if hwnd != self.hwnd or self._app is None:
+            return False
+        options = getattr(self._app, "options", None)
+        return bool(getattr(options, "close_to_tray", False)) and getattr(
+            self._app, "tray", None
+        ) is not None
+
+    def _window_host_ptr(self, hwnd: int) -> int:
+        return int(self._wstate(hwnd).get("host_ptr") or self._host_ptr)
+
+    def _notify_background(self, background: bool, hwnd: int | None = None) -> None:
+        if hwnd is not None and hwnd != self.hwnd:
+            return
         if self._on_background is not None:
             self._on_background(bool(background))
 
     def show(self, window: WindowRef = None) -> None:
         hwnd = self.resolve_window(window)
-        self._notify_background(False)
+        self._notify_background(False, hwnd)
         _ShowWindow(hwnd, SW_RESTORE)
         _ShowWindow(hwnd, SW_SHOW)
         _SetForegroundWindow(hwnd)
@@ -275,24 +318,37 @@ class HostWindowController(WindowController):
     def hide(self, window: WindowRef = None) -> None:
         hwnd = self.resolve_window(window)
         _ShowWindow(hwnd, SW_HIDE)
-        self._notify_background(True)
+        self._notify_background(True, hwnd)
 
     def close(self, window: WindowRef = None, *, force: bool = False) -> None:
-        del force
         hwnd = self.resolve_window(window)
-        _PostMessageW(hwnd, WM_CLOSE, 0, 0)
+        _PostMessageW(hwnd, WM_CLOSE, 1 if force else 0, 0)
 
     def set_close_interception(self, enabled: bool, *, window: WindowRef = None) -> None:
-        self.resolve_window(window)
+        hwnd = self.resolve_window(window)
+        self.close_requests.set_js_enabled(hwnd, bool(enabled))
+        c_enabled = bool(enabled) or self._close_to_tray_enabled(hwnd)
+        fn = (
+            getattr(self._dll, "pn_host_set_close_interception", None)
+            if self._dll is not None
+            else None
+        )
+        if fn is not None:
+            fn(self._window_host_ptr(hwnd), 1 if c_enabled else 0)
 
     def resolve_close(
         self, request_id: str, allow: bool, *, window: WindowRef = None
     ) -> None:
-        self.resolve_window(window)
+        hwnd = self.resolve_window(window)
+        decision = self.close_requests.resolve(
+            hwnd, str(request_id or ""), bool(allow)
+        )
+        if decision is True:
+            _PostMessageW(hwnd, WM_CLOSE, 1, 0)
 
     def focus(self, window: WindowRef = None) -> None:
         hwnd = self.resolve_window(window)
-        self._notify_background(False)
+        self._notify_background(False, hwnd)
         _ShowWindow(hwnd, SW_RESTORE)
         _SetForegroundWindow(hwnd)
 
@@ -300,7 +356,7 @@ class HostWindowController(WindowController):
         if self._dll is not None and self._host_ptr:
             self._dll.pn_host_post_quit(self._host_ptr)
         elif self._is_alive(self.hwnd):
-            _PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
+            _PostMessageW(self.hwnd, WM_CLOSE, 1, 0)
 
     def open(
         self,
@@ -325,37 +381,62 @@ class HostWindowController(WindowController):
         icon: str | Path | None = None,
         content: Any = None,
     ) -> int:
-        raise NotSupportedError(
-            "additional windows are not supported by the C++ native host"
+        if self._on_open is None or content is not None:
+            raise NotSupportedError(
+                "additional windows are not supported by the C++ native host"
+            )
+        return int(
+            self._on_open(
+                {
+                    "label": label,
+                    "title": title,
+                    "width": width,
+                    "height": height,
+                    "url": url,
+                    "debug": debug,
+                    "x": x,
+                    "y": y,
+                    "min_width": min_width,
+                    "min_height": min_height,
+                    "max_width": max_width,
+                    "max_height": max_height,
+                    "resizable": resizable,
+                    "decorations": decorations,
+                    "always_on_top": always_on_top,
+                    "fullscreen": fullscreen,
+                    "theme": theme,
+                    "icon": icon,
+                }
+            )
         )
 
     def open_window(self, **kwargs: Any) -> int:
         return self.open(**kwargs)
 
     def list_windows(self) -> list[dict[str, Any]]:
-        if not self._is_alive(self.hwnd):
-            return []
-        return [self.get_info(window=self.hwnd)]
+        alive = [h for h in list(self.window_states) if self._is_alive(h)]
+        return [self.get_info(window=h) for h in alive]
 
     def get_info(self, *, window: WindowRef = None) -> dict[str, Any]:
         hwnd = self.resolve_window(window)
+        fullscreen = bool(self._wval(hwnd, "fullscreen", self._fullscreen))
         return {
             "id": int(hwnd),
-            "label": self._label,
+            "label": self._wval(hwnd, "label", self._label),
             "title": get_window_title(hwnd),
             "bounds": get_window_bounds(hwnd),
             "visible": bool(_IsWindowVisible(hwnd)),
             "focused": _GetForegroundWindow() == hwnd,
             "minimized": bool(_IsIconic(hwnd)),
-            "maximized": bool(_IsZoomed(hwnd)) and not self._fullscreen,
-            "fullscreen": bool(self._fullscreen),
-            "decorations": self._decorations,
-            "resizable": self._resizable,
+            "maximized": bool(_IsZoomed(hwnd)) and not fullscreen,
+            "fullscreen": fullscreen,
+            "decorations": bool(self._wval(hwnd, "decorations", self._decorations)),
+            "resizable": bool(self._wval(hwnd, "resizable", self._resizable)),
             "always_on_top": bool(self._ex_topmost(hwnd)),
-            "theme": self._theme,
-            "min_size": _size_dict(self._min_size),
-            "max_size": _size_dict(self._max_size),
-            "icon": self._icon,
+            "theme": self._wval(hwnd, "theme", self._theme),
+            "min_size": _size_dict(self._wval(hwnd, "min_size", self._min_size)),
+            "max_size": _size_dict(self._wval(hwnd, "max_size", self._max_size)),
+            "icon": self._wval(hwnd, "icon", self._icon),
         }
 
     @staticmethod
@@ -363,8 +444,8 @@ class HostWindowController(WindowController):
         return bool(_ex_style(hwnd) & WS_EX_TOPMOST)
 
     def get_label(self, *, window: WindowRef = None) -> str:
-        self.resolve_window(window)
-        return self._label
+        hwnd = self.resolve_window(window)
+        return self._wval(hwnd, "label", self._label)
 
     def set_title(self, title: str, *, window: WindowRef = None) -> None:
         hwnd = self.resolve_window(window)
@@ -428,22 +509,30 @@ class HostWindowController(WindowController):
     def set_min_size(
         self, width: int, height: int, *, window: WindowRef = None
     ) -> None:
-        self.resolve_window(window)
-        self._min_size = (max(0, int(width)), max(0, int(height)))
+        hwnd = self.resolve_window(window)
+        value = (max(0, int(width)), max(0, int(height)))
+        if hwnd in self.window_states:
+            self.window_states[hwnd]["min_size"] = value
+        if hwnd == self.hwnd:
+            self._min_size = value
 
     def set_max_size(
         self, width: int, height: int, *, window: WindowRef = None
     ) -> None:
-        self.resolve_window(window)
-        self._max_size = (max(0, int(width)), max(0, int(height)))
+        hwnd = self.resolve_window(window)
+        value = (max(0, int(width)), max(0, int(height)))
+        if hwnd in self.window_states:
+            self.window_states[hwnd]["max_size"] = value
+        if hwnd == self.hwnd:
+            self._max_size = value
 
     def get_min_size(self, *, window: WindowRef = None) -> dict[str, int]:
-        self.resolve_window(window)
-        return _size_dict(self._min_size)
+        hwnd = self.resolve_window(window)
+        return _size_dict(self._wval(hwnd, "min_size", self._min_size))
 
     def get_max_size(self, *, window: WindowRef = None) -> dict[str, int]:
-        self.resolve_window(window)
-        return _size_dict(self._max_size)
+        hwnd = self.resolve_window(window)
+        return _size_dict(self._wval(hwnd, "max_size", self._max_size))
 
     def minimize(self, *, window: WindowRef = None) -> None:
         hwnd = self.resolve_window(window)
@@ -466,32 +555,33 @@ class HostWindowController(WindowController):
 
     def is_maximized(self, *, window: WindowRef = None) -> bool:
         hwnd = self.resolve_window(window)
-        return bool(_IsZoomed(hwnd)) and not self._fullscreen
+        return bool(_IsZoomed(hwnd)) and not self._wval(
+            hwnd, "fullscreen", self._fullscreen
+        )
 
     def set_fullscreen(
         self, fullscreen: bool, *, window: WindowRef = None
     ) -> None:
         hwnd = self.resolve_window(window)
         want = bool(fullscreen)
-        if want == self._fullscreen:
+        current = bool(self._wval(hwnd, "fullscreen", self._fullscreen))
+        if want == current:
             return
+        saved = self._wstate(hwnd).get("saved_bounds")
         if want:
-            self._saved_bounds = get_window_bounds(hwnd)
-        _SetWindowLongW(
-            hwnd,
-            GWL_STYLE,
-            desired_window_style(
-                True,
-                True,
-                want,
-            ),
-        )
-        self._fullscreen = want
+            saved = get_window_bounds(hwnd)
+            self.window_states.setdefault(hwnd, {})["saved_bounds"] = saved
+        _SetWindowLongW(hwnd, GWL_STYLE, desired_window_style(True, True, want))
+        if hwnd in self.window_states:
+            self.window_states[hwnd]["fullscreen"] = want
+        if hwnd == self.hwnd:
+            self._fullscreen = want
+            self._saved_bounds = saved
         if want:
             area = _monitor_dict(hwnd)
             self.set_bounds(window=hwnd, **area)
-        elif self._saved_bounds is not None:
-            self.set_bounds(window=hwnd, **self._saved_bounds)
+        elif saved is not None:
+            self.set_bounds(window=hwnd, **saved)
         _SetWindowPos(
             hwnd,
             None,
@@ -503,15 +593,17 @@ class HostWindowController(WindowController):
         )
 
     def is_fullscreen(self, *, window: WindowRef = None) -> bool:
-        self.resolve_window(window)
-        return self._fullscreen
+        hwnd = self.resolve_window(window)
+        return bool(self._wval(hwnd, "fullscreen", self._fullscreen))
 
     def _refresh_style(self, hwnd: int) -> None:
         _SetWindowLongW(
             hwnd,
             GWL_STYLE,
             desired_window_style(
-                self._decorations, self._resizable, self._fullscreen
+                bool(self._wval(hwnd, "decorations", self._decorations)),
+                bool(self._wval(hwnd, "resizable", self._resizable)),
+                bool(self._wval(hwnd, "fullscreen", self._fullscreen)),
             ),
         )
         _SetWindowPos(
@@ -528,23 +620,29 @@ class HostWindowController(WindowController):
         self, decorations: bool, *, window: WindowRef = None
     ) -> None:
         hwnd = self.resolve_window(window)
-        self._decorations = bool(decorations)
+        if hwnd in self.window_states:
+            self.window_states[hwnd]["decorations"] = bool(decorations)
+        if hwnd == self.hwnd:
+            self._decorations = bool(decorations)
         self._refresh_style(hwnd)
 
     def has_decorations(self, *, window: WindowRef = None) -> bool:
-        self.resolve_window(window)
-        return self._decorations
+        hwnd = self.resolve_window(window)
+        return bool(self._wval(hwnd, "decorations", self._decorations))
 
     def set_resizable(
         self, resizable: bool, *, window: WindowRef = None
     ) -> None:
         hwnd = self.resolve_window(window)
-        self._resizable = bool(resizable)
+        if hwnd in self.window_states:
+            self.window_states[hwnd]["resizable"] = bool(resizable)
+        if hwnd == self.hwnd:
+            self._resizable = bool(resizable)
         self._refresh_style(hwnd)
 
     def is_resizable(self, *, window: WindowRef = None) -> bool:
-        self.resolve_window(window)
-        return self._resizable
+        hwnd = self.resolve_window(window)
+        return bool(self._wval(hwnd, "resizable", self._resizable))
 
     def set_always_on_top(
         self, always_on_top: bool, *, window: WindowRef = None
@@ -565,18 +663,26 @@ class HostWindowController(WindowController):
         return self._ex_topmost(hwnd)
 
     def set_theme(self, theme: str, *, window: WindowRef = None) -> None:
-        self.resolve_window(window)
-        self._theme = normalize_theme(theme)
+        hwnd = self.resolve_window(window)
+        value = normalize_theme(theme)
+        if hwnd in self.window_states:
+            self.window_states[hwnd]["theme"] = value
+        if hwnd == self.hwnd:
+            self._theme = value
 
     def get_theme(self, *, window: WindowRef = None) -> str:
-        self.resolve_window(window)
-        return self._theme
+        hwnd = self.resolve_window(window)
+        return self._wval(hwnd, "theme", self._theme)
 
     def set_icon(
         self, icon: str | Path | None, *, window: WindowRef = None
     ) -> None:
-        self.resolve_window(window)
-        self._icon = None if icon is None else str(icon)
+        hwnd = self.resolve_window(window)
+        value = None if icon is None else str(icon)
+        if hwnd in self.window_states:
+            self.window_states[hwnd]["icon"] = value
+        if hwnd == self.hwnd:
+            self._icon = value
 
     def is_focused(self, *, window: WindowRef = None) -> bool:
         hwnd = self.resolve_window(window)
@@ -596,52 +702,65 @@ class HostWindowController(WindowController):
     def available_monitors(self) -> list[dict[str, Any]]:
         return [_monitor_dict(None)]
 
+    def _webview_for(self, hwnd: int) -> Any:
+        wv = self._wstate(hwnd).get("webview")
+        if wv is not None:
+            return wv
+        return self._webview if hwnd == self.hwnd else None
+
     def execute_js(self, script: str, *, window: WindowRef = None) -> None:
-        self.resolve_window(window)
-        if self._webview is not None:
-            self._webview.execute_script(str(script))
+        hwnd = self.resolve_window(window)
+        wv = self._webview_for(hwnd)
+        if wv is not None:
+            wv.execute_script(str(script))
             return
         raise NotSupportedError("execute_js is only supported for WebView windows")
 
     def document_uri(self, *, window: WindowRef = None) -> str:
-        self.resolve_window(window)
-        if self._webview is not None:
-            return str(self._webview.document_uri())
+        hwnd = self.resolve_window(window)
+        wv = self._webview_for(hwnd)
+        if wv is not None:
+            return str(wv.document_uri())
         raise NotSupportedError("document_uri is only supported for WebView windows")
 
     def navigate(self, url: str, *, window: WindowRef = None) -> None:
-        self.resolve_window(window)
-        if self._webview is None:
+        hwnd = self.resolve_window(window)
+        wv = self._webview_for(hwnd)
+        if wv is None:
             raise NotSupportedError("navigate is only supported for WebView windows")
-        self._webview.navigate(str(url))
+        wv.navigate(str(url))
 
     def reload(self, *, window: WindowRef = None) -> None:
-        self.resolve_window(window)
-        if self._webview is None:
+        hwnd = self.resolve_window(window)
+        wv = self._webview_for(hwnd)
+        if wv is None:
             raise NotSupportedError("reload is only supported for WebView windows")
-        self._webview.reload()
+        wv.reload()
 
     def set_zoom(self, zoom: float, *, window: WindowRef = None) -> None:
-        self.resolve_window(window)
-        if self._webview is None:
+        hwnd = self.resolve_window(window)
+        wv = self._webview_for(hwnd)
+        if wv is None:
             raise NotSupportedError("set_zoom is only supported for WebView windows")
-        self._webview.set_zoom(float(zoom))
+        wv.set_zoom(float(zoom))
 
     def show_devtools(self, *, window: WindowRef = None) -> None:
-        self.resolve_window(window)
-        if self._webview is None:
+        hwnd = self.resolve_window(window)
+        wv = self._webview_for(hwnd)
+        if wv is None:
             raise NotSupportedError(
                 "show_devtools is only supported for WebView windows"
             )
-        self._webview.show_devtools()
+        wv.show_devtools()
 
     def screenshot(
         self, path: str | Path, *, window: WindowRef = None
     ) -> str:
-        self.resolve_window(window)
-        if self._webview is not None:
+        hwnd = self.resolve_window(window)
+        wv = self._webview_for(hwnd)
+        if wv is not None:
             return str(
-                self._webview.capture_preview(str(path), wait_timeout=15.0)
+                wv.capture_preview(str(path), wait_timeout=15.0)
             )
         if self._context is None:
             raise NotSupportedError("native context is unavailable")

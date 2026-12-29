@@ -301,7 +301,12 @@ def run_for_current_app(app: Any) -> None:
     run_direct_app(app)
 
 
-def run_app(host_ptr: int, stop_ptr: int, app_root: str | Path) -> None:
+def run_app(
+    host_ptr: int,
+    stop_ptr: int,
+    app_root: str | Path,
+    extra_args: list[str] | None = None,
+) -> None:
     from pywing.content import WebView
 
     root = Path(app_root).resolve()
@@ -318,7 +323,7 @@ def run_app(host_ptr: int, stop_ptr: int, app_root: str | Path) -> None:
     entry_dir = str(entry.parent.resolve())
     if entry_dir not in sys.path:
         sys.path.insert(0, entry_dir)
-    sys.argv = [str(entry)]
+    sys.argv = [str(entry), *(str(arg) for arg in (extra_args or ()))]
 
     _WORKER_LOCAL.worker_mode = True
     _WORKER_LOCAL.host_ptr = int(host_ptr)
@@ -336,9 +341,7 @@ def run_app(host_ptr: int, stop_ptr: int, app_root: str | Path) -> None:
                 and isinstance(value.content, (NativeView, WebView))
             ]
             if not candidates:
-                raise RuntimeError(
-                    f"entry script did not run or define an App: {entry}"
-                )
+                return
             candidate = candidates[0]
             if isinstance(candidate.content, WebView):
                 from pywing.host.webview_runner import run_webview_loop_for_app
