@@ -1049,7 +1049,7 @@ class UpdaterPlugin(Plugin):
             self._schedule_auto_check(self._interval_hours * 3600.0)
 
     def _use_native_window(self) -> bool:
-        return sys.platform == "win32"
+        return sys.platform in {"win32", "darwin"}
 
     def open_window(self, auto_check: bool = True) -> int:
         from pywing.window_api import get_window

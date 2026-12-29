@@ -129,7 +129,7 @@ def test_cli_dev_no_reload_initial_auto_generation(tmp_path: Path, monkeypatch) 
     import sys
 
     called: list[tuple] = []
-    if sys.platform == "win32":
+    if sys.platform in {"win32", "darwin"}:
         def fake_host_dev(project, *, reload, log=None, on_python_change=None):
             called.append((project.root, reload))
 

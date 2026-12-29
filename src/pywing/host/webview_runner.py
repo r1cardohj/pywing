@@ -46,7 +46,6 @@ from pywing.host.menus import (
     popup_menu_to_host_json,
 )
 from pywing.host.native_children import NativeChildManager
-from pywing.host.services import create_host_services
 from pywing.host.webview_backend import HostWebviewBackend, WebHostEvent
 from pywing.host.window_ops import (
     HostWindowController,
@@ -90,6 +89,14 @@ from pywing.window_api import (
 )
 
 logger = logging.getLogger("pywing.host.webview_runner")
+
+
+def _window_controller_class() -> type[HostWindowController]:
+    if sys.platform == "darwin":
+        from pywing.host.mac_window_ops import MacHostWindowController
+
+        return MacHostWindowController
+    return HostWindowController
 
 
 class _WebViewSession:
@@ -181,11 +188,19 @@ class _WebViewSession:
         self._wait_for_ui_loop()
 
         options = self.app.options
-        set_window_title(self.hwnd, str(options.title))
-        set_client_size(self.hwnd, int(options.width), int(options.height))
+        if sys.platform == "darwin":
+            self.dll.pn_host_window_set_title(
+                self.host_ptr, str(options.title).encode("utf-8")
+            )
+            self.dll.pn_host_window_set_content_size(
+                self.host_ptr, int(options.width), int(options.height)
+            )
+        else:
+            set_window_title(self.hwnd, str(options.title))
+            set_client_size(self.hwnd, int(options.width), int(options.height))
 
         self._resolve_target_url()
-        self.controller = HostWindowController(
+        self.controller = _window_controller_class()(
             self.hwnd,
             app=self.app,
             host_ptr=self.host_ptr,
@@ -228,12 +243,29 @@ class _WebViewSession:
                 str(subtitle).encode("utf-8"),
             )
 
-        self.services = create_host_services(
-            call_on_ui=self.post,
-            resolve_window=self.controller.resolve_window,
-            host_ptr=self.host_ptr,
-            dll=self.dll,
-        )
+        if sys.platform == "darwin":
+            from pywing.host.mac_services import create_mac_host_services
+
+            controller = self.controller
+            self.services = create_mac_host_services(
+                call_on_ui=self.post,
+                resolve_window=controller.resolve_window,
+                host_ptr=self.host_ptr,
+                dll=self.dll,
+                resolve_host_ptr=lambda hwnd: int(
+                    controller.window_states.get(int(hwnd), {}).get("host_ptr")
+                    or self.host_ptr
+                ),
+            )
+        else:
+            from pywing.host.services import create_host_services
+
+            self.services = create_host_services(
+                call_on_ui=self.post,
+                resolve_window=self.controller.resolve_window,
+                host_ptr=self.host_ptr,
+                dll=self.dll,
+            )
         self.ensure_runtime()
         EMITTER.set_transport(self.queue_ipc_reply)
 
@@ -252,10 +284,8 @@ class _WebViewSession:
             self.app.background_destroy_after is not None
         )
         self._create_webview(background_mode=initial_background)
-        from pywing.host.window_ops import _IsIconic, _IsWindowVisible
-
         initially_background = bool(
-            _IsIconic(self.hwnd) or not _IsWindowVisible(self.hwnd)
+            self._is_iconic(self.hwnd) or not self._is_window_visible(self.hwnd)
         )
         self._last_window_background = initially_background
         self.apply_background_mode(initially_background)
@@ -339,6 +369,12 @@ class _WebViewSession:
                 raise RuntimeError(
                     "webview host window closed before UI loop start"
                 )
+            if sys.platform == "darwin":
+                alive_fn = getattr(self.dll, "pn_host_window_is_alive", None)
+                if alive_fn is not None and alive_fn(int(self.hwnd)):
+                    return
+                time.sleep(0.01)
+                continue
             out = c.c_void_p()
             status = int(
                 self.dll.pn_host_snapshot_json(
@@ -704,13 +740,38 @@ class _WebViewSession:
             return False
         return True
 
+    def _is_window(self, hwnd: int) -> bool:
+        if sys.platform == "darwin":
+            fn = getattr(self.dll, "pn_host_window_is_alive", None)
+            if fn is not None:
+                return bool(fn(int(hwnd)))
+        from pywing.host.window_ops import _IsWindow
+
+        return bool(_IsWindow(hwnd))
+
+    def _is_iconic(self, hwnd: int) -> bool:
+        if sys.platform == "darwin":
+            from pywing.host.mac_window_ops import is_iconic
+
+            return is_iconic(hwnd, dll=self.dll)
+        from pywing.host.window_ops import _IsIconic
+
+        return bool(_IsIconic(hwnd))
+
+    def _is_window_visible(self, hwnd: int) -> bool:
+        if sys.platform == "darwin":
+            from pywing.host.mac_window_ops import is_window_visible
+
+            return is_window_visible(hwnd, dll=self.dll)
+        from pywing.host.window_ops import _IsWindowVisible
+
+        return bool(_IsWindowVisible(hwnd))
+
     def _on_close_requested(self, hwnd: int) -> None:
         controller = self.controller
         if controller is None:
             return
-        from pywing.host.window_ops import _IsWindow
-
-        if hwnd not in self._wmap() and not _IsWindow(hwnd):
+        if hwnd not in self._wmap() and not self._is_window(hwnd):
             return
         if (
             controller._close_to_tray_enabled(hwnd)
@@ -793,6 +854,10 @@ class _WebViewSession:
             self.dll.pn_host_destroy(child_host_ptr)
             self.dll.pn_host_free(child_host_ptr)
             raise NativeUiError("child host window handle is missing")
+        if sys.platform == "darwin":
+            from pywing.host.mac_window_ops import register_window_handle
+
+            register_window_handle(child_hwnd, child_host_ptr, self.dll)
 
         raw_url = kwargs.get("url") or self.target_url
         try:
@@ -856,6 +921,12 @@ class _WebViewSession:
                 )
             if st["icon"]:
                 controller.set_icon(st["icon"], window=child_hwnd)
+            if sys.platform == "darwin":
+                if st["min_size"] is not None:
+                    controller.set_min_size(*st["min_size"], window=child_hwnd)
+                if st["max_size"] is not None:
+                    controller.set_max_size(*st["max_size"], window=child_hwnd)
+                controller.set_theme(st["theme"], window=child_hwnd)
         except Exception:  # noqa: BLE001
             logger.exception("failed to apply child window style options")
 
@@ -891,15 +962,28 @@ class _WebViewSession:
                 self.dll.pn_host_webview_close(child_host_ptr)
             except Exception:  # noqa: BLE001
                 pass
-            from pywing.host.window_ops import WM_CLOSE, _PostMessageW
+            if sys.platform == "darwin":
+                from pywing.host.mac_window_ops import (
+                    close_window_handle,
+                    unregister_window_handle,
+                )
 
-            _PostMessageW(child_hwnd, WM_CLOSE, 1, 0)
+                close_window_handle(child_hwnd, force=True, dll=self.dll)
+                unregister_window_handle(child_hwnd)
+            else:
+                from pywing.host.window_ops import WM_CLOSE, _PostMessageW
+
+                _PostMessageW(child_hwnd, WM_CLOSE, 1, 0)
             raise
 
         self.app.plugins.window_ready(child_hwnd)
         return child_hwnd
 
     def _on_window_closed(self, hwnd: int) -> None:
+        if sys.platform == "darwin":
+            from pywing.host.mac_window_ops import unregister_window_handle
+
+            unregister_window_handle(hwnd)
         if self._native_children.owns(hwnd):
             self._native_children.close_cleanup(hwnd)
             return
@@ -960,29 +1044,26 @@ class _WebViewSession:
                 )
         else:
             self.cancel_background_destroy()
-            from pywing.host.window_ops import _IsWindow
-
             if (
                 not self.backend.is_created
-                and _IsWindow(self.hwnd)
+                and self._is_window(self.hwnd)
                 and not self.dll.pn_host_app_quitting()
             ):
                 self._create_webview(background_mode=False)
                 self.page_ready = False
-        from pywing.host.window_ops import _IsWindow
 
-        if not _IsWindow(self.hwnd):
+        if not self._is_window(self.hwnd):
             return
         if self.backend.is_created and self.backend.view_background != background:
             try:
                 self.backend.set_background_mode(background)
             except Exception:  # noqa: BLE001
-                logger.debug("WebView2 background mode update skipped", exc_info=True)
+                logger.debug("WebView background mode update skipped", exc_info=True)
                 try:
-                    if _IsWindow(self.hwnd):
+                    if self._is_window(self.hwnd):
                         self.backend.set_visible(not background)
                 except Exception:  # noqa: BLE001
-                    logger.debug("WebView2 visibility fallback skipped", exc_info=True)
+                    logger.debug("WebView visibility fallback skipped", exc_info=True)
             self.backend.view_background = background
         elif background and self.backend.is_created:
             try:
@@ -991,18 +1072,12 @@ class _WebViewSession:
                 pass
 
     def _poll_window_state(self) -> None:
-        from pywing.host.window_ops import (
-            _IsIconic,
-            _IsWindow,
-            _IsWindowVisible,
-        )
-
         for hwnd in list(self._wmap()):
-            if not _IsWindow(hwnd):
+            if not self._is_window(hwnd):
                 self._on_window_closed(hwnd)
-        if _IsWindow(self.hwnd):
+        if self._is_window(self.hwnd):
             minimized_or_hidden = bool(
-                _IsIconic(self.hwnd) or not _IsWindowVisible(self.hwnd)
+                self._is_iconic(self.hwnd) or not self._is_window_visible(self.hwnd)
             )
             if minimized_or_hidden != self._last_window_background:
                 self._last_window_background = minimized_or_hidden
@@ -1046,8 +1121,6 @@ class _WebViewSession:
         return False
 
     def _loop(self) -> None:
-        from pywing.host.window_ops import _IsWindow
-
         last_poll = 0.0
         while not self._stopping.is_set():
             if self._external_stop_requested():
@@ -1055,7 +1128,7 @@ class _WebViewSession:
             if self.dll.pn_host_app_quitting():
                 break
             native_worked = self._native_children.pump()
-            alive = any(_IsWindow(h) for h in list(self._wmap()))
+            alive = any(self._is_window(h) for h in list(self._wmap()))
             if not alive:
                 break
             try:
@@ -1129,11 +1202,7 @@ class _WebViewSession:
         attempt(lambda: self.dll.pn_host_tray_remove(self.host_ptr))
         self._tray_added = False
         if self.services is not None and self.services.global_shortcut is not None:
-            shortcut = self.services.global_shortcut
-            shortcut._by_shortcut.clear()
-            shortcut._callbacks.clear()
-            shortcut._pressed.clear()
-            attempt(shortcut.unregister_all)
+            attempt(self.services.global_shortcut.unregister_all)
         if self.runtime is not None:
             attempt(self.runtime.stop)
         attempt(self.backend.destroy)

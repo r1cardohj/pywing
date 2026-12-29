@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import sys
 import threading
 from pathlib import Path
@@ -8,6 +9,8 @@ from types import SimpleNamespace
 import pytest
 
 from pywing.platforms.mac.window_controller import MacWindowController
+
+HAS_APPKIT = sys.platform == "darwin" and importlib.util.find_spec("AppKit") is not None
 
 
 def _write_png(path: Path, width: int, height: int) -> None:
@@ -79,7 +82,7 @@ def test_mac_controller_ignores_operations_queued_before_unbind() -> None:
         controller.show()
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_tray_image_fits_the_menu_bar(tmp_path: Path) -> None:
     from AppKit import NSImage, NSMakeSize
 
@@ -128,7 +131,7 @@ def _visible(menu):
     return [item for item in menu.itemArray() if not item.isSeparatorItem()]
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_main_menu_has_a_standard_edit_menu() -> None:
     from pywing import Menu, MenuItem
     from pywing.platforms.mac.host import MacHost
@@ -178,7 +181,7 @@ def test_mac_main_menu_has_a_standard_edit_menu() -> None:
     assert all(item.target() is None for item in items)
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_default_menu_has_app_and_window_items() -> None:
     from AppKit import NSEventModifierFlagCommand, NSEventModifierFlagOption
 
@@ -229,7 +232,7 @@ def test_mac_default_menu_has_app_and_window_items() -> None:
     ]
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_checked_menu_items_set_initial_state() -> None:
     from pywing import Menu, MenuItem
 
@@ -254,7 +257,7 @@ def test_mac_checked_menu_items_set_initial_state() -> None:
     assert items["Word Wrap"].state() == 0
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_custom_menu_gets_standard_items_and_keeps_user_order() -> None:
     from pywing import Menu, MenuItem
 
@@ -306,7 +309,7 @@ def test_mac_custom_menu_gets_standard_items_and_keeps_user_order() -> None:
     assert (items[4].keyEquivalent(), str(items[4].action())) == ("w", "performClose:")
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_custom_menu_without_quit_gets_one() -> None:
     from pywing import Menu, MenuItem
 
@@ -321,7 +324,7 @@ def test_mac_custom_menu_without_quit_gets_one() -> None:
     assert app_items[-1].keyEquivalent() == "q"
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_custom_window_menu_keeps_its_own_shortcuts() -> None:
     from pywing import Menu, MenuItem
     from pywing.platforms.mac.host import MacHost, MenuActionHandler
@@ -345,7 +348,7 @@ def test_mac_custom_window_menu_keeps_its_own_shortcuts() -> None:
     assert len(window_menu.itemArray()) == 2
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_splash_stacks_image_and_text_without_overlap(tmp_path: Path) -> None:
     from pywing import SplashOptions
     from pywing.platforms.mac.host import MacHost
@@ -380,7 +383,7 @@ def test_mac_splash_stacks_image_and_text_without_overlap(tmp_path: Path) -> Non
         assert bottom == pytest.approx(height - top)
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_splash_plays_a_gif_and_stops_on_request(tmp_path: Path) -> None:
     from AppKit import NSImageView
     from Foundation import NSDate, NSRunLoop
@@ -425,7 +428,7 @@ def test_mac_splash_plays_a_gif_and_stops_on_request(tmp_path: Path) -> None:
     assert pixels() == advanced
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_splash_falls_back_to_a_still_image(tmp_path: Path) -> None:
     from AppKit import NSImageView
 
@@ -456,7 +459,7 @@ def test_mac_splash_falls_back_to_a_still_image(tmp_path: Path) -> None:
     assert not any(isinstance(sub, NSImageView) for sub in view.subviews())
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_create_window_attaches_and_stops_the_splash_animator(tmp_path: Path) -> None:
     from AppKit import NSApplication
 
@@ -494,7 +497,7 @@ def test_mac_create_window_attaches_and_stops_the_splash_animator(tmp_path: Path
     assert window_id not in host.windows
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS sockets")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires macOS sockets")
 def test_mac_dev_reload_socket(tmp_path: Path) -> None:
     from pywing.platforms.mac.dev import ReloadServer, request_ui_reload
 
@@ -509,7 +512,7 @@ def test_mac_dev_reload_socket(tmp_path: Path) -> None:
     assert not request_ui_reload(tmp_path, retries=1)
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_scheme_handler_serves_files_and_rejects_traversal(tmp_path: Path) -> None:
     from Foundation import NSURL
 
@@ -548,7 +551,7 @@ def test_mac_scheme_handler_serves_files_and_rejects_traversal(tmp_path: Path) -
     assert denied.responses[0].statusCode() == 404
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
     from AppKit import (
         NSApplication,
@@ -714,7 +717,7 @@ def test_mac_window_api_geometry_state_and_labels(tmp_path: Path) -> None:
         host.windows.clear()
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_close_request_interception_and_force(tmp_path: Path) -> None:
     from AppKit import NSApplication
 
@@ -777,7 +780,7 @@ def test_mac_close_request_interception_and_force(tmp_path: Path) -> None:
         host.windows.clear()
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_close_to_tray_precedes_interception(tmp_path: Path) -> None:
     from AppKit import NSApplication
 
@@ -824,7 +827,7 @@ def test_mac_close_to_tray_precedes_interception(tmp_path: Path) -> None:
     assert state.closed is True
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_web_message_window_self_target(tmp_path: Path) -> None:
     import json
 
@@ -859,7 +862,7 @@ def test_mac_web_message_window_self_target(tmp_path: Path) -> None:
     assert router.messages[1]["args"] == {}
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_popup_ns_menu_structure_has_no_action_selectors() -> None:
     from pywing import Menu, MenuItem
     from pywing.platforms.mac.host import MacHost
@@ -892,7 +895,7 @@ def test_mac_popup_ns_menu_structure_has_no_action_selectors() -> None:
     assert child.action() is None
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires AppKit/Foundation")
+@pytest.mark.skipif(not HAS_APPKIT, reason="requires AppKit/Foundation")
 def test_mac_host_buffers_events_until_page_ready() -> None:
     from types import SimpleNamespace
 

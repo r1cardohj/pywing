@@ -29,7 +29,7 @@ from .files import (
 )
 from .launcher import (
     build_launcher,
-    build_windows_launcher,
+    build_windows_launcher,  # noqa: F401 - re-exported for callers/tests
     launcher_filename,
 )
 from .macapp import ICON_FILENAME, install_icon, write_app_metadata
@@ -242,6 +242,21 @@ def _slim_native_host_bundle(site_packages: Path, runtime_bundle: Path) -> None:
     for name in ("pywing-launcher.exe", "pywing_native.dll", "WebView2Loader.dll"):
         target = bin_dir / name
         if target.is_file():
+            target.unlink()
+
+
+def _slim_macos_native_host_bundle(site_packages: Path) -> None:
+    # The bundle entry is the C++ host itself; legacy launchers and a second
+    # copy of pywing_host in site-packages are redundant. pywing_native.dylib
+    # stays in platforms/mac/bin because load_host_library() loads it from there.
+    bin_dir = site_packages / "pywing" / "platforms" / "mac" / "bin"
+    if not bin_dir.is_dir():
+        return
+    for target in sorted(bin_dir.iterdir()):
+        if (
+            target.name == "pywing_host"
+            or target.name.startswith("pywing-launcher")
+        ) and (target.is_file() or target.is_symlink()):
             target.unlink()
 
 
@@ -473,7 +488,7 @@ def build_fast(
 
     runtime_dir = ensure_runtime(log=log)
     launcher: Path | None = None
-    if sys.platform != "win32":
+    if sys.platform not in {"win32", "darwin"}:
         launcher = build_launcher(log=log)
 
     out_dir = project.output_dir
@@ -601,7 +616,7 @@ def build_fast(
                     if warning not in plan.warnings:
                         plan.warnings.append(warning)
 
-        native_host_build = sys.platform == "win32"
+        native_host_build = sys.platform in {"win32", "darwin"}
         seed_modules_for_prune = seed_modules
         stdlib_include = options.include_stdlib
         if options.prune_stdlib and native_host_build:
@@ -688,35 +703,40 @@ def build_fast(
         else:
             launcher_dest = staging / launcher_name
         if native_host_build:
-            from .winres import apply_windows_host_resources
-
             host_exe = ensure_host_exe()
             shutil.copy2(host_exe, launcher_dest)
-            apply_windows_host_resources(
-                launcher_dest,
-                windows_version_info(
-                    project, options, launcher_name=launcher_dest.name
-                ),
-                windows_icon,
-            )
-            _slim_native_host_bundle(site_packages, bundle_root / "runtime")
-            loader_candidates = (
-                host_exe.parent / "WebView2Loader.dll",
-                Path(__file__).resolve().parent.parent
-                / "platforms"
-                / "win"
-                / "bin"
-                / "WebView2Loader.dll",
-            )
-            for loader_dll in loader_candidates:
-                if loader_dll.is_file():
-                    shutil.copy2(loader_dll, staging / "WebView2Loader.dll")
-                    break
+            if sys.platform == "win32":
+                from .winres import apply_windows_host_resources
+
+                apply_windows_host_resources(
+                    launcher_dest,
+                    windows_version_info(
+                        project, options, launcher_name=launcher_dest.name
+                    ),
+                    windows_icon,
+                )
+                _slim_native_host_bundle(site_packages, bundle_root / "runtime")
+                loader_candidates = (
+                    host_exe.parent / "WebView2Loader.dll",
+                    Path(__file__).resolve().parent.parent
+                    / "platforms"
+                    / "win"
+                    / "bin"
+                    / "WebView2Loader.dll",
+                )
+                for loader_dll in loader_candidates:
+                    if loader_dll.is_file():
+                        shutil.copy2(loader_dll, staging / "WebView2Loader.dll")
+                        break
+            else:
+                launcher_dest.chmod(
+                    launcher_dest.stat().st_mode
+                    | stat.S_IXUSR
+                    | stat.S_IXGRP
+                    | stat.S_IXOTH
+                )
+                _slim_macos_native_host_bundle(site_packages)
             say(log, f"[fast] C++ host entry: {launcher_dest.name}")
-        elif sys.platform == "win32":
-            build_windows_launcher(
-                launcher_dest, project, options, log=log
-            )
         else:
             assert launcher is not None
             shutil.copy2(launcher, launcher_dest)

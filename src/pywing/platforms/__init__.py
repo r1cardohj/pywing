@@ -39,7 +39,7 @@ def create_host(app: App) -> Host:
         return _WindowsHost(app)  # type: ignore[return-value]
 
     if sys.platform == "darwin":
-        from pywing.platforms.mac.host import MacHost
+        from pywing.host.mac_host import MacHost
 
         return MacHost(app)
 

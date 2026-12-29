@@ -12,7 +12,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
+#include <sys/stat.h>
 #include <unordered_map>
 #include <vector>
 
@@ -91,6 +93,38 @@ fragment float4 text_fragment(TextOut in [[stage_in]],
   return float4(u.color.rgb * a, a);
 }
 
+fragment float4 span_text_fragment(TextOut in [[stage_in]],
+                                   constant TextUniform& u [[buffer(0)]],
+                                   texture2d<float> tex [[texture(0)]]) {
+  constexpr sampler s(filter::linear);
+  return tex.sample(s, in.uv) * u.color.a;
+}
+
+struct ImageUniform {
+  float4 rect;
+  float4 color;
+  float4 viewport;  // vw, vh, radius, aa
+  float4 uv_rect;   // u0, v0, u_span, v_span
+};
+
+fragment float4 image_fragment(RectOut in [[stage_in]],
+                               constant ImageUniform& u [[buffer(0)]],
+                               texture2d<float> tex [[texture(0)]]) {
+  constexpr sampler s(filter::linear, address::clamp_to_edge);
+  float2 tuv = (in.point - u.rect.xy) / max(u.rect.zw, float2(0.0001));
+  float2 uv = u.uv_rect.xy + tuv * u.uv_rect.zw;
+  float4 sampled = tex.sample(s, uv);
+  float coverage = 1.0;
+  float2 half_size = u.rect.zw * 0.5;
+  float r = min(max(u.viewport.z, 0.0), min(half_size.x, half_size.y));
+  if (r > 0.0) {
+    float2 q = abs(in.point - (u.rect.xy + half_size)) - (half_size - float2(r, r));
+    float d = length(max(q, float2(0, 0))) + min(max(q.x, q.y), 0.0) - r;
+    coverage = clamp(0.5 - d / max(u.viewport.w, 0.0001), 0.0, 1.0);
+  }
+  return sampled * (u.color.a * coverage);
+}
+
 struct ShapeUniform {
   float4 rect;
   float4 color;
@@ -148,6 +182,8 @@ fragment float4 shape_fragment(RectOut in [[stage_in]],
 struct MetalTextLine {
   size_t byte_start = 0;
   size_t byte_end = 0;
+  size_t u16_start = 0;
+  size_t u16_count = 0;
   float y = 0;
   float width = 0;
   float height = 0;
@@ -155,6 +191,8 @@ struct MetalTextLine {
   float ascent = 0;
   float caret_height = 0;
   CTLineRef line = nullptr;
+  CFAttributedStringRef attr = nullptr;
+  bool truncated = false;
 };
 
 struct MetalTextLayout {
@@ -163,10 +201,18 @@ struct MetalTextLayout {
   float layout_width = 0;
   pywing::ui::Size size;
   size_t byte_limit = 0;
+  bool has_colored_spans = false;
+  struct SpanColorRange {
+    size_t u16_start = 0;
+    size_t u16_end = 0;
+    pywing::ui::Color color;
+  };
+  std::vector<SpanColorRange> span_colors;
   std::vector<MetalTextLine> lines;
   ~MetalTextLayout() {
     for (auto& item : lines) {
       if (item.line) CFRelease(item.line);
+      if (item.attr) CFRelease(item.attr);
     }
   }
 };
@@ -186,6 +232,34 @@ struct ShapeUniform {
 };
 static_assert(sizeof(ShapeUniform) == 80, "ShapeUniform size mismatch");
 
+bool same_text_span(const pywing::ui::TextSpan& a,
+                    const pywing::ui::TextSpan& b) {
+  return a.start_byte == b.start_byte && a.end_byte == b.end_byte &&
+         a.font_size == b.font_size && a.font_weight == b.font_weight &&
+         a.font_family == b.font_family && a.has_color == b.has_color &&
+         (!a.has_color || (a.color.r == b.color.r && a.color.g == b.color.g &&
+                           a.color.b == b.color.b && a.color.a == b.color.a));
+}
+
+struct FontKey {
+  int size_px_key = 0;
+  uint32_t weight = 400;
+  std::string family;
+  bool operator==(const FontKey& other) const {
+    return size_px_key == other.size_px_key && weight == other.weight &&
+           family == other.family;
+  }
+};
+
+struct FontKeyHash {
+  size_t operator()(const FontKey& key) const {
+    size_t hash = std::hash<int>()(key.size_px_key);
+    hash ^= std::hash<uint32_t>()(key.weight) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+    hash ^= std::hash<std::string>()(key.family) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+    return hash;
+  }
+};
+
 struct MetalLayoutKey {
   std::string text;
   int font_px_key = 0;
@@ -195,12 +269,23 @@ struct MetalLayoutKey {
   bool wrap = false;
   bool ellipsis = false;
   uint32_t max_lines = 0;
+  uint32_t font_weight = 400;
+  std::string font_family;
+  std::vector<pywing::ui::TextSpan> spans;
   bool operator==(const MetalLayoutKey& other) const {
-    return text == other.text && font_px_key == other.font_px_key &&
-           line_height_key == other.line_height_key &&
-           width_key == other.width_key && align == other.align &&
-           wrap == other.wrap && ellipsis == other.ellipsis &&
-           max_lines == other.max_lines;
+    if (text != other.text || font_px_key != other.font_px_key ||
+        line_height_key != other.line_height_key ||
+        width_key != other.width_key || align != other.align ||
+        wrap != other.wrap || ellipsis != other.ellipsis ||
+        max_lines != other.max_lines || font_weight != other.font_weight ||
+        font_family != other.font_family ||
+        spans.size() != other.spans.size()) {
+      return false;
+    }
+    for (size_t i = 0; i < spans.size(); ++i) {
+      if (!same_text_span(spans[i], other.spans[i])) return false;
+    }
+    return true;
   }
 };
 
@@ -217,6 +302,22 @@ struct MetalLayoutKeyHash {
     combine(std::hash<int>()(static_cast<int>(key.wrap)));
     combine(std::hash<int>()(static_cast<int>(key.ellipsis)));
     combine(std::hash<uint32_t>()(key.max_lines));
+    combine(std::hash<uint32_t>()(key.font_weight));
+    combine(std::hash<std::string>()(key.font_family));
+    for (const auto& span : key.spans) {
+      combine(std::hash<size_t>()(span.start_byte));
+      combine(std::hash<size_t>()(span.end_byte));
+      combine(std::hash<float>()(span.font_size));
+      combine(std::hash<uint32_t>()(span.font_weight));
+      combine(std::hash<std::string>()(span.font_family));
+      combine(std::hash<int>()(span.has_color ? 1 : 0));
+      if (span.has_color) {
+        combine(std::hash<float>()(span.color.r));
+        combine(std::hash<float>()(span.color.g));
+        combine(std::hash<float>()(span.color.b));
+        combine(std::hash<float>()(span.color.a));
+      }
+    }
     return hash;
   }
 };
@@ -224,19 +325,22 @@ struct MetalLayoutKeyHash {
 struct LineTextureKey {
   size_t layout_id = 0;
   size_t line_index = 0;
+  uint32_t base_color_key = 0;
   bool operator==(const LineTextureKey& other) const {
-    return layout_id == other.layout_id && line_index == other.line_index;
+    return layout_id == other.layout_id && line_index == other.line_index &&
+           base_color_key == other.base_color_key;
   }
 };
 
 struct LineTextureKeyHash {
   size_t operator()(const LineTextureKey& key) const {
-    return key.layout_id ^ (std::hash<size_t>()(key.line_index) * 0x9e3779b97f4a7c15ULL);
+    size_t hash = key.layout_id ^ (std::hash<size_t>()(key.line_index) * 0x9e3779b97f4a7c15ULL);
+    return hash ^ (std::hash<uint32_t>()(key.base_color_key) * 0x517cc1b727220a95ULL);
   }
 };
 
 struct DrawOp {
-  enum Kind { kRect, kText, kTextLayout, kShape } kind = kRect;
+  enum Kind { kRect, kText, kTextLayout, kShape, kImage } kind = kRect;
   pywing::ui::Rect rect;
   pywing::ui::Color color;
   pywing::ui::Rect clip;
@@ -248,8 +352,19 @@ struct DrawOp {
   float stroke_width = 0;
   uint32_t shape_kind = 0;
   float p0x = 0, p0y = 0, p1x = 0, p1y = 0;
+  float opacity = 1.0f;
+  float uv[4] = {0, 0, 1, 1};
+  __strong id<MTLTexture> texture = nil;
   std::shared_ptr<const MetalTextLayout> layout;
 };
+
+struct ImageUniform {
+  float rect[4];
+  float color[4];
+  float viewport[4];
+  float uv_rect[4];
+};
+static_assert(sizeof(ImageUniform) == 64, "ImageUniform size mismatch");
 
 struct RectUniform {
   float rect[4];
@@ -821,6 +936,8 @@ struct pywing::ui::MetalRenderer::Impl {
   __strong id<MTLCommandQueue> queue = nil;
   __strong id<MTLRenderPipelineState> rect_pipeline = nil;
   __strong id<MTLRenderPipelineState> text_pipeline = nil;
+  __strong id<MTLRenderPipelineState> span_text_pipeline = nil;
+  __strong id<MTLRenderPipelineState> image_pipeline = nil;
   __strong id<MTLRenderPipelineState> shape_pipeline = nil;
   Engine* engine = nullptr;
   ViewEventSink sink;
@@ -834,25 +951,202 @@ struct pywing::ui::MetalRenderer::Impl {
   __strong id<CAMetalDrawable> drawable = nil;
   std::unordered_map<TextKey, TextMetrics, TextKeyHash> measure_cache;
   std::unordered_map<TextKey, TextTexture, TextKeyHash> texture_cache;
-  std::unordered_map<int, CTFontRef> fonts;
+  std::unordered_map<FontKey, CTFontRef, FontKeyHash> fonts;
   std::unordered_map<MetalLayoutKey, std::shared_ptr<MetalTextLayout>,
                      MetalLayoutKeyHash> text_layouts;
   std::unordered_map<LineTextureKey, TextTexture, LineTextureKeyHash>
       line_textures;
+  struct CachedImage {
+    __strong id<MTLTexture> texture = nil;
+    uint64_t size = 0;
+    int64_t mtime = 0;
+    int pixel_width = 0;
+    int pixel_height = 0;
+  };
+  std::unordered_map<std::string, CachedImage> images;
   size_t next_layout_id = 1;
 
   ~Impl() {
-    for (auto& entry : fonts) CFRelease(entry.second);
+    clear_fonts();
   }
 
-  CTFontRef font(float size_px) {
-    int key = static_cast<int>(std::lround(std::clamp(size_px, 1.0f, 512.0f) * 10));
+  void clear_fonts() {
+    for (auto& entry : fonts) CFRelease(entry.second);
+    fonts.clear();
+  }
+
+  static CGFloat ns_weight_for_css(uint32_t weight) {
+    static const double kCss[] = {100, 200, 300, 400, 500, 600, 700, 800, 900};
+    static const double kNs[] = {-0.8, -0.6, -0.4, 0.0, 0.23, 0.3, 0.4, 0.56, 0.62};
+    double w = std::clamp<double>(weight == 0 ? 400 : weight, 100.0, 900.0);
+    for (int i = 0; i < 8; ++i) {
+      if (w <= kCss[i + 1]) {
+        double t = (w - kCss[i]) / (kCss[i + 1] - kCss[i]);
+        return static_cast<CGFloat>(kNs[i] + t * (kNs[i + 1] - kNs[i]));
+      }
+    }
+    return static_cast<CGFloat>(kNs[8]);
+  }
+
+  static std::string normalize_font_name(const std::string& name) {
+    std::string out;
+    for (unsigned char c : name) {
+      if (c == ' ' || c == '-' || c == '_') continue;
+      out.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
+    }
+    return out;
+  }
+
+  CTFontRef create_font(float size_px, uint32_t weight,
+                        const std::string& family) {
+    CGFloat ns_w = ns_weight_for_css(weight);
+    auto system_font = [&]() -> CTFontRef {
+      NSFont* f = [NSFont systemFontOfSize:size_px weight:ns_w];
+      return f ? static_cast<CTFontRef>(CFRetain((__bridge CFTypeRef)f)) : nullptr;
+    };
+    NSString* family_ns = [[NSString alloc] initWithBytes:family.data()
+                                                  length:family.size()
+                                                encoding:NSUTF8StringEncoding];
+    std::string norm_family = normalize_font_name(family);
+    if (family.empty() || !family_ns || norm_family == "segoeui" ||
+        norm_family == "systemui" || norm_family == "applesystemuifont") {
+      return system_font();
+    }
+
+    std::vector<NSString*> candidates = {family_ns};
+    if (norm_family == "consolas") {
+      candidates.push_back(@"SF Mono");
+      candidates.push_back(@"Menlo");
+      candidates.push_back(@"Monaco");
+    } else if (norm_family == "monaco") {
+      candidates.push_back(@"Menlo");
+    }
+
+    for (size_t ci = 0; ci < candidates.size(); ++ci) {
+      NSString* resolved_ns = candidates[ci];
+      NSDictionary* traits = @{
+        (__bridge NSString*)kCTFontWeightTrait : @(ns_w)
+      };
+      NSDictionary* attrs = @{
+        (__bridge NSString*)kCTFontFamilyNameAttribute : resolved_ns,
+        (__bridge NSString*)kCTFontTraitsAttribute : traits
+      };
+      CTFontDescriptorRef desc = CTFontDescriptorCreateWithAttributes(
+          (__bridge CFDictionaryRef)attrs);
+      if (!desc) continue;
+      CTFontRef font_ref = CTFontCreateWithFontDescriptor(desc, size_px, nullptr);
+      CFRelease(desc);
+      if (!font_ref) continue;
+
+      CFStringRef resolved_family = CTFontCopyFamilyName(font_ref);
+      CFStringRef ps_name = CTFontCopyPostScriptName(font_ref);
+      char fam_buf[256] = {0};
+      char ps_buf[256] = {0};
+      if (resolved_family) {
+        CFStringGetCString(resolved_family, fam_buf, sizeof(fam_buf), kCFStringEncodingUTF8);
+        CFRelease(resolved_family);
+      }
+      if (ps_name) {
+        CFStringGetCString(ps_name, ps_buf, sizeof(ps_buf), kCFStringEncodingUTF8);
+        CFRelease(ps_name);
+      }
+      std::string got_family = normalize_font_name(fam_buf);
+      std::string got_ps = normalize_font_name(ps_buf);
+      const char* candidate_utf8 = [resolved_ns UTF8String];
+      std::string want = normalize_font_name(
+          candidate_utf8 ? std::string(candidate_utf8) : std::string());
+      if (got_family == want || got_ps == want) {
+        return font_ref;
+      }
+      CFRelease(font_ref);
+    }
+    return system_font();
+  }
+
+  CTFontRef font(float size_px, uint32_t weight = 400,
+                 const std::string& family = "") {
+    float clamped_size = std::clamp(size_px, 1.0f, 512.0f);
+    uint32_t w = std::clamp<uint32_t>(weight == 0 ? 400 : weight, 1, 1000);
+    FontKey key{static_cast<int>(std::lround(clamped_size * 10)), w, family};
     auto it = fonts.find(key);
     if (it != fonts.end()) return it->second;
-    CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, key / 10.0, nullptr);
-    if (!font) return nullptr;
-    fonts.emplace(key, font);
-    return font;
+    CTFontRef font_ref = create_font(key.size_px_key / 10.0, w, family);
+    if (!font_ref) return nullptr;
+    fonts.emplace(key, font_ref);
+    return font_ref;
+  }
+
+  CFAttributedStringRef attributed_text(
+      const std::string& text, const pywing::ui::TextOptions& options,
+      std::vector<MetalTextLayout::SpanColorRange>* out_span_colors) {
+    CTFontRef base_font = font(options.font_size * scale, options.font_weight,
+                               options.font_family);
+    if (!base_font) return nullptr;
+    NSString* string = [[NSString alloc] initWithBytes:text.data()
+                                              length:text.size()
+                                            encoding:NSUTF8StringEncoding];
+    if (!string) string = @"";
+    NSDictionary* attributes = @{
+      (__bridge NSString*)kCTFontAttributeName : (__bridge id)base_font,
+      (__bridge NSString*)kCTForegroundColorAttributeName :
+          (__bridge id)CGColorGetConstantColor(kCGColorWhite),
+    };
+    NSMutableAttributedString* attributed =
+        [[NSMutableAttributedString alloc] initWithString:string
+                                              attributes:attributes];
+    if (!options.spans.empty()) {
+      NSUInteger length = string.length;
+      CGColorSpaceRef color_space = CGColorSpaceCreateDeviceRGB();
+      for (const pywing::ui::TextSpan& span : options.spans) {
+        size_t b0 = std::min(span.start_byte, text.size());
+        size_t b1 = std::min(span.end_byte, text.size());
+        size_t u0 = std::min<size_t>(
+            pywing::ui::utf8_to_utf16_offset(text, b0), length);
+        size_t u1 = std::min<size_t>(
+            pywing::ui::utf8_to_utf16_offset(text, b1), length);
+        if (u1 <= u0) continue;
+        NSRange range = NSMakeRange(u0, u1 - u0);
+        float span_size =
+            span.font_size > 0.0f ? span.font_size : options.font_size;
+        uint32_t span_weight =
+            span.font_weight > 0 ? span.font_weight : options.font_weight;
+        const std::string& span_family = !span.font_family.empty()
+                                             ? span.font_family
+                                             : options.font_family;
+        CTFontRef span_font =
+            font(span_size * scale, span_weight, span_family);
+        if (span_font) {
+          [attributed addAttribute:(__bridge NSString*)kCTFontAttributeName
+                             value:(__bridge id)span_font
+                             range:range];
+        }
+        if (span.has_color) {
+          CGFloat components[4] = {
+              static_cast<CGFloat>(std::clamp(span.color.r, 0.0f, 1.0f)),
+              static_cast<CGFloat>(std::clamp(span.color.g, 0.0f, 1.0f)),
+              static_cast<CGFloat>(std::clamp(span.color.b, 0.0f, 1.0f)),
+              static_cast<CGFloat>(std::clamp(span.color.a, 0.0f, 1.0f))};
+          CGColorRef cg_color =
+              CGColorCreate(color_space, components);
+          if (cg_color) {
+            [attributed
+                addAttribute:(__bridge NSString*)
+                                 kCTForegroundColorAttributeName
+                       value:(__bridge id)cg_color
+                       range:range];
+            CGColorRelease(cg_color);
+          }
+          if (out_span_colors) {
+            out_span_colors->push_back(
+                MetalTextLayout::SpanColorRange{u0, u1, span.color});
+          }
+        }
+      }
+      CGColorSpaceRelease(color_space);
+    }
+    CFAttributedStringRef result = CFAttributedStringCreateCopy(
+        kCFAllocatorDefault, (__bridge CFAttributedStringRef)attributed);
+    return result;
   }
 
   CFAttributedStringRef attributed_line(const std::string& text, CTFontRef font) {
@@ -959,7 +1253,10 @@ struct pywing::ui::MetalRenderer::Impl {
         options.align,
         options.wrap,
         options.ellipsis,
-        options.max_lines};
+        options.max_lines,
+        options.font_weight,
+        options.font_family,
+        options.spans};
     auto cached = text_layouts.find(key);
     if (cached != text_layouts.end()) return cached->second;
 
@@ -969,8 +1266,11 @@ struct pywing::ui::MetalRenderer::Impl {
     entry->layout_width = layout_width;
     entry->byte_limit = text.size();
 
-    CTFontRef font_ref = font(options.font_size * scale);
-    CFAttributedStringRef attr = font_ref ? attributed_line(text, font_ref) : nullptr;
+    CTFontRef font_ref = font(options.font_size * scale, options.font_weight,
+                              options.font_family);
+    CFAttributedStringRef attr =
+        font_ref ? attributed_text(text, options, &entry->span_colors) : nullptr;
+    entry->has_colored_spans = !entry->span_colors.empty();
     if (!font_ref || !attr) {
       entry->size = pywing::ui::Size{0, options.font_size * 1.2f};
       if (text_layouts.size() >= 4096) text_layouts.clear();
@@ -1008,7 +1308,7 @@ struct pywing::ui::MetalRenderer::Impl {
     float max_width_px = layout_width * scale;
 
     auto make_ct_line = [&](NSUInteger u16_start, NSUInteger count) -> CTLineRef {
-      CFAttributedStringRef slice = CFAttributedStringCreate(
+      CFAttributedStringRef slice = CFAttributedStringCreateWithSubstring(
           kCFAllocatorDefault, attr, CFRangeMake(u16_start, count));
       if (!slice) return nullptr;
       CTLineRef line = CTLineCreateWithAttributedString(slice);
@@ -1047,6 +1347,8 @@ struct pywing::ui::MetalRenderer::Impl {
           count_u16 = best;
         }
       }
+      CFAttributedStringRef slice = CFAttributedStringCreateWithSubstring(
+          kCFAllocatorDefault, attr, CFRangeMake(start_u16, count_u16));
       float a_l = a / scale, d_l = d / scale, l_l = l / scale;
       if (count_u16 == 0) {
         a_l = font_ascent;
@@ -1059,12 +1361,15 @@ struct pywing::ui::MetalRenderer::Impl {
       MetalTextLine item;
       item.byte_start = u16_to_byte[std::min(start_u16, u16_length)];
       item.byte_end = u16_to_byte[std::min(start_u16 + count_u16, u16_length)];
+      item.u16_start = static_cast<size_t>(start_u16);
+      item.u16_count = static_cast<size_t>(count_u16);
       item.width = static_cast<float>(width_px / scale);
       item.height = line_h;
       item.baseline = natural_box_offset + a_l + l_l;
       item.ascent = a_l;
       item.caret_height = std::max(a_l + d_l, font_ascent + font_descent);
       item.line = line;
+      item.attr = slice;
       entry->lines.push_back(item);
     };
 
@@ -1114,6 +1419,7 @@ struct pywing::ui::MetalRenderer::Impl {
     if (trim_to_max_lines) {
       for (size_t i = options.max_lines; i < entry->lines.size(); ++i) {
         if (entry->lines[i].line) CFRelease(entry->lines[i].line);
+        if (entry->lines[i].attr) CFRelease(entry->lines[i].attr);
       }
       entry->lines.resize(options.max_lines);
     }
@@ -1123,7 +1429,7 @@ struct pywing::ui::MetalRenderer::Impl {
       bool needs_ellipsis = trim_to_max_lines ||
                             (!options.wrap && last.width > layout_width + 0.5f);
       if (needs_ellipsis) {
-        CFAttributedStringRef ell_attr = attributed_line("â¦", font_ref);
+        CFAttributedStringRef ell_attr = attributed_line("\xE2\x80\xA6", font_ref);
         if (ell_attr) {
           CTLineRef ell_line = CTLineCreateWithAttributedString(ell_attr);
           CFRelease(ell_attr);
@@ -1134,6 +1440,7 @@ struct pywing::ui::MetalRenderer::Impl {
             if (truncated) {
               CFRelease(last.line);
               last.line = truncated;
+              last.truncated = true;
               CGFloat a = 0, d = 0, l = 0;
               double w = CTLineGetTypographicBounds(truncated, &a, &d, &l);
               last.width = static_cast<float>(w / scale);
@@ -1143,7 +1450,7 @@ struct pywing::ui::MetalRenderer::Impl {
       }
     }
 
-    CFRelease(typesetter);
+    if (typesetter) CFRelease(typesetter);
     CFRelease(attr);
 
     float total_h = 0;
@@ -1160,12 +1467,23 @@ struct pywing::ui::MetalRenderer::Impl {
     return entry;
   }
 
-  TextTexture* line_texture(const MetalTextLayout& layout, size_t index) {
+  TextTexture* line_texture(const MetalTextLayout& layout, size_t index,
+                            const pywing::ui::Color& base_color) {
     if (index >= layout.lines.size() || !layout.lines[index].line) return nullptr;
-    LineTextureKey key{layout.id, index};
+    uint32_t base_color_key = 0;
+    if (layout.has_colored_spans) {
+      auto to8 = [](float v) -> uint32_t {
+        return static_cast<uint32_t>(
+            std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+      };
+      base_color_key = (to8(base_color.r) << 16) | (to8(base_color.g) << 8) |
+                       to8(base_color.b);
+    }
+    LineTextureKey key{layout.id, index, base_color_key};
     auto it = line_textures.find(key);
     if (it != line_textures.end()) return &it->second;
-    CTLineRef line = layout.lines[index].line;
+    const MetalTextLine& line_item = layout.lines[index];
+    CTLineRef line = line_item.line;
     CGFloat ascent = 0, descent = 0, leading = 0;
     double width = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
     uint32_t pad_x_px = std::max(2u, static_cast<uint32_t>(std::ceil(2.0f * scale)));
@@ -1178,10 +1496,75 @@ struct pywing::ui::MetalRenderer::Impl {
     CGContextRef context = CGBitmapContextCreate(
         pixels.data(), width_px, height_px, 8, static_cast<size_t>(width_px) * 4,
         color_space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CTLineRef owned_draw_line = nullptr;
     if (context) {
-      CGContextSetRGBFillColor(context, 1, 1, 1, 1);
-      CGContextSetTextPosition(context, pad_x_px, descent);
-      CTLineDraw(line, context);
+      if (!layout.has_colored_spans || !line_item.attr) {
+        CGContextSetRGBFillColor(context, 1, 1, 1, 1);
+        CGContextSetTextPosition(context, pad_x_px, descent);
+        CTLineDraw(line, context);
+      } else {
+        CFIndex attr_length = CFAttributedStringGetLength(line_item.attr);
+        CFMutableAttributedStringRef copy = CFAttributedStringCreateMutableCopy(
+            kCFAllocatorDefault, attr_length, line_item.attr);
+        if (copy && attr_length > 0) {
+          CGFloat base_comps[4] = {
+              std::clamp(base_color.r, 0.0f, 1.0f),
+              std::clamp(base_color.g, 0.0f, 1.0f),
+              std::clamp(base_color.b, 0.0f, 1.0f), 1.0};
+          CGColorRef base_cg = CGColorCreate(color_space, base_comps);
+          CFRange full_range = CFRangeMake(0, attr_length);
+          if (base_cg) {
+            CFAttributedStringSetAttribute(
+                copy, full_range, kCTForegroundColorAttributeName, base_cg);
+            CGColorRelease(base_cg);
+          }
+          size_t slice_u16_start = line_item.u16_start;
+          size_t slice_u16_end = slice_u16_start + line_item.u16_count;
+          for (const auto& sc : layout.span_colors) {
+            size_t s0 = std::max(sc.u16_start, slice_u16_start);
+            size_t s1 = std::min(sc.u16_end, slice_u16_end);
+            if (s1 <= s0) continue;
+            CGFloat comps[4] = {
+                std::clamp(sc.color.r, 0.0f, 1.0f),
+                std::clamp(sc.color.g, 0.0f, 1.0f),
+                std::clamp(sc.color.b, 0.0f, 1.0f),
+                std::clamp(sc.color.a, 0.0f, 1.0f)};
+            CGColorRef span_cg = CGColorCreate(color_space, comps);
+            if (span_cg) {
+              CFAttributedStringSetAttribute(
+                  copy, CFRangeMake(s0 - slice_u16_start, s1 - s0),
+                  kCTForegroundColorAttributeName, span_cg);
+              CGColorRelease(span_cg);
+            }
+          }
+          owned_draw_line = CTLineCreateWithAttributedString(copy);
+          CFRelease(copy);
+        }
+        CTLineRef final_line = owned_draw_line ? owned_draw_line : line;
+        CTLineRef truncated_line = nullptr;
+        if (line_item.truncated) {
+          CTFontRef base_f = font(layout.options.font_size * scale,
+                                  layout.options.font_weight,
+                                  layout.options.font_family);
+          CFAttributedStringRef ell_attr =
+              base_f ? attributed_line("\xE2\x80\xA6", base_f) : nullptr;
+          CTLineRef ell_line = ell_attr
+                                   ? CTLineCreateWithAttributedString(ell_attr)
+                                   : nullptr;
+          if (ell_line) {
+            truncated_line = CTLineCreateTruncatedLine(
+                final_line, layout.layout_width * scale, kCTLineTruncationEnd,
+                ell_line);
+            CFRelease(ell_line);
+          }
+          if (ell_attr) CFRelease(ell_attr);
+          if (truncated_line) final_line = truncated_line;
+        }
+        CGContextSetTextPosition(context, pad_x_px, descent);
+        CTLineDraw(final_line, context);
+        if (truncated_line) CFRelease(truncated_line);
+        if (owned_draw_line) CFRelease(owned_draw_line);
+      }
       CGContextRelease(context);
     }
     CGColorSpaceRelease(color_space);
@@ -1252,6 +1635,77 @@ struct pywing::ui::MetalRenderer::Impl {
                           static_cast<NSUInteger>(std::max(0.0f, y1 - y0))};
   }
 
+  CachedImage decode_image(const std::string& source, uint64_t file_size,
+                           int64_t mtime, bool stat_ok) {
+    CachedImage decoded;
+    decoded.size = file_size;
+    decoded.mtime = mtime;
+    if (!stat_ok || !device) return decoded;
+    NSString* path = [[NSString alloc] initWithBytes:source.data()
+                                             length:source.size()
+                                           encoding:NSUTF8StringEncoding];
+    if (!path) return decoded;
+    NSImage* image = [[NSImage alloc] initWithContentsOfFile:path];
+    if (!image) return decoded;
+
+    CGFloat best_w = 0, best_h = 0;
+    for (NSImageRep* rep in image.representations) {
+      if (rep.pixelsWide > 0 && rep.pixelsHigh > 0 &&
+          static_cast<CGFloat>(rep.pixelsWide) * rep.pixelsHigh >
+              best_w * best_h) {
+        best_w = rep.pixelsWide;
+        best_h = rep.pixelsHigh;
+      }
+    }
+    CGFloat proposed_w = best_w > 0 ? best_w : image.size.width;
+    CGFloat proposed_h = best_h > 0 ? best_h : image.size.height;
+    if (proposed_w <= 0 || proposed_h <= 0) return decoded;
+    NSRect proposed = NSMakeRect(0, 0, proposed_w, proposed_h);
+    CGImageRef cg = [image CGImageForProposedRect:&proposed
+                                          context:nil
+                                            hints:nil];
+    if (!cg) return decoded;
+    size_t src_w = CGImageGetWidth(cg);
+    size_t src_h = CGImageGetHeight(cg);
+    if (src_w == 0 || src_h == 0) return decoded;
+
+    double shrink = std::min(1.0, 8192.0 / static_cast<double>(
+                                             std::max(src_w, src_h)));
+    size_t width_px = std::max<size_t>(1, static_cast<size_t>(std::llround(src_w * shrink)));
+    size_t height_px = std::max<size_t>(1, static_cast<size_t>(std::llround(src_h * shrink)));
+    std::vector<uint8_t> pixels(width_px * height_px * 4, 0);
+    CGColorSpaceRef color_space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(
+        pixels.data(), width_px, height_px, 8, width_px * 4, color_space,
+        kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    if (!context) {
+      CGColorSpaceRelease(color_space);
+      return decoded;
+    }
+    CGContextSetBlendMode(context, kCGBlendModeCopy);
+    CGContextDrawImage(context, CGRectMake(0, 0, width_px, height_px), cg);
+    CGContextRelease(context);
+    CGColorSpaceRelease(color_space);
+
+    MTLTextureDescriptor* descriptor =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                          width:width_px
+                                                         height:height_px
+                                                      mipmapped:NO];
+    descriptor.usage = MTLTextureUsageShaderRead;
+    descriptor.storageMode = MTLStorageModeShared;
+    id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
+    if (!texture) return decoded;
+    [texture replaceRegion:MTLRegionMake2D(0, 0, width_px, height_px)
+               mipmapLevel:0
+                 withBytes:pixels.data()
+               bytesPerRow:width_px * 4];
+    decoded.texture = texture;
+    decoded.pixel_width = static_cast<int>(width_px);
+    decoded.pixel_height = static_cast<int>(height_px);
+    return decoded;
+  }
+
   void render_to(id<MTLTexture> target, bool present) {
     if (!target || !queue) return;
     id<MTLCommandBuffer> command_buffer = [queue commandBuffer];
@@ -1304,6 +1758,28 @@ struct pywing::ui::MetalRenderer::Impl {
         [encoder setVertexBytes:&uniforms length:sizeof(uniforms) atIndex:0];
         [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+      } else if (op.kind == DrawOp::kImage) {
+        if (!op.texture) continue;
+        ImageUniform uniforms{};
+        uniforms.rect[0] = op.rect.x;
+        uniforms.rect[1] = op.rect.y;
+        uniforms.rect[2] = op.rect.width;
+        uniforms.rect[3] = op.rect.height;
+        uniforms.color[0] = 1.0f;
+        uniforms.color[1] = 1.0f;
+        uniforms.color[2] = 1.0f;
+        uniforms.color[3] = op.opacity;
+        uniforms.viewport[0] = viewport[0];
+        uniforms.viewport[1] = viewport[1];
+        uniforms.viewport[2] = op.radius;
+        uniforms.viewport[3] = 1.0f / scale;
+        for (int i = 0; i < 4; ++i) uniforms.uv_rect[i] = op.uv[i];
+        [encoder setRenderPipelineState:image_pipeline];
+        [encoder setScissorRect:op.has_clip ? to_scissor(op.clip) : full_scissor];
+        [encoder setVertexBytes:&uniforms length:sizeof(uniforms) atIndex:0];
+        [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0];
+        [encoder setFragmentTexture:op.texture atIndex:0];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
       } else if (op.kind == DrawOp::kTextLayout) {
         if (!op.layout || op.layout->lines.empty()) continue;
         const MetalTextLayout& layout = *op.layout;
@@ -1321,12 +1797,14 @@ struct pywing::ui::MetalRenderer::Impl {
         }
         if (clip_rect.width <= 0 || clip_rect.height <= 0) continue;
         MTLScissorRect scissor = to_scissor(clip_rect);
-        [encoder setRenderPipelineState:text_pipeline];
+        [encoder setRenderPipelineState:layout.has_colored_spans
+                                            ? span_text_pipeline
+                                            : text_pipeline];
         [encoder setScissorRect:scissor];
         for (size_t index = 0; index < layout.lines.size(); ++index) {
           const MetalTextLine& line = layout.lines[index];
           if (line.width <= 0.001f) continue;
-          TextTexture* tex = line_texture(layout, index);
+          TextTexture* tex = line_texture(layout, index, op.color);
           if (!tex || !tex->texture) continue;
           float line_x = align_offset(line.width, op.rect.width, layout.options.align);
           float target_baseline =
@@ -1420,44 +1898,35 @@ PnStatus MetalRenderer::initialize(uint32_t width_px, uint32_t height_px, float 
                                    error:&error];
   if (!library) return PN_E_DEVICE_LOST;
 
-  MTLRenderPipelineDescriptor* rect_descriptor = [[MTLRenderPipelineDescriptor alloc] init];
-  rect_descriptor.vertexFunction = [library newFunctionWithName:@"rect_vertex"];
-  rect_descriptor.fragmentFunction = [library newFunctionWithName:@"rect_fragment"];
-  MTLRenderPipelineDescriptor* text_descriptor = [[MTLRenderPipelineDescriptor alloc] init];
-  text_descriptor.vertexFunction = [library newFunctionWithName:@"text_vertex"];
-  text_descriptor.fragmentFunction = [library newFunctionWithName:@"text_fragment"];
-  for (MTLRenderPipelineDescriptor* descriptor in @[ rect_descriptor, text_descriptor ]) {
+  auto make_pipeline = [&](NSString* vertex_name,
+                           NSString* fragment_name) -> id<MTLRenderPipelineState> {
+    MTLRenderPipelineDescriptor* descriptor =
+        [[MTLRenderPipelineDescriptor alloc] init];
+    descriptor.vertexFunction = [library newFunctionWithName:vertex_name];
+    descriptor.fragmentFunction = [library newFunctionWithName:fragment_name];
     descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
     descriptor.colorAttachments[0].blendingEnabled = YES;
     descriptor.colorAttachments[0].rgbBlendOperation = MTLBlendOperationAdd;
     descriptor.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
-    descriptor.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    descriptor.colorAttachments[0].destinationRGBBlendFactor =
+        MTLBlendFactorOneMinusSourceAlpha;
     descriptor.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
-    descriptor.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    descriptor.colorAttachments[0].destinationAlphaBlendFactor =
+        MTLBlendFactorOneMinusSourceAlpha;
+    return [impl_->device newRenderPipelineStateWithDescriptor:descriptor
+                                                         error:&error];
+  };
+  impl_->rect_pipeline = make_pipeline(@"rect_vertex", @"rect_fragment");
+  impl_->text_pipeline = make_pipeline(@"text_vertex", @"text_fragment");
+  impl_->span_text_pipeline =
+      make_pipeline(@"text_vertex", @"span_text_fragment");
+  impl_->image_pipeline = make_pipeline(@"rect_vertex", @"image_fragment");
+  impl_->shape_pipeline = make_pipeline(@"shape_vertex", @"shape_fragment");
+  if (!impl_->rect_pipeline || !impl_->text_pipeline ||
+      !impl_->span_text_pipeline || !impl_->image_pipeline ||
+      !impl_->shape_pipeline) {
+    return PN_E_DEVICE_LOST;
   }
-  impl_->rect_pipeline = [impl_->device newRenderPipelineStateWithDescriptor:rect_descriptor
-                                                                       error:&error];
-  if (!impl_->rect_pipeline) return PN_E_DEVICE_LOST;
-  impl_->text_pipeline = [impl_->device newRenderPipelineStateWithDescriptor:text_descriptor
-                                                                       error:&error];
-  if (!impl_->text_pipeline) return PN_E_DEVICE_LOST;
-  MTLRenderPipelineDescriptor* shape_descriptor =
-      [[MTLRenderPipelineDescriptor alloc] init];
-  shape_descriptor.vertexFunction = [library newFunctionWithName:@"shape_vertex"];
-  shape_descriptor.fragmentFunction = [library newFunctionWithName:@"shape_fragment"];
-  shape_descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
-  shape_descriptor.colorAttachments[0].blendingEnabled = YES;
-  shape_descriptor.colorAttachments[0].rgbBlendOperation = MTLBlendOperationAdd;
-  shape_descriptor.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
-  shape_descriptor.colorAttachments[0].destinationRGBBlendFactor =
-      MTLBlendFactorOneMinusSourceAlpha;
-  shape_descriptor.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
-  shape_descriptor.colorAttachments[0].destinationAlphaBlendFactor =
-      MTLBlendFactorOneMinusSourceAlpha;
-  impl_->shape_pipeline = [impl_->device
-      newRenderPipelineStateWithDescriptor:shape_descriptor
-                                     error:&error];
-  if (!impl_->shape_pipeline) return PN_E_DEVICE_LOST;
   return resize(width_px, height_px, scale);
 }
 
@@ -1468,6 +1937,7 @@ PnStatus MetalRenderer::resize(uint32_t width_px, uint32_t height_px, float scal
     impl_->measure_cache.clear();
     impl_->line_textures.clear();
     impl_->text_layouts.clear();
+    impl_->clear_fonts();
   }
   impl_->width_px = std::max(1u, width_px);
   impl_->height_px = std::max(1u, height_px);
@@ -1677,6 +2147,63 @@ void MetalRenderer::draw_polyline(const std::vector<float>& points,
     op.has_clip = impl_->current_clip(op.clip);
     impl_->ops.push_back(std::move(op));
   }
+}
+
+void MetalRenderer::draw_image(const std::string& source, const Rect& rect,
+                               float radius, float opacity) {
+  if (impl_->frame_skipped || source.empty() || rect.width <= 0.0f ||
+      rect.height <= 0.0f || opacity <= 0.0f || !impl_->device) {
+    return;
+  }
+  struct stat st{};
+  bool stat_ok = ::stat(source.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+  uint64_t file_size = stat_ok ? static_cast<uint64_t>(st.st_size) : 0;
+  int64_t mtime =
+      stat_ok ? static_cast<int64_t>(st.st_mtimespec.tv_sec) * 1000000000LL +
+                    st.st_mtimespec.tv_nsec
+              : 0;
+
+  auto cached = impl_->images.find(source);
+  if (cached != impl_->images.end() &&
+      (cached->second.size != file_size || cached->second.mtime != mtime)) {
+    impl_->images.erase(cached);
+    cached = impl_->images.end();
+  }
+  if (cached == impl_->images.end()) {
+    if (impl_->images.size() >= 512) impl_->images.clear();
+    impl_->images.emplace(source, impl_->decode_image(source, file_size, mtime, stat_ok));
+    cached = impl_->images.find(source);
+  }
+  if (cached == impl_->images.end() || !cached->second.texture ||
+      cached->second.pixel_width <= 0 || cached->second.pixel_height <= 0) {
+    return;
+  }
+
+  float img_w = static_cast<float>(cached->second.pixel_width);
+  float img_h = static_cast<float>(cached->second.pixel_height);
+  float img_aspect = img_w / img_h;
+  float rect_aspect = rect.width / rect.height;
+  float u_span = 1.0f, v_span = 1.0f, u0 = 0.0f, v0 = 0.0f;
+  if (img_aspect > rect_aspect) {
+    u_span = rect_aspect / img_aspect;
+    u0 = (1.0f - u_span) * 0.5f;
+  } else if (img_aspect < rect_aspect) {
+    v_span = img_aspect / rect_aspect;
+    v0 = (1.0f - v_span) * 0.5f;
+  }
+
+  DrawOp op;
+  op.kind = DrawOp::kImage;
+  op.rect = rect;
+  op.opacity = std::clamp(opacity, 0.0f, 1.0f);
+  op.radius = std::max(0.0f, std::min(radius, std::min(rect.width, rect.height) * 0.5f));
+  op.uv[0] = u0;
+  op.uv[1] = v0;
+  op.uv[2] = u_span;
+  op.uv[3] = v_span;
+  op.texture = cached->second.texture;
+  op.has_clip = impl_->current_clip(op.clip);
+  impl_->ops.push_back(std::move(op));
 }
 
 void MetalRenderer::push_clip(const Rect& rect) {

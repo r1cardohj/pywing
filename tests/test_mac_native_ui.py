@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import importlib.util
 import sys
 
 import pytest
@@ -21,9 +22,11 @@ from pywing.ui.native import (
 )
 from pywing.ui.protocol import EventType
 
+HAS_APPKIT = sys.platform == "darwin" and importlib.util.find_spec("AppKit") is not None
+
 pytestmark = pytest.mark.skipif(
-    sys.platform != "darwin",
-    reason="macOS native UI tests require darwin",
+    not HAS_APPKIT,
+    reason="legacy AppKit native UI tests require the optional PyObjC test dependency",
 )
 
 

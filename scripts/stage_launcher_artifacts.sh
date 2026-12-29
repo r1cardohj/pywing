@@ -66,6 +66,6 @@ stage_optional() {
 }
 
 stage_required "linux/bin/pywing-launcher-x86_64"
-stage_required "mac/bin/pywing-launcher-arm64"
+stage_optional "mac/bin/pywing-launcher-arm64"
 stage_optional "linux/bin/pywing-launcher-arm64"
 stage_optional "mac/bin/pywing-launcher-x86_64"

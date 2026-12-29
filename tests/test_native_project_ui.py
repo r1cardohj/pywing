@@ -72,7 +72,7 @@ def test_macos_native_project_checks_metal_dylib(monkeypatch: pytest.MonkeyPatch
     assert "scripts/build_native.sh" in (native_check.fix or "")
 
 
-def test_macos_native_bundle_excludes_webkit_pyobjc_binding(
+def test_macos_bundle_excludes_pyobjc_bindings(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     import sys
@@ -107,24 +107,25 @@ def test_macos_native_bundle_excludes_webkit_pyobjc_binding(
         resolver._add_pywing_requirements()
         return {name.lower() for name in seen}
 
-    native_allowed = allowed_for(native_project, "darwin")
-    assert "packaging" in native_allowed
-    assert "pyobjc-framework-cocoa" in native_allowed
-    assert "pyobjc-framework-webkit" not in native_allowed
-    assert "pyobjc-framework-webkit" in allowed_for(web_project, "darwin")
+    for project in (native_project, web_project):
+        allowed = allowed_for(project, "darwin")
+        assert "packaging" in allowed
+        assert "pyobjc-framework-cocoa" not in allowed
+        assert "pyobjc-framework-webkit" not in allowed
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS pyobjc")
-def test_mac_host_import_does_not_load_webkit_until_webview_used() -> None:
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS")
+def test_mac_host_import_has_no_pyobjc_dependency() -> None:
     import subprocess
     import sys
 
     code = (
         "import sys; "
-        "from pywing.platforms.mac.host import MacHost; "
-        "assert 'WebKit' not in sys.modules, sorted(m for m in sys.modules if m.startswith('WebKit')); "
-        "from pywing.platforms.mac.host import NavigationDelegate; "
-        "assert NavigationDelegate is not None; "
-        "assert 'WebKit' in sys.modules"
+        "from pywing.host.mac_host import MacHost; "
+        "from pywing.host import webview_runner, mac_services; "
+        "assert MacHost is not None; "
+        "bad = [m for m in sys.modules if m in {'objc', 'AppKit', 'Foundation', 'WebKit'} "
+        "or m.startswith('pyobjc')]; "
+        "assert not bad, bad"
     )
     subprocess.run([sys.executable, "-c", code], check=True, timeout=30)

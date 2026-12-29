@@ -31,11 +31,7 @@ from .runtime import LogFn, say
 # out of the bundle unless the app itself declares it. packaging is required at
 # runtime to enforce third-party plugin compatibility declarations.
 RUNTIME_DEPENDENCIES = {
-    "darwin": [
-        "packaging",
-        "pyobjc-framework-Cocoa",
-        "pyobjc-framework-WebKit",
-    ],
+    "darwin": ["packaging"],
     "win32": ["packaging"],
     "linux": ["packaging"],
 }
@@ -586,9 +582,6 @@ class DependencyResolver:
             sys.platform, RUNTIME_DEPENDENCIES["linux"]
         )
         allowed = {canonicalize_name(name) for name in runtime_dependencies}
-        if sys.platform == "darwin" and self.project.is_native_ui:
-            # NativeView-only apps render via Metal and never create a WKWebView.
-            allowed.discard("pyobjc-framework-webkit")
         dist = self.index.by_name.get("pywing")
         if dist is not None:
             raw_requirements = list(getattr(dist, "requires", None) or ())

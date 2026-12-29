@@ -54,6 +54,14 @@ def ensure_app_prepared(app: Any) -> None:
         app._pywing_host_prepared = True
 
 
+def _window_controller_class() -> type[HostWindowController]:
+    if sys.platform == "darwin":
+        from pywing.host.mac_window_ops import MacHostWindowController
+
+        return MacHostWindowController
+    return HostWindowController
+
+
 class _WorkerSession:
     def __init__(
         self,
@@ -109,11 +117,19 @@ class _WorkerSession:
         self._wait_for_ui_loop()
 
         options = self.app.options
-        set_window_title(self.hwnd, str(options.title))
-        set_client_size(self.hwnd, int(options.width), int(options.height))
+        if sys.platform == "darwin":
+            self.dll.pn_host_window_set_title(
+                self.host_ptr, str(options.title).encode("utf-8")
+            )
+            self.dll.pn_host_window_set_content_size(
+                self.host_ptr, int(options.width), int(options.height)
+            )
+        else:
+            set_window_title(self.hwnd, str(options.title))
+            set_client_size(self.hwnd, int(options.width), int(options.height))
 
         self.context = HostUiContext(self.dll, self.host_ptr)
-        self.controller = HostWindowController(
+        self.controller = _window_controller_class()(
             self.hwnd,
             app=self.app,
             context=self.context,
@@ -152,12 +168,27 @@ class _WorkerSession:
         self.backend.paint()
 
         ensure_app_prepared(self.app)
-        from pywing.host.services import create_host_services
+        if sys.platform == "darwin":
+            from pywing.host.mac_services import create_mac_host_services
 
-        services = create_host_services(
-            call_on_ui=self.post,
-            resolve_window=self.controller.resolve_window,
-        )
+            controller = self.controller
+            services = create_mac_host_services(
+                call_on_ui=self.post,
+                resolve_window=controller.resolve_window,
+                host_ptr=self.host_ptr,
+                dll=self.dll,
+                resolve_host_ptr=lambda hwnd: int(
+                    controller.window_states.get(int(hwnd), {}).get("host_ptr")
+                    or self.host_ptr
+                ),
+            )
+        else:
+            from pywing.host.services import create_host_services
+
+            services = create_host_services(
+                call_on_ui=self.post,
+                resolve_window=self.controller.resolve_window,
+            )
         if not self.app.plugins.startup(
             app=self.app,
             registry=self.app.registry,
@@ -231,8 +262,6 @@ class _WorkerSession:
         )
 
     def _loop(self) -> None:
-        from pywing.host.window_ops import _IsWindow
-
         assert self.backend is not None
         while not self._stopping.is_set():
             if self._external_stop_requested():
@@ -248,7 +277,17 @@ class _WorkerSession:
                 else False
             )
             primary_quit = bool(self.dll.pn_host_should_quit(self.host_ptr))
-            primary_alive = bool(_IsWindow(self.hwnd))
+            if sys.platform == "darwin":
+                alive_fn = getattr(self.dll, "pn_host_window_is_alive", None)
+                primary_alive = (
+                    bool(alive_fn(int(self.hwnd)))
+                    if alive_fn is not None
+                    else not primary_quit
+                )
+            else:
+                from pywing.host.window_ops import _IsWindow
+
+                primary_alive = bool(_IsWindow(self.hwnd))
             if (primary_quit or not primary_alive) and not has_native_children:
                 break
             dispatched = 0

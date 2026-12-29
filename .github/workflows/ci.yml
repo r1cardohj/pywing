@@ -243,9 +243,10 @@ jobs:
         with:
           node-version: 20
       - run: uv sync --group dev --python 3.12
-      - name: Build Metal native UI shim
+      - name: Build macOS C++ host and Metal native UI shim
         run: |
-          chmod +x scripts/build_native.sh
+          chmod +x scripts/build_host.sh scripts/build_native.sh
+          scripts/build_host.sh src/pywing/platforms/mac/bin/pywing_host
           scripts/build_native.sh
       - name: Run Python unit, native UI, and bridge tests
         run: uv run pytest -q

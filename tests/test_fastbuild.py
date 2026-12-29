@@ -178,6 +178,15 @@ def _fake_launcher(tmp_path: Path) -> Path:
     return launcher
 
 
+@pytest.fixture(autouse=True)
+def _default_fake_host_exe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    host = tmp_path / "pywing_host_fake"
+    host.write_bytes(b"pywing-host")
+    host.chmod(0o755)
+    monkeypatch.setattr(builder, "ensure_host_exe", lambda *a, **kw: host)
+    return host
+
+
 def _fake_windows_launcher(target, project, options, *, log=None) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(b"launcher")
@@ -470,9 +479,50 @@ def test_prune_runtime_drops_unused_parts(tmp_path: Path) -> None:
     assert (runtime_dir / "bin" / "python3").is_file()
     assert not (py_dir / "site-packages").exists()
     assert not (py_dir / "tkinter").exists()
-    assert not (runtime_dir / "lib" / "libpython3.12.dylib").exists()
+    assert (runtime_dir / "lib" / "libpython3.12.dylib").is_file()
     assert not (runtime_dir / "bin" / "pip3").exists()
     assert not (runtime_dir / "include").exists()
+
+
+def test_ensure_runtime_redownloads_cache_without_libpython(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runtime.sys, "platform", "darwin")
+    monkeypatch.setattr(runtime, "cache_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        runtime.platform, "machine", lambda: "arm64"
+    )
+    monkeypatch.setattr(
+        runtime, "resolve_runtime_asset", lambda minor, triple, **kw: "https://example.invalid/python.tar.gz"
+    )
+    runtime_dir = tmp_path / "runtimes" / f"cpython-3.12-{runtime.runtime_triple()}"
+    (runtime_dir / "bin").mkdir(parents=True)
+    (runtime_dir / "bin" / "python3").write_bytes(b"python")
+    (runtime_dir / "lib" / "python3.12").mkdir(parents=True)
+    (runtime_dir / ".pywing-runtime").write_text(
+        "old\npruned=2\n", encoding="utf-8"
+    )
+    downloads: list[str] = []
+
+    def fake_download(url: str, dest: Path, **kwargs) -> None:
+        downloads.append(url)
+        dest.write_bytes(b"archive")
+
+    def fake_extract(archive: Path, dest: Path) -> None:
+        payload = dest / "python"
+        (payload / "bin").mkdir(parents=True)
+        (payload / "bin" / "python3").write_bytes(b"python")
+        (payload / "lib" / "python3.12").mkdir(parents=True)
+        (payload / "lib" / "libpython3.12.dylib").write_bytes(b"libpython")
+
+    monkeypatch.setattr(runtime, "_download_file", fake_download)
+    monkeypatch.setattr(runtime, "_safe_extract_tar", fake_extract)
+
+    result = runtime.ensure_runtime()
+
+    assert downloads
+    assert result == runtime_dir
+    assert (result / "lib" / "libpython3.12.dylib").is_file()
 
 
 def test_prune_runtime_windows_layout_keeps_stdlib(tmp_path: Path) -> None:
@@ -539,7 +589,7 @@ def test_pywing_runtime_dependencies_include_plugin_resolver_packaging(tmp_path:
     )
     names = {package.name for package in plan.packages}
     expected = {
-        "darwin": {"packaging", "pyobjc-framework-cocoa", "pyobjc-framework-webkit"},
+        "darwin": {"packaging"},
         "win32": {"packaging"},
     }.get(sys.platform, {"packaging"})
     assert names == expected
@@ -1524,13 +1574,19 @@ def test_fast_build_creates_macos_app_bundle(tmp_path: Path, monkeypatch) -> Non
         project, distributions=_site_distributions(site)
     )
     runtime_dir = _fake_runtime(tmp_path)
-    launcher = _fake_launcher(tmp_path)
     monkeypatch.setattr(
         builder, "resolve_dependencies", lambda *args, **kwargs: plan
     )
     monkeypatch.setattr(builder, "ensure_runtime", lambda **kwargs: runtime_dir)
-    monkeypatch.setattr(builder, "build_launcher", lambda **kwargs: launcher)
+    monkeypatch.setattr(
+        builder,
+        "build_launcher",
+        lambda **kwargs: pytest.fail("macOS must use pywing_host, not launcher/main.cpp"),
+    )
     monkeypatch.setattr(builder.sys, "platform", "darwin")
+    py_dir = runtime_dir / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}"
+    (runtime_dir / "lib" / "libpython3.12.dylib").write_bytes(b"libpython")
+    assert py_dir.is_dir()
 
     bundle = builder.build_fast(project, no_sign=True)
 
@@ -1548,9 +1604,10 @@ def test_fast_build_creates_macos_app_bundle(tmp_path: Path, monkeypatch) -> Non
     assert (contents / "PkgInfo").read_text(encoding="ascii") == "APPL????"
 
     launcher_file = contents / "MacOS" / "demo"
-    assert launcher_file.read_bytes() == b"launcher"
-    if os.name != "nt":
-        assert launcher_file.stat().st_mode & stat.S_IXUSR
+    assert launcher_file.read_bytes() == b"pywing-host"
+    assert launcher_file.stat().st_mode & stat.S_IXUSR
+    assert launcher_file.stat().st_mode & stat.S_IXGRP
+    assert launcher_file.stat().st_mode & stat.S_IXOTH
     resources = contents / "Resources"
     assert (resources / "launcher.conf").read_text(encoding="utf-8") == (
         "entry=src-pywing/main.py\napp=app\n"
@@ -1558,8 +1615,13 @@ def test_fast_build_creates_macos_app_bundle(tmp_path: Path, monkeypatch) -> Non
     assert (resources / "bootstrap.pyc").is_file()
     assert not (resources / "bootstrap.py").exists()
     assert (resources / "runtime" / "bin" / "python3").is_file()
+    assert (resources / "runtime" / "lib" / "libpython3.12.dylib").is_file()
     assert (resources / "app" / "pywing.toml").is_file()
     assert (resources / "app" / "site-packages" / "pywing" / "__init__.pyc").is_file()
+    mac_bin = resources / "app" / "site-packages" / "pywing" / "platforms" / "mac" / "bin"
+    assert (mac_bin / "pywing_native.dylib").is_file()
+    assert not list(mac_bin.glob("pywing-launcher*"))
+    assert not (mac_bin / "pywing_host").exists()
     assert (resources / "app" / "site-packages" / "demodep.pyc").is_file()
     assert (resources / "AppIcon.icns").read_bytes() == b"icns-fake"
 
@@ -4476,3 +4538,54 @@ def test_native_host_env_passes_python_home_and_site(tmp_path: Path) -> None:
     purelib = sysconfig.get_paths().get("purelib")
     if purelib and Path(purelib).is_dir():
         assert purelib in env["PYWING_HOST_SITE_PACKAGES"].split(os.pathsep)
+
+
+def test_macos_host_lookup_and_script_build(tmp_path: Path, monkeypatch) -> None:
+    from pywing.host import launcher as host_launcher
+
+    monkeypatch.setattr(host_launcher.sys, "platform", "darwin")
+    repo = tmp_path / "repo"
+    script = repo / "scripts" / "build_host.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    built = repo / "native" / "build" / "host" / "pywing_host"
+    packaged = tmp_path / "pkg" / "platforms" / "mac" / "bin" / "pywing_host"
+    monkeypatch.setattr(host_launcher, "_REPO_ROOT", repo)
+    monkeypatch.setattr(host_launcher, "_packaged_host_exe", lambda: packaged)
+
+    assert host_launcher.host_exe_path() == built
+    with pytest.raises(RuntimeError, match="build_host.sh"):
+        host_launcher.ensure_host_exe(build=False)
+
+    packaged.parent.mkdir(parents=True)
+    packaged.write_bytes(b"packaged-host")
+    assert host_launcher.host_exe_path() == packaged
+    assert host_launcher.ensure_host_exe() == packaged
+
+    calls: list[tuple[list[str], str]] = []
+
+    def fake_run(cmd, *, cwd, check=False):
+        calls.append((cmd, cwd))
+        built.parent.mkdir(parents=True, exist_ok=True)
+        built.write_bytes(b"built-host")
+        from subprocess import CompletedProcess
+
+        return CompletedProcess(cmd, 0)
+
+    packaged.unlink()
+    monkeypatch.setattr(host_launcher.subprocess, "run", fake_run)
+    exe = host_launcher.ensure_host_exe()
+    assert exe == built
+    assert exe.read_bytes() == b"built-host"
+    assert calls == [(["bash", str(script)], str(repo))]
+
+
+def test_slim_macos_native_host_bundle_keeps_loaded_dylib(tmp_path: Path) -> None:
+    mac_bin = tmp_path / "pywing" / "platforms" / "mac" / "bin"
+    mac_bin.mkdir(parents=True)
+    for name in ("pywing_host", "pywing-launcher-arm64", "pywing_native.dylib"):
+        (mac_bin / name).write_bytes(b"x")
+
+    builder._slim_macos_native_host_bundle(tmp_path)
+
+    assert sorted(p.name for p in mac_bin.iterdir()) == ["pywing_native.dylib"]

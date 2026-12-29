@@ -1,4 +1,4 @@
-"""Locate/build ``pywing_host.exe`` and run native ``pyw dev`` sessions."""
+"""Locate/build the native ``pywing_host`` binary and run native ``pyw dev`` sessions."""
 
 from __future__ import annotations
 
@@ -22,23 +22,33 @@ def repo_root() -> Path:
     return _REPO_ROOT
 
 
+def _host_binary_name() -> str:
+    return "pywing_host" if sys.platform == "darwin" else "pywing_host.exe"
+
+
 def _packaged_host_exe() -> Path:
+    platform_dir = "mac" if sys.platform == "darwin" else "win"
     return (
         Path(__file__).resolve().parent.parent
         / "platforms"
-        / "win"
+        / platform_dir
         / "bin"
-        / "pywing_host.exe"
+        / _host_binary_name()
     )
 
 
+def _built_host_exe() -> Path:
+    return _REPO_ROOT / "native" / "build" / "host" / _host_binary_name()
+
+
 def _build_script() -> Path:
-    return _REPO_ROOT / "scripts" / "build_host.bat"
+    name = "build_host.sh" if sys.platform == "darwin" else "build_host.bat"
+    return _REPO_ROOT / "scripts" / name
 
 
 def host_exe_path() -> Path:
     packaged = _packaged_host_exe()
-    built = _REPO_ROOT / "native" / "build" / "host" / "pywing_host.exe"
+    built = _built_host_exe()
     if _build_script().is_file() and built.is_file():
         return built
     if packaged.is_file():
@@ -51,19 +61,22 @@ def ensure_host_exe(*, build: bool = True) -> Path:
     if exe.is_file():
         return exe
     script = _build_script()
+    script_label = script.relative_to(_REPO_ROOT).as_posix()
     if not build or not script.is_file():
         raise RuntimeError(
-            f"pywing_host.exe not found at {exe}; the pywing wheel should bundle "
-            "it (reinstall pywing), or run scripts/build_host.bat in a source "
+            f"{_host_binary_name()} not found at {exe}; the pywing wheel should "
+            f"bundle it (reinstall pywing), or run {script_label} in a source "
             "checkout"
         )
-    result = subprocess.run(
-        ["cmd.exe", "/c", str(script)],
-        cwd=str(_REPO_ROOT),
-        check=False,
+    cmd = (
+        ["bash", str(script)]
+        if sys.platform == "darwin"
+        else ["cmd.exe", "/c", str(script)]
     )
+    result = subprocess.run(cmd, cwd=str(_REPO_ROOT), check=False)
+    exe = host_exe_path()
     if result.returncode != 0 or not exe.is_file():
-        raise RuntimeError(f"failed to build pywing_host.exe via {script}")
+        raise RuntimeError(f"failed to build {_host_binary_name()} via {script}")
     return exe
 
 
@@ -223,7 +236,7 @@ def run_native_dev(
                 rel = src
             schedule(f"{event_type}: {rel}")
 
-    log("[pywing dev] C++ host mode; Python changes restart pywing_host.exe")
+    log(f"[pywing dev] C++ host mode; Python changes restart {exe.name}")
     log(f"[pywing dev] watching {root}")
     observer = Observer()
     observer.schedule(Handler(), str(root), recursive=True)

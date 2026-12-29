@@ -276,6 +276,14 @@ class _POINT(c.Structure):
 def client_css_to_screen(
     hwnd: int, x: float, y: float
 ) -> tuple[int, int]:
+    if user32 is None:
+        if sys.platform == "darwin":
+            from pywing.host.mac_window_ops import (
+                client_css_to_screen as mac_client_css_to_screen,
+            )
+
+            return mac_client_css_to_screen(hwnd, x, y)
+        return int(round(x)), int(round(y))
     origin = _POINT(0, 0)
     setter = getattr(user32, "SetThreadDpiAwarenessContext", None) if user32 else None
     get_dpi = getattr(user32, "GetDpiForWindow", None) if user32 else None

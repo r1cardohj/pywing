@@ -22,6 +22,7 @@ from pywing.fastbuild.runtime import (
     runtime_python_series,
     runtime_triple,
 )
+from pywing.host.launcher import host_exe_path
 from pywing.platforms.capabilities import NotSupportedError
 from pywing.plugins.config import (
     PluginCompatibilityError,
@@ -236,6 +237,31 @@ def _fastbuild_check() -> CheckResult:
             "Point PYWING_LAUNCHER_BIN at a built launcher, or unset it.",
         )
 
+    if sys.platform == "darwin":
+        host = host_exe_path()
+        if host.is_file():
+            return CheckResult(
+                "fastbuild",
+                "fastbuild / C++ host",
+                "ok",
+                f"ready (C++ host: {host})",
+            )
+        script = Path(__file__).resolve().parents[2] / "scripts" / "build_host.sh"
+        if script.is_file():
+            return CheckResult(
+                "fastbuild",
+                "fastbuild / C++ host",
+                "ok",
+                f"ready (pywing_host built on demand via {script})",
+            )
+        return CheckResult(
+            "fastbuild",
+            "fastbuild / C++ host",
+            "fail",
+            f"pywing_host not found (expected at {host})",
+            "Reinstall a pywing wheel with the macOS C++ host, or run scripts/build_host.sh in a source checkout.",
+        )
+
     prebuilt = packaged_launcher_path()
     if prebuilt is not None:
         return CheckResult(
@@ -446,18 +472,32 @@ def _windows_webview_check() -> CheckResult:
 
 
 def _macos_webview_check() -> CheckResult:
-    try:
-        import WebKit  # type: ignore[import-not-found]  # noqa: F401
-    except ImportError:
+    host = host_exe_path()
+    native_dylib = (
+        Path(__file__).resolve().parent
+        / "platforms"
+        / "mac"
+        / "bin"
+        / "pywing_native.dylib"
+    )
+    missing: list[str] = []
+    if not host.is_file():
+        missing.append(f"missing C++ host {host}")
+    if not native_dylib.is_file():
+        missing.append(f"missing {native_dylib}")
+    if missing:
         return CheckResult(
             "platform-webview",
-            "macOS WebKit (PyObjC)",
+            "macOS C++ host / native library",
             "fail",
-            "pyobjc WebKit framework is not importable",
-            "python -m pip install 'pyobjc-framework-WebKit>=10'",
+            "; ".join(missing),
+            "Build with scripts/build_host.sh and scripts/build_native.sh in a source checkout, or reinstall a pywing wheel that bundles the macOS host and native library.",
         )
     return CheckResult(
-        "platform-webview", "macOS WebKit (PyObjC)", "ok", "WebKit framework available"
+        "platform-webview",
+        "macOS C++ host / native library",
+        "ok",
+        f"C++ host ({host}) and pywing_native.dylib available",
     )
 
 

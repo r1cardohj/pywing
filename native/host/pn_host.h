@@ -6,9 +6,19 @@
 #include "pn_ui.h"
 
 #ifndef PN_EXPORT
+#if defined(_WIN32)
 #define PN_EXPORT __declspec(dllexport)
+#else
+#define PN_EXPORT __attribute__((visibility("default")))
 #endif
+#endif
+#ifndef PN_CALL
+#if defined(_WIN32)
 #define PN_CALL __cdecl
+#else
+#define PN_CALL
+#endif
+#endif
 
 typedef struct PnHost PnHost;
 
@@ -269,6 +279,54 @@ PN_EXPORT PnStatus PN_CALL pn_host_splash_stop(PnHost* host);
 PN_EXPORT const char* PN_CALL pn_host_clipboard_text(PnHost* host);
 PN_EXPORT PnStatus PN_CALL pn_host_set_clipboard_text(PnHost* host,
                                                       const char* text_utf8);
+
+/* Cross-platform top-level window operations. These are implemented directly
+ * by the macOS host; Windows keeps its existing pure-ctypes fast path. */
+PN_EXPORT int PN_CALL pn_host_window_is_alive(void* native_window);
+PN_EXPORT PnStatus PN_CALL pn_host_window_info_json(PnHost* host,
+                                                    const char** out_json);
+PN_EXPORT PnStatus PN_CALL pn_host_window_set_title(PnHost* host,
+                                                    const char* title_utf8);
+PN_EXPORT PnStatus PN_CALL pn_host_window_set_content_size(PnHost* host,
+                                                           int width, int height);
+PN_EXPORT PnStatus PN_CALL pn_host_window_set_rect(PnHost* host, int has_position,
+                                                   int x, int y, int has_size,
+                                                   int width, int height);
+#define PN_HOST_WINDOW_SHOW 1
+#define PN_HOST_WINDOW_HIDE 2
+#define PN_HOST_WINDOW_FOCUS 3
+#define PN_HOST_WINDOW_CLOSE 4
+#define PN_HOST_WINDOW_FORCE_CLOSE 5
+#define PN_HOST_WINDOW_MINIMIZE 6
+#define PN_HOST_WINDOW_MAXIMIZE 7
+#define PN_HOST_WINDOW_RESTORE 8
+#define PN_HOST_WINDOW_FULLSCREEN 9
+#define PN_HOST_WINDOW_DECORATIONS 10
+#define PN_HOST_WINDOW_RESIZABLE 11
+#define PN_HOST_WINDOW_ALWAYS_ON_TOP 12
+#define PN_HOST_WINDOW_CENTER 13
+PN_EXPORT PnStatus PN_CALL pn_host_window_action(PnHost* host, int action,
+                                                 int value);
+PN_EXPORT PnStatus PN_CALL pn_host_window_set_limits(PnHost* host, int maximum,
+                                                     int width, int height);
+PN_EXPORT PnStatus PN_CALL pn_host_window_set_appearance(PnHost* host,
+                                                         const char* theme_utf8);
+PN_EXPORT PnStatus PN_CALL pn_host_window_set_icon(PnHost* host,
+                                                   const char* path_utf8);
+PN_EXPORT PnStatus PN_CALL pn_host_window_client_to_screen(PnHost* host, double x,
+                                                           double y, int* out_x,
+                                                           int* out_y);
+
+/* kind: 1=open file, 2=open files, 3=save file, 4=pick directory.
+ * out_json is a path string for single selection or an array for open files. */
+PN_EXPORT PnStatus PN_CALL pn_host_dialog(PnHost* host, int kind,
+                                          const char* title_utf8,
+                                          const char* default_path_utf8,
+                                          const char* filters_json_utf8,
+                                          const char** out_json);
+PN_EXPORT PnStatus PN_CALL pn_host_notification(PnHost* host,
+                                                const char* title_utf8,
+                                                const char* body_utf8);
 
 #ifdef __cplusplus
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Build the macOS native UI shim (Metal + AppKit + CoreText) into the package.
+# Includes pn_host_* exports so App.run() can use the C++ host on macOS.
 # Builds a universal2 (arm64 + x86_64) dylib by default; override with ARCHS.
 # Usage: scripts/build_native.sh [output_path]
 set -euo pipefail
@@ -22,17 +23,20 @@ for ARCH in $ARCHS; do
   clang++ \
     -std=c++17 -arch "$ARCH" -mmacosx-version-min=11.0 -O2 -Wall -Wextra \
     -fobjc-arc -fPIC -shared \
-    -I"$ROOT/native/include" -I"$ROOT/native/ui" \
+    -I"$ROOT/native/include" -I"$ROOT/native/ui" -I"$ROOT/native/host" \
     "$ROOT/native/pywing_ui.cpp" \
     "$ROOT/native/ui/ui_engine.cpp" \
     "$ROOT/native/ui/metal_renderer.mm" \
+    "$ROOT/native/host/host_mac.mm" \
     -o "$ARCH_OUT" \
     -framework AppKit \
     -framework Foundation \
+    -framework WebKit \
     -framework CoreText \
     -framework CoreGraphics \
     -framework Metal \
-    -framework QuartzCore
+    -framework QuartzCore \
+    -framework Carbon
   BUILT+=("$ARCH_OUT")
 done
 

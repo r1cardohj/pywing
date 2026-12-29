@@ -48,18 +48,18 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build macOS launcher and native UI shim
+      - name: Build macOS C++ host and native UI shim
         shell: bash
         run: |
-          chmod +x scripts/build_launcher.sh scripts/build_native.sh
-          scripts/build_launcher.sh src/pywing/platforms/mac/bin/pywing-launcher-arm64
-          test -f src/pywing/platforms/mac/bin/pywing-launcher-arm64
+          chmod +x scripts/build_host.sh scripts/build_native.sh
+          scripts/build_host.sh src/pywing/platforms/mac/bin/pywing_host
+          test -f src/pywing/platforms/mac/bin/pywing_host
           scripts/build_native.sh src/pywing/platforms/mac/bin/pywing_native.dylib
           test -f src/pywing/platforms/mac/bin/pywing_native.dylib
       - uses: actions/upload-artifact@v4
         with:
-          name: pywing-launcher-darwin-arm64
-          path: src/pywing/platforms/mac/bin/pywing-launcher-arm64
+          name: pywing-host-darwin-arm64
+          path: src/pywing/platforms/mac/bin/pywing_host
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
@@ -117,6 +117,11 @@ jobs:
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
+          name: pywing-host-darwin-arm64
+          path: src/pywing/platforms/mac/bin
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
           name: pywing-native-windows
           path: src/pywing/platforms/win/bin
       - uses: actions/download-artifact@v4
@@ -134,6 +139,7 @@ jobs:
           git add -f \
             src/pywing/platforms/linux/bin/pywing-launcher-* \
             src/pywing/platforms/mac/bin/pywing-launcher-* \
+            src/pywing/platforms/mac/bin/pywing_host \
             src/pywing/platforms/mac/bin/pywing_native.dylib \
             src/pywing/platforms/win/bin/pywing_host.exe \
             src/pywing/platforms/win/bin/pywing_native.dll
@@ -165,7 +171,7 @@ jobs:
               names = set(zf.namelist())
           required = {
               "pywing/platforms/linux/bin/pywing-launcher-x86_64",
-              "pywing/platforms/mac/bin/pywing-launcher-arm64",
+              "pywing/platforms/mac/bin/pywing_host",
               "pywing/platforms/mac/bin/pywing_native.dylib",
               "pywing/platforms/win/bin/pywing_host.exe",
               "pywing/platforms/win/bin/pywing_native.dll",

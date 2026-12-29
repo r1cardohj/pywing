@@ -129,6 +129,41 @@ if user32 is not None:
         c.c_ssize_t,
     )
     _GetSystemMetrics = _bind(user32.GetSystemMetrics, [c.c_int], c.c_int)
+else:
+    def _IsWindow(hwnd: int) -> bool:
+        if sys.platform == "darwin":
+            from pywing.host.mac_window_ops import is_window
+
+            return is_window(int(hwnd))
+        return False
+
+    def _IsWindowVisible(hwnd: int) -> bool:
+        if sys.platform == "darwin":
+            from pywing.host.mac_window_ops import is_window_visible
+
+            return is_window_visible(int(hwnd))
+        return False
+
+    def _IsIconic(hwnd: int) -> bool:
+        if sys.platform == "darwin":
+            from pywing.host.mac_window_ops import is_iconic
+
+            return is_iconic(int(hwnd))
+        return False
+
+    def _IsZoomed(hwnd: int) -> bool:
+        if sys.platform == "darwin":
+            from pywing.host.mac_window_ops import is_zoomed
+
+            return is_zoomed(int(hwnd))
+        return False
+
+    def _PostMessageW(hwnd: int, msg: int, wparam: int, lparam: int) -> bool:
+        if sys.platform == "darwin" and int(msg) == WM_CLOSE:
+            from pywing.host.mac_window_ops import close_window_handle
+
+            return close_window_handle(int(hwnd), force=bool(wparam))
+        return False
 
 
 def _style(hwnd: int) -> int:
@@ -140,6 +175,12 @@ def _ex_style(hwnd: int) -> int:
 
 
 def get_window_bounds(hwnd: int) -> dict[str, int]:
+    if user32 is None:
+        if sys.platform == "darwin":
+            from pywing.host.mac_window_ops import get_window_bounds as mac_bounds
+
+            return mac_bounds(hwnd)
+        return {"x": 0, "y": 0, "width": 0, "height": 0}
     rect = _RECT()
     _GetWindowRect(hwnd, c.byref(rect))
     return {
@@ -151,12 +192,23 @@ def get_window_bounds(hwnd: int) -> dict[str, int]:
 
 
 def get_client_size(hwnd: int) -> tuple[int, int]:
+    if user32 is None:
+        bounds = get_window_bounds(hwnd)
+        return bounds["width"], bounds["height"]
     rect = _RECT()
     _GetClientRect(hwnd, c.byref(rect))
     return max(0, int(rect.right - rect.left)), max(0, int(rect.bottom - rect.top))
 
 
 def set_client_size(hwnd: int, width: int, height: int) -> None:
+    if user32 is None:
+        if sys.platform == "darwin":
+            from pywing.host.mac_window_ops import (
+                set_client_size as mac_set_client_size,
+            )
+
+            mac_set_client_size(hwnd, width, height)
+        return
     rect = _RECT(0, 0, int(width), int(height))
     _AdjustWindowRectEx(c.byref(rect), _style(hwnd), False, _ex_style(hwnd))
     _SetWindowPos(
@@ -171,14 +223,26 @@ def set_client_size(hwnd: int, width: int, height: int) -> None:
 
 
 def set_window_title(hwnd: int, title: str) -> None:
+    if user32 is None:
+        if sys.platform == "darwin":
+            from pywing.host.mac_window_ops import set_window_title as mac_set_title
+
+            mac_set_title(hwnd, title)
+        return
     _SetWindowTextW(hwnd, str(title))
 
 
 def get_window_title(hwnd: int) -> str:
+    if user32 is None:
+        if sys.platform == "darwin":
+            from pywing.host.mac_window_ops import get_window_title as mac_get_title
+
+            return mac_get_title(hwnd)
+        return ""
     length = _GetWindowTextLengthW(hwnd)
     buf = c.create_unicode_buffer(max(1, length + 1))
     copied = _GetWindowTextW(hwnd, buf, len(buf))
-    return buf[:copied]
+    return (buf.value or "")[:copied]
 
 
 def desired_window_style(decorations: bool, resizable: bool, fullscreen: bool) -> int:
@@ -256,9 +320,8 @@ class HostWindowController(WindowController):
             if (max_w is not None or max_h is not None)
             else None
         )
-        self._icon = (
-            str(options.icon) if getattr(options, "icon", None) is not None else None
-        )
+        opt_icon = getattr(options, "icon", None)
+        self._icon = str(opt_icon) if opt_icon is not None else None
         self._fullscreen = bool(getattr(options, "fullscreen", False))
         self._decorations = bool(getattr(options, "decorations", True))
         self._resizable = bool(getattr(options, "resizable", True))

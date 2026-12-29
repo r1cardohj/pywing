@@ -354,7 +354,7 @@ def dev_cmd(project_path: Path | None, reload: bool, no_types: bool) -> None:
         except Exception as exc:  # noqa: BLE001 — keep dev running on intermediate bad annotations
             _echo_safe(f"[pywing dev] typed IPC types generation skipped: {exc}")
 
-    if sys.platform == "win32":
+    if sys.platform in {"win32", "darwin"}:
         from pywing.host.launcher import run_native_dev
 
         try:

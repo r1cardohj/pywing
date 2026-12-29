@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -11,6 +12,7 @@ from pywing.automation_driver import (
     unregister_automation_driver,
 )
 from pywing.host.backend import HostNativeBackend
+from pywing.host.context import PN_HOST_WINDOW_FORCE_CLOSE
 from pywing.host.window_ops import (
     WM_CLOSE,
     HostWindowController,
@@ -55,8 +57,30 @@ class NativeChildManager:
     def owns(self, hwnd: int) -> bool:
         return hwnd in self.backends or hwnd in self.child_hosts
 
+    def _is_alive(self, hwnd: int, dll: Any = None) -> bool:
+        if sys.platform == "darwin":
+            lib = dll if dll is not None else self.dll
+            fn = getattr(lib, "pn_host_window_is_alive", None)
+            if fn is not None:
+                try:
+                    return bool(fn(int(hwnd)))
+                except Exception:  # noqa: BLE001
+                    return False
+        return bool(_IsWindow(hwnd))
+
+    def _close_window(self, hwnd: int, dll: Any = None) -> None:
+        hwnd = int(hwnd)
+        if sys.platform == "darwin":
+            lib = dll if dll is not None else self.dll
+            host_ptr = int(self.child_hosts.get(hwnd, 0) or 0)
+            fn = getattr(lib, "pn_host_window_action", None)
+            if fn is not None and host_ptr:
+                fn(int(host_ptr), PN_HOST_WINDOW_FORCE_CLOSE, 1)
+                return
+        _PostMessageW(hwnd, WM_CLOSE, 1, 0)
+
     def has_live(self) -> bool:
-        return any(_IsWindow(hwnd) for hwnd in list(self.backends))
+        return any(self._is_alive(hwnd) for hwnd in list(self.backends))
 
     def _next_label(self, controller: HostWindowController) -> str:
         if self.label_factory is not None:
@@ -85,7 +109,7 @@ class NativeChildManager:
             if pair not in candidates:
                 candidates.append(pair)
         for hwnd, host_ptr in candidates:
-            if not host_ptr or not _IsWindow(hwnd):
+            if not host_ptr or not self._is_alive(hwnd, dll=dll):
                 continue
             if not dll.pn_host_should_quit(host_ptr):
                 return host_ptr
@@ -152,6 +176,10 @@ class NativeChildManager:
         }
         controller.window_states[child_hwnd] = st
         self.child_hosts[child_hwnd] = child_host_ptr
+        if sys.platform == "darwin":
+            from pywing.host.mac_window_ops import register_window_handle
+
+            register_window_handle(child_hwnd, child_host_ptr, dll)
 
         try:
             backend = HostNativeBackend(
@@ -168,9 +196,8 @@ class NativeChildManager:
             self.drivers[child_hwnd] = driver
             backend.automation_driver = driver
         except Exception:
+            self._close_window(child_hwnd, dll=dll)
             self.close_cleanup(child_hwnd)
-            if _IsWindow(child_hwnd):
-                _PostMessageW(child_hwnd, WM_CLOSE, 1, 0)
             raise
 
         try:
@@ -186,6 +213,16 @@ class NativeChildManager:
                 )
             if st["icon"]:
                 controller.set_icon(st["icon"], window=child_hwnd)
+            if sys.platform == "darwin":
+                if st["min_size"] is not None:
+                    controller.set_min_size(
+                        *st["min_size"], window=child_hwnd
+                    )
+                if st["max_size"] is not None:
+                    controller.set_max_size(
+                        *st["max_size"], window=child_hwnd
+                    )
+                controller.set_theme(st["theme"], window=child_hwnd)
         except Exception:  # noqa: BLE001
             logger.debug("failed to apply native child window options", exc_info=True)
 
@@ -201,19 +238,19 @@ class NativeChildManager:
         for hwnd in list(self.backends):
             if hwnd not in self.backends:
                 continue
-            if not _IsWindow(hwnd):
+            if not self._is_alive(hwnd):
                 self.close_cleanup(hwnd)
                 continue
             backend = self.backends[hwnd]
             try:
                 worked += int(backend.drain_events() or 0)
             except Exception as exc:  # noqa: BLE001
-                if isinstance(exc, NativeUiError) or not _IsWindow(hwnd):
+                if isinstance(exc, NativeUiError) or not self._is_alive(hwnd):
                     self.close_cleanup(hwnd)
                 else:
                     logger.debug("native child event drain failed", exc_info=True)
         for hwnd in list(self.child_hosts):
-            if hwnd not in self.backends and not _IsWindow(hwnd):
+            if hwnd not in self.backends and not self._is_alive(hwnd):
                 self.close_cleanup(hwnd)
         return worked
 
@@ -243,6 +280,10 @@ class NativeChildManager:
         if controller is not None:
             controller.close_requests.clear(hwnd)
             controller.window_states.pop(hwnd, None)
+        if sys.platform == "darwin":
+            from pywing.host.mac_window_ops import unregister_window_handle
+
+            unregister_window_handle(hwnd)
         if self.app is not None:
             try:
                 cancel_window_for_app(self.app, hwnd)
@@ -252,6 +293,6 @@ class NativeChildManager:
     def close_all(self) -> None:
         hwnds = list(dict.fromkeys([*self.backends, *self.child_hosts]))
         for hwnd in hwnds:
-            if _IsWindow(hwnd):
-                _PostMessageW(hwnd, WM_CLOSE, 1, 0)
+            if self._is_alive(hwnd):
+                self._close_window(hwnd)
             self.close_cleanup(hwnd)

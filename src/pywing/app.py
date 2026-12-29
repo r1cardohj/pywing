@@ -208,7 +208,7 @@ class App:
         _trace("app-run-begin")
         if (
             host_factory is None
-            and sys.platform == "win32"
+            and sys.platform in {"win32", "darwin"}
             and isinstance(self.content, (NativeView, WebView))
         ):
             if isinstance(self.content, WebView):

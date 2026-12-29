@@ -40,6 +40,8 @@ class MetalRenderer final : public Renderer {
                       float stroke_width) override;
   void draw_polyline(const std::vector<float>& points, const Color& color,
                      float stroke_width) override;
+  void draw_image(const std::string& source, const Rect& rect, float radius,
+                  float opacity = 1.0f) override;
   PnStatus begin_frame() override;
   void clear(const Color& color) override;
   void fill_rect(const Rect& rect, const Color& color, float radius) override;

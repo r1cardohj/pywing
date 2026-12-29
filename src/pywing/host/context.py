@@ -10,6 +10,7 @@ from __future__ import annotations
 import ctypes as c
 import json
 import os
+import sys
 import threading
 import time
 from collections import deque
@@ -50,7 +51,30 @@ PN_HOST_MENU_COMMAND = 8
 PN_HOST_CLOSE_REQUESTED = 9
 PN_HOST_WINDOW_CLOSED = 10
 
+PN_HOST_WINDOW_SHOW = 1
+PN_HOST_WINDOW_HIDE = 2
+PN_HOST_WINDOW_FOCUS = 3
+PN_HOST_WINDOW_CLOSE = 4
+PN_HOST_WINDOW_FORCE_CLOSE = 5
+PN_HOST_WINDOW_MINIMIZE = 6
+PN_HOST_WINDOW_MAXIMIZE = 7
+PN_HOST_WINDOW_RESTORE = 8
+PN_HOST_WINDOW_FULLSCREEN = 9
+PN_HOST_WINDOW_DECORATIONS = 10
+PN_HOST_WINDOW_RESIZABLE = 11
+PN_HOST_WINDOW_ALWAYS_ON_TOP = 12
+PN_HOST_WINDOW_CENTER = 13
+
+MAC_DYLIB_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "platforms"
+    / "mac"
+    / "bin"
+    / "pywing_native.dylib"
+)
+
 _DLL_DIRECTORY_HANDLES: list[Any] = []
+_MAC_LIBRARY: Any = None
 
 
 class PnHostWebEvent(c.Structure):
@@ -71,8 +95,74 @@ class PnHostWebEventBatch(c.Structure):
     ]
 
 
+def _bind_fn(dll: Any, name: str, argtypes: list[Any], restype: Any) -> Any:
+    fn = getattr(dll, name, None)
+    if fn is None:
+        return None
+    try:
+        fn.argtypes = argtypes
+        fn.restype = restype
+    except (AttributeError, TypeError):
+        pass
+    return fn
+
+
+def _bind_window_abi(dll: Any) -> Any:
+    d = dll
+    if getattr(d, "_pywing_window_abi_bound", False):
+        return d
+    h = c.c_void_p
+    _bind_fn(d, "pn_host_window_is_alive", [h], c.c_int)
+    _bind_fn(
+        d, "pn_host_window_info_json", [h, c.POINTER(c.c_void_p)], c.c_int32
+    )
+    _bind_fn(d, "pn_host_window_set_title", [h, c.c_char_p], c.c_int32)
+    _bind_fn(
+        d,
+        "pn_host_window_set_content_size",
+        [h, c.c_int, c.c_int],
+        c.c_int32,
+    )
+    _bind_fn(
+        d,
+        "pn_host_window_set_rect",
+        [h, c.c_int, c.c_int, c.c_int, c.c_int, c.c_int, c.c_int],
+        c.c_int32,
+    )
+    _bind_fn(d, "pn_host_window_action", [h, c.c_int, c.c_int], c.c_int32)
+    _bind_fn(
+        d,
+        "pn_host_window_set_limits",
+        [h, c.c_int, c.c_int, c.c_int],
+        c.c_int32,
+    )
+    _bind_fn(d, "pn_host_window_set_appearance", [h, c.c_char_p], c.c_int32)
+    _bind_fn(d, "pn_host_window_set_icon", [h, c.c_char_p], c.c_int32)
+    _bind_fn(
+        d,
+        "pn_host_window_client_to_screen",
+        [h, c.c_double, c.c_double, c.POINTER(c.c_int), c.POINTER(c.c_int)],
+        c.c_int32,
+    )
+    _bind_fn(
+        d,
+        "pn_host_dialog",
+        [h, c.c_int, c.c_char_p, c.c_char_p, c.c_char_p, c.POINTER(c.c_void_p)],
+        c.c_int32,
+    )
+    _bind_fn(
+        d, "pn_host_notification", [h, c.c_char_p, c.c_char_p], c.c_int32
+    )
+    try:
+        d._pywing_window_abi_bound = True
+    except (AttributeError, TypeError):
+        pass
+    return d
+
+
 def bind_webview_host_abi(dll: Any) -> Any:
     d = bind_host_abi(dll)
+    _bind_window_abi(d)
     if getattr(d, "_pywing_webview_abi_bound", False):
         return d
     h = c.c_void_p
@@ -174,7 +264,7 @@ def bind_webview_host_abi(dll: Any) -> Any:
 
 def bind_host_abi(dll: Any) -> Any:
     if getattr(dll, "_pywing_host_abi_bound", False):
-        return dll
+        return _bind_window_abi(dll)
     d = dll
 
     d.pn_host_create_window.argtypes = [c.c_char_p, c.c_int, c.c_int, c.c_float]
@@ -256,6 +346,7 @@ def bind_host_abi(dll: Any) -> Any:
         d.pn_ui_get_features.argtypes = []
         d.pn_ui_get_features.restype = c.c_uint32
 
+    _bind_window_abi(d)
     d._pywing_host_abi_bound = True
     return d
 
@@ -264,10 +355,26 @@ def load_host_library(dll: Any = None) -> Any:
     """Return a ``ctypes`` library exposing ``pn_host_*`` and ``pn_ui_*``.
 
     Inside ``pywing_host.exe`` the exports live on the executable module itself.
-    Otherwise the package ``pywing_native.dll`` is loaded.
+    On Windows the package ``pywing_native.dll`` and on macOS
+    ``pywing_native.dylib`` are loaded.
     """
+    global _MAC_LIBRARY
     if dll is not None:
         return bind_host_abi(dll)
+
+    if sys.platform == "darwin":
+        if _MAC_LIBRARY is None:
+            process = c.CDLL(None)
+            if getattr(process, "pn_host_create_window", None) is not None:
+                _MAC_LIBRARY = process
+            else:
+                if not MAC_DYLIB_PATH.is_file():
+                    raise NativeUiError(
+                        f"pywing_native.dylib not found: {MAC_DYLIB_PATH}. "
+                        "Run scripts/build_native.sh."
+                    )
+                _MAC_LIBRARY = c.CDLL(str(MAC_DYLIB_PATH))
+        return bind_webview_host_abi(_MAC_LIBRARY)
 
     if os.name == "nt":
         k32 = c.WinDLL("kernel32", use_last_error=True)
@@ -299,7 +406,7 @@ def load_host_library(dll: Any = None) -> Any:
         lib = c.CDLL(str(DLL_PATH))
         return bind_webview_host_abi(lib)
 
-    raise NativeUiError("C++ native host runtime is only supported on Windows")
+    raise NativeUiError("C++ native host runtime is only supported on Windows and macOS")
 
 
 class HostUiContext:
@@ -343,11 +450,19 @@ class HostUiContext:
         return self._dll.pn_host_apply_sync(self._host, buffer, len(operations))
 
     def resize(self, width: int, height: int, scale: float = 1.0) -> None:
-        from pywing.host.window_ops import set_client_size
-
         hwnd = self.hwnd
         if not hwnd:
             raise NativeUiError("native host window is closed")
+        if sys.platform == "darwin":
+            fn = getattr(self._dll, "pn_host_window_set_content_size", None)
+            if fn is not None:
+                status = int(
+                    fn(self._host, max(1, int(width)), max(1, int(height))) or 0
+                )
+                self._check_status(status, "window set_content_size")
+                return
+        from pywing.host.window_ops import set_client_size
+
         set_client_size(hwnd, max(1, int(width)), max(1, int(height)))
 
     def _post_input(self, event: PnUiInputEvent, operation: str) -> PnUiFeedback:
@@ -587,6 +702,20 @@ class HostUiContext:
 
 __all__ = [
     "HostUiContext",
+    "MAC_DYLIB_PATH",
+    "PN_HOST_WINDOW_ALWAYS_ON_TOP",
+    "PN_HOST_WINDOW_CENTER",
+    "PN_HOST_WINDOW_CLOSE",
+    "PN_HOST_WINDOW_DECORATIONS",
+    "PN_HOST_WINDOW_FOCUS",
+    "PN_HOST_WINDOW_FORCE_CLOSE",
+    "PN_HOST_WINDOW_FULLSCREEN",
+    "PN_HOST_WINDOW_HIDE",
+    "PN_HOST_WINDOW_MAXIMIZE",
+    "PN_HOST_WINDOW_MINIMIZE",
+    "PN_HOST_WINDOW_RESIZABLE",
+    "PN_HOST_WINDOW_RESTORE",
+    "PN_HOST_WINDOW_SHOW",
     "PnHostWebEvent",
     "PnHostWebEventBatch",
     "bind_host_abi",

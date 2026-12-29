@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import importlib.util
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -30,7 +31,14 @@ elif sys.platform == "darwin":
 else:
     NATIVE_LIB_PATH = Path("/nonexistent/pywing-native-ui")
 
-NATIVE_UI_AVAILABLE = sys.platform in ("win32", "darwin") and NATIVE_LIB_PATH.is_file()
+NATIVE_UI_AVAILABLE = (
+    sys.platform == "win32"
+    or (
+        sys.platform == "darwin"
+        and importlib.util.find_spec("AppKit") is not None
+        and importlib.util.find_spec("objc") is not None
+    )
+) and NATIVE_LIB_PATH.is_file()
 
 _SHARED_DLL = None
 
