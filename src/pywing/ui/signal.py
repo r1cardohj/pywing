@@ -21,6 +21,9 @@ class Binding(Generic[U]):
     def subscribe(self, callback: Callable[[U], None]) -> Callable[[], None]:
         return self._signal._subscribe(lambda _value: callback(self.value))
 
+    def map(self, transform: Callable[[U], Any]) -> Binding[Any]:
+        return Binding(self._signal, lambda value: transform(self._transform(value)))
+
 
 class Signal(Generic[T]):
     """A small reactive value; native UI property bindings follow it."""

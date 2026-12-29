@@ -39,6 +39,8 @@ constexpr uint32_t kPropY = 0x0115;
 constexpr uint32_t kPropBorderWidth = 0x0204;
 constexpr uint32_t kPropIcon = 0x0400;
 constexpr uint32_t kPropIconSize = 0x0401;
+constexpr uint32_t kPropColor = 0x0200;
+constexpr uint32_t kPropEnabled = 0x0002;
 
 class MockRenderer final : public pywing::ui::Renderer {
  public:
@@ -51,7 +53,10 @@ class MockRenderer final : public pywing::ui::Renderer {
   }
   PnStatus initialize(uint32_t, uint32_t, float) override { return PN_OK; }
   PnStatus resize(uint32_t, uint32_t, float) override { return PN_OK; }
-  PnStatus begin_frame() override { return PN_OK; }
+  PnStatus begin_frame() override {
+    ++begin_calls;
+    return PN_OK;
+  }
   pywing::ui::Size measure_text_layout(const std::string& text,
                                        const pywing::ui::TextOptions& options,
                                        float max_width) override {
@@ -80,7 +85,10 @@ class MockRenderer final : public pywing::ui::Renderer {
     last_clear = color;
     ++clear_calls;
   }
-  void push_clip(const pywing::ui::Rect&) override { ++clip_depth; }
+  void push_clip(const pywing::ui::Rect& rect) override {
+    ++clip_depth;
+    clips.push_back(rect);
+  }
   void pop_clip() override {
     if (clip_depth > 0) --clip_depth;
   }
@@ -102,14 +110,22 @@ class MockRenderer final : public pywing::ui::Renderer {
                  const pywing::ui::Color&, bool) override {
     ++draw_calls;
   }
-  PnStatus end_frame() override { return PN_OK; }
+  PnStatus end_frame() override {
+    ++end_calls;
+    return PN_OK;
+  }
   PnStatus capture_png(const char*) override { return PN_OK; }
+  bool supports_partial_repaint() const override { return partial; }
   std::string clipboard_text() override { return clipboard; }
   void set_clipboard_text(const std::string& text) override { clipboard = text; }
 
   int measure_calls = 0;
   int draw_calls = 0;
   int fill_calls = 0;
+  int begin_calls = 0;
+  int end_calls = 0;
+  bool partial = false;
+  std::vector<pywing::ui::Rect> clips;
   std::string clipboard;
   pywing::ui::Color last_clear{};
   int clear_calls = 0;
@@ -184,6 +200,16 @@ class Tx {
     u64(id);
     u32(value);
   }
+  void color_prop(uint64_t id, uint32_t prop, float r, float g, float b, float a) {
+    begin(5, 40);
+    u64(id);
+    u32(prop);
+    u32(PN_VALUE_COLOR);
+    f32(r);
+    f32(g);
+    f32(b);
+    f32(a);
+  }
   std::vector<uint8_t> finish() const { return data_; }
 
  private:
@@ -229,6 +255,15 @@ bool apply_ok(pywing::ui::Engine& engine, const Tx& tx, PnUiError* error = nullp
     return false;
   }
   return status >= 0;
+}
+
+PnUiUpdateResult apply_result(pywing::ui::Engine& engine, const Tx& tx) {
+  PnUiError error{};
+  PnUiUpdateResult result{};
+  result.struct_size = sizeof(result);
+  std::vector<uint8_t> data = tx.finish();
+  engine.apply(data.data(), data.size(), &result, &error);
+  return result;
 }
 
 bool send_key(pywing::ui::Engine& engine, uint32_t key, bool down,
@@ -630,7 +665,7 @@ bool test_wrap_icon_and_border_primitives() {
   tx.length_prop(3, kPropWidth, 80);
   tx.bool_prop(3, kPropTextWrap, true);
   tx.create(4, kButton);
-  tx.length_prop(4, kPropBorderWidth, 2);
+  tx.float_prop(4, kPropBorderWidth, 2);
   tx.create(5, 7);  // Icon kind
   tx.string_prop(5, kPropIcon, "check");
   tx.length_prop(5, kPropIconSize, 20);
@@ -643,6 +678,169 @@ bool test_wrap_icon_and_border_primitives() {
   CHECK(bounds_of(engine, 3).height > 30.0f);  // multiple wrapped lines in Mock metrics
   CHECK(renderer.stroke_calls > 0);           // border via stroke_rect
   CHECK(renderer.polyline_calls > 0);         // check icon via polyline
+  return true;
+}
+
+bool test_paint_only_partial_repaint_and_idle_noop() {
+  MockRenderer renderer;
+  renderer.partial = true;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(300, 200, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.length_prop(2, kPropWidth, 300);
+  tx.length_prop(2, kPropHeight, 200);
+  tx.float_prop(2, kPropGap, 100);
+  tx.create(10, kButton);
+  tx.string_prop(10, kPropText, "FIRST");
+  tx.length_prop(10, kPropWidth, 100);
+  tx.length_prop(10, kPropHeight, 40);
+  tx.mask(10, kEventClick);
+  tx.create(11, kButton);
+  tx.string_prop(11, kPropText, "SECOND");
+  tx.length_prop(11, kPropWidth, 100);
+  tx.length_prop(11, kPropHeight, 40);
+  tx.mask(11, kEventClick);
+  tx.set_root(2);
+  tx.children(2, {10, 11});
+  CHECK(apply_ok(engine, tx));
+
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK((frame.flags & PN_FRAME_PRESENTED) != 0);
+  CHECK(renderer.clear_calls == 1);
+
+  // Paint-only color update: needs a frame, no measure, partial repaint of node 10 only.
+  Tx recolor;
+  recolor.color_prop(10, kPropColor, 1.0f, 0.0f, 0.0f, 1.0f);
+  PnUiUpdateResult update = apply_result(engine, recolor);
+  CHECK((update.change_flags & PN_FEEDBACK_NEEDS_FRAME) != 0);
+  renderer.measure_calls = 0;
+  renderer.draw_log.clear();
+  int clear_before = renderer.clear_calls;
+  int begin_before = renderer.begin_calls;
+  frame = {};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK((frame.flags & PN_FRAME_PRESENTED) != 0);
+  CHECK(renderer.measure_calls == 0);
+  CHECK(renderer.clear_calls == clear_before);
+  CHECK(renderer.begin_calls == begin_before + 1);
+  bool drew_first = false, drew_second = false;
+  for (const auto& line : renderer.draw_log) {
+    if (line == "text:FIRST") drew_first = true;
+    if (line == "text:SECOND") drew_second = true;
+  }
+  CHECK(drew_first && !drew_second);
+
+  // Idle: another frame must not touch the renderer at all.
+  begin_before = renderer.begin_calls;
+  frame = {};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK((frame.flags & PN_FRAME_PRESENTED) == 0);
+  CHECK(renderer.begin_calls == begin_before);
+
+  // Identical value and event_mask-only updates do not request a frame.
+  PnUiUpdateResult same = apply_result(engine, recolor);
+  CHECK((same.change_flags & PN_FEEDBACK_NEEDS_FRAME) == 0);
+  Tx mask_tx;
+  mask_tx.mask(10, kEventClick | 0x100);
+  PnUiUpdateResult mask_res = apply_result(engine, mask_tx);
+  CHECK((mask_res.change_flags & PN_FEEDBACK_NEEDS_FRAME) == 0);
+
+  // Hovering a button repaints once; moving inside the same button does not repaint.
+  PnUiInputEvent move{};
+  move.struct_size = sizeof(move);
+  move.type = PN_INPUT_POINTER_MOVE;
+  move.x = 10;
+  move.y = 10;
+  PnUiFeedback feedback{};
+  CHECK(engine.input(&move, &feedback, &error) == PN_OK);
+  CHECK((feedback.flags & PN_FEEDBACK_NEEDS_FRAME) != 0);
+  frame = {};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  move.x = 12;
+  move.y = 11;
+  feedback = {};
+  CHECK(engine.input(&move, &feedback, &error) == PN_OK);
+  CHECK((feedback.flags & PN_FEEDBACK_NEEDS_FRAME) == 0);
+
+  // Leaving when nothing was hovered is also a no-op.
+  move.x = 290;
+  move.y = 5;  // empty area beside buttons (buttons width 100, x < 100)
+  CHECK(engine.input(&move, &feedback, &error) == PN_OK);
+  frame = {};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  PnUiInputEvent leave{};
+  leave.struct_size = sizeof(leave);
+  leave.type = PN_INPUT_POINTER_LEAVE;
+  feedback = {};
+  CHECK(engine.input(&leave, &feedback, &error) == PN_OK);
+  CHECK((feedback.flags & PN_FEEDBACK_NEEDS_FRAME) == 0);
+  return true;
+}
+
+bool test_incremental_measure_and_layout_damage() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(300, 600, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.length_prop(2, kPropWidth, 300);
+  std::vector<uint64_t> rows;
+  for (uint64_t id = 100; id < 120; ++id) {
+    tx.create(id, kText);
+    tx.string_prop(id, kPropText, "row text");
+    tx.length_prop(id, kPropWidth, 100);
+    tx.length_prop(id, kPropHeight, 20);
+    rows.push_back(id);
+  }
+  tx.set_root(2);
+  tx.children(2, rows);
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  int full_measures = renderer.measure_calls;
+  CHECK(full_measures > 20);
+
+  // Editing one row's text only re-measures that row, not all siblings.
+  Tx text_tx;
+  text_tx.string_prop(105, kPropText, "changed text content");
+  CHECK(apply_ok(engine, text_tx));
+  renderer.measure_calls = 0;
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(renderer.measure_calls > 0);
+  CHECK(renderer.measure_calls < full_measures / 4);
+
+  // Height change reflows following siblings and records their moved bounds.
+  float old_y106 = bounds_of(engine, 106).y;
+  Tx height_tx;
+  height_tx.length_prop(105, kPropHeight, 50);
+  CHECK(apply_ok(engine, height_tx));
+  renderer.measure_calls = 0;
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(std::abs(bounds_of(engine, 106).y - (old_y106 + 30.0f)) < 0.01f);
+  CHECK(renderer.measure_calls < full_measures);
+
+  // TextInput Ctrl+C without selection does not trigger a repaint.
+  Tx attach_input;
+  attach_input.create(50, kTextInput);
+  attach_input.length_prop(50, kPropWidth, 200);
+  attach_input.length_prop(50, kPropHeight, 40);
+  attach_input.string_prop(50, kPropText, "copyable");
+  std::vector<uint64_t> with_input = rows;
+  with_input.push_back(50);
+  attach_input.children(2, with_input);
+  CHECK(apply_ok(engine, attach_input));
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(click_at(engine, 20, bounds_of(engine, 50).y + 10.0f));
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  PnUiFeedback copy_feedback{};
+  CHECK(send_key(engine, 'C', true, &copy_feedback, 1u << 1));
+  CHECK((copy_feedback.flags & PN_FEEDBACK_NEEDS_FRAME) == 0);
   return true;
 }
 
@@ -664,6 +862,10 @@ int main() {
       {"composition_ignores_editing_keys", test_composition_ignores_editing_keys},
       {"theme_overlay_and_z_order", test_theme_overlay_and_z_order},
       {"wrap_icon_and_border_primitives", test_wrap_icon_and_border_primitives},
+      {"paint_only_partial_repaint_and_idle_noop",
+       test_paint_only_partial_repaint_and_idle_noop},
+      {"incremental_measure_and_layout_damage",
+       test_incremental_measure_and_layout_damage},
   };
   int failed = 0;
   for (const Case& item : cases) {

@@ -130,7 +130,7 @@ class NativeUiBackend:
         self.ime._last_rect = None
         self.context.resize(max(1, width), max(1, height), self.scale)
         _trace("native-backend-resize-complete")
-        self.ime.position()
+        self.paint()
         _trace("native-backend-ime-position-complete")
 
     def handle_message(self, message: int, wparam: int, lparam: int) -> bool:

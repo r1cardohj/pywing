@@ -58,6 +58,7 @@ class Win32Renderer final : public Renderer {
   void set_clipboard_text(const std::string& text) override;
   PnStatus end_frame() override;
   PnStatus capture_png(const char* path) override;
+  bool supports_partial_repaint() const override { return true; }
   void request_redraw() override;
   void set_event_callback(PnUiViewCallback callback, void* user_data) override;
 
@@ -95,6 +96,7 @@ class Win32Renderer final : public Renderer {
   Microsoft::WRL::ComPtr<ID2D1Device> d2d_device_;
   Microsoft::WRL::ComPtr<ID2D1DeviceContext> d2d_context_;
   Microsoft::WRL::ComPtr<ID2D1Bitmap1> target_;
+  Microsoft::WRL::ComPtr<ID2D1Bitmap1> canvas_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
   Microsoft::WRL::ComPtr<IDWriteFactory> dwrite_factory_;
   std::unordered_map<FormatKey, Microsoft::WRL::ComPtr<IDWriteTextFormat>,

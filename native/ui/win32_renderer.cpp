@@ -168,6 +168,7 @@ PnStatus Win32Renderer::initialize(uint32_t width_px, uint32_t height_px, float 
 
 PnStatus Win32Renderer::create_target() {
   target_.Reset();
+  canvas_.Reset();
   d2d_context_->SetTarget(nullptr);
   ComPtr<IDXGISurface> surface;
   HRESULT hr = swap_chain_->GetBuffer(0, IID_PPV_ARGS(surface.GetAddressOf()));
@@ -178,7 +179,14 @@ PnStatus Win32Renderer::create_target() {
   hr = d2d_context_->CreateBitmapFromDxgiSurface(surface.Get(), &properties,
                                                  target_.GetAddressOf());
   if (FAILED(hr)) return hr;
-  d2d_context_->SetTarget(target_.Get());
+  D2D1_BITMAP_PROPERTIES1 canvas_properties = D2D1::BitmapProperties1(
+      D2D1_BITMAP_OPTIONS_TARGET,
+      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+      96.0f * scale_, 96.0f * scale_);
+  hr = d2d_context_->CreateBitmap(D2D1::SizeU(width_px_, height_px_), nullptr, 0,
+                                  &canvas_properties, canvas_.GetAddressOf());
+  if (FAILED(hr)) return hr;
+  d2d_context_->SetTarget(canvas_.Get());
   d2d_context_->SetDpi(96.0f * scale_, 96.0f * scale_);
   return PN_OK;
 }
@@ -189,6 +197,7 @@ PnStatus Win32Renderer::resize(uint32_t width_px, uint32_t height_px, float scal
   height_px_ = std::max(1u, height_px);
   scale_ = scale > 0 ? scale : 1.0f;
   target_.Reset();
+  canvas_.Reset();
   d2d_context_->SetTarget(nullptr);
   HRESULT hr = swap_chain_->ResizeBuffers(0, width_px_, height_px_, DXGI_FORMAT_UNKNOWN, 0);
   if (FAILED(hr)) return hr;
@@ -523,11 +532,11 @@ void Win32Renderer::set_brush(const Color& color) {
 
 PnStatus Win32Renderer::begin_frame() {
   clip_depth_ = 0;
-  if (!target_) {
+  if (!target_ || !canvas_) {
     PnStatus status = create_target();
     if (status < 0) return status;
   }
-  d2d_context_->SetTarget(target_.Get());
+  d2d_context_->SetTarget(canvas_.Get());
   d2d_context_->SetDpi(96.0f * scale_, 96.0f * scale_);
   d2d_context_->SetTransform(D2D1::Matrix3x2F::Identity());
   d2d_context_->BeginDraw();
@@ -621,9 +630,30 @@ PnStatus Win32Renderer::end_frame() {
   HRESULT hr = d2d_context_->EndDraw();
   if (hr == kRecreateTarget) {
     target_.Reset();
+    canvas_.Reset();
     return PN_E_DEVICE_LOST;
   }
   if (FAILED(hr)) return hr;
+
+  if (!target_) {
+    PnStatus status = create_target();
+    if (status < 0) return status;
+  }
+  d2d_context_->SetTarget(target_.Get());
+  d2d_context_->SetDpi(96.0f * scale_, 96.0f * scale_);
+  d2d_context_->SetTransform(D2D1::Matrix3x2F::Identity());
+  d2d_context_->BeginDraw();
+  D2D1_RECT_F dest = d2d_rect(Rect{0.0f, 0.0f, width_px_ / scale_, height_px_ / scale_});
+  d2d_context_->DrawBitmap(canvas_.Get(), &dest, 1.0f,
+                           D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &dest);
+  hr = d2d_context_->EndDraw();
+  if (hr == kRecreateTarget) {
+    target_.Reset();
+    canvas_.Reset();
+    return PN_E_DEVICE_LOST;
+  }
+  if (FAILED(hr)) return hr;
+
   hr = swap_chain_->Present(0, 0);
   if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
     return PN_E_DEVICE_LOST;
@@ -644,9 +674,15 @@ void Win32Renderer::set_event_callback(PnUiViewCallback callback, void* user_dat
 
 PnStatus Win32Renderer::capture_png(const char* path_utf8) {
   const std::wstring path = widen(path_utf8 ? path_utf8 : "");
+  if (!canvas_) return PN_E_INVALID_TRANSACTION;
+  Microsoft::WRL::ComPtr<IDXGISurface> canvas_surface;
+  HRESULT hr = canvas_->GetSurface(canvas_surface.GetAddressOf());
+  if (FAILED(hr) || !canvas_surface) {
+    return FAILED(hr) ? static_cast<PnStatus>(hr) : PN_E_INVALID_TRANSACTION;
+  }
   Microsoft::WRL::ComPtr<ID3D11Texture2D> backbuffer;
-  HRESULT hr = swap_chain_->GetBuffer(0, IID_PPV_ARGS(backbuffer.GetAddressOf()));
-  if (FAILED(hr)) return hr;
+  hr = canvas_surface->QueryInterface(IID_PPV_ARGS(backbuffer.GetAddressOf()));
+  if (FAILED(hr)) return static_cast<PnStatus>(hr);
 
   D3D11_TEXTURE2D_DESC desc{};
   backbuffer->GetDesc(&desc);

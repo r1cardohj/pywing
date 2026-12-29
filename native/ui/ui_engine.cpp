@@ -367,6 +367,79 @@ Rect intersect_rect(const Rect& a, const Rect& b) {
   return Rect{x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
 }
 
+bool rect_equal(const Rect& a, const Rect& b) {
+  return std::abs(a.x - b.x) < 0.001f && std::abs(a.y - b.y) < 0.001f &&
+         std::abs(a.width - b.width) < 0.001f && std::abs(a.height - b.height) < 0.001f;
+}
+
+Rect merge_rect(const Rect& a, const Rect& b) {
+  float x0 = std::min(a.x, b.x);
+  float y0 = std::min(a.y, b.y);
+  float x1 = std::max(a.x + a.width, b.x + b.width);
+  float y1 = std::max(a.y + a.height, b.y + b.height);
+  return Rect{x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
+}
+
+bool values_equal(const Value& a, const Value& b) {
+  if (a.type != b.type) return false;
+  switch (a.type) {
+    case PN_VALUE_NONE:
+      return true;
+    case PN_VALUE_BOOL:
+      return a.boolean == b.boolean;
+    case PN_VALUE_INT32:
+      return a.int32_value == b.int32_value;
+    case PN_VALUE_FLOAT64:
+      return a.number == b.number;
+    case PN_VALUE_ENUM:
+      return a.enum_value == b.enum_value;
+    case PN_VALUE_STRING:
+      return a.string == b.string;
+    case PN_VALUE_COLOR:
+      return a.color.r == b.color.r && a.color.g == b.color.g &&
+             a.color.b == b.color.b && a.color.a == b.color.a;
+    case PN_VALUE_LENGTH:
+      return a.length.kind == b.length.kind &&
+             std::abs(a.length.value - b.length.value) < 0.0001f;
+    case PN_VALUE_INSETS:
+      return std::abs(a.insets.left - b.insets.left) < 0.0001f &&
+             std::abs(a.insets.top - b.insets.top) < 0.0001f &&
+             std::abs(a.insets.right - b.insets.right) < 0.0001f &&
+             std::abs(a.insets.bottom - b.insets.bottom) < 0.0001f;
+    case PN_VALUE_POINT:
+      return std::abs(a.point_x - b.point_x) < 0.0001f &&
+             std::abs(a.point_y - b.point_y) < 0.0001f;
+  }
+  return false;
+}
+
+bool property_layout_affecting(uint32_t prop) {
+  if (prop == kPropVisible || prop == kPropOverlay || prop == kPropX ||
+      prop == kPropY) {
+    return true;
+  }
+  if (prop >= 0x0100 && prop <= 0x0111) return true;
+  switch (prop) {
+    case kPropText:
+    case kPropFontSize:
+    case kPropPlaceholder:
+    case kPropTextAlign:
+    case kPropTextWrap:
+    case kPropEllipsis:
+    case kPropLineHeight:
+    case kPropTextValign:
+    case kPropIconSize:
+    case kPropScrollAxis:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool property_non_visual(uint32_t prop) {
+  return prop == kPropFocusable || prop == kPropReadOnly;
+}
+
 Color shade(Color value, float multiplier) {
   value.r = std::clamp(value.r * multiplier, 0.0f, 1.0f);
   value.g = std::clamp(value.g * multiplier, 0.0f, 1.0f);
@@ -572,7 +645,7 @@ ThemeColors to_theme_colors(const PnUiTheme& c) {
 
 void Engine::set_theme(const PnUiTheme& theme) {
   theme_ = to_theme_colors(theme);
-  paint_dirty_ = true;
+  mark_full_damage();
 }
 
 Engine::Engine(Renderer* renderer)
@@ -674,6 +747,46 @@ TextOptions Engine::text_options_for(const Node& node, bool button_like) const {
 void Engine::invalidate_layout() {
   layout_dirty_ = true;
   paint_dirty_ = true;
+  if (Node* root = find(PN_UI_ROOT_ID)) root->layout_subtree_dirty = true;
+}
+
+void Engine::mark_subtree_layout_dirty(Node& node) {
+  layout_dirty_ = true;
+  paint_dirty_ = true;
+  Node* current = &node;
+  size_t steps = 0;
+  while (current) {
+    current->layout_subtree_dirty = true;
+    if (!current->parent || current->parent == current->id) break;
+    current = find(current->parent);
+    if (++steps > nodes_.size()) break;
+  }
+}
+
+void Engine::add_damage(const Rect& rect) {
+  Rect screen{0, 0, width_px_ / scale_, height_px_ / scale_};
+  Rect padded{rect.x - 2.0f, rect.y - 2.0f, rect.width + 4.0f, rect.height + 4.0f};
+  Rect clipped = intersect_rect(padded, screen);
+  if (clipped.width <= 0.0f || clipped.height <= 0.0f) return;
+  paint_dirty_ = true;
+  if (full_damage_) return;
+  damage_.push_back(clipped);
+  if (damage_.size() > 16) {
+    Rect merged = damage_[0];
+    for (size_t i = 1; i < damage_.size(); ++i) merged = merge_rect(merged, damage_[i]);
+    damage_.assign(1, merged);
+  }
+}
+
+void Engine::damage_node(const Node& node) {
+  paint_dirty_ = true;
+  add_damage(node.bounds);
+}
+
+void Engine::mark_full_damage() {
+  full_damage_ = true;
+  paint_dirty_ = true;
+  damage_.clear();
 }
 
 void Engine::collect_subtree(PnNodeId id, std::vector<PnNodeId>* ids) const {
@@ -807,6 +920,9 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
   }
 
   bool dirty_layout = false;
+  std::vector<PnNodeId> scroll_updates;
+  PnNodeId prev_hover = hovered_;
+  PnNodeId prev_pressed = pressed_;
   for (const Operation& op : operations) {
     if (op.opcode == 1) {
       Node node;
@@ -818,6 +934,8 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
       if (!node) {
         return fail(error, PN_E_STALE_NODE, 0, "node disappeared during transaction");
       }
+      Rect removed_bounds = node->bounds;
+      PnNodeId parent_id = node->parent;
       std::vector<PnNodeId> ids;
       collect_subtree(op.node, &ids);
       std::unordered_set<PnNodeId> subtree(ids.begin(), ids.end());
@@ -839,6 +957,12 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
         if (bar_hover_node_ == id) bar_hover_node_ = 0;
       }
       if (root_child_ == op.node) root_child_ = 0;
+      dirty_layout = true;
+      add_damage(removed_bounds);
+      if (Node* parent = find(parent_id)) {
+        mark_subtree_layout_dirty(*parent);
+        add_damage(parent->bounds);
+      }
     } else if (op.opcode == 3) {
       Node* root = find(PN_UI_ROOT_ID);
       Node* target = find(op.node);
@@ -860,12 +984,15 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
       root->children = {op.node};
       root_child_ = op.node;
       target->parent = PN_UI_ROOT_ID;
+      dirty_layout = true;
+      mark_full_damage();
     } else if (op.opcode == 4) {
       Node* parent = find(op.node);
       if (!parent) {
         return fail(error, PN_E_STALE_NODE, 0, "child list parent missing");
       }
       std::vector<PnNodeId> old_children = parent->children;
+      if (old_children == op.children) continue;
       for (PnNodeId old_child_id : old_children) {
         if (Node* old_child = find(old_child_id)) {
           if (old_child->parent == op.node) old_child->parent = 0;
@@ -886,15 +1013,32 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
         child->parent = op.node;
       }
       parent->children = op.children;
+      dirty_layout = true;
+      mark_subtree_layout_dirty(*parent);
+      add_damage(parent->bounds);
     } else if (op.opcode == 5) {
       Node* target = find(op.node);
       if (!target) return fail(error, PN_E_STALE_NODE, 0, "property target missing");
-      const Value* current_text = property(*target, kPropText);
-      if (op.property == kPropText && target->kind == kTextInput && current_text &&
-          current_text->type == PN_VALUE_STRING && op.value.type == PN_VALUE_STRING &&
-          current_text->string == op.value.string) {
+      const Value* current = property(*target, op.property);
+      if (current && values_equal(*current, op.value)) continue;
+
+      if (target->kind == kScroll &&
+          (op.property == kPropScrollX || op.property == kPropScrollY) &&
+          (op.value.type == PN_VALUE_FLOAT64 || op.value.type == PN_VALUE_INT32)) {
+        float incoming = op.value.type == PN_VALUE_FLOAT64
+                             ? static_cast<float>(op.value.number)
+                             : static_cast<float>(op.value.int32_value);
+        float current_offset = op.property == kPropScrollX ? target->scroll_x
+                                                           : target->scroll_y;
+        if (std::abs(static_cast<double>(current_offset) - incoming) < 0.001) continue;
+        target->properties[op.property] = op.value;
+        if (op.property == kPropScrollX) target->scroll_x = incoming;
+        else target->scroll_y = incoming;
+        scroll_updates.push_back(target->id);
+        damage_node(*target);
         continue;
       }
+
       if (op.property == kPropText && target->kind == kTextInput) {
         if (op.value.type != PN_VALUE_STRING) continue;
         std::string old_text = text(*target);
@@ -908,45 +1052,70 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
         target->composition_cursor = 0;
       } else {
         target->properties[op.property] = op.value;
-        if (target->kind == kScroll &&
-            (op.property == kPropScrollX || op.property == kPropScrollY)) {
-          float current = op.property == kPropScrollX ? target->scroll_x : target->scroll_y;
-          double incoming = op.value.type == PN_VALUE_FLOAT64
-                                ? op.value.number
-                                : (op.value.type == PN_VALUE_INT32
-                                       ? static_cast<double>(op.value.int32_value)
-                                       : current);
-          if (std::abs(static_cast<double>(current) - incoming) < 0.001) continue;
-          if (op.value.type == PN_VALUE_FLOAT64) {
-            float value = static_cast<float>(op.value.number);
-            if (op.property == kPropScrollX) target->scroll_x = value;
-            else target->scroll_y = value;
-          } else if (op.value.type == PN_VALUE_INT32) {
-            float value = static_cast<float>(op.value.int32_value);
-            if (op.property == kPropScrollX) target->scroll_x = value;
-            else target->scroll_y = value;
-          }
+      }
+      if (property_layout_affecting(op.property)) {
+        dirty_layout = true;
+        mark_subtree_layout_dirty(*target);
+        damage_node(*target);
+      } else if (!property_non_visual(op.property)) {
+        damage_node(*target);
+        if (op.property == kPropZIndex || op.property == kPropEnabled) {
+          if (Node* parent = find(target->parent)) add_damage(parent->bounds);
         }
       }
     } else if (op.opcode == 6) {
       Node* target = find(op.node);
       if (!target) return fail(error, PN_E_STALE_NODE, 0, "property target missing");
-      target->properties.erase(op.property);
+      auto it = target->properties.find(op.property);
+      if (it == target->properties.end()) continue;
+      target->properties.erase(it);
+      if (target->kind == kScroll &&
+          (op.property == kPropScrollX || op.property == kPropScrollY)) {
+        if (op.property == kPropScrollX) target->scroll_x = 0.0f;
+        else target->scroll_y = 0.0f;
+        scroll_updates.push_back(target->id);
+        damage_node(*target);
+        continue;
+      }
+      if (property_layout_affecting(op.property)) {
+        dirty_layout = true;
+        mark_subtree_layout_dirty(*target);
+        damage_node(*target);
+      } else if (!property_non_visual(op.property)) {
+        damage_node(*target);
+        if (op.property == kPropZIndex || op.property == kPropEnabled) {
+          if (Node* parent = find(target->parent)) add_damage(parent->bounds);
+        }
+      }
     } else if (op.opcode == 7) {
       Node* target = find(op.node);
       if (!target) return fail(error, PN_E_STALE_NODE, 0, "event target missing");
       target->event_mask = op.mask;
-      paint_dirty_ = true;
     }
-    if (op.opcode != 7) dirty_layout = true;
   }
 
+  for (PnNodeId id : scroll_updates) {
+    if (Node* scroll = find(id)) {
+      arrange_scroll(*scroll, scroll->bounds);
+      sync_fragment_bounds(*scroll);
+      add_damage(scroll->bounds);
+    }
+  }
   prune_interaction_state();
+  if (hovered_ != prev_hover) {
+    if (Node* old_node = find(prev_hover)) damage_node(*old_node);
+    if (Node* new_node = find(hovered_)) damage_node(*new_node);
+  }
+  if (pressed_ != prev_pressed) {
+    if (Node* old_node = find(prev_pressed)) damage_node(*old_node);
+    if (Node* new_node = find(pressed_)) damage_node(*new_node);
+  }
   if (dirty_layout) invalidate_layout();
   if (result) {
     result->struct_size = sizeof(PnUiUpdateResult);
-    result->change_flags = PN_FEEDBACK_NEEDS_FRAME |
-                           (events_.empty() ? 0 : PN_FEEDBACK_HAS_EVENTS);
+    bool needs_frame = paint_dirty_ || layout_dirty_ || full_damage_ || !damage_.empty();
+    result->change_flags = (needs_frame ? PN_FEEDBACK_NEEDS_FRAME : 0u) |
+                           (events_.empty() ? 0u : PN_FEEDBACK_HAS_EVENTS);
     result->next_frame_ns = 0;
   }
   return PN_OK;
@@ -960,10 +1129,16 @@ PnStatus Engine::resize(uint32_t width_px, uint32_t height_px, float scale,
   PnStatus status = renderer_->resize(width_px_, height_px_, scale_);
   if (status < 0) return fail(error, status, 0, "renderer resize failed");
   invalidate_layout();
+  mark_full_damage();
   return PN_OK;
 }
 
 Size Engine::measure(Node& node, float available_width, float available_height) {
+  if (!node.layout_subtree_dirty && node.measured_valid &&
+      std::abs(node.measured_aw - available_width) < 0.01f &&
+      std::abs(node.measured_ah - available_height) < 0.01f) {
+    return node.measured;
+  }
   float font_size = static_cast<float>(number(node, kPropFontSize, 16));
   Size desired;
   if (node.kind == kText) {
@@ -1033,16 +1208,38 @@ Size Engine::measure(Node& node, float available_width, float available_height) 
   float height = intrinsic_length(length(node, kPropHeight), available_height, desired.height);
   node.measured.width = constrain_size(node, width, available_width, kPropMinWidth, kPropMaxWidth);
   node.measured.height = constrain_size(node, height, available_height, kPropMinHeight, kPropMaxHeight);
+  node.measured_valid = true;
+  node.measured_aw = available_width;
+  node.measured_ah = available_height;
   return node.measured;
 }
 
+void Engine::arrange_child(Node& child, const Rect& bounds) {
+  if (!child.layout_subtree_dirty && rect_equal(child.bounds, bounds)) return;
+  arrange(child, bounds);
+}
+
 void Engine::arrange(Node& node, const Rect& bounds) {
+  Rect old_bounds = node.bounds;
+  bool moved = !rect_equal(old_bounds, bounds);
+  bool subtree_dirty = node.layout_subtree_dirty;
   node.bounds = bounds;
+  if (moved) {
+    add_damage(old_bounds);
+    add_damage(bounds);
+  }
   if (node.kind == kScroll) {
-    arrange_scroll(node, bounds);
+    if (subtree_dirty || moved) {
+      arrange_scroll(node, bounds);
+      node.layout_subtree_dirty = false;
+    }
     return;
   }
-  if (node.kind != kColumn) return;
+  if (node.kind != kColumn) {
+    node.layout_subtree_dirty = false;
+    return;
+  }
+  if (!subtree_dirty && !moved) return;
   uint32_t direction = enumeration(node, kPropDirection, 0);
   bool horizontal = direction == 1 || direction == 3;
   bool reverse = direction == 2 || direction == 3;
@@ -1254,10 +1451,11 @@ void Engine::arrange(Node& node, const Rect& bounds) {
                                                  text_options_for(*item.node), width);
         height = ts.height;
       }
-      arrange(*item.node, Rect{x, y, width, height});
+      arrange_child(*item.node, Rect{x, y, width, height});
       cursor += outer + gap + extra_between;
     }
   }
+  node.layout_subtree_dirty = false;
 }
 
 void Engine::layout() {
@@ -1286,7 +1484,7 @@ void Engine::arrange_overlays(Node& node) {
       float h = resolve_length(length(*child, kPropHeight), screen_h, child->measured.height);
       if (w <= 0) w = child->measured.width;
       if (h <= 0) h = child->measured.height;
-      arrange(*child, Rect{node.bounds.x + x, node.bounds.y + y, w, h});
+      arrange_child(*child, Rect{node.bounds.x + x, node.bounds.y + y, w, h});
     }
     arrange_overlays(*child);
   }
@@ -1434,7 +1632,7 @@ void Engine::arrange_scroll(Node& node, const Rect& bounds) {
   node.scroll_y = std::clamp(node.scroll_y, 0.0f, max_sy);
 
   for (const Placed& item : placed) {
-    arrange(*item.node, Rect{item.x - node.scroll_x, item.y - node.scroll_y, item.w, item.h});
+    arrange_child(*item.node, Rect{item.x - node.scroll_x, item.y - node.scroll_y, item.w, item.h});
   }
   if (prev_x != node.scroll_x || prev_y != node.scroll_y) emit_scroll(node);
 }
@@ -1462,7 +1660,7 @@ bool Engine::set_scroll_offset(Node& node, float x, float y, PnUiFeedback* feedb
   arrange_overlays(node);
   sync_fragment_bounds(node);
   emit_scroll(node);
-  paint_dirty_ = true;
+  damage_node(node);
   if (feedback) feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_NEEDS_FRAME;
   return true;
 }
@@ -1541,8 +1739,13 @@ void Engine::update_bar_hover(float x, float y) {
     prev->hover_vbar = false;
     prev->hover_hbar = false;
   }
+  PnNodeId previous_bar = bar_hover_node_;
   bar_hover_node_ = hover_bar ? hover_bar->id : 0;
-  if (changed) paint_dirty_ = true;
+  if (changed) {
+    paint_dirty_ = true;
+    if (Node* prev = find(previous_bar)) damage_node(*prev);
+    if (Node* cur = find(bar_hover_node_)) damage_node(*cur);
+  }
 }
 
 Node* Engine::scrollbar_hit(Node& node, float x, float y, const Rect& clip,
@@ -1805,12 +2008,34 @@ void Engine::paint(Node& node, const Rect& clip, bool overlay_pass) {
 
 PnStatus Engine::frame(PnUiFrameResult* result, PnUiError* error) {
   layout();
+  if (!paint_dirty_ && !layout_dirty_ && !full_damage_ && damage_.empty()) {
+    if (result) {
+      result->struct_size = sizeof(PnUiFrameResult);
+      result->flags = events_.empty() ? 0u : PN_FRAME_HAS_EVENTS;
+      result->next_frame_ns = 0;
+    }
+    return PN_OK;
+  }
+  Rect screen{0, 0, width_px_ / scale_, height_px_ / scale_};
+  bool partial = renderer_->supports_partial_repaint() && !full_damage_ && !damage_.empty();
+  Rect paint_clip = screen;
+  if (partial) {
+    paint_clip = damage_[0];
+    for (size_t i = 1; i < damage_.size(); ++i) {
+      paint_clip = merge_rect(paint_clip, damage_[i]);
+    }
+    paint_clip = intersect_rect(paint_clip, screen);
+  }
   PnStatus status = renderer_->begin_frame();
   if (status < 0) return fail(error, status, 0, "begin frame failed");
-  renderer_->clear(theme_.window_background);
-  Rect screen{0, 0, width_px_ / scale_, height_px_ / scale_};
+  if (partial) {
+    renderer_->push_clip(paint_clip);
+    renderer_->fill_rect(paint_clip, theme_.window_background, 0.0f);
+  } else {
+    renderer_->clear(theme_.window_background);
+  }
   if (root_child_) {
-    if (Node* root = find(root_child_)) paint(*root, screen, false);
+    if (Node* root = find(root_child_)) paint(*root, partial ? paint_clip : screen, false);
   }
   if (Node* tree_root = find(PN_UI_ROOT_ID)) {
     std::vector<Node*> overlays;
@@ -1819,11 +2044,14 @@ PnStatus Engine::frame(PnUiFrameResult* result, PnUiError* error) {
       return static_cast<int>(number(*a, kPropZIndex, 0)) <
              static_cast<int>(number(*b, kPropZIndex, 0));
     });
-    for (Node* overlay : overlays) paint(*overlay, screen, true);
+    for (Node* overlay : overlays) paint(*overlay, partial ? paint_clip : screen, true);
   }
+  if (partial) renderer_->pop_clip();
   status = renderer_->end_frame();
   if (status < 0) return fail(error, status, 0, "present frame failed");
   paint_dirty_ = false;
+  full_damage_ = false;
+  damage_.clear();
   if (result) {
     result->struct_size = sizeof(PnUiFrameResult);
     result->flags = PN_FRAME_PRESENTED | (events_.empty() ? 0 : PN_FRAME_HAS_EVENTS);
@@ -1876,6 +2104,7 @@ void Engine::set_focus(PnNodeId id) {
   if (Node* previous = find(focused_)) {
     previous->composition.clear();
     previous->composition_cursor = 0;
+    damage_node(*previous);
     if (previous->event_mask & kEventFocus) {
       events_.push_back(simple_event(PN_EVENT_FOCUS_CHANGED, previous->id,
                                     ++event_sequence_, 0));
@@ -1883,6 +2112,7 @@ void Engine::set_focus(PnNodeId id) {
   }
   focused_ = id;
   if (Node* current = find(focused_)) {
+    damage_node(*current);
     if (current->event_mask & kEventFocus) {
       events_.push_back(simple_event(PN_EVENT_FOCUS_CHANGED, current->id,
                                     ++event_sequence_, 1));
@@ -1922,7 +2152,8 @@ void Engine::emit_change(Node& node) {
     events_.push_back(
         string_event(PN_EVENT_CHANGE, node.id, ++event_sequence_, text(node)));
   }
-  invalidate_layout();
+  mark_subtree_layout_dirty(node);
+  damage_node(node);
 }
 
 void Engine::insert_text(Node& node, const std::string& input_text,
@@ -1954,10 +2185,14 @@ void Engine::queue_key(Node& node, uint32_t key, uint32_t modifiers,
   bool handled = false;
   bool shift = (modifiers & kModShift) != 0;
   bool ctrl = (modifiers & kModCtrl) != 0;
+  size_t old_caret = node.caret;
+  size_t old_anchor = node.anchor;
   if (node.kind == kTextInput) {
     std::string& content = node.properties[kPropText].string;
     node.caret = std::min(node.caret, content.size());
     node.anchor = std::min(node.anchor, content.size());
+    old_caret = node.caret;
+    old_anchor = node.anchor;
     uint32_t key_upper = (key >= 'a' && key <= 'z') ? key - 32 : key;
     bool read_only = boolean(node, kPropReadOnly, false);
     if (ctrl && key_upper == 'A') {
@@ -2063,7 +2298,11 @@ void Engine::queue_key(Node& node, uint32_t key, uint32_t modifiers,
     handled = true;
   }
   if (changed) emit_change(node);
-  if (handled) paint_dirty_ = true;
+  if (node.kind == kTextInput) {
+    if (node.caret != old_caret || node.anchor != old_anchor) damage_node(node);
+  } else if (handled) {
+    damage_node(node);
+  }
   if (node.event_mask & kEventKey) {
     events_.push_back(key_event(node.id, ++event_sequence_, key, modifiers));
   }
@@ -2168,7 +2407,7 @@ void Engine::set_caret_from_x(Node& node, float x) {
   if (node.kind != kTextInput) return;
   size_t offset = caret_offset_for_x(node, x);
   node.caret = node.anchor = offset;
-  paint_dirty_ = true;
+  damage_node(node);
 }
 
 Node* Engine::hit_test(Node& node, float x, float y, const Rect& clip,
@@ -2268,21 +2507,20 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       } else {
         set_scroll_offset(*bar_node, value, bar_node->scroll_y, feedback);
       }
-      feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_NEEDS_FRAME;
+      feedback->flags |= PN_FEEDBACK_HANDLED;
     } else {
       bar_drag_node_ = 0;
     }
   } else if (event->type == PN_INPUT_POINTER_LEAVE) {
     hovered_ = 0;
     update_bar_hover(-1.0f, -1.0f);
-    paint_dirty_ = true;
   } else if (event->type == PN_INPUT_POINTER_MOVE) {
     hovered_ = hit ? hit->id : 0;
     if (selecting_) {
       Node* selected_node = find(selecting_);
       if (selected_node && selected_node->kind == kTextInput && focused_ == selecting_) {
         selected_node->caret = caret_offset_for_x(*selected_node, event->x);
-        paint_dirty_ = true;
+        damage_node(*selected_node);
         feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_NEEDS_FRAME;
       } else {
         selecting_ = 0;
@@ -2336,8 +2574,8 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
                               bar_node->scroll_y, feedback);
           }
         }
-        paint_dirty_ = true;
-        feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_NEEDS_FRAME;
+        damage_node(*bar_node);
+        feedback->flags |= PN_FEEDBACK_HANDLED;
       }
     }
     if (!handled_bar) {
@@ -2362,12 +2600,11 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
     if (Node* bar_node = find(bar_drag_node_)) {
       bar_node->drag_vbar = false;
       bar_node->drag_hbar = false;
-      paint_dirty_ = true;
+      damage_node(*bar_node);
     }
     bar_drag_node_ = 0;
     update_bar_hover(event->x, event->y);
-    feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_RELEASE_POINTER |
-                       PN_FEEDBACK_NEEDS_FRAME;
+    feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_RELEASE_POINTER;
   } else if (event->type == PN_INPUT_POINTER_UP && event->button == 1 && pressed_) {
     PnNodeId activated = pressed_;
     pressed_ = 0;
@@ -2384,6 +2621,7 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       if (Node* bar_node = find(bar_drag_node_)) {
         bar_node->drag_vbar = false;
         bar_node->drag_hbar = false;
+        damage_node(*bar_node);
       }
       bar_drag_node_ = 0;
     }
@@ -2393,7 +2631,7 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
     feedback->flags |= PN_FEEDBACK_RELEASE_POINTER;
     } else if (event->type == PN_INPUT_FOCUS_IN) {
     window_focused_ = true;
-    paint_dirty_ = true;
+    mark_full_damage();
   } else if (event->type == PN_INPUT_FOCUS_OUT) {
     window_focused_ = false;
     bool had_capture = pressed_ != 0 || selecting_ != 0 || bar_drag_node_ != 0;
@@ -2413,7 +2651,7 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       node.drag_vbar = false;
       node.drag_hbar = false;
     }
-    paint_dirty_ = true;
+    mark_full_damage();
     if (had_capture) feedback->flags |= PN_FEEDBACK_RELEASE_POINTER;
   } else if (event->type == PN_INPUT_KEY_DOWN) {
     Node* focused = find(focused_);
@@ -2442,7 +2680,7 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
                                    ? std::string(event->text.data, event->text.size)
                                    : std::string();
         focused->composition_cursor = event->key;
-        paint_dirty_ = true;
+        damage_node(*focused);
         feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_NEEDS_FRAME;
       }
     }
@@ -2451,9 +2689,18 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       !(feedback->flags & PN_FEEDBACK_HANDLED)) {
     feedback->flags |= PN_FEEDBACK_HANDLED;
   }
-  if (hovered_ != previous_hover || pressed_ != previous_pressed ||
-      focused_ != previous_focus || paint_dirty_) {
-    paint_dirty_ = true;
+  if (hovered_ != previous_hover) {
+    if (Node* prev = find(previous_hover)) damage_node(*prev);
+    if (Node* cur = find(hovered_)) damage_node(*cur);
+  }
+  if (pressed_ != previous_pressed) {
+    if (Node* prev = find(previous_pressed)) damage_node(*prev);
+    if (Node* cur = find(pressed_)) damage_node(*cur);
+  }
+  if (focused_ != previous_focus) {
+    if (Node* cur = find(focused_)) damage_node(*cur);
+  }
+  if (paint_dirty_ || full_damage_) {
     feedback->flags |= PN_FEEDBACK_NEEDS_FRAME;
   }
   if (!events_.empty()) feedback->flags |= PN_FEEDBACK_HAS_EVENTS;

@@ -35,6 +35,12 @@ _WRAP = {
 
 _BoolProp = bool | Signal[bool] | Binding[bool]
 _TextAlign = {"left": 0, "center": 1, "right": 2}
+
+
+def _color_value(value: Any) -> Any:
+    if isinstance(value, (Signal, Binding)):
+        return value.map(p.color)
+    return p.color(value)
 _TextVAlign = {"top": 0, "center": 1}
 
 
@@ -58,7 +64,7 @@ def _set_common_props(
     element._property(p.PROP_X, float(x))
     element._property(p.PROP_Y, float(y))
     if border_color is not None:
-        element._property(p.PROP_BORDER_COLOR, p.color(border_color))
+        element._property(p.PROP_BORDER_COLOR, _color_value(border_color))
     if border_width is not None:
         element._property(p.PROP_BORDER_WIDTH, float(border_width))
     if radius is not None:
@@ -181,7 +187,7 @@ class Column(Element):
         self._property(p.PROP_FLEX_BASIS, p.length(flex_basis))
         self._property(p.PROP_WRAP, wrap_value)
         if background is not None:
-            self._property(p.PROP_BACKGROUND, p.color(background))
+            self._property(p.PROP_BACKGROUND, _color_value(background))
         _set_common_props(
             self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
             border_color=border_color, border_width=border_width, radius=radius,
@@ -276,7 +282,7 @@ class Text(Element):
         self._property(p.PROP_TEXT, text)
         self._property(p.PROP_FONT_SIZE, float(font_size))
         if color is not None:
-            self._property(p.PROP_COLOR, p.color(color))
+            self._property(p.PROP_COLOR, _color_value(color))
         self._property(p.PROP_WIDTH, p.length(width))
         self._property(p.PROP_HEIGHT, p.length(height))
         _set_item_constraints(
@@ -336,8 +342,8 @@ class Button(Element):
         )
         self._property(p.PROP_TEXT, text)
         self._property(p.PROP_FONT_SIZE, float(font_size))
-        self._property(p.PROP_COLOR, p.color(color))
-        self._property(p.PROP_BACKGROUND, p.color(background))
+        self._property(p.PROP_COLOR, _color_value(color))
+        self._property(p.PROP_BACKGROUND, _color_value(background))
         self._property(p.PROP_RADIUS, float(radius))
         self._property(p.PROP_WIDTH, p.length(width))
         self._property(p.PROP_HEIGHT, p.length(height))
@@ -419,9 +425,9 @@ class TextInput(Element):
         self._property(p.PROP_PLACEHOLDER, placeholder)
         self._property(p.PROP_FONT_SIZE, float(font_size))
         if color is not None:
-            self._property(p.PROP_COLOR, p.color(color))
+            self._property(p.PROP_COLOR, _color_value(color))
         if background is not None:
-            self._property(p.PROP_BACKGROUND, p.color(background))
+            self._property(p.PROP_BACKGROUND, _color_value(background))
         self._property(p.PROP_FOCUSABLE, True)
         self._property(p.PROP_READ_ONLY, read_only)
         self._property(p.PROP_WIDTH, p.length(width))
@@ -524,7 +530,7 @@ class Scroll(Element):
         self._property(p.PROP_HEIGHT, p.length(height))
         self._property(p.PROP_PADDING, p.insets(padding))
         if background is not None:
-            self._property(p.PROP_BACKGROUND, p.color(background))
+            self._property(p.PROP_BACKGROUND, _color_value(background))
         if flex_basis is None and flex_grow is None and height == "fill":
             flex_grow = 1.0
             flex_basis = 0
@@ -580,7 +586,7 @@ class Icon(Element):
         self._property(p.PROP_ICON, name)
         self._property(p.PROP_ICON_SIZE, float(size))
         if color is not None:
-            self._property(p.PROP_COLOR, p.color(color))
+            self._property(p.PROP_COLOR, _color_value(color))
         _set_item_constraints(
             self,
             margin=margin,

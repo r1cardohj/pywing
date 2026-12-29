@@ -84,6 +84,10 @@ struct Node {
   Size content_size;
   Rect bounds;
   Size measured;
+  bool layout_subtree_dirty = true;
+  bool measured_valid = false;
+  float measured_aw = 0;
+  float measured_ah = 0;
 };
 
 struct TextOptions {
@@ -153,6 +157,7 @@ class Renderer {
   virtual void set_clipboard_text(const std::string& text) { (void)text; }
   virtual PnStatus end_frame() = 0;
   virtual PnStatus capture_png(const char* path) = 0;
+  virtual bool supports_partial_repaint() const { return false; }
   virtual void request_redraw() {}
   virtual void set_event_callback(PnUiViewCallback callback, void* user_data) {
     (void)callback;
@@ -181,6 +186,7 @@ class Engine {
                  PnUiError* error);
   PnStatus frame(PnUiFrameResult* result, PnUiError* error);
   void set_theme(const PnUiTheme& theme);
+  void mark_full_damage();
   static PnUiTheme default_theme();
   bool next_event(EventData* event);
   PnStatus node_bounds(PnNodeId id, PnUiRect* out, PnUiError* error);
@@ -190,9 +196,13 @@ class Engine {
 
  private:
   void invalidate_layout();
+  void mark_subtree_layout_dirty(Node& node);
+  void add_damage(const Rect& rect);
+  void damage_node(const Node& node);
   void layout();
   Size measure(Node& node, float available_width, float available_height);
   void arrange(Node& node, const Rect& bounds);
+  void arrange_child(Node& child, const Rect& bounds);
   void paint(Node& node, const Rect& clip, bool overlay_pass = false);
   void paint_icon(const Node& node);
   void paint_scrollbars(Node& node, const Rect& inner);
@@ -247,6 +257,8 @@ class Engine {
   float scale_ = 1;
   bool layout_dirty_ = true;
   bool paint_dirty_ = true;
+  bool full_damage_ = true;
+  std::vector<Rect> damage_;
   bool window_focused_ = true;
   PnNodeId hovered_ = 0;
   PnNodeId pressed_ = 0;

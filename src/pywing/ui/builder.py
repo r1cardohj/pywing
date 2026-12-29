@@ -8,6 +8,7 @@ from typing import Any
 from pywing.ui import protocol as p
 from pywing.ui.elements import Element
 from pywing.ui.events import KeyEvent, ScrollEvent, UiEvent
+from pywing.ui.native import FEEDBACK_NEEDS_FRAME
 from pywing.ui.protocol import Transaction
 from pywing.ui.signal import as_binding
 from pywing.ui.structure import Branch, For, Show
@@ -18,6 +19,7 @@ from pywing.ui.view import NativeView
 class _ShowState:
     element: Show
     child: int | None = None
+    branch: bool = False
 
 
 @dataclass
@@ -91,7 +93,7 @@ class UiBuilder:
             )
 
         if isinstance(element, Show):
-            state = _ShowState(element)
+            state = _ShowState(element, branch=bool(element.visible))
             self._structures[node] = state
             branch = self._show_branch(element)
             if branch is not None:
@@ -198,6 +200,10 @@ class UiBuilder:
         state = self._structures.get(node)
         if not isinstance(state, _ShowState):
             return
+        branch_now = bool(state.element.visible)
+        if branch_now == state.branch:
+            return
+        state.branch = branch_now
         transaction = Transaction()
         disposed: list[int] = []
         if state.child is not None:
@@ -313,14 +319,16 @@ class UiBuilder:
             self._subscribe_property(node, prop, binding)
 
     def _commit(self, transaction: Transaction, disposed: list[int] | None = None) -> None:
-        self._native.apply(transaction.finish())
+        result = self._native.apply(transaction.finish())
         for node in disposed or ():
             self._dispose_node(node)
         pending = self._pending_subscriptions
         self._pending_subscriptions = []
         for subscribe in pending:
             subscribe()
-        self._changed()
+        change_flags = getattr(result, "change_flags", None)
+        if change_flags is None or (change_flags & FEEDBACK_NEEDS_FRAME):
+            self._changed()
 
     def _dispose_node(self, node: int) -> None:
         for child in self._child_nodes.pop(node, []):
