@@ -87,9 +87,10 @@ def sidebar_row(key: str, label: str, color: str, char: str) -> Row:
 
     text_color = active.map(lambda on: "#ffffff" if on else "#1d1d1f")
     bg = active.map(lambda on: "#007aff" if on else "#00000000")
+    hover_bg = active.map(lambda on: "#007aff" if on else "#ffffff66")
     return Row(
         badge(color, char),
-        Text(label, font_size=14, font_weight=(600 if selected_key.value == key else 500), color=text_color, wrap=False),
+        Text(label, font_size=14, font_weight=500, color=text_color, wrap=False),
         width="fill",
         height=34,
         padding=(9, 0),
@@ -97,7 +98,7 @@ def sidebar_row(key: str, label: str, color: str, char: str) -> Row:
         align="center",
         radius=8,
         background=bg,
-        hover_background="#ffffff55",
+        hover_background=hover_bg,
         cursor="pointer",
         on_click=choose,
     )
