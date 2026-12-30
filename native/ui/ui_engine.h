@@ -340,6 +340,8 @@ class Engine {
   PnNodeId focused_ = 0;
   bool focus_visible_ = true;
   float paint_opacity_ = 1.0f;
+  bool paint_hover_ = false;
+  bool pointer_over_hover_item_ = false;
   uint64_t current_frame_ns_ = 0;
   uint64_t event_sequence_ = 0;
   std::deque<EventData> events_;

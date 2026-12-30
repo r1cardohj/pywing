@@ -88,7 +88,6 @@ constexpr UINT WM_PN_THEME = WM_APP + 2;
 constexpr UINT WM_PN_SYNC = WM_APP + 3;
 constexpr UINT WM_PN_INPUT = WM_APP + 4;
 constexpr UINT WM_PN_REDRAW = WM_APP + 5;
-constexpr UINT WM_PN_FRAME = WM_APP + 6;
 constexpr uint32_t kModShift = 1u << 0;
 constexpr uint32_t kModCtrl = 1u << 1;
 constexpr uint32_t kModAlt = 1u << 2;
@@ -405,7 +404,6 @@ struct PnHost {
   std::atomic<bool> quitting{false};
   bool loop_running = false;
   bool frame_timer_active = false;
-  bool frame_msg_pending = false;
   bool tracking_mouse = false;
   bool composing = false;
   bool smoke = false;
@@ -460,14 +458,6 @@ void schedule_frame_timer(PnHost* host, uint64_t next_ns) {
     host->frame_timer_active = false;
   }
   if (next_ns == 0) {
-    host->frame_msg_pending = false;
-    return;
-  }
-  if (next_ns <= 25000000ull) {
-    if (!host->frame_msg_pending &&
-        PostMessageW(host->hwnd, WM_PN_FRAME, 0, 0)) {
-      host->frame_msg_pending = true;
-    }
     return;
   }
   uint64_t ms = (next_ns + 999999ull) / 1000000ull;
@@ -2295,16 +2285,6 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
         InvalidateRect(hwnd, nullptr, FALSE);
       }
       return 0;
-    case WM_PN_FRAME:
-      if (!host) break;
-      if (host->frame_msg_pending) {
-        host->frame_msg_pending = false;
-        drain_input_queue(host);
-        drain_apply_and_theme(host);
-        do_frame(host);
-        drain_native_events(host);
-      }
-      return 0;
     case WM_TIMER: {
       if (!host) break;
       if (wParam == kFrameTimerId) {
@@ -2386,7 +2366,6 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
         push_web_event(host, std::move(ev));
         KillTimer(hwnd, kFrameTimerId);
         host->frame_timer_active = false;
-        host->frame_msg_pending = false;
         if (host->ctx) {
           pn_ui_destroy(host->ctx);
           host->ctx = nullptr;
@@ -2720,7 +2699,6 @@ void PN_CALL pn_host_destroy(PnHost* host) {
     std::lock_guard<std::mutex> lock(host->web_wait_mutex);
     host->web_wait_cv.notify_all();
   }
-  host->frame_msg_pending = false;
   host->frame_timer_active = false;
   if (host->hwnd) {
     KillTimer(host->hwnd, kFrameTimerId);

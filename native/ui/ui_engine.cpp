@@ -77,6 +77,8 @@ constexpr uint32_t kPropBackground = 0x0201;
 constexpr uint32_t kPropRadius = 0x0202;
 constexpr uint32_t kPropBorderColor = 0x0203;
 constexpr uint32_t kPropBorderWidth = 0x0204;
+constexpr uint32_t kPropHoverBackground = 0x0205;
+constexpr uint32_t kPropHoverColor = 0x0206;
 constexpr uint32_t kPropText = 0x0300;
 constexpr uint32_t kPropFontSize = 0x0301;
 constexpr uint32_t kPropPlaceholder = 0x0302;
@@ -101,6 +103,7 @@ constexpr uint32_t kPropChecked = 0x0506;
 constexpr uint32_t kPropExpanded = 0x0507;
 constexpr uint32_t kPropSelected = 0x0508;
 constexpr uint32_t kPropNumericValue = 0x0509;
+constexpr uint32_t kPropActive = 0x050A;
 constexpr uint64_t kCaretBlinkMs = 530;
 constexpr uint32_t kPropScrollAxis = 0x0600;
 constexpr uint32_t kPropShowScrollbar = 0x0601;
@@ -1827,7 +1830,8 @@ void Engine::arrange_overlays(Node& node) {
         y = std::clamp(y, 0.0f, std::max(0.0f, screen_h - h));
         arrange_child(*child, Rect{x, y, w, h});
       } else {
-        arrange_child(*child, Rect{node.bounds.x + x, node.bounds.y + y, w, h});
+        // Non-anchored overlays are positioned in window client coordinates.
+        arrange_child(*child, Rect{x, y, w, h});
       }
     }
     arrange_overlays(*child);
@@ -1838,7 +1842,6 @@ void Engine::collect_overlay_roots(Node& node, std::vector<Node*>* out) {
   if (!boolean(node, kPropVisible, true)) return;
   if (node.id != PN_UI_ROOT_ID && boolean(node, kPropOverlay, false)) {
     out->push_back(&node);
-    return;
   }
   for (PnNodeId child_id : node.children) {
     if (Node* child = find(child_id)) collect_overlay_roots(*child, out);
@@ -2217,8 +2220,9 @@ Node* Engine::scrollbar_hit(Node& node, float x, float y, const Rect& clip,
       clip, node.kind == kScroll ? scroll_inner : node.bounds);
   if (visible.width <= 0 || visible.height <= 0 || !contains(visible, x, y)) return nullptr;
   const Rect& child_clip = node.kind == kScroll ? visible : clip;
+  (void)include_overlays;
   for (Node* child : ordered_children(node, true)) {
-    if (!include_overlays && boolean(*child, kPropOverlay, false)) continue;
+    if (boolean(*child, kPropOverlay, false)) continue;
     if (Node* hit = scrollbar_hit(*child, x, y, child_clip, vertical, out_thumb,
                                   out_inner, include_overlays)) {
       return hit;
@@ -2257,8 +2261,9 @@ bool Engine::scroll_wheel(Node& node, float x, float y, const Rect& clip, float 
       clip, node.kind == kScroll ? scroll_inner : node.bounds);
   if (visible.width <= 0 || visible.height <= 0 || !contains(visible, x, y)) return false;
   const Rect& child_clip = node.kind == kScroll ? visible : clip;
+  (void)include_overlays;
   for (Node* child : ordered_children(node, true)) {
-    if (!include_overlays && boolean(*child, kPropOverlay, false)) continue;
+    if (boolean(*child, kPropOverlay, false)) continue;
     if (scroll_wheel(*child, x, y, child_clip, dx, dy, include_overlays)) return true;
   }
   if (node.kind != kScroll) return false;
@@ -2278,7 +2283,8 @@ bool Engine::scroll_wheel(Node& node, float x, float y, const Rect& clip, float 
 }
 
 void Engine::paint_icon(const Node& node) {
-  Color icon_color = color(node, kPropColor, theme_.text_primary);
+  bool use_hover = paint_hover_ && property(node, kPropHoverColor) != nullptr;
+  Color icon_color = color(node, use_hover ? kPropHoverColor : kPropColor, theme_.text_primary);
   icon_color.a *= paint_opacity_;
   const Rect& r = node.bounds;
   float size = std::min(r.width, r.height);
@@ -2330,6 +2336,13 @@ struct PaintOpacityScope {
   PaintOpacityScope(float& s, float factor) : slot(s), saved(s) { slot = s * factor; }
   ~PaintOpacityScope() { slot = saved; }
 };
+
+struct PaintHoverScope {
+  bool& slot;
+  bool saved;
+  PaintHoverScope(bool& s, bool on) : slot(s), saved(s) { slot = s || on; }
+  ~PaintHoverScope() { slot = saved; }
+};
 }  // namespace
 
 void Engine::paint(Node& node, const Rect& clip, bool overlay_pass) {
@@ -2344,6 +2357,13 @@ void Engine::paint(Node& node, const Rect& clip, bool overlay_pass) {
   PaintOpacityScope opacity_scope(
       paint_opacity_,
       std::clamp(static_cast<float>(number(node, kPropOpacity, 1.0)), 0.0f, 1.0f));
+  bool has_hover_style = property(node, kPropHoverBackground) != nullptr ||
+                         property(node, kPropHoverColor) != nullptr;
+  bool self_highlighted =
+      is_enabled(&node) && has_hover_style &&
+      ((node.id == hovered_) ||
+       (boolean(node, kPropActive, false) && !pointer_over_hover_item_));
+  PaintHoverScope hover_scope(paint_hover_, self_highlighted);
   float local_alpha = paint_opacity_;
   auto alpha_color = [&](Color c) {
     c.a = std::clamp(c.a * local_alpha, 0.0f, 1.0f);
@@ -2387,6 +2407,7 @@ void Engine::paint(Node& node, const Rect& clip, bool overlay_pass) {
     renderer_->push_clip(inner);
     Rect child_clip = intersect_rect(clip, inner);
     for (Node* child : ordered_children(node)) {
+      if (boolean(*child, kPropOverlay, false)) continue;
       paint(*child, child_clip, overlay_pass);
     }
     renderer_->pop_clip();
@@ -2502,9 +2523,11 @@ void Engine::paint(Node& node, const Rect& clip, bool overlay_pass) {
         }
       }
     }
+    bool use_hover_color = paint_hover_ && property(node, kPropHoverColor) != nullptr;
     renderer_->push_clip(node.bounds);
-    renderer_->draw_text_layout(content, node.bounds, options,
-                                alpha_color(color(node, kPropColor, theme_.text_primary)));
+    renderer_->draw_text_layout(
+        content, node.bounds, options,
+        alpha_color(color(node, use_hover_color ? kPropHoverColor : kPropColor, theme_.text_primary)));
     renderer_->pop_clip();
     draw_border();
   } else if (node.kind == kImage) {
@@ -2552,13 +2575,18 @@ void Engine::paint(Node& node, const Rect& clip, bool overlay_pass) {
     }
     draw_border();
   } else {
-    if (property(node, kPropBackground)) {
-      renderer_->fill_rect(node.bounds, alpha_color(color(node, kPropBackground, theme_.surface_background)), radius);
+    bool use_hover_bg = paint_hover_ && property(node, kPropHoverBackground) != nullptr;
+    if (use_hover_bg || property(node, kPropBackground)) {
+      renderer_->fill_rect(
+          node.bounds,
+          alpha_color(color(node, use_hover_bg ? kPropHoverBackground : kPropBackground, theme_.surface_background)),
+          radius);
     }
     if (node.kind == kIcon) paint_icon(node);
     draw_border();
   }
   for (Node* child : ordered_children(node)) {
+    if (boolean(*child, kPropOverlay, false)) continue;
     paint(*child, clip, overlay_pass);
   }
   if (node.kind != kButton && node.kind != kTextInput && is_focusable(&node)) {
@@ -2742,6 +2770,12 @@ PnStatus Engine::frame(PnUiFrameResult* result, PnUiError* error,
   update_transitions(current_frame_ns_);
   update_progress_animations(current_frame_ns_);
   layout();
+  pointer_over_hover_item_ = false;
+  if (Node* hv = find(hovered_)) {
+    if (is_enabled(hv) && property(*hv, kPropHoverBackground) != nullptr) {
+      pointer_over_hover_item_ = true;
+    }
+  }
   if (!transition_layout_dirty_nodes_.empty()) {
     for (PnNodeId id : transition_layout_dirty_nodes_) {
       if (Node* node = find(id)) {
@@ -3417,8 +3451,9 @@ Node* Engine::hit_test(Node& node, float x, float y, const Rect& clip,
                std::max(0.0f, node.bounds.height - pad.top - pad.bottom)};
     child_clip = intersect_rect(clip, inner);
   }
+  (void)include_overlays;
   for (Node* child : ordered_children(node, true)) {
-    if (!include_overlays && boolean(*child, kPropOverlay, false)) continue;
+    if (boolean(*child, kPropOverlay, false)) continue;
     if (Node* hit = hit_test(*child, x, y, child_clip, include_overlays)) return hit;
   }
   if (!is_enabled(&node)) return nullptr;

@@ -274,6 +274,8 @@ class Column(Element):
         radius: float | None = None,
         opacity: float | Signal | Binding | None = None,
         shadow: bool = False,
+        hover_background: str | p.Color | None = None,
+        active: Any = None,
         transition: float | None = None,
     ) -> None:
         super().__init__()
@@ -318,6 +320,10 @@ class Column(Element):
         self._property(p.PROP_WRAP, wrap_value)
         if background is not None:
             self._property(p.PROP_BACKGROUND, _color_value(background))
+        if hover_background is not None:
+            self._property(p.PROP_HOVER_BACKGROUND, _color_value(hover_background))
+        if active is not None:
+            self._property(p.PROP_ACTIVE, active)
         _set_common_props(
             self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
             border_color=border_color, border_width=border_width, radius=radius,
@@ -409,6 +415,7 @@ class Text(Element):
         font_family: str | None = None,
         selectable: bool = False,
         transition: float | None = None,
+        hover_color: str | p.Color | None = None,
     ) -> None:
         super().__init__()
         self.children: tuple[Element, ...] = ()
@@ -437,6 +444,8 @@ class Text(Element):
         self._property(p.PROP_FONT_SIZE, float(font_size))
         if color is not None:
             self._property(p.PROP_COLOR, _color_value(color))
+        if hover_color is not None:
+            self._property(p.PROP_HOVER_COLOR, _color_value(hover_color))
         self._property(p.PROP_WIDTH, _length_value(width))
         self._property(p.PROP_HEIGHT, _length_value(height))
         _set_item_constraints(
@@ -773,6 +782,7 @@ class Icon(Element):
         border_width: float | None = None,
         radius: float | None = None,
         transition: float | None = None,
+        hover_color: str | p.Color | None = None,
     ) -> None:
         if not isinstance(name, str) or not name:
             raise ValueError("Icon name must be a non-empty string")
@@ -789,6 +799,8 @@ class Icon(Element):
         self._property(p.PROP_ICON_SIZE, float(size))
         if color is not None:
             self._property(p.PROP_COLOR, _color_value(color))
+        if hover_color is not None:
+            self._property(p.PROP_HOVER_COLOR, _color_value(hover_color))
         _set_item_constraints(
             self,
             margin=margin,
