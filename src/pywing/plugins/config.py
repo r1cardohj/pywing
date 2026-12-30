@@ -37,6 +37,7 @@ BUILTIN_PLUGINS: dict[str, tuple[str, str]] = {
     ),
     "fs": ("pywing.plugins.fs", "fs"),
     "updater": ("pywing.plugins.updater", "updater"),
+    "sqlite": ("pywing.plugins.sqlite", "sqlite"),
 }
 
 BUILTIN_DESCRIPTIONS: dict[str, str] = {
@@ -47,6 +48,7 @@ BUILTIN_DESCRIPTIONS: dict[str, str] = {
     "global_shortcut": "Global keyboard shortcut registration and events",
     "fs": "Opt-in sandboxed text file access within configured roots (experimental)",
     "updater": "Signed update feed and updater integration (experimental)",
+    "sqlite": "Optional SQLite database access (stdlib sqlite3, bundled only when enabled)",
 }
 
 

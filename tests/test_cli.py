@@ -473,6 +473,7 @@ def test_plugin_list_without_project(tmp_path: Path, monkeypatch) -> None:
         "global_shortcut",
         "notifications",
         "single_instance",
+        "sqlite",
         "updater",
     }
     assert data["project"] is None
