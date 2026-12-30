@@ -226,7 +226,7 @@ def _remove_path(path: Path) -> int:
     return size
 
 
-_RUNTIME_PRUNE_VERSION = "2"
+_RUNTIME_PRUNE_VERSION = "3"
 
 
 def _write_runtime_marker(marker: Path, source: str) -> None:
@@ -290,7 +290,6 @@ def _prune_runtime(runtime_dir: Path, *, log: LogFn | None = None) -> None:
             "thread*",
             "libtcl*",
             "libtk*",
-            "libpython*",
         ):
             targets.extend(posix_lib.glob(pattern))
     bin_dir = runtime_dir / "bin"
@@ -320,9 +319,12 @@ def ensure_runtime(*, log: LogFn | None = None) -> Path:
         if f"pruned={_RUNTIME_PRUNE_VERSION}" in marker_text:
             say(log, f"[fast] using cached runtime: {runtime_dir}")
             return runtime_dir
-        if "pruned=" in marker_text and sys.platform == "win32":
-            # Old Windows pruning could delete stdlib modules such as
-            # threading.py; discard the cache entry and download a fresh copy.
+        missing_libpython = sys.platform == "darwin" and not any(
+            (runtime_dir / "lib").glob("libpython*.dylib")
+        )
+        if "pruned=" in marker_text and (sys.platform == "win32" or missing_libpython):
+            # Old pruning could delete stdlib modules or libpython needed by the
+            # C++ host; discard the cache entry and download a fresh copy.
             shutil.rmtree(runtime_dir)
         else:
             _prune_runtime(runtime_dir, log=log)

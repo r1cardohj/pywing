@@ -72,7 +72,14 @@ def _request(app_dir: Path, action: str) -> None:
     control.mkdir(exist_ok=True)
     temporary = control / f"{action}.tmp"
     temporary.write_text(action, encoding="utf-8")
-    temporary.replace(control / f"{action}.cmd")
+    for attempt in range(40):
+        try:
+            temporary.replace(control / f"{action}.cmd")
+            return
+        except PermissionError:
+            if attempt == 39:
+                raise
+            time.sleep(0.05)
 
 
 def _wait_window(app: E2ESession, key: str, value: bool) -> None:

@@ -267,12 +267,49 @@ def test_fastbuild_uses_prebuilt_launcher(tmp_path: Path, monkeypatch) -> None:
     import pywing.doctor as doctor
 
     monkeypatch.delenv("PYWING_LAUNCHER_BIN", raising=False)
+    if sys.platform == "darwin":
+        host = tmp_path / "pywing_host"
+        host.write_bytes(b"host")
+        monkeypatch.setattr(doctor, "host_exe_path", lambda: host)
+        result = doctor._fastbuild_check()
+        assert result.status == "ok"
+        assert str(host) in result.detail
+        return
+
     monkeypatch.setattr(
         doctor, "packaged_launcher_path", lambda: tmp_path / "pywing-launcher"
     )
     result = doctor._fastbuild_check()
     assert result.status == "ok"
     assert "prebuilt" in result.detail
+
+
+def test_macos_webview_check_uses_host_and_dylib_not_pyobjc(monkeypatch, tmp_path: Path) -> None:
+    import pywing.doctor as doctor
+
+    monkeypatch.setattr(doctor.sys, "platform", "darwin")
+    host = tmp_path / "pywing_host"
+    host.write_bytes(b"host")
+    monkeypatch.setattr(doctor, "host_exe_path", lambda: host)
+
+    real_is_file = Path.is_file
+
+    def fake_is_file(self: Path) -> bool:
+        if self.name == "pywing_native.dylib":
+            return True
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", fake_is_file)
+    result = doctor._platform_webview_check()
+    assert result.status == "ok"
+    assert "PyObjC" not in result.name
+    assert "pyobjc" not in (result.fix or "").lower()
+
+    monkeypatch.setattr(Path, "is_file", lambda self: False)
+    missing = doctor._platform_webview_check()
+    assert missing.status == "fail"
+    assert "pywing_host" in missing.detail
+    assert "build_host.sh" in (missing.fix or "")
 
 
 def test_missing_node_and_npm_are_blocking(monkeypatch) -> None:

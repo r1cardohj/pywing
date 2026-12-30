@@ -126,16 +126,27 @@ def test_cli_dev_no_reload_initial_auto_generation(tmp_path: Path, monkeypatch) 
     target.parent.mkdir(parents=True)
     target.write_text("// stale", encoding="utf-8")
 
+    import sys
+
     called: list[tuple] = []
-    monkeypatch.setattr(runpy, "run_path", lambda *a, **kw: called.append((a, kw)))
-    # Ensure dev server is not used so run_path branch runs directly.
+    if sys.platform in {"win32", "darwin"}:
+        def fake_host_dev(project, *, reload, log=None, on_python_change=None):
+            called.append((project.root, reload))
+
+        monkeypatch.setattr(
+            "pywing.host.launcher.run_native_dev", fake_host_dev
+        )
+    else:
+        monkeypatch.setattr(
+            runpy, "run_path", lambda *a, **kw: called.append((a, kw))
+        )
     (root / "pywing.toml").write_text(
         '[app]\nname = "auto-demo"\nentry = "src-pywing/main.py"\nurl = "pywing://localhost/"\n',
         encoding="utf-8",
     )
     res = CliRunner().invoke(main, ["dev", "--path", str(root), "--no-reload"])
     assert res.exit_code == 0, res.output
-    assert called, "expected entry to run"
+    assert called, "expected host/supervisor to start"
     assert "greet" in target.read_text(encoding="utf-8")
 
 

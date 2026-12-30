@@ -5,7 +5,6 @@
 # directory per artifact name):
 #   <dir>/pywing-launcher-linux-x86_64/pywing-launcher-x86_64
 #   <dir>/pywing-launcher-darwin-arm64/pywing-launcher-arm64
-#   <dir>/pywing-launcher-windows-x86_64/pywing-launcher.exe
 # Or flat files anywhere under <dir> matching those basenames.
 set -euo pipefail
 
@@ -67,7 +66,6 @@ stage_optional() {
 }
 
 stage_required "linux/bin/pywing-launcher-x86_64"
-stage_required "mac/bin/pywing-launcher-arm64"
-stage_required "win/bin/pywing-launcher.exe"
+stage_optional "mac/bin/pywing-launcher-arm64"
 stage_optional "linux/bin/pywing-launcher-arm64"
 stage_optional "mac/bin/pywing-launcher-x86_64"

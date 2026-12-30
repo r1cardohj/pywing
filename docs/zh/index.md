@@ -68,7 +68,7 @@ my-app/
 
 `pyw dev` 默认开启仅监听本地回环地址的自动化桥（其它方式启动可设置 `PYWING_AUTOMATION=1`，`PYWING_AUTOMATION=0` 强制关闭）。`pyw automation snapshot` 把窗口 DOM 输出为 `@e1`、`@e2` 短引用，`click`/`fill`/`press`/`key`/`type`/`text` 按引用操作，`--settle` 等 DOM 稳定后只打印变化的 diff。`eval` 执行 JS 并返回 JSON；`screenshot out.png` 保存 webview 截图（支持 Windows/macOS/Linux）。每次启动使用随机 token，发现文件位于 `~/.pywing/automation/`；打包后的正式应用除非显式开启否则不会监听。完整说明见 `pyw skills get automation`。
 
-在 pytest 中做真实窗口端到端测试可直接用 `from pywing.testing import launch`：`with launch("src-pywing/main.py") as app:` 会在隔离目录启动真实应用并等到 webview 可执行 JS，提供 `fill`/`click`/`key`/`text`/`eval`/`screenshot` 与 `wait_for`/`wait_until` 等待函数；断言失败时自动保存失败截图并在异常 `notes` 中附上最后的 DOM 快照与日志尾部。
+在 pytest 中做真实窗口端到端测试可直接用 `from pywing.testing import launch`：`with launch("src-pywing/main.py") as app:` 会在隔离目录启动真实应用并等待 automation 快照可用，同时支持 WebView 和 Native UI 窗口。`fill`/`click`/`press`/`key`/`type_text`/`text`/`screenshot` 和 `wait_for` 在两种窗口上都可使用；`eval` 和 `wait_until` 仅用于 WebView。Native 选择器支持 `@eN` 引用、`role=...`、`text=...` 或文本标签。断言失败时会自动保存截图，并在异常 `notes` 中附上最后的 UI 快照与日志尾部。Native 项目在 `pywing.toml` 的 `[app]` 下设置 `ui = "native"`。
 
 ## 3. 编写 Python 命令并推送事件
 

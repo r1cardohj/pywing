@@ -6,10 +6,12 @@ import hashlib
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 DEV_DIR_NAME = ".pywing-dev"
 HWND_FILE_NAME = "hwnd"
+RELOAD_FILE_NAME = "reload"
 
 _UI_SUFFIXES = {
     ".html",
@@ -39,6 +41,10 @@ def dev_dir(root: Path) -> Path:
 
 def hwnd_path(root: Path) -> Path:
     return dev_dir(root) / HWND_FILE_NAME
+
+
+def reload_marker_path(root: Path) -> Path:
+    return dev_dir(root) / RELOAD_FILE_NAME
 
 
 def reload_socket_path(root: Path) -> Path:
@@ -95,7 +101,7 @@ def write_hwnd(root: Path, hwnd: int) -> None:
 
 
 def clear_dev_state(root: Path) -> None:
-    for path in (hwnd_path(root), reload_socket_path(root)):
+    for path in (hwnd_path(root), reload_socket_path(root), reload_marker_path(root)):
         if path.exists() or path.is_socket():
             try:
                 path.unlink()
@@ -106,9 +112,20 @@ def clear_dev_state(root: Path) -> None:
 def request_ui_reload(root: Path, *, retries: int = 40, delay_s: float = 0.05) -> bool:
     """Ask the running app to reload its UI through the backend's channel."""
     if sys.platform == "win32":
-        from pywing.platforms.win.dev import request_ui_reload as impl
-
-        return impl(root, retries=retries, delay_s=delay_s)
+        path = hwnd_path(root)
+        for _ in range(max(1, int(retries))):
+            if path.is_file():
+                try:
+                    hwnd = int(path.read_text(encoding="utf-8").strip())
+                except ValueError:
+                    hwnd = 0
+                if hwnd > 0:
+                    marker = reload_marker_path(root)
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.write_text(str(time.time()), encoding="utf-8")
+                    return True
+            time.sleep(delay_s)
+        return False
     if sys.platform == "darwin":
         from pywing.platforms.mac.dev import request_ui_reload as impl
 

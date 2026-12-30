@@ -22,6 +22,7 @@ from pywing.fastbuild.runtime import (
     runtime_python_series,
     runtime_triple,
 )
+from pywing.host.launcher import host_exe_path
 from pywing.platforms.capabilities import NotSupportedError
 from pywing.plugins.config import (
     PluginCompatibilityError,
@@ -236,6 +237,31 @@ def _fastbuild_check() -> CheckResult:
             "Point PYWING_LAUNCHER_BIN at a built launcher, or unset it.",
         )
 
+    if sys.platform == "darwin":
+        host = host_exe_path()
+        if host.is_file():
+            return CheckResult(
+                "fastbuild",
+                "fastbuild / C++ host",
+                "ok",
+                f"ready (C++ host: {host})",
+            )
+        script = Path(__file__).resolve().parents[2] / "scripts" / "build_host.sh"
+        if script.is_file():
+            return CheckResult(
+                "fastbuild",
+                "fastbuild / C++ host",
+                "ok",
+                f"ready (pywing_host built on demand via {script})",
+            )
+        return CheckResult(
+            "fastbuild",
+            "fastbuild / C++ host",
+            "fail",
+            f"pywing_host not found (expected at {host})",
+            "Reinstall a pywing wheel with the macOS C++ host, or run scripts/build_host.sh in a source checkout.",
+        )
+
     prebuilt = packaged_launcher_path()
     if prebuilt is not None:
         return CheckResult(
@@ -446,18 +472,32 @@ def _windows_webview_check() -> CheckResult:
 
 
 def _macos_webview_check() -> CheckResult:
-    try:
-        import WebKit  # type: ignore[import-not-found]  # noqa: F401
-    except ImportError:
+    host = host_exe_path()
+    native_dylib = (
+        Path(__file__).resolve().parent
+        / "platforms"
+        / "mac"
+        / "bin"
+        / "pywing_native.dylib"
+    )
+    missing: list[str] = []
+    if not host.is_file():
+        missing.append(f"missing C++ host {host}")
+    if not native_dylib.is_file():
+        missing.append(f"missing {native_dylib}")
+    if missing:
         return CheckResult(
             "platform-webview",
-            "macOS WebKit (PyObjC)",
+            "macOS C++ host / native library",
             "fail",
-            "pyobjc WebKit framework is not importable",
-            "python -m pip install 'pyobjc-framework-WebKit>=10'",
+            "; ".join(missing),
+            "Build with scripts/build_host.sh and scripts/build_native.sh in a source checkout, or reinstall a pywing wheel that bundles the macOS host and native library.",
         )
     return CheckResult(
-        "platform-webview", "macOS WebKit (PyObjC)", "ok", "WebKit framework available"
+        "platform-webview",
+        "macOS C++ host / native library",
+        "ok",
+        f"C++ host ({host}) and pywing_native.dylib available",
     )
 
 
@@ -664,7 +704,16 @@ def _build_checks(project: PywingProject, fastbuild: CheckResult) -> list[CheckR
             fastbuild.fix,
         )
     ]
-    if project.before_build_command:
+    if project.is_native_ui:
+        checks.append(
+            CheckResult(
+                "build-frontend",
+                "Build: frontend",
+                "ok",
+                "native UI app; frontend build not required",
+            )
+        )
+    elif project.before_build_command:
         npm = shutil.which("npm") or shutil.which("npm.cmd")
         checks.append(
             CheckResult(
@@ -712,7 +761,26 @@ def _build_checks(project: PywingProject, fastbuild: CheckResult) -> list[CheckR
                 else "Reinstall a pywing wheel with the native shim, or build it with scripts/build_native.bat.",
             )
         )
-    elif sys.platform.startswith("linux"):
+    elif sys.platform == "darwin" and project.is_native_ui:
+        native_dylib = (
+            Path(__file__).resolve().parent
+            / "platforms"
+            / "mac"
+            / "bin"
+            / "pywing_native.dylib"
+        )
+        checks.append(
+            CheckResult(
+                "build-native",
+                "Build: native UI (Metal)",
+                "ok" if native_dylib.is_file() else "fail",
+                str(native_dylib) if native_dylib.is_file() else f"missing {native_dylib}",
+                None
+                if native_dylib.is_file()
+                else "Reinstall a pywing wheel with the native UI library, or build it with scripts/build_native.sh.",
+            )
+        )
+    elif sys.platform.startswith("linux") and not project.is_native_ui:
         webview = _linux_webview_check()
         checks.append(
             CheckResult(
@@ -743,6 +811,12 @@ def run_doctor(project_path: Path | None = None) -> list[CheckResult]:
         _platform_webview_check(),
     ]
     project, project_results = _load_project_for_doctor(project_path)
+    if project is not None and project.is_native_ui:
+        results = [
+            item
+            for item in results
+            if item.id not in {"node", "npm", "platform-webview"}
+        ]
     results.extend(project_results)
     if project is not None:
         results.extend(_project_checks(project))

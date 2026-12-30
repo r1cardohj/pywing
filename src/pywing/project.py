@@ -106,15 +106,20 @@ class PywingProject:
     fast_options: FastBuildOptions = field(default_factory=FastBuildOptions)
     bundle_id: str | None = None
     remote_origins: tuple[str, ...] = ()
+    ui: str = "web"
+
+    @property
+    def is_native_ui(self) -> bool:
+        return self.ui == "native"
 
     @property
     def uses_dev_server(self) -> bool:
         """Explicit frontend dev-server mode (``dev_url``/``before_dev_command``)."""
-        return bool(self.dev_url or self.before_dev_command)
+        return not self.is_native_ui and bool(self.dev_url or self.before_dev_command)
 
     @property
     def assets_ready(self) -> bool:
-        return (self.frontend_dist / "index.html").is_file()
+        return self.is_native_ui or (self.frontend_dist / "index.html").is_file()
 
 
 DEFAULT_TOML = """\
@@ -714,6 +719,7 @@ _APP_FIELDS = {
     "width",
     "height",
     "url",
+    "ui",
     "bundle_id",
     "frontend_dir",
     "dev_url",
@@ -833,6 +839,14 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
     name = _require_str(
         app.get("name"), toml_path, "app.name", default=project_root.name
     )
+    ui = _require_str(app.get("ui"), toml_path, "app.ui", default="web").strip().lower()
+    if ui not in ("web", "native"):
+        raise ConfigError(
+            toml_path,
+            "app.ui",
+            f"must be 'web' or 'native', got {ui!r}",
+            hint='Set ui = "web" or ui = "native".',
+        )
     entry_rel = _require_str(
         app.get("entry"),
         toml_path,
@@ -910,11 +924,11 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
         app.get("url"),
         toml_path,
         "app.url",
-        default="pywing://localhost/",
+        default="about:blank" if ui == "native" else "pywing://localhost/",
     )
     from pywing.security import has_url_scheme
 
-    if has_url_scheme(app_url):
+    if ui == "web" and has_url_scheme(app_url):
         try:
             security_policy.require_trusted_url(
                 app_url, what="[app].url", dev=False
@@ -971,6 +985,7 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
         fast_options=_parse_fast_options(project_root, build, toml_path),
         bundle_id=bundle_id,
         remote_origins=remote_origins,
+        ui=ui,
     )
 
 

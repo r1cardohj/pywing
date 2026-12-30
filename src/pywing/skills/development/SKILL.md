@@ -17,7 +17,7 @@ Python (plus a small Windows C++ shim under `native/`); check `src/pywing/app.py
 A scaffolded app has:
 
 - `pywing.toml`: app config. `[app]` (`name`, `entry = "src-pywing/main.py"`,
-  `title`, `width`, `height`, `url`), `[build]` (`dev_url`,
+  `title`, `width`, `height`, `url`, and optional `ui = "web"|"native"`), `[build]` (`dev_url`,
   `before_dev_command = "npm run dev"`, `before_build_command = "npm run build"`,
   `frontend_dist = "dist-frontend"`, `bundle`, `prune_stdlib`, ...), optional
   `[plugins]` and `[ipc]` (`types_out`, `auto_generate`) and `[security]`
@@ -159,10 +159,11 @@ auto-update, check whether a built-in plugin already provides it:
 Run with the project's environment (`uv run ...` or `.venv`):
 
 - `pyw dev` - Vite dev server + Python app with auto-reload on Python changes
-  and HMR on frontend changes; refreshes typed IPC automatically.
+  and HMR on frontend changes; refreshes typed IPC automatically. Projects with
+  `[app] ui = "native"` skip Vite and run/restart only the native Python app.
 - `npm run typecheck` - strict TypeScript check (scaffolded TS template).
 - `pyw types --check` - verify `pywing.ts` matches Python `@command` / events.
-- `pyw build` - builds frontend + packages via fastbuild (`[build].bundle`:
+- `pyw build` - builds frontend (unless `ui = "native"`) + packages via fastbuild (`[build].bundle`:
   `dir`, `zip`, `installer` on Windows, `app`/`dmg`/`zip` on macOS).
   `prune_stdlib` / `prune_pywin32` trim unused stdlib: if dynamic imports break
   the packaged app, add them to `[build].include_stdlib` or set

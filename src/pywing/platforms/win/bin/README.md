@@ -1,11 +1,14 @@
 # Windows native binaries
 
-- `pywing_native.dll` / `WebView2Loader.dll` — WebView2 host shim
-- `pywing-launcher.exe` — fast-bundle launcher (CI-built; no MSVC needed for
-  `pyw build` when this file is present)
+- `pywing_host.exe` — C++ host executable for `pyw dev` and fastbuild bundles;
+  loads CPython dynamically from `--python-home`, `PYWING_HOST_PYTHON_HOME`, or
+  the bundle `runtime/` directory
+- `pywing_native.dll` / `WebView2Loader.dll` — native UI / WebView2 shim used when
+  running `App.run()` directly from a Python interpreter
 
-Rebuild the launcher locally:
+Rebuild locally (MSVC only; no Python headers or libraries needed):
 
 ```bat
-scripts\build_launcher.bat
+scripts\build_native.bat
+scripts\build_host.bat src\pywing\platforms\win\bin\pywing_host.exe
 ```

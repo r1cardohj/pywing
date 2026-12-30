@@ -231,7 +231,12 @@ int run_windows() {
     return 2;
   }
   const fs::path entry = (app_root / to_wide(entry_rel)).lexically_normal();
-  const fs::path python = root / L"runtime" / L"python.exe";
+  const bool console_app = read_conf(root, "console") == "1";
+  fs::path python = root / L"runtime" / L"python.exe";
+  if (!console_app) {
+    const fs::path pythonw = root / L"runtime" / L"pythonw.exe";
+    if (std::filesystem::is_regular_file(pythonw)) python = pythonw;
+  }
   const fs::path bootstrap = resolve_bootstrap(root);
   std::error_code ec;
   if (!fs::is_regular_file(python, ec)) {
@@ -293,7 +298,7 @@ int run_windows() {
   startup.cb = sizeof(startup);
   PROCESS_INFORMATION process{};
   std::wstring mutable_command = command;
-  const DWORD flags = read_conf(root, "console") == "1" ? 0 : CREATE_NO_WINDOW;
+  const DWORD flags = console_app ? 0 : CREATE_NO_WINDOW;
   if (!CreateProcessW(python.c_str(), mutable_command.data(), nullptr, nullptr,
                       FALSE, flags, nullptr, app_root.c_str(), &startup,
                       &process)) {

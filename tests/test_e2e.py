@@ -279,7 +279,7 @@ def test_launch_failure_adds_notes_and_saves_screenshot(tmp_path: Path) -> None:
             raise AssertionError("boom")
 
     notes = "\n".join(getattr(excinfo.value, "__notes__", []))
-    assert "Last DOM snapshot (window=" in notes
+    assert "Last UI snapshot (window=" in notes
     assert "BeforeFailure" in notes
     saved = list(shots.glob("e2e-failure-*.png"))
     assert len(saved) == 1

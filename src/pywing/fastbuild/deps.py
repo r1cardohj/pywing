@@ -31,12 +31,8 @@ from .runtime import LogFn, say
 # out of the bundle unless the app itself declares it. packaging is required at
 # runtime to enforce third-party plugin compatibility declarations.
 RUNTIME_DEPENDENCIES = {
-    "darwin": [
-        "packaging",
-        "pyobjc-framework-Cocoa",
-        "pyobjc-framework-WebKit",
-    ],
-    "win32": ["packaging", "pywin32"],
+    "darwin": ["packaging"],
+    "win32": ["packaging"],
     "linux": ["packaging"],
 }
 

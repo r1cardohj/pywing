@@ -18,6 +18,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
 import uuid
@@ -63,7 +64,7 @@ def _is_loopback_http_url(url: str) -> bool:
 
 
 class E2ESession:
-    """A running app process driven from Python through AutomationPlugin.
+    """A running WebView or Native UI app driven through AutomationPlugin.
 
     Construct via :func:`launch` and use as a context manager (starts in
     ``__enter__`` and closes the app in ``__exit__``), or call ``start()`` /
@@ -204,6 +205,20 @@ class E2ESession:
 
         child_env = dict(os.environ)
         child_env.update(self._env)
+        child_env.setdefault("PYWING_HOST_PYTHON_HOME", str(Path(sys.base_prefix)))
+        paths = sysconfig.get_paths()
+        site_dirs: list[str] = []
+        for key in ("purelib", "platlib"):
+            value = paths.get(key)
+            if value and value not in site_dirs and os.path.isdir(value):
+                site_dirs.append(value)
+        if site_dirs:
+            child_env.setdefault("PYWING_HOST_SITE_PACKAGES", os.pathsep.join(site_dirs))
+        pywing_src = str(Path(__file__).resolve().parents[1])
+        existing_pp = child_env.get("PYTHONPATH", "")
+        child_env["PYTHONPATH"] = (
+            pywing_src if not existing_pp else os.pathsep.join([pywing_src, existing_pp])
+        )
         child_env["PYWING_AUTOMATION"] = "1"
         child_env["PYWING_AUTOMATION_HOME"] = str(runtime_dir)
         child_env.setdefault("PYTHONUNBUFFERED", "1")
@@ -377,6 +392,29 @@ class E2ESession:
     ) -> str:
         return self._action("press", {"selector": selector}, settle=settle, window=window, timeout=timeout)
 
+    def hover(
+        self, selector: str | None = None, *, settle: bool = True, window: int | str | None = None, timeout: float | None = None
+    ) -> str:
+        return self._action("hover", {"selector": selector or ""}, settle=settle, window=window, timeout=timeout)
+
+    def wheel(
+        self, selector: str | None = None, *, dx: float = 0.0, dy: float = -120.0,
+        settle: bool = True, window: int | str | None = None, timeout: float | None = None,
+    ) -> str:
+        return self._action(
+            "wheel", {"selector": selector or "", "dx": dx, "dy": dy},
+            settle=settle, window=window, timeout=timeout,
+        )
+
+    def drag(
+        self, selector: str, *, dx: float = 80.0, dy: float = 0.0,
+        settle: bool = True, window: int | str | None = None, timeout: float | None = None,
+    ) -> str:
+        return self._action(
+            "drag", {"selector": selector, "dx": dx, "dy": dy},
+            settle=settle, window=window, timeout=timeout,
+        )
+
     def fill(
         self, selector: str, value: str, *, settle: bool = True, window: int | str | None = None, timeout: float | None = None
     ) -> str:
@@ -495,7 +533,7 @@ class E2ESession:
             try:
                 tree = self.snapshot(window=target_window)
                 notes.append(
-                    f"Last DOM snapshot (window={target_window}):\n"
+                    f"Last UI snapshot (window={target_window}):\n"
                     + (tree[:3000] or "(empty snapshot)")
                 )
             except Exception as snap_exc:  # noqa: BLE001 — never mask original failure
@@ -543,15 +581,23 @@ class E2ESession:
                 if proc.poll() is None and os.name == "nt":
                     # Graceful WM_CLOSE to native windows so on_shutdown hooks run.
                     try:
-                        import win32gui
+                        import ctypes
 
+                        user32 = ctypes.WinDLL("user32", use_last_error=True)
+                        user32.PostMessageW.argtypes = [
+                            ctypes.c_void_p,
+                            ctypes.c_uint32,
+                            ctypes.c_size_t,
+                            ctypes.c_ssize_t,
+                        ]
+                        user32.PostMessageW.restype = ctypes.c_bool
                         inst = self._instance
                         if inst is not None:
                             wins = send_request(inst, "windows", {}, timeout=2.0) or []
                             for w in wins:
                                 hwnd = int(w.get("id") or 0)
                                 if hwnd:
-                                    win32gui.PostMessage(hwnd, 0x0010, 0, 0)
+                                    user32.PostMessageW(ctypes.c_void_p(hwnd), 0x0010, 0, 0)
                     except Exception:  # noqa: BLE001
                         pass
                 self._wait_or_terminate(proc)
@@ -622,6 +668,13 @@ def launch(
     ``temp_dir`` stays on disk until the caller removes it.
 
     Returns an :class:`E2ESession` for use as ``with launch(...) as app:``.
+
+    Native UI projects work through the same session methods: ``fill``,
+    ``click``, ``press``, ``key``, ``type_text``, ``text``, ``snapshot``,
+    ``wait_for``, ``windows`` and ``screenshot``. Native selectors can be refs,
+    ``role=...``, ``text=...`` or label text. ``eval`` and ``wait_until`` remain
+    WebView-only because they evaluate JavaScript. Native projects should set
+    ``[app] ui = "native"`` so Vite and frontend assets are not required.
     """
     return E2ESession(
         target,

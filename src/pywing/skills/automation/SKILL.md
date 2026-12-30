@@ -1,6 +1,6 @@
 ---
 name: automation
-description: Inspect and drive a running pywing app from the shell - list instances and windows, read the DOM as a compact ref-tagged tree with diffs, click/press controls, fill fields, send keyboard keys, type text, run JS in a window, and capture PNG screenshots (Windows). Use to verify UI behavior or reproduce bugs in a live pywing app.
+description: Inspect and drive a running pywing app from the shell - Web DOM or native UI snapshots with refs and diffs, click/fill/key/type actions, and PNG screenshots. Use to verify UI behavior or reproduce bugs in a live pywing app.
 ---
 
 # pywing automation
@@ -18,6 +18,8 @@ the `pyw automation` commands when testing isolated instances.
 
 The loop is: **snapshot -> act with `--settle` -> read the diff -> act again**.
 Diff lines carry the refs you act on next, so you rarely need a new snapshot.
+The same commands work for WebView windows (DOM snapshots) and native UI windows
+(C++ semantic snapshots); the driver is selected per window automatically.
 
 ```sh
 pyw automation list
@@ -33,6 +35,27 @@ pyw automation screenshot /tmp/app.png
 
 Run the commands with the same Python environment that provides `pyw` when
 `pyw` is not on PATH (`uv run pyw automation ...` or `.venv/Scripts/pyw`).
+
+## Native UI windows
+
+For `NativeView` windows, roles are `group` (Column/Row), `text`, `button`, and
+`textbox`. Actions use native hit-testing, focus, keyboard and text-input
+injection, not DOM events. Use:
+
+- `@eN`: ref from the latest snapshot/diff; stale refs are rejected.
+- `role=button` or `role=textbox`: first matching role.
+- `text=Greet`: label/value substring or exact text.
+- A plain label such as `"Greet"` or `"Enter your name"`.
+
+`click`, `press`, `fill`, `key`, `type` and `text` work on native windows.
+`fill` requires a `textbox`. `eval` is WebView-only and returns an error on native
+windows. Native screenshots capture the rendered Metal surface to PNG on macOS
+and the rendered D3D surface to PNG on Windows.
+
+Projects using native UI declare `ui = "native"` under `[app]` in `pywing.toml`.
+They do not need `frontend_dist/index.html` or a Vite build, and `pyw dev`,
+`pyw doctor` and `pyw build` skip Web frontend checks for them. `pyw dev` still
+enables this automation plugin and restarts Python on source changes.
 
 ## Selecting the app and window
 
@@ -103,7 +126,7 @@ Commands (all support `--window`, `--pid`, `--session`):
 | `key <key>...` | Sends keydown/keyup to focused element (or `--selector <sel>` to focus first): `Enter`, `Escape`, `Tab`, `Shift+Tab`, `Backspace`, `CmdOrCtrl+A`; `key` does not insert text — use `type` for text |
 | `type <text>` | Inserts text at the caret of the focused input/textarea/contenteditable |
 | `text <sel>` | Prints the element's text (or input `.value`; password values omitted) without changing the diff baseline |
-| `eval <expr>` | Runs JS in page context and prints JSON result (`await` supported, e.g. `await window.pywing.runtime.pywingVersion`; bare expressions auto-return, multi-statement code uses explicit `return`) |
+| `eval <expr>` | Runs JS in WebView page context and prints JSON result (`await` supported); not available for native UI windows |
 
 ### Settle and diff
 

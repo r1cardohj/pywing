@@ -231,6 +231,8 @@ class UpdaterPlugin(Plugin):
         self._ui_lock = threading.Lock()
         self._ui_window_id: int | None = None
         self._last_fit: tuple[int, int] | None = None
+        self._native_controller: Any = None
+        self._app_theme = "system"
 
     # ------------------------------------------------------------------ config & prefs
 
@@ -260,6 +262,9 @@ class UpdaterPlugin(Plugin):
         title_obj = getattr(options_obj, "title", None)
         if isinstance(title_obj, str) and title_obj.strip():
             self._app_title = title_obj.strip()
+        theme_obj = getattr(options_obj, "theme", None)
+        if isinstance(theme_obj, str) and theme_obj.strip():
+            self._app_theme = theme_obj.strip().lower()
         self.resolve_version(self._base_dir)
         self._load_prefs()
         self._load_icon_data_url()
@@ -424,6 +429,7 @@ class UpdaterPlugin(Plugin):
     def _emit_state(self) -> dict[str, Any]:
         snapshot = self._public_state()
         emit(UPDATER_EVENT, snapshot)
+        self._push_native_state(snapshot)
         return snapshot
 
     def _set_status(self, **changes: Any) -> dict[str, Any]:
@@ -444,7 +450,16 @@ class UpdaterPlugin(Plugin):
             snapshot = self._public_state()
         self._maybe_fit_window(snapshot)
         emit(UPDATER_EVENT, snapshot)
+        self._push_native_state(snapshot)
         return snapshot
+
+    def _push_native_state(self, snapshot: dict[str, Any]) -> None:
+        ctrl = self._native_controller
+        if ctrl is not None:
+            try:
+                ctrl.apply_snapshot(snapshot)
+            except Exception:  # noqa: BLE001 — native view may be closing
+                pass
 
     def _maybe_fit_window(self, snapshot: dict[str, Any]) -> None:
         with self._ui_lock:
@@ -1033,42 +1048,70 @@ class UpdaterPlugin(Plugin):
         if self._automatic_checks_enabled() and not self._closed:
             self._schedule_auto_check(self._interval_hours * 3600.0)
 
+    def _use_native_window(self) -> bool:
+        return sys.platform in {"win32", "darwin"}
+
     def open_window(self, auto_check: bool = True) -> int:
         from pywing.window_api import get_window
 
         check_flag = bool(auto_check)
         with self._ui_lock:
             existing = self._ui_window_id
-            if existing:
-                try:
-                    get_window().get_info(window=existing)
-                    get_window().focus(window=existing)
-                    if check_flag:
-                        threading.Thread(
-                            target=self.check,
-                            kwargs={"user_initiated": True},
-                            daemon=True,
-                        ).start()
-                    return int(existing)
-                except Exception:  # noqa: BLE001 — closed window; open a fresh one
+        if existing:
+            try:
+                get_window().get_info(window=existing)
+                get_window().focus(window=existing)
+                if check_flag:
+                    threading.Thread(
+                        target=self.check,
+                        kwargs={"user_initiated": True},
+                        daemon=True,
+                    ).start()
+                return int(existing)
+            except Exception:  # noqa: BLE001 — closed window; open a fresh one
+                with self._ui_lock:
                     self._ui_window_id = None
 
-            url = f"{UPDATER_WINDOW_URL}?autocheck={'1' if check_flag else '0'}"
+        if self._use_native_window():
+            from pywing.plugins.updater_native import UpdaterNativeController
+
+            native_ctrl = UpdaterNativeController(self, theme=self._app_theme)
             new_id = int(
                 get_window().open(
+                    label="pywing-updater",
                     title=self._strings["title"],
-                    # Start near the compact status size and auto-fit once
-                    # info/check returns so a large release-notes window does
-                    # not flash and immediately shrink.
                     width=496,
                     height=187,
-                    url=url,
                     resizable=False,
                     icon=self.icon,
+                    content=native_ctrl.native_view(),
                 )
             )
-            self._ui_window_id = new_id
+            with self._ui_lock:
+                native_ctrl.window_id = new_id
+                self._native_controller = native_ctrl
+                self._ui_window_id = new_id
+                self._last_fit = None
+            native_ctrl.start_boot(auto_check=check_flag)
             return new_id
+
+        url = f"{UPDATER_WINDOW_URL}?autocheck={'1' if check_flag else '0'}"
+        new_id = int(
+            get_window().open(
+                title=self._strings["title"],
+                # Start near the compact status size and auto-fit once
+                # info/check returns so a large release-notes window does
+                # not flash and immediately shrink.
+                width=496,
+                height=187,
+                url=url,
+                resizable=False,
+                icon=self.icon,
+            )
+        )
+        with self._ui_lock:
+            self._ui_window_id = new_id
+        return new_id
 
 
 def _ps_quote(value: str) -> str:

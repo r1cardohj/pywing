@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>pywing WebView host</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 32px; background: #f4f7fb; color: #182230; }
+      button, input { font-size: 16px; padding: 8px 12px; margin-right: 8px; }
+    </style>
+  </head>
+  <body>
+    <h1>WebView Host</h1>
+    <input id="name" type="text" placeholder="Name" />
+    <button id="go" type="button">Greet</button>
+    <div id="result">idle</div>
+    <script>
+      const input = document.getElementById('name');
+      const result = document.getElementById('result');
+      const greet = async () => {
+        try {
+          result.textContent = await window.pywing.invoke('greet', { name: input.value });
+        } catch (err) {
+          result.textContent = 'error: ' + String(err && err.message || err);
+        }
+      };
+      document.getElementById('go').addEventListener('click', greet);
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') greet();
+      });
+    </script>
+  </body>
+</html>
