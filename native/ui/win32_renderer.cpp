@@ -100,6 +100,10 @@ PnStatus Win32Renderer::initialize(uint32_t width_px, uint32_t height_px, float 
   hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                            reinterpret_cast<IUnknown**>(dwrite_factory_.GetAddressOf()));
   if (FAILED(hr)) return hr;
+  hr = dwrite_factory_->CreateCustomRenderingParams(
+      2.0f, 0.5f, 1.0f, DWRITE_PIXEL_GEOMETRY_RGB, DWRITE_RENDERING_MODE_DEFAULT,
+      text_rendering_params_.GetAddressOf());
+  if (FAILED(hr)) return hr;
   trace_native("dwrite-factory-ready");
 
   UINT device_flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
@@ -185,13 +189,15 @@ PnStatus Win32Renderer::create_target() {
   if (FAILED(hr)) return hr;
   D2D1_BITMAP_PROPERTIES1 canvas_properties = D2D1::BitmapProperties1(
       D2D1_BITMAP_OPTIONS_TARGET,
-      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
       96.0f * scale_, 96.0f * scale_);
   hr = d2d_context_->CreateBitmap(D2D1::SizeU(width_px_, height_px_), nullptr, 0,
                                   &canvas_properties, canvas_.GetAddressOf());
   if (FAILED(hr)) return hr;
   d2d_context_->SetTarget(canvas_.Get());
   d2d_context_->SetDpi(96.0f * scale_, 96.0f * scale_);
+  d2d_context_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+  d2d_context_->SetTextRenderingParams(text_rendering_params_.Get());
   return PN_OK;
 }
 
@@ -223,7 +229,7 @@ IDWriteTextFormat* Win32Renderer::text_format(float font_size, bool wrap,
   HRESULT hr = dwrite_factory_->CreateTextFormat(
       family_wide.c_str(), nullptr, static_cast<DWRITE_FONT_WEIGHT>(weight),
       DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, key.size_key / 10.0f,
-      L"en-us", format.GetAddressOf());
+      L"zh-CN", format.GetAddressOf());
   if (FAILED(hr)) return nullptr;
   format->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
   if (line_height > 0.0f) {
@@ -499,9 +505,11 @@ void Win32Renderer::draw_text_layout(const std::string& text, const Rect& rect,
                        text.size(), options.spans, color.a, &span_brushes);
   }
   push_clip(rect);
-  d2d_context_->DrawTextLayout(D2D1::Point2F(rect.x, rect.y + origin_y),
-                               entry.layout.Get(), brush_.Get(),
-                               D2D1_DRAW_TEXT_OPTIONS_NONE);
+  float origin_x = std::floor(rect.x * scale_ + 0.5f) / scale_;
+  float draw_y = std::floor((rect.y + origin_y) * scale_ + 0.5f) / scale_;
+  d2d_context_->DrawTextLayout(
+      D2D1::Point2F(origin_x, draw_y), entry.layout.Get(), brush_.Get(),
+      static_cast<D2D1_DRAW_TEXT_OPTIONS>(2));
   pop_clip();
 }
 
@@ -745,6 +753,8 @@ PnStatus Win32Renderer::begin_frame() {
   d2d_context_->SetTarget(canvas_.Get());
   d2d_context_->SetDpi(96.0f * scale_, 96.0f * scale_);
   d2d_context_->SetTransform(D2D1::Matrix3x2F::Identity());
+  d2d_context_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+  d2d_context_->SetTextRenderingParams(text_rendering_params_.Get());
   d2d_context_->BeginDraw();
   return PN_OK;
 }
@@ -765,7 +775,13 @@ void Win32Renderer::fill_rect(const Rect& rect, const Color& color, float radius
 }
 
 void Win32Renderer::push_clip(const Rect& rect) {
-  d2d_context_->PushAxisAlignedClip(d2d_rect(rect), D2D1_ANTIALIAS_MODE_ALIASED);
+  float left = std::floor(rect.x * scale_) / scale_;
+  float top = std::floor(rect.y * scale_) / scale_;
+  float right = std::ceil((rect.x + rect.width) * scale_) / scale_;
+  float bottom = std::ceil((rect.y + rect.height) * scale_) / scale_;
+  d2d_context_->PushAxisAlignedClip(
+      D2D1::RectF(left, top, std::max(left, right), std::max(top, bottom)),
+      D2D1_ANTIALIAS_MODE_ALIASED);
   ++clip_depth_;
 }
 
