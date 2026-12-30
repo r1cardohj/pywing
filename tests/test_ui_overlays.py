@@ -6,7 +6,7 @@ from pywing import Button, Column, Signal, Text
 from pywing.ui import Modal, Select, Toast
 from pywing.ui import protocol as p
 from pywing.ui.builder import UiBuilder
-from pywing.ui.events import KeyEvent
+from pywing.ui.events import KeyEvent, PointerEvent
 from pywing.ui.view import NativeView
 
 
@@ -103,6 +103,34 @@ def test_select_click_and_roles_and_z_order() -> None:
     # Backdrop click closes without selecting.
     assert sel.backdrop.handlers["click"]() is True
     assert sel.open_signal.value is False
+
+
+def test_select_pointer_hover_updates_highlight_and_sticks() -> None:
+    sel = Select(
+        [("a", "Alpha"), ("b", "Beta"), ("c", "禁用项", False), ("d", "Delta")],
+        value="a",
+    )
+    sel.open_dropdown()
+    assert sel.highlight.value == 0
+
+    # Pointer move on option index 3 updates highlight without consuming event.
+    move_ev = PointerEvent(x=50, y=80, button=0, modifiers=0, phase="move")
+    assert sel.option_rows[3].handlers["pointer"](move_ev) is False
+    assert sel.highlight.value == 3
+    assert sel.option_rows[3].bindings[p.PROP_ACTIVE].value is True
+    assert sel.option_rows[0].bindings[p.PROP_ACTIVE].value is False
+
+    # Moving out of options (no further pointer events on rows) leaves last hovered highlighted;
+    # releasing mouse (phase="up") must not clobber highlight either.
+    up_ev = PointerEvent(x=50, y=20, button=1, modifiers=0, phase="up")
+    assert sel.option_rows[3].handlers["pointer"](up_ev) is False
+    assert sel.highlight.value == 3
+
+    # Disabled option does not take highlight; keyboard navigation resumes from last hover.
+    sel.option_rows[2].handlers["pointer"](move_ev)
+    assert sel.highlight.value == 3
+    sel.trigger.handlers["key"](KeyEvent(key=40, modifiers=0))
+    assert sel.highlight.value == 0
 
 
 def test_select_keyboard_navigation_and_modal_escape_passthrough() -> None:
