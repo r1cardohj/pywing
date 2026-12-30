@@ -1988,6 +1988,193 @@ bool test_active_and_hover_highlight_single_item_coalescing() {
   return true;
 }
 
+bool test_overlay_stack_open_order_beats_declaration_order() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(600, 400, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.length_prop(2, kPropWidth, 600);
+  tx.length_prop(2, kPropHeight, 400);
+
+  // Modal B (11) declared BEFORE Modal A (10) in tree; both share z_index 200.
+  for (uint64_t id : {11, 10}) {
+    tx.create(id, kColumn);
+    tx.bool_prop(id, kPropOverlay, true);
+    tx.bool_prop(id, kPropFocusScope, true);
+    tx.bool_prop(id, kPropVisible, false);
+    tx.int_prop(id, kPropZIndex, 200);
+    tx.length_prop(id, kPropWidth, 600);
+    tx.length_prop(id, kPropHeight, 400);
+    tx.mask(id, kEventClick);
+  }
+  tx.create(12, kText);
+  tx.string_prop(12, kPropText, "TITLE_B");
+  tx.length_prop(12, kPropWidth, 200);
+  tx.length_prop(12, kPropHeight, 30);
+  tx.create(13, kText);
+  tx.string_prop(13, kPropText, "TITLE_A");
+  tx.length_prop(13, kPropWidth, 200);
+  tx.length_prop(13, kPropHeight, 30);
+  tx.create(15, kButton);
+  tx.string_prop(15, kPropText, "BTN_IN_A");
+  tx.create(14, kButton);
+  tx.string_prop(14, kPropText, "BTN_IN_B");
+  tx.create(50, kButton);
+  tx.string_prop(50, kPropText, "OUTER_INVOKER");
+  tx.set_root(2);
+  tx.children(2, {50, 11, 10});  // B declared before A
+  tx.children(11, {12, 14});
+  tx.children(10, {13, 15});
+  CHECK(apply_ok(engine, tx));
+
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(engine.focus_node(50, &error) == PN_OK);
+  CHECK(engine.focused_node() == 50);
+
+  // Open A then B: B is last opened, so B must be top despite declaration order.
+  Tx open_a;
+  open_a.bool_prop(10, kPropVisible, true);
+  CHECK(apply_ok(engine, open_a));
+  CHECK(engine.focused_node() == 15);
+  CHECK(engine.focus_node(15, &error) == PN_OK);
+  Tx open_b;
+  open_b.bool_prop(11, kPropVisible, true);
+  CHECK(apply_ok(engine, open_b));
+
+  renderer.drawn_texts.clear();
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  int idx_a = -1, idx_b = -1;
+  for (size_t i = 0; i < renderer.drawn_texts.size(); ++i) {
+    if (renderer.drawn_texts[i] == "TITLE_A") idx_a = static_cast<int>(i);
+    if (renderer.drawn_texts[i] == "TITLE_B") idx_b = static_cast<int>(i);
+  }
+  CHECK(idx_a >= 0 && idx_b > idx_a);
+
+  CHECK(click_at(engine, 40.0f, 300.0f));
+  bool saw_b_click = false, saw_a_click = false;
+  pywing::ui::EventData ev{};
+  while (engine.next_event(&ev)) {
+    if (ev.type == PN_EVENT_CLICK) {
+      if (ev.node == 11) saw_b_click = true;
+      if (ev.node == 10) saw_a_click = true;
+    }
+  }
+  CHECK(saw_b_click && !saw_a_click);
+
+  // Closing B restores focus into A, closing A returns to 15 (or original opener).
+  Tx close_b;
+  close_b.bool_prop(11, kPropVisible, false);
+  CHECK(apply_ok(engine, close_b));
+  CHECK(engine.focused_node() == 15);
+  Tx close_a;
+  close_a.bool_prop(10, kPropVisible, false);
+  CHECK(apply_ok(engine, close_a));
+  CHECK(engine.focused_node() == 50);
+  return true;
+}
+
+bool test_nested_modal_stack_focus_restore_and_esc_isolation() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(600, 400, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.length_prop(2, kPropWidth, 600);
+  tx.length_prop(2, kPropHeight, 400);
+  tx.create(20, kButton);
+  tx.string_prop(20, kPropText, "OUTER_OPENER");
+
+  // Modal A (30) with first focusable 31 and opener button 32.
+  tx.create(30, kColumn);
+  tx.bool_prop(30, kPropOverlay, true);
+  tx.bool_prop(30, kPropFocusScope, true);
+  tx.bool_prop(30, kPropVisible, false);
+  tx.length_prop(30, kPropWidth, 600);
+  tx.length_prop(30, kPropHeight, 400);
+  tx.mask(30, kEventKey);
+  tx.create(31, kButton);
+  tx.string_prop(31, kPropText, "A_FIRST");
+  tx.create(32, kButton);
+  tx.string_prop(32, kPropText, "A_OPENER_OF_B");
+
+  // Modal B (40) declared BEFORE A in tree, with input 41 and button 42.
+  tx.create(40, kColumn);
+  tx.bool_prop(40, kPropOverlay, true);
+  tx.bool_prop(40, kPropFocusScope, true);
+  tx.bool_prop(40, kPropVisible, false);
+  tx.length_prop(40, kPropWidth, 600);
+  tx.length_prop(40, kPropHeight, 400);
+  tx.mask(40, kEventKey);
+  tx.create(41, kTextInput);
+  tx.string_prop(41, kPropText, "b");
+  tx.mask(41, kEventKey);
+  tx.create(42, kButton);
+  tx.string_prop(42, kPropText, "B_OK");
+
+  tx.set_root(2);
+  tx.children(2, {20, 40, 30});
+  tx.children(30, {31, 32});
+  tx.children(40, {41, 42});
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+
+  CHECK(engine.focus_node(20, &error) == PN_OK);
+  Tx open_a;
+  open_a.bool_prop(30, kPropVisible, true);
+  CHECK(apply_ok(engine, open_a));
+  CHECK(engine.focused_node() == 31);
+  CHECK(engine.focus_node(32, &error) == PN_OK);
+  CHECK(engine.focused_node() == 32);
+
+  Tx open_b;
+  open_b.bool_prop(40, kPropVisible, true);
+  CHECK(apply_ok(engine, open_b));
+  CHECK(engine.focused_node() == 41);
+
+  // Focus trap uses topmost scope B even though A is later in tree order.
+  engine.focus_node(20, &error);
+  CHECK(engine.focused_node() == 41 || engine.focused_node() == 42);
+
+  // Escape bubbles only through focused input 41 -> modal B scrim 40, never modal A 30.
+  pywing::ui::EventData ev{};
+  while (engine.next_event(&ev)) {
+  }
+  CHECK(send_key(engine, 27, true));
+  std::vector<pywing::ui::EventData> keys;
+  while (engine.next_event(&ev)) {
+    if (ev.type == PN_EVENT_KEY) keys.push_back(ev);
+  }
+  CHECK(keys.size() == 2);
+  CHECK(keys[0].node == 41 && keys[1].node == 40);
+  CHECK(keys[0].sequence == keys[1].sequence);
+
+  // Close B -> focus returns to exact opener 32 inside A (not A's first focusable 31).
+  Tx close_b;
+  close_b.bool_prop(40, kPropVisible, false);
+  CHECK(apply_ok(engine, close_b));
+  CHECK(engine.focused_node() == 32);
+
+  // Repeat open/close cycle to ensure stack bookkeeping stays intact.
+  CHECK(apply_ok(engine, open_b));
+  CHECK(engine.focused_node() == 41);
+  CHECK(apply_ok(engine, close_b));
+  CHECK(engine.focused_node() == 32);
+
+  // Close A -> focus returns to original outer opener 20 (saved focus not overwritten).
+  Tx close_a;
+  close_a.bool_prop(30, kPropVisible, false);
+  CHECK(apply_ok(engine, close_a));
+  CHECK(engine.focused_node() == 20);
+  return true;
+}
+
 int main() {
   struct Case {
     const char* name;
@@ -2005,6 +2192,10 @@ int main() {
       {"theme_overlay_and_z_order", test_theme_overlay_and_z_order},
       {"nested_overlays_paint_order_and_hit_test",
        test_nested_overlays_paint_order_and_hit_test},
+      {"overlay_stack_open_order_beats_declaration_order",
+       test_overlay_stack_open_order_beats_declaration_order},
+      {"nested_modal_stack_focus_restore_and_esc_isolation",
+       test_nested_modal_stack_focus_restore_and_esc_isolation},
       {"native_hover_background_and_descendant_color_no_python_events",
        test_native_hover_background_and_descendant_color_no_python_events},
       {"active_and_hover_highlight_single_item_coalescing",

@@ -1372,8 +1372,11 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
       add_damage(scroll->bounds);
     }
   }
+  sync_overlay_sequences();
   prune_interaction_state();
-  if (scope_changed || focus_scope_ != 0) sync_focus_scope();
+  if (scope_changed || focus_scope_ != 0 || !focus_scope_stack_.empty()) {
+    sync_focus_scope();
+  }
   if (hovered_ != prev_hover) {
     if (Node* old_node = find(prev_hover)) damage_node(*old_node);
     if (Node* new_node = find(hovered_)) damage_node(*new_node);
@@ -1846,6 +1849,47 @@ void Engine::collect_overlay_roots(Node& node, std::vector<Node*>* out) {
   for (PnNodeId child_id : node.children) {
     if (Node* child = find(child_id)) collect_overlay_roots(*child, out);
   }
+}
+
+void Engine::sync_overlay_sequences() {
+  std::unordered_set<PnNodeId> current_active;
+  std::vector<PnNodeId> visible_order;
+  std::function<void(Node&)> walk = [&](Node& node) {
+    if (!boolean(node, kPropVisible, true)) return;
+    if (node.id != PN_UI_ROOT_ID &&
+        (boolean(node, kPropOverlay, false) ||
+         boolean(node, kPropFocusScope, false))) {
+      visible_order.push_back(node.id);
+      current_active.insert(node.id);
+    }
+    for (PnNodeId child_id : node.children) {
+      if (Node* child = find(child_id)) walk(*child);
+    }
+  };
+  if (Node* root = find(PN_UI_ROOT_ID)) walk(*root);
+  for (PnNodeId id : visible_order) {
+    Node* node = find(id);
+    if (!node) continue;
+    if (!active_overlay_ids_.count(id) || node->overlay_seq == 0) {
+      node->overlay_seq = next_overlay_seq_++;
+    }
+  }
+  active_overlay_ids_.swap(current_active);
+}
+
+std::vector<Node*> Engine::ordered_overlays() {
+  sync_overlay_sequences();
+  std::vector<Node*> overlays;
+  if (Node* tree_root = find(PN_UI_ROOT_ID)) {
+    collect_overlay_roots(*tree_root, &overlays);
+  }
+  std::stable_sort(overlays.begin(), overlays.end(), [](const Node* a, const Node* b) {
+    int za = static_cast<int>(number(*a, kPropZIndex, 0));
+    int zb = static_cast<int>(number(*b, kPropZIndex, 0));
+    if (za != zb) return za < zb;
+    return a->overlay_seq < b->overlay_seq;
+  });
+  return overlays;
 }
 
 std::vector<Node*> Engine::ordered_children(Node& node, bool descending) {
@@ -2815,14 +2859,8 @@ PnStatus Engine::frame(PnUiFrameResult* result, PnUiError* error,
   if (root_child_) {
     if (Node* root = find(root_child_)) paint(*root, partial ? paint_clip : screen, false);
   }
-  if (Node* tree_root = find(PN_UI_ROOT_ID)) {
-    std::vector<Node*> overlays;
-    collect_overlay_roots(*tree_root, &overlays);
-    std::stable_sort(overlays.begin(), overlays.end(), [](const Node* a, const Node* b) {
-      return static_cast<int>(number(*a, kPropZIndex, 0)) <
-             static_cast<int>(number(*b, kPropZIndex, 0));
-    });
-    for (Node* overlay : overlays) paint(*overlay, partial ? paint_clip : screen, true);
+  for (Node* overlay : ordered_overlays()) {
+    paint(*overlay, partial ? paint_clip : screen, true);
   }
   if (partial) renderer_->pop_clip();
   status = renderer_->end_frame();
@@ -3019,65 +3057,88 @@ bool Engine::in_subtree(PnNodeId node_id, PnNodeId ancestor_id) const {
 }
 
 Node* Engine::active_focus_scope() {
-  std::vector<Node*> scopes;
+  sync_overlay_sequences();
+  Node* best = nullptr;
   std::function<void(Node*)> walk = [&](Node* node) {
     if (!node || !boolean(*node, kPropVisible, true)) return;
     if (node->id != PN_UI_ROOT_ID && boolean(*node, kPropFocusScope, false)) {
-      scopes.push_back(node);
+      if (!best) {
+        best = node;
+      } else {
+        int zb = static_cast<int>(number(*best, kPropZIndex, 0));
+        int zn = static_cast<int>(number(*node, kPropZIndex, 0));
+        if (zn > zb || (zn == zb && node->overlay_seq >= best->overlay_seq)) {
+          best = node;
+        }
+      }
     }
     for (Node* child : ordered_children(*node)) walk(child);
   };
   if (Node* root = find(PN_UI_ROOT_ID)) walk(root);
-  return scopes.empty() ? nullptr : scopes.back();
+  return best;
 }
 
 void Engine::sync_focus_scope() {
-  Node* scope = active_focus_scope();
-  PnNodeId next_scope = scope ? scope->id : 0;
-  if (next_scope != focus_scope_) {
-    PnNodeId old_scope = focus_scope_;
-    focus_scope_ = next_scope;
-    PnNodeId saved = 0;
-    if (old_scope != 0) {
-      auto it = scope_saved_focus_.find(old_scope);
-      if (it != scope_saved_focus_.end()) {
-        saved = it->second;
-        scope_saved_focus_.erase(it);
-      }
-    }
-    if (next_scope != 0) {
-      if (!scope_saved_focus_.count(next_scope)) {
-        scope_saved_focus_[next_scope] = focused_;
-      }
-      if (!in_subtree(focused_, next_scope)) {
-        std::vector<PnNodeId> focusables;
-        collect_focusable(next_scope, &focusables);
-        PnNodeId pick = next_scope;
-        for (PnNodeId id : focusables) {
-          if (id != next_scope) {
-            pick = id;
-            break;
-          }
-        }
-        set_focus(pick);
-      }
-    } else if (saved && is_focusable(find(saved))) {
-      set_focus(saved);
-    } else if (focused_ && !is_focusable(find(focused_))) {
-      set_focus(0);
-    }
-  }
-  if (focus_scope_ != 0 && !in_subtree(focused_, focus_scope_)) {
+  auto focus_into_scope = [&](Node* target_scope) {
     std::vector<PnNodeId> focusables;
-    collect_focusable(focus_scope_, &focusables);
-    PnNodeId pick = focus_scope_;
+    collect_focusable(target_scope->id, &focusables);
+    PnNodeId pick = target_scope->id;
     for (PnNodeId id : focusables) {
-      if (id != focus_scope_) {
+      if (id != target_scope->id) {
         pick = id;
         break;
       }
     }
     set_focus(pick);
+  };
+
+  Node* scope = active_focus_scope();
+  PnNodeId next_scope = scope ? scope->id : 0;
+  if (next_scope != focus_scope_) {
+    PnNodeId restore_focus = 0;
+    bool have_restore = false;
+    int existing_index = -1;
+    if (next_scope != 0) {
+      for (int i = static_cast<int>(focus_scope_stack_.size()) - 1; i >= 0; --i) {
+        if (focus_scope_stack_[i].first == next_scope) {
+          existing_index = i;
+          break;
+        }
+      }
+    }
+
+    if (next_scope == 0) {
+      while (!focus_scope_stack_.empty()) {
+        restore_focus = focus_scope_stack_.back().second;
+        have_restore = true;
+        focus_scope_stack_.pop_back();
+      }
+    } else if (existing_index >= 0) {
+      while (static_cast<int>(focus_scope_stack_.size()) > existing_index + 1) {
+        restore_focus = focus_scope_stack_.back().second;
+        have_restore = true;
+        focus_scope_stack_.pop_back();
+      }
+    } else {
+      focus_scope_stack_.emplace_back(next_scope, focused_);
+    }
+    focus_scope_ = next_scope;
+
+    if (next_scope != 0) {
+      if (have_restore && restore_focus && is_focusable(find(restore_focus)) &&
+          in_subtree(restore_focus, next_scope)) {
+        set_focus(restore_focus);
+      } else if (!in_subtree(focused_, next_scope)) {
+        focus_into_scope(scope);
+      }
+    } else if (have_restore && restore_focus && is_focusable(find(restore_focus))) {
+      set_focus(restore_focus);
+    } else if (focused_ && !is_focusable(find(focused_))) {
+      set_focus(0);
+    }
+  }
+  if (focus_scope_ != 0 && !in_subtree(focused_, focus_scope_)) {
+    if (Node* active = find(focus_scope_)) focus_into_scope(active);
   }
 }
 
@@ -3469,16 +3530,9 @@ Node* Engine::hit_test(Node& node, float x, float y, const Rect& clip,
 Node* Engine::hit_test(float x, float y) {
   Node* root = find(root_child_);
   Rect bounds{0, 0, width_px_ / scale_, height_px_ / scale_};
-  if (Node* tree_root = find(PN_UI_ROOT_ID)) {
-    std::vector<Node*> overlays;
-    collect_overlay_roots(*tree_root, &overlays);
-    std::stable_sort(overlays.begin(), overlays.end(), [](const Node* a, const Node* b) {
-      return static_cast<int>(number(*a, kPropZIndex, 0)) <
-             static_cast<int>(number(*b, kPropZIndex, 0));
-    });
-    for (auto it = overlays.rbegin(); it != overlays.rend(); ++it) {
-      if (Node* hit = hit_test(**it, x, y, bounds, true)) return hit;
-    }
+  std::vector<Node*> overlays = ordered_overlays();
+  for (auto it = overlays.rbegin(); it != overlays.rend(); ++it) {
+    if (Node* hit = hit_test(**it, x, y, bounds, true)) return hit;
   }
   return root ? hit_test(*root, x, y, bounds, false) : nullptr;
 }
@@ -3536,12 +3590,9 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
     }
     Rect screen{0, 0, width_px_ / scale_, height_px_ / scale_};
     bool scrolled = false;
-    if (Node* tree_root = find(PN_UI_ROOT_ID)) {
-      std::vector<Node*> overlays;
-      collect_overlay_roots(*tree_root, &overlays);
-      for (auto it = overlays.rbegin(); it != overlays.rend() && !scrolled; ++it) {
-        scrolled = scroll_wheel(**it, event->x, event->y, screen, dx, dy, true);
-      }
+    std::vector<Node*> overlays = ordered_overlays();
+    for (auto it = overlays.rbegin(); it != overlays.rend() && !scrolled; ++it) {
+      scrolled = scroll_wheel(**it, event->x, event->y, screen, dx, dy, true);
     }
     if (!scrolled) {
       if (Node* root_node = find(root_child_)) {
@@ -3614,8 +3665,7 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       bool vertical = true;
       Rect thumb, inner;
       Node* bar_node = nullptr;
-      std::vector<Node*> overlays;
-      collect_overlay_roots(*find(PN_UI_ROOT_ID), &overlays);
+      std::vector<Node*> overlays = ordered_overlays();
       for (auto it = overlays.rbegin(); it != overlays.rend() && !bar_node; ++it) {
         bar_node = scrollbar_hit(**it, event->x, event->y, bounds, &vertical,
                                   &thumb, &inner, true);
