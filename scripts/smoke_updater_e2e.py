@@ -45,6 +45,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import traceback
 from pathlib import Path
 
 from pywing import App, get_window
@@ -54,11 +55,15 @@ HERE = Path(__file__).resolve()
 ROOT = resolve_app_root(HERE)
 
 
+_LOG_LOCK = threading.Lock()
+
+
 def _log(msg: str) -> None:
     path = os.environ.get("E2E_LOG")
     if path:
-        with open(path, "a", encoding="utf-8") as fh:
+        with _LOG_LOCK, open(path, "a", encoding="utf-8") as fh:
             fh.write(msg + "\n")
+            fh.flush()
 
 
 def _version() -> str:
@@ -81,12 +86,24 @@ def main() -> None:
         _log("page_info_ipc")
         return orig_info()
 
+    _check_state = {"spy_hits": 0}
+
     def check_spy(user_initiated: bool = True):
+        _check_state["spy_hits"] += 1
         _log(f"page_check_ipc:{user_initiated}")
         return orig_check(user_initiated=user_initiated)
 
+    orig_fetch = u._fetch_manifest
+
+    def fetch_spy(url: str):
+        if _check_state["spy_hits"] == 0:
+            frames = [f"{f.name}:{f.lineno}" for f in traceback.extract_stack(limit=12)[:-1]]
+            _log("check_bypass:" + "|".join(reversed(frames)))
+        return orig_fetch(url)
+
     u.info = info_spy
     u.check = check_spy
+    u._fetch_manifest = fetch_spy
     _log(f"startup:{ver}:{os.getpid()}")
 
     if ver == "1.0.0" and os.environ.get("PYWING_UPD_E2E_AUTO_INSTALL") == "1":
