@@ -459,6 +459,7 @@ Or in Python: `App(plugins=[dialogs(), clipboard(), ...])` using factories from 
 | `single_instance` | via `listen` / Python options | Focuses the existing window on second launch and emits `"second-instance"` with `{ args: string[], cwd: string }`. Custom Python callback: `App(plugins=[single_instance(on_second_instance=cb)])` (`from pywing.plugins.single_instance import single_instance`). |
 | `fs` (Experimental) | `fs` (also `plugins.fs`) | Opt-in sandboxed UTF-8 file access; disabled by default and requires configured `roots`. See below. |
 | `updater` (Experimental) | `updater` (also `plugins.updater`) | Signed auto-update with a built-in Sparkle-style update window: `updater.openWindow()` or `updater.check()`, download, skip version, and in-place upgrade + relaunch (Windows Inno / macOS `.app` zip). See below. |
+| `sqlite` | `invoke("plugin:sqlite\|query")` etc., or Python `from pywing.plugins.sqlite import sqlite` | Optional stdlib SQLite database (parameterized `query`/`query_one`/`execute`/`execute_script` commands plus `transaction()` in Python). Stores under `user_data_dir(app_id)` unless `path` is given; bundles `sqlite3` only when enabled. |
 
 Namespace helpers: `plugins.list()` → enabled plugin names; `plugins.isAvailable(name)` (also exported standalone as `listPlugins()`, `isPluginAvailable()`, and `plugins.dialogs` etc. are the same objects).
 
@@ -767,7 +768,7 @@ mockInvoke(async (cmd, args) => {
 | --- | --- |
 | `[app]` | `name`, `entry` (`src-pywing/main.py`), `title`, `width`, `height`, `url`, `frontend_dir` |
 | `[security]` | `remote_origins` — list of https origins allowed to load and call IPC (empty by default) |
-| `[plugins]` | `dialogs = true`, `clipboard = true`, `notifications = true`, `single_instance = true`, `global_shortcut = true`; or `[plugins.fs]` with `roots = [...]` and permission options; or `[plugins.updater]` with `public_key`, `url`, `channel`, `version`, `app_id`, `app_name`, `icon`, `auto_check`, `language` (Experimental, see above); or `[plugins.<name>]` with `factory = "module:attr"` plus factory options |
+| `[plugins]` | `dialogs = true`, `clipboard = true`, `notifications = true`, `single_instance = true`, `global_shortcut = true`; or `[plugins.fs]` with `roots = [...]` and permission options; or `[plugins.updater]` with `public_key`, `url`, `channel`, `version`, `app_id`, `app_name`, `icon`, `auto_check`, `language` (Experimental, see above); or `[plugins.sqlite]` with optional `path`, `app_id`, `filename`, `foreign_keys`, `wal` (bundles stdlib `sqlite3` only when enabled); or `[plugins.<name>]` with `factory = "module:attr"` plus factory options |
 | `[ipc]` | `types_out` — output path for `pyw types` relative to project root (default `src/generated/pywing.ts`); `auto_generate` (bool) — override auto-generation in `pyw dev` / `pyw build` (default: on when output file exists) |
 | `[build]` | `output` (`dist`), `frontend_dir` (`src`), `frontend_dist` (`dist-frontend`), `dev_url`, `before_dev_command`, `before_build_command`, `bundle` (`dir`/`zip`/`app`/`dmg`/`installer`), `files` (glob patterns, `!` excludes), `extra_resources` (string path or `{ source, destination }`), `include_packages`, `exclude_packages`, `icon`, `publisher` |
 

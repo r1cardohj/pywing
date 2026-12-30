@@ -454,6 +454,7 @@ global_shortcut = true
 | `single_instance` | 用 `listen` 监听 | 二次启动时聚焦已有窗口并触发 `"second-instance"` 事件，payload 为 `{ args: string[], cwd: string }`。自定义 Python 回调：`App(plugins=[single_instance(on_second_instance=cb)])`。 |
 | `fs`（Experimental） | `fs`（也可 `plugins.fs`） | 可选启用的沙箱文件读写，默认关闭且必须配置 `roots`，见下节。 |
 | `updater`（Experimental） | `updater`（也可 `plugins.updater`） | 签名自动更新与内置 Sparkle 风格更新窗口：`updater.openWindow()` 或 `updater.check()`，支持检查、下载、跳过版本、原地升级与重启（Windows Inno / macOS `.app` zip），见下节。 |
+| `sqlite` | `invoke("plugin:sqlite\|query")` 等，或 Python `from pywing.plugins.sqlite import sqlite` | 可选启用的标准库 SQLite 插件（支持参数化 `query`/`query_one`/`execute`/`execute_script` 命令与 Python 侧 `transaction()`）。默认落在 `user_data_dir(app_id)` 下，仅在配置启用时才把 `sqlite3` 打入产物。 |
 
 辅助函数：`plugins.list()` / `listPlugins()` 返回已启用插件名列表，`plugins.isAvailable(name)` / `isPluginAvailable(name)` 判断插件是否可用；`plugins.dialogs` 等属性与单独导入的 `dialogs` 是同一个对象。
 

@@ -1,0 +1,19 @@
+[app]
+name = "pywing-native-polls"
+ui = "native"
+entry = "src-pywing/main.py"
+title = "Pywing Polls — Django 投票教程原生版"
+width = 980
+height = 700
+
+[build]
+output = "dist"
+frontend_dir = "src"
+frontend_dist = "src"
+prune_stdlib = true
+
+[plugins.sqlite]
+app_id = "com.pywing.polls"
+filename = "polls.db"
+foreign_keys = true
+wal = true
