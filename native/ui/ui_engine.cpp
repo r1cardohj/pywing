@@ -1690,12 +1690,23 @@ void Engine::arrange(Node& node, const Rect& bounds) {
   }
 
   if (!horizontal && !lines.empty()) {
-    bool any_auto_main = length(node, kPropHeight).kind == 0;
+    auto subtree_has_wrap_text = [&](auto&& self, const Node& n) -> bool {
+      if ((n.kind == kText || n.kind == kRichText) &&
+          boolean(n, kPropTextWrap, false)) return true;
+      for (PnNodeId child_id : n.children) {
+        if (Node* child = find(child_id)) {
+          if (self(self, *child)) return true;
+        }
+      }
+      return false;
+    };
+    bool adjusted_main = false;
     for (size_t line_index = 0; line_index < lines.size(); ++line_index) {
       auto& line = lines[line_index];
       float line_cross = line_crosses[line_index];
       for (FlexItem& item : line) {
-        if (length(*item.node, kPropHeight).kind != 0) continue;
+        if (length(*item.node, kPropHeight).kind != 0 ||
+            !subtree_has_wrap_text(subtree_has_wrap_text, *item.node)) continue;
         Length cross_length = length(*item.node, kPropWidth);
         uint32_t self_align = enumeration(*item.node, kPropAlignSelf, kAlignAuto);
         uint32_t eff_align = self_align == kAlignAuto ? align : self_align;
@@ -1710,11 +1721,15 @@ void Engine::arrange(Node& node, const Rect& bounds) {
                                    inner_cross, kPropMinWidth, kPropMaxWidth);
         }
         Size remeasured = measure(*item.node, std::max(1.0f, cross_w), inner_main);
-        item.main = constrain_size(*item.node, remeasured.height, inner_main,
-                                   kPropMinHeight, kPropMaxHeight);
+        float new_main = constrain_size(*item.node, remeasured.height, inner_main,
+                                        kPropMinHeight, kPropMaxHeight);
+        if (std::abs(new_main - item.main) > 0.01f) {
+          item.main = new_main;
+          adjusted_main = true;
+        }
       }
     }
-    if (any_auto_main) {
+    if (adjusted_main && length(node, kPropHeight).kind == 0) {
       float total_main = 0;
       for (size_t line_index = 0; line_index < lines.size(); ++line_index) {
         const auto& line = lines[line_index];
@@ -1730,8 +1745,8 @@ void Engine::arrange(Node& node, const Rect& bounds) {
         add_damage(node.bounds);
         node.bounds.height = std::max(0.0f, corrected_h);
         add_damage(node.bounds);
+        node.measured.height = node.bounds.height;
       }
-      node.measured.height = node.bounds.height;
     }
   }
 
