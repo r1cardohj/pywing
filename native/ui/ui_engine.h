@@ -61,12 +61,23 @@ struct TextSnapshot {
   size_t anchor = 0;
 };
 
+struct PropertyTransition {
+  bool active = false;
+  bool pending_start = false;
+  Value from;
+  Value to;
+  Value current;
+  uint64_t start_ns = 0;
+  uint64_t duration_ns = 0;
+};
+
 struct Node {
   PnNodeId id = 0;
   uint32_t kind = 0;
   PnNodeId parent = 0;
   std::vector<PnNodeId> children;
   std::unordered_map<uint32_t, Value> properties;
+  std::unordered_map<uint32_t, PropertyTransition> transitions;
   uint32_t event_mask = 0;
   size_t caret = 0;
   size_t anchor = 0;
@@ -237,6 +248,8 @@ class Engine {
   bool is_visible_in_tree(const Node* node) const;
   void update_progress_animations(uint64_t now_ns);
   bool has_active_progress_frame() const;
+  void update_transitions(uint64_t now_ns);
+  bool has_active_transitions() const;
   std::vector<Node*> ordered_children(Node& node, bool descending = false);
   void arrange_overlays(Node& node);
   void collect_overlay_roots(Node& node, std::vector<Node*>* out);
@@ -308,6 +321,7 @@ class Engine {
   bool paint_dirty_ = true;
   bool full_damage_ = true;
   std::vector<Rect> damage_;
+  std::vector<PnNodeId> transition_layout_dirty_nodes_;
   bool window_focused_ = true;
   PnNodeId hovered_ = 0;
   PnNodeId pressed_ = 0;

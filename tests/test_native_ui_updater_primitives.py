@@ -133,6 +133,21 @@ def test_text_and_button_extended_props() -> None:
     assert row.properties[p.PROP_SHADOW] is True
 
 
+def test_transition_duration_property() -> None:
+    assert p.PROP_TRANSITION == 0x0120
+    assert p.PROP_TRANSITION not in ui.Button("plain").properties
+    for element in (
+        ui.Column(transition=180),
+        ui.Button("b", transition=120.5),
+        ui.TextInput("x", transition=90),
+        ui.Text("t", transition=200),
+        ui.Image("a.png", transition=150),
+        ui.ProgressBar(0.5, transition=160),
+    ):
+        assert p.PROP_TRANSITION in element.properties
+        assert element.properties[p.PROP_TRANSITION] > 0
+
+
 def test_image_rich_text_progress_serialization() -> None:
     src = Signal("a.png")
     img = ui.Image(src, width=96, height="50%", radius=8, margin=4, max_width=120)

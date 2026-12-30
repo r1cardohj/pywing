@@ -71,6 +71,7 @@ constexpr uint32_t kPropHoverFactor = 0x011C;
 constexpr uint32_t kPropPressedFactor = 0x011D;
 constexpr uint32_t kPropDisabledOpacity = 0x011E;
 constexpr uint32_t kPropFocusOutlineOffset = 0x011F;
+constexpr uint32_t kPropTransition = 0x0120;
 constexpr uint32_t kPropColor = 0x0200;
 constexpr uint32_t kPropBackground = 0x0201;
 constexpr uint32_t kPropRadius = 0x0202;
@@ -267,7 +268,16 @@ const Value* property(const Node& node, uint32_t id) {
   return it == node.properties.end() ? nullptr : &it->second;
 }
 
+const Value* transition_value(const Node& node, uint32_t id) {
+  auto it = node.transitions.find(id);
+  if (it == node.transitions.end() || !it->second.active) return nullptr;
+  return &it->second.current;
+}
+
 double number(const Node& node, uint32_t id, double fallback) {
+  if (const Value* tv = transition_value(node, id)) {
+    if (tv->type == PN_VALUE_FLOAT64) return tv->number;
+  }
   const Value* value = property(node, id);
   if (!value) return fallback;
   if (value->type == PN_VALUE_FLOAT64) return value->number;
@@ -368,11 +378,17 @@ std::string text(const Node& node) {
 }
 
 Color color(const Node& node, uint32_t id, Color fallback) {
+  if (const Value* tv = transition_value(node, id)) {
+    if (tv->type == PN_VALUE_COLOR) return tv->color;
+  }
   const Value* value = property(node, id);
   return value && value->type == PN_VALUE_COLOR ? value->color : fallback;
 }
 
 Length length(const Node& node, uint32_t id) {
+  if (const Value* tv = transition_value(node, id)) {
+    if (tv->type == PN_VALUE_LENGTH) return tv->length;
+  }
   const Value* value = property(node, id);
   return value && value->type == PN_VALUE_LENGTH ? value->length : Length{};
 }
@@ -562,7 +578,43 @@ bool property_non_visual(uint32_t prop) {
   return prop == kPropFocusable || prop == kPropReadOnly ||
          prop == kPropFocusScope || prop == kPropCursor || prop == kPropRole ||
          prop == kPropChecked || prop == kPropExpanded || prop == kPropSelected ||
-         prop == kPropNumericValue || prop == kPropOverscan;
+         prop == kPropNumericValue || prop == kPropOverscan ||
+         prop == kPropTransition;
+}
+
+double value_as_number(const Value& value) {
+  if (value.type == PN_VALUE_FLOAT64) return value.number;
+  if (value.type == PN_VALUE_INT32) return static_cast<double>(value.int32_value);
+  if (value.type == PN_VALUE_ENUM) return static_cast<double>(value.enum_value);
+  return 0.0;
+}
+
+bool is_transitionable_prop_candidate(uint32_t prop) {
+  return prop == kPropColor || prop == kPropBackground ||
+         prop == kPropBorderColor || prop == kPropProgressTrack ||
+         prop == kPropProgressFill || prop == kPropOpacity ||
+         prop == kPropRadius || prop == kPropBorderWidth || prop == kPropX ||
+         prop == kPropY || prop == kPropWidth || prop == kPropHeight;
+}
+
+bool is_transitionable_value(uint32_t prop, const Value& from, const Value& to) {
+  if (to.type == PN_VALUE_COLOR) {
+    return from.type == PN_VALUE_COLOR &&
+           (prop == kPropColor || prop == kPropBackground ||
+            prop == kPropBorderColor || prop == kPropProgressTrack ||
+            prop == kPropProgressFill);
+  }
+  if (to.type == PN_VALUE_LENGTH) {
+    return from.type == PN_VALUE_LENGTH &&
+           (prop == kPropWidth || prop == kPropHeight) &&
+           from.length.kind == to.length.kind &&
+           (to.length.kind == 1 || to.length.kind == 2);
+  }
+  bool from_num = from.type == PN_VALUE_FLOAT64 || from.type == PN_VALUE_INT32;
+  bool to_num = to.type == PN_VALUE_FLOAT64 || to.type == PN_VALUE_INT32;
+  if (!from_num || !to_num) return false;
+  return prop == kPropOpacity || prop == kPropRadius ||
+         prop == kPropBorderWidth || prop == kPropX || prop == kPropY;
 }
 
 uint64_t steady_now_ms() {
@@ -1198,6 +1250,28 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
         continue;
       }
 
+      if (is_transitionable_prop_candidate(op.property)) {
+        double duration_ms = number(*target, kPropTransition, 0.0);
+        auto existing = target->transitions.find(op.property);
+        if (duration_ms > 0.0 && current &&
+            is_transitionable_value(op.property, *current, op.value)) {
+          Value from_value = (existing != target->transitions.end() &&
+                              existing->second.active)
+                                 ? existing->second.current
+                                 : *current;
+          PropertyTransition& tr = target->transitions[op.property];
+          double duration_ns =
+              std::clamp(duration_ms, 1.0, 60000.0) * 1000000.0;
+          tr.active = true;
+          tr.pending_start = true;
+          tr.from = from_value;
+          tr.to = op.value;
+          tr.current = from_value;
+          tr.duration_ns = static_cast<uint64_t>(duration_ns);
+        } else if (existing != target->transitions.end()) {
+          existing->second.active = false;
+        }
+      }
       if (op.property == kPropText && target->kind == kTextInput) {
         if (op.value.type != PN_VALUE_STRING) continue;
         std::string old_text = text(*target);
@@ -1246,6 +1320,7 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
       auto it = target->properties.find(op.property);
       if (it == target->properties.end()) continue;
       target->properties.erase(it);
+      target->transitions.erase(op.property);
       if (op.property == kPropProgress && target->kind == kProgress) {
         target->progress_seeded = false;
         target->progress_anim_pending = false;
@@ -2560,11 +2635,122 @@ bool Engine::has_active_progress_frame() const {
   return false;
 }
 
+void Engine::update_transitions(uint64_t now_ns) {
+  for (auto& [id, node] : nodes_) {
+    (void)id;
+    if (node.transitions.empty()) continue;
+    bool layout_touched = false;
+    for (auto& [prop, tr] : node.transitions) {
+      if (!tr.active) continue;
+      if (tr.pending_start) {
+        tr.start_ns = now_ns;
+        tr.pending_start = false;
+      }
+      double elapsed = now_ns > tr.start_ns
+                           ? static_cast<double>(now_ns - tr.start_ns)
+                           : 0.0;
+      double t = tr.duration_ns > 0
+                     ? std::clamp(elapsed / static_cast<double>(tr.duration_ns),
+                                  0.0, 1.0)
+                     : 1.0;
+      double inv = 1.0 - t;
+      double ease = 1.0 - inv * inv * inv;
+      if (tr.to.type == PN_VALUE_COLOR) {
+        const Color& from_c = tr.from.color;
+        const Color& to_c = tr.to.color;
+        double a = from_c.a + (to_c.a - from_c.a) * ease;
+        double r = from_c.r * from_c.a +
+                   (to_c.r * to_c.a - from_c.r * from_c.a) * ease;
+        double g = from_c.g * from_c.a +
+                   (to_c.g * to_c.a - from_c.g * from_c.a) * ease;
+        double b = from_c.b * from_c.a +
+                   (to_c.b * to_c.a - from_c.b * from_c.a) * ease;
+        if (a > 1e-6) {
+          r /= a;
+          g /= a;
+          b /= a;
+        } else {
+          r = to_c.r;
+          g = to_c.g;
+          b = to_c.b;
+        }
+        tr.current.type = PN_VALUE_COLOR;
+        tr.current.color = Color{
+            static_cast<float>(std::clamp(r, 0.0, 1.0)),
+            static_cast<float>(std::clamp(g, 0.0, 1.0)),
+            static_cast<float>(std::clamp(b, 0.0, 1.0)),
+            static_cast<float>(std::clamp(a, 0.0, 1.0))};
+      } else if (tr.to.type == PN_VALUE_LENGTH) {
+        tr.current.type = PN_VALUE_LENGTH;
+        tr.current.length = Length{
+            tr.to.length.kind,
+            static_cast<float>(tr.from.length.value +
+                               (tr.to.length.value - tr.from.length.value) *
+                                   ease)};
+      } else {
+        double from_n = value_as_number(tr.from);
+        double to_n = value_as_number(tr.to);
+        tr.current.type = PN_VALUE_FLOAT64;
+        tr.current.number = from_n + (to_n - from_n) * ease;
+        if (prop == kPropOpacity) {
+          tr.current.number = std::clamp(tr.current.number, 0.0, 1.0);
+        }
+      }
+      if (t >= 1.0) {
+        tr.active = false;
+        tr.current = tr.to;
+      }
+      if (is_visible_in_tree(&node)) {
+        if (property_layout_affecting(prop)) {
+          layout_touched = true;
+        } else {
+          damage_node(node);
+        }
+      }
+    }
+    if (layout_touched) {
+      mark_subtree_layout_dirty(node);
+      if (is_visible_in_tree(&node)) {
+        damage_node(node);
+        if (Node* parent = find(node.parent)) add_damage(parent->bounds);
+        transition_layout_dirty_nodes_.push_back(node.id);
+      }
+    }
+  }
+}
+
+bool Engine::has_active_transitions() const {
+  for (const auto& [id, node] : nodes_) {
+    (void)id;
+    if (node.transitions.empty()) continue;
+    bool any_active = false;
+    for (const auto& [prop, tr] : node.transitions) {
+      (void)prop;
+      if (tr.active) {
+        any_active = true;
+        break;
+      }
+    }
+    if (any_active && is_visible_in_tree(&node)) return true;
+  }
+  return false;
+}
+
 PnStatus Engine::frame(PnUiFrameResult* result, PnUiError* error,
                        uint64_t now_ns) {
   current_frame_ns_ = now_ns != 0 ? now_ns : steady_now_ns();
+  update_transitions(current_frame_ns_);
   update_progress_animations(current_frame_ns_);
   layout();
+  if (!transition_layout_dirty_nodes_.empty()) {
+    for (PnNodeId id : transition_layout_dirty_nodes_) {
+      if (Node* node = find(id)) {
+        damage_node(*node);
+        if (Node* parent = find(node->parent)) add_damage(parent->bounds);
+      }
+    }
+    transition_layout_dirty_nodes_.clear();
+  }
   update_caret_blink();
   if (!paint_dirty_ && !layout_dirty_ && !full_damage_ && damage_.empty()) {
     if (result) {
@@ -2896,7 +3082,9 @@ bool Engine::should_blink_caret() const {
 }
 
 uint64_t Engine::next_frame_delay_ns() {
-  if (has_active_progress_frame()) return 16 * 1000000ull;
+  if (has_active_progress_frame() || has_active_transitions()) {
+    return 16 * 1000000ull;
+  }
   if (!should_blink_caret()) return 0;
   uint64_t now = steady_now_ms();
   if (caret_blink_deadline_ms_ == 0) return kCaretBlinkMs * 1000000ull;

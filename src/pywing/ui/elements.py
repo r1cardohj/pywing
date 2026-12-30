@@ -131,6 +131,7 @@ def _set_common_props(
     numeric_value: Any = None,
     opacity: Any = None,
     shadow: bool = False,
+    transition: float | None = None,
 ) -> None:
     element._property(p.PROP_ENABLED, enabled)
     element._property(p.PROP_VISIBLE, visible)
@@ -176,6 +177,8 @@ def _set_common_props(
         element._property(p.PROP_OPACITY, _float_value(opacity))
     if shadow:
         element._property(p.PROP_SHADOW, True)
+    if transition is not None:
+        element._property(p.PROP_TRANSITION, float(transition))
 
 
 class Element:
@@ -271,6 +274,7 @@ class Column(Element):
         radius: float | None = None,
         opacity: float | Signal | Binding | None = None,
         shadow: bool = False,
+        transition: float | None = None,
     ) -> None:
         super().__init__()
         if len(children) == 1 and not isinstance(children[0], Element):
@@ -321,7 +325,7 @@ class Column(Element):
             anchor=anchor, placement=placement, placement_align=placement_align,
             placement_offset=placement_offset, role=role, checked=checked,
             expanded=expanded, selected=selected, numeric_value=numeric_value,
-            opacity=opacity, shadow=shadow,
+            opacity=opacity, shadow=shadow, transition=transition,
         )
         if on_click is not None:
             self.handlers["click"] = on_click
@@ -404,13 +408,14 @@ class Text(Element):
         font_weight: int | float | str | None = None,
         font_family: str | None = None,
         selectable: bool = False,
+        transition: float | None = None,
     ) -> None:
         super().__init__()
         self.children: tuple[Element, ...] = ()
         _set_common_props(
             self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
             border_color=border_color, border_width=border_width, radius=radius,
-            cursor=cursor,
+            cursor=cursor, transition=transition,
         )
         if font_weight is not None:
             self._property(p.PROP_FONT_WEIGHT, _font_weight_value(font_weight))
@@ -497,6 +502,7 @@ class Button(Element):
         opacity: float | Signal | Binding | None = None,
         shadow: bool = False,
         focus_outline_offset: float | None = None,
+        transition: float | None = None,
     ) -> None:
         super().__init__()
         self.children: tuple[Element, ...] = ()
@@ -505,7 +511,7 @@ class Button(Element):
             border_color=border_color, border_width=border_width, radius=radius,
             focus_scope=focus_scope, cursor=cursor, role=role, checked=checked,
             selected=selected, expanded=expanded, numeric_value=numeric_value,
-            opacity=opacity, shadow=shadow,
+            opacity=opacity, shadow=shadow, transition=transition,
         )
         if font_weight is not None:
             self._property(p.PROP_FONT_WEIGHT, _font_weight_value(font_weight))
@@ -590,6 +596,7 @@ class TextInput(Element):
         border_color: str | p.Color | None = None,
         border_width: float | None = None,
         radius: float | None = None,
+        transition: float | None = None,
     ) -> None:
         if not isinstance(value, (str, Signal)):
             raise TypeError("TextInput value must be a string or Signal[str]")
@@ -599,7 +606,7 @@ class TextInput(Element):
             self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
             border_color=border_color,
             border_width=1.0 if border_width is None else border_width,
-            radius=radius, cursor=cursor,
+            radius=radius, cursor=cursor, transition=transition,
         )
         self.value_signal = value if isinstance(value, Signal) else None
         self._property(p.PROP_TEXT, value)
@@ -676,12 +683,13 @@ class Scroll(Element):
         border_color: str | p.Color | None = None,
         border_width: float | None = None,
         radius: float | None = None,
+        transition: float | None = None,
     ) -> None:
         super().__init__()
         _set_common_props(
             self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
             border_color=border_color, border_width=border_width, radius=radius,
-            cursor=cursor,
+            cursor=cursor, transition=transition,
         )
         if on_pointer is not None:
             self.handlers["pointer"] = on_pointer
@@ -764,6 +772,7 @@ class Icon(Element):
         border_color: str | p.Color | None = None,
         border_width: float | None = None,
         radius: float | None = None,
+        transition: float | None = None,
     ) -> None:
         if not isinstance(name, str) or not name:
             raise ValueError("Icon name must be a non-empty string")
@@ -772,7 +781,7 @@ class Icon(Element):
         _set_common_props(
             self, enabled, visible, z_index=z_index, overlay=overlay, x=x, y=y,
             border_color=border_color, border_width=border_width, radius=radius,
-            cursor=cursor,
+            cursor=cursor, transition=transition,
         )
         if on_pointer is not None:
             self.handlers["pointer"] = on_pointer
@@ -816,10 +825,11 @@ class Image(Element):
         enabled: _BoolProp = True,
         visible: _BoolProp = True,
         opacity: float | Signal | Binding | None = None,
+        transition: float | None = None,
     ) -> None:
         super().__init__()
         self.children: tuple[Element, ...] = ()
-        _set_common_props(self, enabled, visible, opacity=opacity)
+        _set_common_props(self, enabled, visible, opacity=opacity, transition=transition)
         if isinstance(source, (Signal, Binding)):
             self._property(p.PROP_IMAGE_SOURCE, source.map(str))
         else:
@@ -866,10 +876,11 @@ class RichText(Element):
         align_self: str = "auto",
         enabled: _BoolProp = True,
         visible: _BoolProp = True,
+        transition: float | None = None,
     ) -> None:
         super().__init__()
         self.children: tuple[Element, ...] = ()
-        _set_common_props(self, enabled, visible)
+        _set_common_props(self, enabled, visible, transition=transition)
         if isinstance(spans, (Signal, Binding)):
             self._property(p.PROP_TEXT_SPANS, spans.map(p.encode_spans))
         else:
@@ -920,10 +931,11 @@ class ProgressBar(Element):
         align_self: str = "auto",
         enabled: _BoolProp = True,
         visible: _BoolProp = True,
+        transition: float | None = None,
     ) -> None:
         super().__init__()
         self.children: tuple[Element, ...] = ()
-        _set_common_props(self, enabled, visible)
+        _set_common_props(self, enabled, visible, transition=transition)
         if isinstance(value, (Signal, Binding)):
             progress_value: Any = value.map(lambda v: -1.0 if v is None else float(v))
         else:
