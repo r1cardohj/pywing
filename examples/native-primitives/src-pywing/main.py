@@ -5,6 +5,8 @@ import threading
 import time
 from pathlib import Path
 
+from overlay_tab import overlay_page
+
 from pywing import (
     App,
     Button,
@@ -30,6 +32,7 @@ TABS = [
     ("progress", "ProgressBar 进度条"),
     ("controls", "Checkbox 与 Button"),
     ("windows", "原生多窗口"),
+    ("overlay", "浮层与表单"),
 ]
 active_tab = Signal("rich")
 
@@ -471,6 +474,7 @@ PAGES = {
     "progress": progress_page,
     "controls": controls_page,
     "windows": windows_page,
+    "overlay": overlay_page,
 }
 
 
@@ -497,7 +501,7 @@ def main_page() -> Column:
         Column(
             Text("pywing Native Primitives — 新组件与样式能力演示", font_size=24, font_weight=700, color="#0f172a"),
             Text(
-                "新增组件：RichText · Image · ProgressBar · Checkbox · NativeView 多窗口｜新增属性：font_weight / font_family / selectable / opacity / shadow / hover_factor / focus_outline_offset",
+                "组件：RichText · Image · ProgressBar · Checkbox · RadioGroup · TextField · Select · Modal · Toast · Router · NativeView 多窗口｜右侧「浮层与表单」页可体验 macOS 下拉/模态/轻提示",
                 font_size=12,
                 color="#64748b",
                 wrap=True,
@@ -530,8 +534,8 @@ def main_page() -> Column:
 if __name__ == "__main__":
     App(
         title="pywing Native Primitives",
-        width=1080,
-        height=780,
+        width=1140,
+        height=800,
         content=NativeView(main_page),
         splash=False,
     ).run()

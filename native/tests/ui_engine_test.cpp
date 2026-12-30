@@ -76,6 +76,8 @@ constexpr uint32_t kPropProgress = 0x0700;
 constexpr uint32_t kPropProgressTrack = 0x0701;
 constexpr uint32_t kPropProgressFill = 0x0702;
 constexpr uint32_t kPropBackground = 0x0201;
+constexpr uint32_t kPropHoverBackground = 0x0205;
+constexpr uint32_t kPropHoverColor = 0x0206;
 constexpr uint32_t kPropRadius = 0x0202;
 
 class MockRenderer final : public pywing::ui::Renderer {
@@ -1737,6 +1739,255 @@ bool test_property_transitions_interpolate_interrupt_and_idle() {
   return true;
 }
 
+bool test_nested_overlays_paint_order_and_hit_test() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(600, 500, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.length_prop(2, kPropWidth, 600);
+  tx.length_prop(2, kPropHeight, 500);
+  // Modal-like outer overlay scrim with focus scope and click handler.
+  tx.create(3, kColumn);
+  tx.bool_prop(3, kPropOverlay, true);
+  tx.bool_prop(3, kPropFocusScope, true);
+  tx.int_prop(3, kPropZIndex, 200);
+  tx.length_prop(3, kPropWidth, 600);
+  tx.length_prop(3, kPropHeight, 500);
+  tx.mask(3, kEventClick);
+
+  tx.create(4, kColumn);  // card inside scrim
+  tx.length_prop(4, kPropWidth, 320);
+  tx.length_prop(4, kPropHeight, 220);
+
+  tx.create(5, kColumn);  // non-overlay narrow wrapper (height 40)
+  tx.length_prop(5, kPropWidth, 220);
+  tx.length_prop(5, kPropHeight, 40);
+
+  tx.create(6, kColumn);  // trigger row inside wrapper
+  tx.length_prop(6, kPropWidth, 200);
+  tx.length_prop(6, kPropHeight, 40);
+  tx.mask(6, kEventClick);
+
+  tx.create(9, kText);  // later sibling of wrapper inside card (should paint under nested popup)
+  tx.string_prop(9, kPropText, "LATER_SIBLING");
+  tx.length_prop(9, kPropWidth, 200);
+  tx.length_prop(9, kPropHeight, 30);
+  tx.mask(9, kEventClick);
+
+  tx.create(7, kColumn);  // nested popup overlay anchored to trigger 6, extending below wrapper 5
+  tx.bool_prop(7, kPropOverlay, true);
+  tx.int_prop(7, kPropZIndex, 501);
+  tx.int_prop(7, kPropAnchor, 6);
+  tx.int_prop(7, kPropPlacement, 0);
+  tx.length_prop(7, kPropWidth, 200);
+  tx.length_prop(7, kPropHeight, 140);
+
+  tx.create(8, kColumn);  // option row inside nested popup, outside wrapper 5 bounds
+  tx.length_prop(8, kPropWidth, 180);
+  tx.length_prop(8, kPropHeight, 32);
+  tx.mask(8, kEventClick);
+  tx.create(10, kText);
+  tx.string_prop(10, kPropText, "OPTION_OVERLAY");
+  tx.length_prop(10, kPropWidth, 120);
+  tx.length_prop(10, kPropHeight, 20);
+
+  tx.children(8, {10});
+  tx.children(7, {8});
+  tx.children(5, {6, 7});
+  tx.children(4, {5, 9});
+  tx.children(3, {4});
+  tx.children(2, {3});
+  tx.set_root(2);
+  CHECK(apply_ok(engine, tx));
+
+  PnUiFrameResult f{};
+  CHECK(engine.frame(&f, &error) == PN_OK);
+  int later_idx = -1, option_idx = -1;
+  for (size_t i = 0; i < renderer.drawn_texts.size(); ++i) {
+    if (renderer.drawn_texts[i] == "LATER_SIBLING") later_idx = static_cast<int>(i);
+    if (renderer.drawn_texts[i] == "OPTION_OVERLAY") option_idx = static_cast<int>(i);
+  }
+  CHECK(later_idx >= 0 && option_idx > later_idx);
+
+  PnUiRect ob{};
+  CHECK(engine.node_bounds(8, &ob, &error) == PN_OK);
+  CHECK(ob.y + ob.height > 70.0f);  // option is outside wrapper 5's bounds (card top + 40)
+  float cx = ob.x + ob.width * 0.5f;
+  float cy = ob.y + ob.height * 0.5f;
+  CHECK(click_at(engine, cx, cy));
+
+  bool saw_option_click = false;
+  pywing::ui::EventData ev{};
+  while (engine.next_event(&ev)) {
+    if (ev.type == PN_EVENT_CLICK) {
+      CHECK(ev.node == 8);
+      saw_option_click = true;
+    }
+  }
+  CHECK(saw_option_click);
+  return true;
+}
+
+bool test_native_hover_background_and_descendant_color_no_python_events() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(300, 150, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.length_prop(2, kPropWidth, 300);
+  tx.length_prop(2, kPropHeight, 150);
+  tx.create(3, kColumn);  // Row-equivalent column option
+  tx.length_prop(3, kPropWidth, 200);
+  tx.length_prop(3, kPropHeight, 40);
+  tx.color_prop(3, kPropBackground, 0.5f, 0.5f, 0.5f, 1.0f);
+  tx.color_prop(3, kPropHoverBackground, 1.0f, 0.0f, 0.0f, 1.0f);
+  tx.mask(3, kEventClick);  // clickable hit target, NO kEventPointer mask
+  tx.create(4, kText);
+  tx.string_prop(4, kPropText, "hover-item");
+  tx.color_prop(4, kPropColor, 0.1f, 0.1f, 0.1f, 1.0f);
+  tx.color_prop(4, kPropHoverColor, 1.0f, 1.0f, 1.0f, 1.0f);
+  tx.length_prop(4, kPropWidth, 120);
+  tx.length_prop(4, kPropHeight, 20);
+  tx.children(3, {4});
+  tx.children(2, {3});
+  tx.set_root(2);
+  CHECK(apply_ok(engine, tx));
+
+  auto draw_frame_and_record = [&]() -> std::pair<pywing::ui::Color, pywing::ui::Color> {
+    renderer.clear_records();
+    PnUiFrameResult f{};
+    engine.frame(&f, &error);
+    pywing::ui::Color bg{0, 0, 0, 0};
+    for (const auto& c : renderer.fill_colors) {
+      if (std::abs(c.r - 0.5f) < 0.05f || c.r > 0.9f) bg = c;
+    }
+    pywing::ui::Color fg = renderer.draw_colors.empty() ? pywing::ui::Color{} : renderer.draw_colors.back();
+    return {bg, fg};
+  };
+
+  auto initial = draw_frame_and_record();
+  CHECK(std::abs(initial.first.r - 0.5f) < 0.02f);
+  CHECK(std::abs(initial.second.r - 0.1f) < 0.02f);
+
+  PnUiInputEvent move{};
+  move.struct_size = sizeof(move);
+  move.type = PN_INPUT_POINTER_MOVE;
+  move.x = 50.0f;
+  move.y = 20.0f;
+  PnUiFeedback fb{};
+  fb.struct_size = sizeof(fb);
+  CHECK(engine.input(&move, &fb, &error) == PN_OK);
+
+  // Pure native hover must not emit pointer events to Python.
+  pywing::ui::EventData ev{};
+  CHECK(!engine.next_event(&ev));
+
+  auto hovered = draw_frame_and_record();
+  CHECK(hovered.first.r > 0.95f && hovered.first.g < 0.05f);
+  CHECK(hovered.second.r > 0.95f && hovered.second.g > 0.95f);
+
+  // Move outside the row restores normal colors immediately on next frame.
+  move.x = 5.0f;
+  move.y = 140.0f;
+  CHECK(engine.input(&move, &fb, &error) == PN_OK);
+  auto restored = draw_frame_and_record();
+  CHECK(std::abs(restored.first.r - 0.5f) < 0.02f);
+  CHECK(std::abs(restored.second.r - 0.1f) < 0.02f);
+  return true;
+}
+
+bool test_active_and_hover_highlight_single_item_coalescing() {
+  MockRenderer renderer;
+  renderer.partial = true;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(300, 200, 1.0f, &error) == PN_OK);
+
+  const uint32_t kPropActive = 0x050A;
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.length_prop(2, kPropWidth, 300);
+  tx.length_prop(2, kPropHeight, 200);
+  for (uint64_t id : {uint64_t(3), uint64_t(4)}) {
+    tx.create(id, kColumn);
+    tx.length_prop(id, kPropWidth, 200);
+    tx.length_prop(id, kPropHeight, 40);
+    tx.color_prop(id, kPropHoverBackground, 0.0f, 0.48f, 1.0f, 1.0f);
+    tx.mask(id, kEventClick);
+    tx.create(id + 10, kText);
+    tx.string_prop(id + 10, kPropText, "item");
+    tx.color_prop(id + 10, kPropColor, 0.1f, 0.1f, 0.1f, 1.0f);
+    tx.color_prop(id + 10, kPropHoverColor, 1.0f, 1.0f, 1.0f, 1.0f);
+    tx.length_prop(id + 10, kPropWidth, 100);
+    tx.length_prop(id + 10, kPropHeight, 20);
+    tx.children(id, {id + 10});
+  }
+  tx.bool_prop(3, kPropActive, true);
+  tx.bool_prop(4, kPropActive, false);
+  tx.children(2, {3, 4});
+  tx.set_root(2);
+  CHECK(apply_ok(engine, tx));
+
+  auto measure = [&](float* blue_y_out) -> int {
+    renderer.clear_records();
+    PnUiFrameResult f{};
+    engine.frame(&f, &error);
+    int blue_count = 0, white_fg = 0;
+    float by = -999.0f;
+    for (size_t i = 0; i < renderer.fill_colors.size(); ++i) {
+      const auto& c = renderer.fill_colors[i];
+      if (c.b > 0.95f && c.r < 0.05f && c.g > 0.3f && c.g < 0.6f) {
+        ++blue_count;
+        by = renderer.fill_rects[i].y;
+      }
+    }
+    for (const auto& c : renderer.draw_colors) {
+      if (c.r > 0.95f && c.g > 0.95f && c.b > 0.95f) ++white_fg;
+    }
+    CHECK(white_fg == blue_count);  // text color always matches highlight count
+    *blue_y_out = by;
+    return blue_count;
+  };
+
+  float by = -1.0f;
+  // No pointer over items: keyboard active row 3 (y=0) highlighted alone.
+  CHECK(measure(&by) == 1);
+  CHECK(std::abs(by - 0.0f) < 0.01f);
+
+  // Move keyboard active to row 4 via property update.
+  Tx switch_active;
+  switch_active.bool_prop(3, kPropActive, false);
+  switch_active.bool_prop(4, kPropActive, true);
+  CHECK(apply_ok(engine, switch_active));
+  CHECK(measure(&by) == 1);
+  CHECK(std::abs(by - 40.0f) < 0.01f);
+
+  // Hover row 3 while keyboard active is row 4 -> ONLY hovered row 3 highlighted.
+  PnUiInputEvent move{};
+  move.struct_size = sizeof(move);
+  move.type = PN_INPUT_POINTER_MOVE;
+  move.x = 50.0f;
+  move.y = 20.0f;
+  PnUiFeedback fb{};
+  fb.struct_size = sizeof(fb);
+  CHECK(engine.input(&move, &fb, &error) == PN_OK);
+  CHECK(measure(&by) == 1);
+  CHECK(std::abs(by - 0.0f) < 0.01f);
+
+  // Pointer leaves menu items -> falls back to keyboard active row 4 (y=40).
+  move.x = 280.0f;
+  move.y = 180.0f;
+  CHECK(engine.input(&move, &fb, &error) == PN_OK);
+  CHECK(measure(&by) == 1);
+  CHECK(std::abs(by - 40.0f) < 0.01f);
+  return true;
+}
+
 int main() {
   struct Case {
     const char* name;
@@ -1752,6 +2003,12 @@ int main() {
        test_text_input_external_text_preserves_caret},
       {"composition_ignores_editing_keys", test_composition_ignores_editing_keys},
       {"theme_overlay_and_z_order", test_theme_overlay_and_z_order},
+      {"nested_overlays_paint_order_and_hit_test",
+       test_nested_overlays_paint_order_and_hit_test},
+      {"native_hover_background_and_descendant_color_no_python_events",
+       test_native_hover_background_and_descendant_color_no_python_events},
+      {"active_and_hover_highlight_single_item_coalescing",
+       test_active_and_hover_highlight_single_item_coalescing},
       {"wrap_icon_and_border_primitives", test_wrap_icon_and_border_primitives},
       {"paint_only_partial_repaint_and_idle_noop",
        test_paint_only_partial_repaint_and_idle_noop},
