@@ -4,7 +4,7 @@ on:
   push:
     branches: [master, main]
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
 concurrency:
@@ -223,14 +223,12 @@ jobs:
 
   # One macOS VM runs the unit suite, packaged IPC/plugin E2E, and the
   # path-filtered fastbuild smoke sequentially. macOS is Beta: hosted macOS
-  # runner capacity repeatedly cancels 15-minute queues, so macos-checks is
-  # non-blocking on regular PRs and runs on master pushes, workflow_dispatch,
-  # or PRs labeled "macos". Job-level if skips without allocating a runner.
+  # runner capacity repeatedly cancels queues, so macos-checks is non-blocking
+  # on regular PRs and runs on master pushes or workflow_dispatch. Job-level if
+  # skips without allocating a runner.
   macos-checks:
     needs: build-changes
-    if: >-
-      github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'macos')
+    if: github.event_name != 'pull_request'
     runs-on: macos-14
     timeout-minutes: 60
     steps:
