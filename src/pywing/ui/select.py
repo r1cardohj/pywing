@@ -54,9 +54,9 @@ class Select(Column):
         *,
         placeholder: str = "请选择",
         on_change: Callable[[Any], Any] | None = None,
-        width: float | str = 240.0,
+        width: float | str | None = None,
         popup_width: float | None = None,
-        height: float = 32.0,
+        height: float = 28.0,
         font_size: float = 13.0,
         accent: str = "#007aff",
         text_color: str | None = None,
@@ -71,9 +71,14 @@ class Select(Column):
         self.open_signal = Signal(False)
         self.highlight = Signal(0)
         label_text_color = themed("#1d1d1f", "#f5f5f7") if text_color is None else text_color
-        trigger_bg = themed("#f4f4f6", "#2c2c30") if button_color is None else button_color
-        trigger_border = themed("#d4d4d8", "#3a3a40")
-        menu_bg = themed("#ffffff", "#1c1c1e") if popup_color is None else popup_color
+        trigger_bg = themed("#00000000", "#00000000") if button_color is None else button_color
+        trigger_border = themed("#00000000", "#00000000") if button_color is None else themed("#d4d4d8", "#3a3a40")
+        chevron_bg = combine(
+            self.open_signal,
+            themed("#00000012", "#ffffff24"),
+            lambda opened, cb: "#00000000" if opened else cb,
+        )
+        menu_bg = themed("#f7f7f7", "#1e1e20") if popup_color is None else popup_color
         option_text_color = themed("#1d1d1f", "#f5f5f7") if text_color is None else text_color
         self._on_change = on_change
         self._placeholder = placeholder
@@ -82,20 +87,14 @@ class Select(Column):
             self.value_signal.map(self._label_for),
             font_size=font_size,
             font_weight=500,
-            color=combine(
-                self.open_signal,
-                label_text_color,
-                lambda opened, tc: "#ffffff" if opened else tc,
-            ),
+            color=label_text_color,
             wrap=False,
             ellipsis=True,
             flex_grow=1,
             transition=100,
         )
 
-        chevron_color = self.open_signal.map(
-            lambda opened: "#ffffff" if opened else "#6e6e73"
-        )
+        chevron_color = themed("#6e6e73", "#9a9aa2")
         double_chevron = Column(
             Icon("chevron-up", size=8.5, color=chevron_color, flex_shrink=0),
             Icon("chevron-down", size=8.5, color=chevron_color, flex_shrink=0),
@@ -107,25 +106,27 @@ class Select(Column):
             flex_shrink=0,
         )
 
+        chevron_box = Row(
+            double_chevron,
+            width=20.0,
+            height=18.0,
+            radius=5.0,
+            background=chevron_bg,
+            align="center",
+            justify="center",
+            flex_shrink=0,
+        )
         self.trigger = Row(
             label_text,
-            double_chevron,
-            gap=10,
+            chevron_box,
+            gap=6,
             align="center",
             justify="space-between",
             width=width,
             height=height,
-            padding=(12, 0),
-            background=combine(
-                self.open_signal,
-                trigger_bg,
-                lambda opened, bc: accent if opened else bc,
-            ),
-            border_color=combine(
-                self.open_signal,
-                trigger_border,
-                lambda opened, brc: accent if opened else brc,
-            ),
+            padding=(8, 0),
+            background=trigger_bg,
+            border_color=trigger_border,
             border_width=1.0,
             radius=7.0,
             cursor="pointer",
@@ -154,8 +155,8 @@ class Select(Column):
                     visible=selected_binding,
                     flex_shrink=0,
                 ),
-                width=16.0,
-                height=18.0,
+                width=12.0,
+                height=16.0,
                 align="center",
                 justify="center",
                 flex_shrink=0,
@@ -172,12 +173,12 @@ class Select(Column):
                     ellipsis=True,
                     flex_grow=1,
                 ),
-                gap=8,
+                gap=5,
                 align="center",
                 width="fill",
-                height=28.0,
-                padding=(10, 0),
-                radius=6.0,
+                height=24.0,
+                padding=(7, 0),
+                radius=5.0,
                 cursor="pointer" if item_enabled else "default",
                 focusable=False,
                 role="option",
@@ -191,13 +192,17 @@ class Select(Column):
             option_row._property(p.PROP_TEXT, opt_label)
             option_rows.append(option_row)
 
+        max_label_w = max(
+            sum(font_size * (1.0 if ord(ch) > 127 else 0.55) for ch in label)
+            for _v, label, _ie in self._specs
+        ) if self._specs else 120.0
         resolved_popup_width = (
             float(popup_width)
             if popup_width is not None
             else (
                 float(width)
                 if isinstance(width, (int, float)) and not isinstance(width, bool)
-                else 220.0
+                else max(160.0, max_label_w + 46.0)
             )
         )
         self.popup = Column(
@@ -210,10 +215,10 @@ class Select(Column):
             placement_align="start",
             placement_offset=4.0,
             width=resolved_popup_width,
-            padding=5.0,
-            gap=1.0,
+            padding=6.0,
+            gap=0.0,
             background=menu_bg,
-            border_color=themed("#d2d2d7", "#3a3a40"),
+            border_color=themed("#0000001c", "#ffffff1f"),
             border_width=1,
             radius=10.0,
             shadow=True,

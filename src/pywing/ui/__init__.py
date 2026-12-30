@@ -23,6 +23,7 @@ from pywing.ui.segmented import SegmentedControl
 from pywing.ui.select import Select
 from pywing.ui.sidebar import Sidebar
 from pywing.ui.signal import Binding, Signal
+from pywing.ui.slider import Slider
 from pywing.ui.structure import For, Show, VirtualList
 from pywing.ui.switch import Switch
 from pywing.ui.tabs import Tabs
@@ -59,6 +60,7 @@ __all__ = [
     "SettingRow",
     "Show",
     "Signal",
+    "Slider",
     "Switch",
     "Tabs",
     "Text",

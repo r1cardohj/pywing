@@ -510,7 +510,10 @@ class UiBuilder:
                 return bool(handler())
             return False
         if event.type == p.EventType.CHANGE:
-            value = str(event.value or "")
+            if getattr(element, "kind", None) == p.NodeKind.SLIDER:
+                value: Any = float(event.value or 0.0)
+            else:
+                value = str(event.value or "")
             value_signal = getattr(element, "value_signal", None)
             if value_signal is not None:
                 value_signal.set(value)

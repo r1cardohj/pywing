@@ -64,7 +64,14 @@ icon and inline clear button), and `Sidebar` (grouped items, colored icon badges
 navigation). `Text` accepts reactive `font_weight` (`Signal`/`Binding`) and `padding`.
 Additional built-in vector `Icon` names include `search`, `wifi`, `bluetooth`, `globe`,
 `battery`, `gear`, `sun`, `moon`, `display`, `sound`, `bell`, `lock`, `person`, `menu`,
-`wallpaper`, `accessibility`, `hourglass`, `info`, `drive`, and `chevron-left`. Default colors
+`wallpaper`, `accessibility`, `hourglass`, `info`, `drive`, and `chevron-left`. `Slider` is an engine-backed native slider (6pt track, 20x16pt oblate white thumb,
+`min`/`max`/`step`, smooth C++ pointer dragging emitting float change events, plus
+keyboard arrow/Home/End support, `role="slider"` and `numeric_value` reporting).
+`Switch` defaults to measured macOS Liquid Glass proportions (36x16pt track, 21x13pt oval
+thumb (inset 1.5pt), `#dcdcdc` off track and `#007aff` accent). `Select` defaults to a
+compact borderless label + capsule-chevron button that opens a native-style menu
+(24pt option rows, 6pt menu inset, left check gutter, `#007aff` selected row with
+white checkmark and text, width fitted to the widest option). Default colors
 of `Select`, `Switch`, `Tabs`, `Checkbox`, and `TextField` follow the current engine theme
 (updated via `set_theme` / `NativeView(theme=...)`), falling back to `Theme.dark()` colors
 when a dark theme is set; explicit color arguments still override the theme.

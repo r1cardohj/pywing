@@ -76,6 +76,11 @@ constexpr uint32_t kPropImageSource = 0x0402;
 constexpr uint32_t kPropProgress = 0x0700;
 constexpr uint32_t kPropProgressTrack = 0x0701;
 constexpr uint32_t kPropProgressFill = 0x0702;
+constexpr uint32_t kPropSliderValue = 0x0703;
+constexpr uint32_t kPropSliderMin = 0x0704;
+constexpr uint32_t kPropSliderMax = 0x0705;
+constexpr uint32_t kPropSliderStep = 0x0706;
+constexpr uint32_t kPropFocusable = 0x0501;
 constexpr uint32_t kPropBackground = 0x0201;
 constexpr uint32_t kPropHoverBackground = 0x0205;
 constexpr uint32_t kPropHoverColor = 0x0206;
@@ -839,6 +844,142 @@ bool test_cross_axis_fill_under_center_align() {
   CHECK(engine.node_bounds(3, &r, &error) == PN_OK);
   CHECK(std::abs(r.width - 300.0f) < 0.01f);
   CHECK(std::abs(r.x) < 0.01f);
+  return true;
+}
+
+
+bool test_wrapped_text_in_row_flex_sizes_parent_height() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(740, 700, 1.0f, &error) == PN_OK);
+
+  // Root Row direction = 1
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.length_prop(2, kPropWidth, 740);
+  tx.length_prop(2, kPropHeight, 700);
+  tx.int_prop(2, 0x0106, 1);  // kPropDirection = row
+
+  tx.create(3, kColumn);  // sidebar fixed width 232
+  tx.length_prop(3, kPropWidth, 232);
+
+  tx.create(4, kColumn);  // detail width fill, padding 20
+  tx.fill_prop(4, kPropWidth);
+  tx.insets_prop(4, kPropPadding, 20.0f, 20.0f, 20.0f, 20.0f);
+
+  tx.create(5, kColumn);  // Card width fill, padding top 26 bottom 16, align center
+  tx.fill_prop(5, kPropWidth);
+  tx.insets_prop(5, kPropPadding, 24.0f, 26.0f, 24.0f, 16.0f);
+  tx.int_prop(5, 0x0104, 1);  // kPropAlign = kAlignCenter
+
+  tx.create(6, kText);  // wrapped long text width fill
+  tx.string_prop(6, kPropText, std::string(160, 'W'));
+  tx.bool_prop(6, kPropTextWrap, true);
+  tx.fill_prop(6, kPropWidth);
+
+  tx.children(5, {6});
+  tx.children(4, {5});
+  tx.children(2, {3, 4});
+  tx.set_root(2);
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult f{};
+  CHECK(engine.frame(&f, &error) == PN_OK);
+
+  PnUiRect card{}, txt{};
+  CHECK(engine.node_bounds(5, &card, &error) == PN_OK);
+  CHECK(engine.node_bounds(6, &txt, &error) == PN_OK);
+  // Text must wrap into at least 2 lines inside 420pt card inner width and fit inside card bounds.
+  CHECK(txt.height > 20.0f);
+  CHECK(txt.y + txt.height <= card.y + card.height + 0.5f);
+  CHECK(std::abs((txt.y - card.y) - 26.0f) < 0.5f);
+  CHECK(std::abs((card.y + card.height - (txt.y + txt.height)) - 16.0f) < 0.5f);
+  return true;
+}
+
+
+bool test_slider_native_drag_and_change_event() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(300, 80, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.length_prop(2, kPropWidth, 300);
+  tx.length_prop(2, kPropHeight, 80);
+  tx.create(3, 11);  // kSlider
+  tx.length_prop(3, kPropWidth, 220);
+  tx.length_prop(3, kPropHeight, 24);
+  tx.bool_prop(3, kPropFocusable, true);
+  tx.float_prop(3, kPropSliderMin, 0.0);
+  tx.float_prop(3, kPropSliderMax, 100.0);
+  tx.float_prop(3, kPropSliderValue, 20.0);
+  tx.color_prop(3, kPropProgressFill, 0.0f, 0.48f, 1.0f, 1.0f);
+  tx.children(2, {3});
+  tx.set_root(2);
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult f{};
+  CHECK(engine.frame(&f, &error) == PN_OK);
+
+  PnUiRect b{};
+  CHECK(engine.node_bounds(3, &b, &error) == PN_OK);
+  // Track travel is from x0 = b.x + 10 with span = width - 20. 50% target:
+  float mid_x = b.x + b.width * 0.5f;
+  float cy = b.y + b.height * 0.5f;
+
+  PnUiInputEvent down{};
+  down.struct_size = sizeof(down);
+  down.type = PN_INPUT_POINTER_DOWN;
+  down.x = mid_x;
+  down.y = cy;
+  down.button = 1;
+  PnUiFeedback fb{};
+  fb.struct_size = sizeof(fb);
+  CHECK(engine.input(&down, &fb, &error) == PN_OK);
+  CHECK((fb.flags & PN_FEEDBACK_CAPTURE_POINTER) != 0);
+  CHECK((fb.flags & PN_FEEDBACK_HANDLED) != 0);
+
+  // Drain pointer/click events until CHANGE
+  pywing::ui::EventData ev{};
+  bool got_change = false;
+  double change_val = -1.0;
+  while (engine.next_event(&ev)) {
+    if (ev.type == PN_EVENT_CHANGE) {
+      got_change = true;
+      change_val = ev.value.number;
+    }
+  }
+  CHECK(got_change);
+  CHECK(std::abs(change_val - 50.0) < 0.6);
+
+  PnUiInputEvent move{};
+  move.struct_size = sizeof(move);
+  move.type = PN_INPUT_POINTER_MOVE;
+  move.x = b.x + 10.0f + (b.width - 20.0f) * 0.75f;
+  move.y = cy;
+  CHECK(engine.input(&move, &fb, &error) == PN_OK);
+  got_change = false;
+  while (engine.next_event(&ev)) {
+    if (ev.type == PN_EVENT_CHANGE) {
+      got_change = true;
+      change_val = ev.value.number;
+    }
+  }
+  CHECK(got_change);
+  CHECK(std::abs(change_val - 75.0) < 0.5);
+
+  PnUiInputEvent up{};
+  up.struct_size = sizeof(up);
+  up.type = PN_INPUT_POINTER_UP;
+  up.x = move.x;
+  up.y = cy;
+  up.button = 1;
+  CHECK(engine.input(&up, &fb, &error) == PN_OK);
+  CHECK((fb.flags & PN_FEEDBACK_RELEASE_POINTER) != 0);
+
+  // Frame draws slider without errors after drag.
+  CHECK(engine.frame(&f, &error) == PN_OK);
   return true;
 }
 
@@ -2305,6 +2446,8 @@ int main() {
        test_active_and_hover_highlight_single_item_coalescing},
       {"text_padding_measure_and_update", test_text_padding_measure_and_update},
       {"cross_axis_fill_under_center_align", test_cross_axis_fill_under_center_align},
+      {"wrapped_text_in_row_flex_sizes_parent_height", test_wrapped_text_in_row_flex_sizes_parent_height},
+      {"slider_native_drag_and_change_event", test_slider_native_drag_and_change_event},
       {"wrap_icon_and_border_primitives", test_wrap_icon_and_border_primitives},
       {"paint_only_partial_repaint_and_idle_noop",
        test_paint_only_partial_repaint_and_idle_noop},

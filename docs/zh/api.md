@@ -59,7 +59,12 @@ WebView 并重新加载页面，需要保留的前端状态应由应用自行持
 `Text` 现已支持响应式 `font_weight`（传 `Signal`/`Binding`）和 `padding` 参数。新增内置矢量
 `Icon` 图标包括 `search`、`wifi`、`bluetooth`、`globe`、`battery`、`gear`、`sun`、`moon`、
 `display`、`sound`、`bell`、`lock`、`person`、`menu`、`wallpaper`、`accessibility`、`hourglass`、
-`info`、`drive`、`chevron-left`。`Select`、`Switch`、`Tabs`、`Checkbox`、`TextField` 的默认颜色
+`info`、`drive`、`chevron-left`。新增引擎原生 `Slider` 滑块组件（6pt 轨道、20×16pt 扁圆椭圆白圆头、支持 `min`/`max`/`step`、
+C++ 原生平滑拖动并派发浮点 change 事件、方向键/Home/End 键盘调节、`role="slider"` 与
+`numeric_value` 上报）。`Switch` 默认尺寸更新为本机实测 Liquid Glass 比例（36×16pt 轨道、
+21×13pt 椭圆圆头、1.5pt inset、关闭 `#dcdcdc` 磨砂灰、开启 `#007aff`）。`Select` 默认改为紧凑无边框的
+文字 + 小胶囊箭头按钮，展开后是与原生一致的菜单样式（24pt 选项行高、6pt 菜单内边距、左侧勾选槽、
+`#007aff` 选中条配白勾白字、宽度按最长选项自适应），展开时触发按钮本身保持原样不变蓝。 `Select`、`Switch`、`Tabs`、`Checkbox`、`TextField` 的默认颜色
 现在跟随当前引擎主题（通过 `set_theme` / `NativeView(theme=...)` 更新），深色主题下自动切换为
 深色配色；显式传入的颜色参数仍然优先于主题默认值。
 在 Windows 上，未指定 `icon` 时窗口与默认托盘图标使用内置的 pywing logo；可用

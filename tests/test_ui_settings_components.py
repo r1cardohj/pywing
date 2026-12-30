@@ -167,7 +167,7 @@ def test_components_follow_dark_theme_defaults_and_explicit_overrides() -> None:
     set_current_theme(Theme.dark())
     sel = Select(["a"], value="a")
     assert sel.option_rows[0].children[-1].properties[p.PROP_COLOR] == p.color("#f5f5f7")
-    assert sel.popup.properties[p.PROP_BACKGROUND] == p.color("#1c1c1e")
+    assert sel.popup.properties[p.PROP_BACKGROUND] == p.color("#1e1e20")
     sw = Switch(True, label="开启")
     cb = Checkbox(True, label="勾选")
     tf = TextField("v", label="名称")
@@ -196,3 +196,40 @@ def test_components_follow_dark_theme_defaults_and_explicit_overrides() -> None:
     set_current_theme(Theme.light())
     sel_light = Select(["a"], value="a")
     assert sel_light.option_rows[0].children[-1].properties[p.PROP_COLOR] == p.color("#1d1d1f")
+
+
+
+def test_slider_keyboard_signal_and_dispatch_float_change() -> None:
+    from pywing.ui import Slider
+    from pywing.ui.builder import UiBuilder
+    from pywing.ui.events import UiEvent
+    from pywing.ui.protocol import EventType, Transaction
+
+    changes: list[float] = []
+    sl = Slider(20, min=0, max=100, step=5, on_change=changes.append, width=200)
+    assert sl.properties[p.PROP_ROLE] == "slider"
+    assert sl.properties[p.PROP_SLIDER_STEP] == 5.0
+    assert sl.properties[p.PROP_FOCUSABLE] is True
+    assert sl.handlers["key"](KeyEvent(key=39, modifiers=0)) is True
+    assert sl.value_signal.value == 25.0
+    assert changes == [25.0]
+    assert sl.handlers["key"](KeyEvent(key=35, modifiers=0)) is True
+    assert sl.value_signal.value == 100.0
+    assert sl.handlers["key"](KeyEvent(key=36, modifiers=0)) is True
+    assert sl.value_signal.value == 0.0
+
+    class FakeNative:
+        def apply(self, operations):
+            return None
+
+    sl2 = Slider(0.1, min=0.0, max=1.0, on_change=changes.append)
+    changes.clear()
+    builder = UiBuilder(FakeNative(), post=lambda fn: fn(), changed=lambda: None)
+    tx = Transaction()
+    builder._build(sl2, tx)
+    builder._commit(tx)
+    nid = next(nid for nid, el in builder._elements.items() if el is sl2)
+    builder.dispatch(UiEvent(type=EventType.CHANGE, node=nid, sequence=1, value=0.75))
+    assert sl2.value_signal.value == 0.75
+    assert isinstance(sl2.value_signal.value, float)
+    assert changes == [0.75]

@@ -25,6 +25,7 @@ constexpr uint32_t kIcon = 7;
 constexpr uint32_t kImage = 8;
 constexpr uint32_t kRichText = 9;
 constexpr uint32_t kProgress = 10;
+constexpr uint32_t kSlider = 11;
 constexpr uint32_t kEventClick = 1 << 0;
 constexpr uint32_t kEventChange = 1 << 1;
 constexpr uint32_t kEventSubmit = 1 << 2;
@@ -117,6 +118,10 @@ constexpr uint32_t kPropItemGap = 0x0608;
 constexpr uint32_t kPropProgress = 0x0700;
 constexpr uint32_t kPropProgressTrack = 0x0701;
 constexpr uint32_t kPropProgressFill = 0x0702;
+constexpr uint32_t kPropSliderValue = 0x0703;
+constexpr uint32_t kPropSliderMin = 0x0704;
+constexpr uint32_t kPropSliderMax = 0x0705;
+constexpr uint32_t kPropSliderStep = 0x0706;
 
 constexpr uint32_t kAlignStart = 0;
 constexpr uint32_t kAlignCenter = 1;
@@ -1041,7 +1046,7 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
           (op.kind != kColumn && op.kind != kText && op.kind != kButton &&
            op.kind != kTextInput && op.kind != kScroll && op.kind != kFragment &&
            op.kind != kIcon && op.kind != kImage && op.kind != kRichText &&
-           op.kind != kProgress)) {
+           op.kind != kProgress && op.kind != kSlider)) {
         return fail_tx(PN_E_INVALID_TRANSACTION, "invalid node creation");
       }
       alive.insert(op.node);
@@ -1159,6 +1164,7 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
         if (selecting_ == id) selecting_ = 0;
         if (bar_drag_node_ == id) bar_drag_node_ = 0;
         if (bar_hover_node_ == id) bar_hover_node_ = 0;
+        if (slider_drag_node_ == id) slider_drag_node_ = 0;
         if (pointer_capture_node_ == id) pointer_capture_node_ = 0;
       }
       if (root_child_ == op.node) root_child_ = 0;
@@ -1680,6 +1686,52 @@ void Engine::arrange(Node& node, const Rect& bounds) {
     for (float cross : line_crosses) {
       line_positions.push_back(cursor);
       cursor += cross + cross_gap + extra_between;
+    }
+  }
+
+  if (!horizontal && !lines.empty()) {
+    bool any_auto_main = length(node, kPropHeight).kind == 0;
+    for (size_t line_index = 0; line_index < lines.size(); ++line_index) {
+      auto& line = lines[line_index];
+      float line_cross = line_crosses[line_index];
+      for (FlexItem& item : line) {
+        if (length(*item.node, kPropHeight).kind != 0) continue;
+        Length cross_length = length(*item.node, kPropWidth);
+        uint32_t self_align = enumeration(*item.node, kPropAlignSelf, kAlignAuto);
+        uint32_t eff_align = self_align == kAlignAuto ? align : self_align;
+        float cross_w = item.cross;
+        if (eff_align == kAlignStretch && (cross_length.kind == 0 || cross_length.kind == 3)) {
+          cross_w = constrain_size(*item.node,
+                                   line_cross - item.cross_margin_start - item.cross_margin_end,
+                                   inner_cross, kPropMinWidth, kPropMaxWidth);
+        } else if (cross_length.kind == 3) {
+          cross_w = constrain_size(*item.node,
+                                   inner_cross - item.cross_margin_start - item.cross_margin_end,
+                                   inner_cross, kPropMinWidth, kPropMaxWidth);
+        }
+        Size remeasured = measure(*item.node, std::max(1.0f, cross_w), inner_main);
+        item.main = constrain_size(*item.node, remeasured.height, inner_main,
+                                   kPropMinHeight, kPropMaxHeight);
+      }
+    }
+    if (any_auto_main) {
+      float total_main = 0;
+      for (size_t line_index = 0; line_index < lines.size(); ++line_index) {
+        const auto& line = lines[line_index];
+        float line_main = line.size() > 1 ? gap * (line.size() - 1) : 0;
+        for (const FlexItem& item : line) {
+          line_main += item.main + item.margin_start + item.margin_end;
+        }
+        total_main += line_main;
+      }
+      if (lines.size() > 1) total_main += (lines.size() - 1) * gap;
+      float corrected_h = total_main + padding.top + padding.bottom;
+      if (std::abs(corrected_h - node.bounds.height) > 0.01f) {
+        add_damage(node.bounds);
+        node.bounds.height = std::max(0.0f, corrected_h);
+        add_damage(node.bounds);
+      }
+      node.measured.height = node.bounds.height;
     }
   }
 
@@ -2430,16 +2482,23 @@ void Engine::paint_icon(const Node& node) {
                               size * 0.08f, size * 0.2f}, icon_color, 1.0f);
   } else if (name == "gear" || name == "general" || name == "settings") {
     renderer_->stroke_ellipse(Rect{cx - size * 0.29f, cy - size * 0.29f,
-                                   size * 0.58f, size * 0.58f}, icon_color, stroke * 1.35f);
-    for (int i = 0; i < 8; ++i) {
-      float a = i * 45.0f * kPi / 180.0f;
+                                   size * 0.58f, size * 0.58f}, icon_color, stroke * 1.8f);
+    for (int i = 0; i < 12; ++i) {
+      float a = i * 30.0f * kPi / 180.0f;
       renderer_->draw_polyline(
-          std::vector<float>{cx + std::cos(a) * size * 0.25f, cy + std::sin(a) * size * 0.25f,
-                             cx + std::cos(a) * size * 0.39f, cy + std::sin(a) * size * 0.39f},
-          icon_color, stroke * 2.1f);
+          std::vector<float>{cx + std::cos(a) * size * 0.32f, cy + std::sin(a) * size * 0.32f,
+                             cx + std::cos(a) * size * 0.44f, cy + std::sin(a) * size * 0.44f},
+          icon_color, stroke * 1.15f);
     }
-    renderer_->fill_ellipse(Rect{cx - size * 0.11f, cy - size * 0.11f,
-                                 size * 0.22f, size * 0.22f}, icon_color);
+    renderer_->stroke_ellipse(Rect{cx - size * 0.15f, cy - size * 0.15f,
+                                   size * 0.30f, size * 0.30f}, icon_color, stroke * 1.2f);
+    for (int i = 0; i < 3; ++i) {
+      float a = (270.0f + i * 120.0f) * kPi / 180.0f;
+      renderer_->draw_polyline(
+          std::vector<float>{cx + std::cos(a) * size * 0.15f, cy + std::sin(a) * size * 0.15f,
+                             cx + std::cos(a) * size * 0.24f, cy + std::sin(a) * size * 0.24f},
+          icon_color, stroke * 1.2f);
+    }
   } else if (name == "sun" || name == "brightness") {
     renderer_->stroke_ellipse(Rect{cx - size * 0.2f, cy - size * 0.2f,
                                    size * 0.4f, size * 0.4f}, icon_color, stroke * 0.85f);
@@ -2765,6 +2824,42 @@ void Engine::paint(Node& node, const Rect& clip, bool overlay_pass) {
       }
     }
     draw_border();
+  } else if (node.kind == kSlider) {
+    const float thumb_w = 20.0f;
+    const float thumb_h = 16.0f;
+    const float track_h = 6.0f;
+    const float inset = thumb_w * 0.5f;
+    float minv = static_cast<float>(number(node, kPropSliderMin, 0.0));
+    float maxv = static_cast<float>(number(node, kPropSliderMax, 1.0));
+    float val = static_cast<float>(number(node, kPropSliderValue, minv));
+    float ratio = maxv > minv ? std::clamp((val - minv) / (maxv - minv), 0.0f, 1.0f) : 0.0f;
+    float x0 = node.bounds.x + inset;
+    float span = std::max(0.0f, node.bounds.width - 2.0f * inset);
+    float cy = node.bounds.y + node.bounds.height * 0.5f;
+    float thumb_cx = x0 + ratio * span;
+
+    Color track_color = property(node, kPropProgressTrack)
+                            ? color(node, kPropProgressTrack, theme_.border)
+                            : Color{0.87f, 0.87f, 0.87f, 1.0f};
+    Color fill_color = property(node, kPropProgressFill)
+                           ? color(node, kPropProgressFill, theme_.accent)
+                           : Color{0.0f, 0.478f, 1.0f, 1.0f};
+    renderer_->fill_rect(Rect{node.bounds.x, cy - track_h * 0.5f, node.bounds.width, track_h},
+                         alpha_color(track_color), track_h * 0.5f);
+    float fill_w = std::max(track_h, (thumb_cx - node.bounds.x));
+    if (node.bounds.width > 0.0f) {
+      fill_w = std::min(fill_w, node.bounds.width);
+      renderer_->fill_rect(Rect{node.bounds.x, cy - track_h * 0.5f, fill_w, track_h},
+                           alpha_color(fill_color), track_h * 0.5f);
+    }
+    float rw = thumb_w * 0.5f;
+    float rh = thumb_h * 0.5f;
+    renderer_->fill_ellipse(Rect{thumb_cx - rw, cy - rh + 2.0f, thumb_w, thumb_h},
+                            Color{0.0f, 0.0f, 0.0f, 0.15f * local_alpha});
+    renderer_->fill_ellipse(Rect{thumb_cx - rw - 0.4f, cy - rh - 0.4f, thumb_w + 0.8f, thumb_h + 0.8f},
+                            Color{0.0f, 0.0f, 0.0f, 0.07f * local_alpha});
+    renderer_->fill_ellipse(Rect{thumb_cx - rw, cy - rh, thumb_w, thumb_h},
+                            Color{1.0f, 1.0f, 1.0f, 1.0f * local_alpha});
   } else {
     bool use_hover_bg = paint_hover_ && property(node, kPropHoverBackground) != nullptr;
     if (use_hover_bg || property(node, kPropBackground)) {
@@ -3684,6 +3779,36 @@ Node* Engine::hit_test(float x, float y) {
   return root ? hit_test(*root, x, y, bounds, false) : nullptr;
 }
 
+bool Engine::set_slider_from_x(Node& node, float x, PnUiFeedback* feedback) {
+  double minv = number(node, kPropSliderMin, 0.0);
+  double maxv = number(node, kPropSliderMax, 1.0);
+  if (maxv <= minv) return false;
+  float inset = 10.0f;
+  float x0 = node.bounds.x + inset;
+  float span = std::max(1.0f, node.bounds.width - 2.0f * inset);
+  float ratio = std::clamp((x - x0) / span, 0.0f, 1.0f);
+  double v = minv + static_cast<double>(ratio) * (maxv - minv);
+  double step = number(node, kPropSliderStep, 0.0);
+  if (step > 0.0) {
+    v = minv + std::round((v - minv) / step) * step;
+    v = std::clamp(v, minv, maxv);
+  }
+  v = std::round(v * 1e6) / 1e6;
+  double old = number(node, kPropSliderValue, minv);
+  damage_node(node);
+  if (std::abs(v - old) > 1e-9) {
+    Value& prop = node.properties[kPropSliderValue];
+    prop.type = PN_VALUE_FLOAT64;
+    prop.number = v;
+    EventData ev = simple_event(PN_EVENT_CHANGE, node.id, ++event_sequence_);
+    ev.value.type = PN_VALUE_FLOAT64;
+    ev.value.number = v;
+    events_.push_back(ev);
+  }
+  if (feedback) feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_NEEDS_FRAME;
+  return true;
+}
+
 PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
                        PnUiError* error) {
   if (!event || !feedback) return fail(error, PN_E_INVALID_ARGUMENT, 0, "missing input");
@@ -3705,7 +3830,7 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
   if (event->type == PN_INPUT_POINTER_DOWN) {
     emit_pointer_event(PN_INPUT_POINTER_DOWN, event->x, event->y, event->button,
                        event->modifiers);
-    if (hit && bar_drag_node_ == 0) {
+    if (hit && bar_drag_node_ == 0 && hit->kind != kSlider) {
       std::vector<PnNodeId> chain;
       collect_event_chain(hit->id, kEventPointer, &chain);
       if (!chain.empty()) {
@@ -3747,6 +3872,10 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       }
     }
     if (scrolled) feedback->flags |= PN_FEEDBACK_HANDLED;
+  } else if (event->type == PN_INPUT_POINTER_MOVE && slider_drag_node_ != 0) {
+    if (Node* snode = find(slider_drag_node_)) {
+      if (is_enabled(snode)) set_slider_from_x(*snode, event->x, feedback);
+    }
   } else if (event->type == PN_INPUT_POINTER_MOVE && bar_drag_node_ != 0) {
     if (Node* bar_node = find(bar_drag_node_)) {
       Insets padding = insets(*bar_node, kPropPadding);
@@ -3800,6 +3929,17 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       }
     }
     update_bar_hover(event->x, event->y);
+  } else if (event->type == PN_INPUT_POINTER_DOWN && event->button == 1 &&
+             hit && hit->kind == kSlider && is_enabled(hit)) {
+    focus_visible_ = false;
+    pressed_ = 0;
+    selecting_ = 0;
+    bar_drag_node_ = 0;
+    slider_drag_node_ = hit->id;
+    set_focus(hit->id);
+    hovered_ = hit->id;
+    set_slider_from_x(*hit, event->x, feedback);
+    feedback->flags |= PN_FEEDBACK_CAPTURE_POINTER | PN_FEEDBACK_HANDLED;
   } else if (event->type == PN_INPUT_POINTER_DOWN && event->button == 1) {
     focus_visible_ = false;
     if (focused_) {
@@ -3882,6 +4022,9 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       }
       feedback->flags |= PN_FEEDBACK_HANDLED;
     }
+  } else if (event->type == PN_INPUT_POINTER_UP && slider_drag_node_ != 0) {
+    slider_drag_node_ = 0;
+    feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_RELEASE_POINTER;
   } else if (event->type == PN_INPUT_POINTER_UP && bar_drag_node_ != 0) {
     if (Node* bar_node = find(bar_drag_node_)) {
       bar_node->drag_vbar = false;
@@ -3904,6 +4047,10 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
     selecting_ = 0;
     feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_RELEASE_POINTER;
   } else if (event->type == PN_INPUT_POINTER_CANCEL) {
+    if (slider_drag_node_) {
+      slider_drag_node_ = 0;
+      feedback->flags |= PN_FEEDBACK_RELEASE_POINTER;
+    }
     if (bar_drag_node_) {
       if (Node* bar_node = find(bar_drag_node_)) {
         bar_node->drag_vbar = false;
@@ -3921,10 +4068,11 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
     mark_full_damage();
   } else if (event->type == PN_INPUT_FOCUS_OUT) {
     window_focused_ = false;
-    bool had_capture = pressed_ != 0 || selecting_ != 0 || bar_drag_node_ != 0;
+    bool had_capture = pressed_ != 0 || selecting_ != 0 || bar_drag_node_ != 0 || slider_drag_node_ != 0;
     pressed_ = 0;
     selecting_ = 0;
     bar_drag_node_ = 0;
+    slider_drag_node_ = 0;
     bar_hover_node_ = 0;
     hovered_ = 0;
     if (Node* focused = find(focused_)) {
@@ -4103,7 +4251,7 @@ std::string Engine::snapshot_json(bool full) {
       out.append(",\"selected\":");
       out.append(boolean(*node, kPropSelected, false) ? "true" : "false");
     }
-    if (property(*node, kPropNumericValue) || node->kind == kProgress) {
+    if (property(*node, kPropNumericValue) || node->kind == kProgress || node->kind == kSlider) {
       out.append(",\"numeric_value\":");
       out.append(std::to_string(number(*node,
                                       node->kind == kProgress &&

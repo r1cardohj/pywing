@@ -20,8 +20,8 @@ from pywing.ui import (
     Select,
     SettingRow,
     Sidebar,
+    Slider,
     Switch,
-    TextInput,
 )
 from pywing.ui.elements import Element, Icon
 from pywing.ui.protocol import Insets
@@ -29,8 +29,12 @@ from pywing.ui.theme import Theme
 from pywing.window_api import get_window
 
 selected_key = Signal("general")
+brightness_val = Signal(0.62)
+color_profile = Signal("Color LCD")
 wifi_on = Signal(True)
 bluetooth_on = Signal(True)
+brightness_on = Signal(True)
+true_tone_on = Signal(False)
 airdrop_mode = Signal("Contacts Only")
 notify_on = Signal(True)
 device_name = Signal("MacBook Pro")
@@ -75,18 +79,6 @@ MATERIAL_SEGMENTS = [
     ("vibrancy", "Vibrancy"),
     ("none", "Off"),
 ]
-
-
-def native_switch(sig: Signal[bool], on_change=None) -> Element:
-    return Switch(
-        sig,
-        on_change=on_change,
-        accent="#2f6eed",
-        track_width=38.0,
-        track_height=22.0,
-        inset=2.0,
-    )
-
 
 
 def profile_header() -> Column:
@@ -200,26 +192,26 @@ def build_page() -> Element:
     )
 
     hero_icon = Column(
-        Icon("gear", size=30.0, color="#ffffff", flex_shrink=0),
+        Icon("gear", size=33.0, color="#ffffff", flex_shrink=0),
         width=48.0,
         height=48.0,
         radius=11.0,
-        background="#8e8e93",
+        background="#99999e",
         align="center",
         justify="center",
     )
     hero = Card(
         Column(
             hero_icon,
-            Text(title, font_size=20.0, font_weight=700, line_height=26.0, color="#1d1d1f", wrap=False, margin=(0, 14, 0, 10)),
-            Text(subtitle, font_size=12.0, line_height=17.0, color="#6e6e73", wrap=True, align="center", width="fill"),
+            Text(title, font_size=21.0, font_weight=700, line_height=26.0, color="#1d1d1f", wrap=False, margin=(0, 14, 0, 1)),
+            Text(subtitle, font_size=13.0, line_height=18.0, color="#6e6e73", wrap=True, align="center", width="88%"),
             gap=0.0,
             align="center",
             width="fill",
         ),
         background="#f7f7f7",
         radius=12.0,
-        padding=Insets(24.0, 22.0, 24.0, 20.0),
+        padding=Insets(24.0, 26.0, 24.0, 18.0),
         width="fill",
     )
 
@@ -235,21 +227,31 @@ def build_page() -> Element:
         width="fill",
     )
 
+    brightness_slider = Row(
+        Icon("sun", size=13.0, color="#6e6e73", flex_shrink=0),
+        Slider(brightness_val, min=0.0, max=1.0, width=240.0, height=24.0),
+        Icon("sun", size=19.0, color="#6e6e73", flex_shrink=0),
+        gap=10.0,
+        align="center",
+        flex_shrink=0,
+    )
     controls_group = Card(
-        SettingRow("Glass material", SegmentedControl(material_choice, MATERIAL_SEGMENTS, on_change=apply_material, height=28.0, font_size=11.5, gap=2.0, padding=2.0), icon="display", icon_color="#3a82f6", min_height=48.0, padding=(10, 10), gap=14.0),
-        Divider(inset=46.0, end_inset=12.0),
-        SettingRow("Wi-Fi", native_switch(wifi_on), icon="wifi", icon_color="#2f86f6", min_height=46.0, padding=(10, 10), gap=14.0),
-        Divider(inset=46.0, end_inset=12.0),
-        SettingRow("Appearance", Select(["light", "dark", "system"], value="system", on_change=lambda v: apply_appearance(str(v)), height=28.0, font_size=12.0, width=128.0), icon="sun", icon_color="#1d1d1f", min_height=46.0, padding=(10, 10), gap=14.0),
-        Divider(inset=46.0, end_inset=12.0),
-        SettingRow("Device name", TextInput(device_name, background="#ffffffcc", border_color="#00000018", radius=6.0, height=28.0, font_size=12.0, width=168.0), icon="info", icon_color="#8e8e93", min_height=46.0, padding=(10, 10), gap=14.0),
+        SettingRow("Brightness", brightness_slider, min_height=46.0, padding=(14, 10)),
+        Divider(inset=14.0, end_inset=14.0),
+        SettingRow("Automatically adjust brightness", Switch(brightness_on, accent="#007aff"), hint="", min_height=44.0, padding=(14, 10)),
+        Divider(inset=14.0, end_inset=14.0),
+        SettingRow("True Tone", Switch(true_tone_on, accent="#007aff"), hint="Automatically adapt display to make colors appear consistent in different ambient lighting conditions.", min_height=44.0, padding=(14, 10)),
+        Divider(inset=14.0, end_inset=14.0),
+        SettingRow("Color profile", Select(["Color LCD", "Display P3", "sRGB IEC61966-2.1", "Adobe RGB"], value=color_profile, font_size=13.0, accent="#007aff"), min_height=44.0, padding=(14, 10)),
+        Divider(inset=14.0, end_inset=14.0),
+        SettingRow("Glass material", SegmentedControl(material_choice, MATERIAL_SEGMENTS, on_change=apply_material, height=28.0, font_size=11.5, gap=2.0, padding=2.0), min_height=46.0, padding=(14, 10)),
         background="#f7f7f7",
         radius=12.0,
         padding=0.0,
         width="fill",
     )
 
-    hero._property(p.PROP_MARGIN, Insets(0.0, 12.0, 0.0, 0.0))
+    hero._property(p.PROP_MARGIN, Insets(0.0, 10.0, 0.0, 0.0))
     toolbar._property(p.PROP_MARGIN, Insets(0.0, 6.0, 0.0, 0.0))
     detail = Column(
         toolbar,

@@ -289,6 +289,7 @@ class Engine {
   void focus_next(int direction);
   void collect_focusable(PnNodeId id, std::vector<PnNodeId>* nodes) const;
   void queue_key(Node& node, uint32_t key, uint32_t modifiers, PnUiFeedback* feedback);
+  bool set_slider_from_x(Node& node, float x, PnUiFeedback* feedback);
   void insert_text(Node& node, const std::string& text, PnUiFeedback* feedback);
   void collect_event_chain(PnNodeId target, uint32_t mask_bit,
                            std::vector<PnNodeId>* chain) const;
@@ -340,6 +341,7 @@ class Engine {
   float last_pointer_x_ = -1.0f;
   float last_pointer_y_ = -1.0f;
   PnNodeId bar_drag_node_ = 0;
+  PnNodeId slider_drag_node_ = 0;
   PnNodeId bar_hover_node_ = 0;
   bool bar_drag_vertical_ = true;
   float bar_drag_grab_offset_ = 0;
