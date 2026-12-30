@@ -22,9 +22,6 @@ _EXPORTS = {
     "MenuItem": ("pywing.menu", "MenuItem"),
     "NativeView": ("pywing.ui", "NativeView"),
     "PointerEvent": ("pywing.ui", "PointerEvent"),
-    "RadioGroup": ("pywing.ui", "RadioGroup"),
-    "Router": ("pywing.ui", "Router"),
-    "TextField": ("pywing.ui", "TextField"),
     "Row": ("pywing.ui", "Row"),
     "Scroll": ("pywing.ui", "Scroll"),
     "Show": ("pywing.ui", "Show"),
@@ -47,7 +44,6 @@ _EXPORTS = {
     "resources_path": ("pywing.project", "resources_path"),
     "schema": ("pywing.schema", "schema"),
     "typed_event": ("pywing.typed_events", "typed_event"),
-    "user_data_dir": ("pywing.paths", "user_data_dir"),
 }
 
 __all__ = [*sorted(_EXPORTS), "__version__"]
