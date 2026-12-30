@@ -148,12 +148,13 @@ class SettingRow(Row):
                 Text(
                     hint,
                     font_size=max(11.0, font_size - 2.0),
+                    line_height=max(14.0, (font_size - 2.0) * 1.3),
                     color=(
                         hint_color
                         if hint_color is not None
                         else themed("#6e6e73", "#9a9aa2")
                     ),
-                    wrap=False,
+                    wrap=True,
                 )
             )
         text_col = Column(*text_children, gap=2.0, flex_grow=1, justify="center")

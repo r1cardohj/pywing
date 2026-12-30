@@ -21,7 +21,7 @@ def test_switch_toggle_roles_and_transition_bindings() -> None:
     spacer = track.children[0]
     thumb = sw.switch_thumb
     # Spacer width drives thumb position; C++ transition property is set.
-    assert spacer.bindings[p.PROP_WIDTH].value.value == 12.0
+    assert spacer.bindings[p.PROP_WIDTH].value.value == 13.0
     assert spacer.properties[p.PROP_TRANSITION] == 180.0
     assert thumb.properties[p.PROP_WIDTH].value == 21.0
     assert track.bindings[p.PROP_BACKGROUND] is not None

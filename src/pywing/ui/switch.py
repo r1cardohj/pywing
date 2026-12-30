@@ -24,7 +24,7 @@ def Switch(
     font_size: float = 13.0,
     text_color: str | None = None,
     gap: float = 10.0,
-    inset: float = 1.5,
+    inset: float = 1.0,
     thumb_width: float | None = None,
     margin: Any = 0,
     enabled: Any = True,
