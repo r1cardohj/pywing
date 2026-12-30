@@ -2628,7 +2628,7 @@ int PN_CALL pn_host_run_loop(PnHost* host) {
       drain_native_events(host);
       ++handled;
     }
-    if (quit_seen || host->quitting.load()) break;
+    if (quit_seen) break;
     if (host->next_frame_at_ns != 0 && now_ns() >= host->next_frame_at_ns) {
       do_frame(host);
       drain_native_events(host);
