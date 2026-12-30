@@ -30,6 +30,7 @@ constexpr uint32_t kEventClick = 1 << 0;
 constexpr uint32_t kPropWidth = 0x0100;
 constexpr uint32_t kPropHeight = 0x0101;
 constexpr uint32_t kPropGap = 0x0102;
+constexpr uint32_t kPropPadding = 0x0103;
 constexpr uint32_t kPropDirection = 0x0106;
 constexpr uint32_t kPropText = 0x0300;
 constexpr uint32_t kPropScrollAxis = 0x0600;
@@ -267,6 +268,14 @@ class Tx {
     u32(1);
     f32(value);
   }
+  void fill_prop(uint64_t id, uint32_t prop) {
+    begin(5, 32);
+    u64(id);
+    u32(prop);
+    u32(PN_VALUE_LENGTH);
+    u32(3);
+    f32(0.0f);
+  }
   void int_prop(uint64_t id, uint32_t prop, int32_t value) {
     begin(5, 28);
     u64(id);
@@ -281,6 +290,16 @@ class Tx {
     u32(PN_VALUE_STRING);
     u32(static_cast<uint32_t>(value.size()));
     bytes(reinterpret_cast<const uint8_t*>(value.data()), value.size());
+  }
+  void insets_prop(uint64_t id, uint32_t prop, float l, float t, float r, float b) {
+    begin(5, 40);
+    u64(id);
+    u32(prop);
+    u32(PN_VALUE_INSETS);
+    f32(l);
+    f32(t);
+    f32(r);
+    f32(b);
   }
   void mask(uint64_t id, uint32_t value) {
     begin(7, 20);
@@ -736,6 +755,90 @@ bool test_theme_overlay_and_z_order() {
     if (event.type == PN_EVENT_CLICK) clicked = event.node;
   }
   CHECK(clicked == 10);
+  return true;
+}
+
+
+bool test_text_padding_measure_and_update() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(400, 200, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.length_prop(2, kPropWidth, 400);
+  tx.length_prop(2, kPropHeight, 200);
+  tx.int_prop(2, 0x0104, 0);  // kPropAlign = kAlignStart (no cross stretch)
+  tx.create(3, kText);
+  tx.string_prop(3, kPropText, "Hello");
+  tx.create(4, kText);
+  tx.string_prop(4, kPropText, "Hello");
+  tx.insets_prop(4, kPropPadding, 8.0f, 6.0f, 10.0f, 4.0f);
+  tx.children(2, {3, 4});
+  tx.set_root(2);
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult f{};
+  CHECK(engine.frame(&f, &error) == PN_OK);
+
+  PnUiRect r3{}, r4{};
+  CHECK(engine.node_bounds(3, &r3, &error) == PN_OK);
+  CHECK(engine.node_bounds(4, &r4, &error) == PN_OK);
+  CHECK(std::abs((r4.width - r3.width) - 18.0f) < 0.01f);
+  CHECK(std::abs((r4.height - r3.height) - 10.0f) < 0.01f);
+
+  Tx tx2;
+  tx2.insets_prop(4, kPropPadding, 20.0f, 2.0f, 20.0f, 2.0f);
+  CHECK(apply_ok(engine, tx2));
+  CHECK(engine.frame(&f, &error) == PN_OK);
+  CHECK(engine.node_bounds(3, &r3, &error) == PN_OK);
+  CHECK(engine.node_bounds(4, &r4, &error) == PN_OK);
+  CHECK(std::abs((r4.width - r3.width) - 40.0f) < 0.01f);
+  CHECK(std::abs((r4.height - r3.height) - 4.0f) < 0.01f);
+
+  // New vector icon glyphs draw without errors.
+  const char* names[] = {"search", "wifi", "bluetooth", "globe", "battery", "gear",
+                         "sun", "moon", "display", "sound", "bell", "lock", "person",
+                         "menu", "wallpaper", "accessibility", "hourglass", "info",
+                         "chevron-left"};
+  Tx tx3;
+  uint64_t id = 10;
+  std::vector<uint64_t> icons;
+  for (const char* n : names) {
+    tx3.create(id, 5);  // kIcon
+    tx3.string_prop(id, kPropIcon, n);
+    tx3.length_prop(id, kPropIconSize, 16);
+    icons.push_back(id++);
+  }
+  tx3.children(2, icons);
+  CHECK(apply_ok(engine, tx3));
+  CHECK(engine.frame(&f, &error) == PN_OK);
+  return true;
+}
+
+
+bool test_cross_axis_fill_under_center_align() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(300, 100, 1.0f, &error) == PN_OK);
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.length_prop(2, kPropWidth, 300);
+  tx.length_prop(2, kPropHeight, 100);
+  tx.int_prop(2, 0x0104, 1);  // kPropAlign = kAlignCenter
+  tx.create(3, kText);
+  tx.string_prop(3, kPropText, "wide text content here");
+  tx.fill_prop(3, kPropWidth);
+  tx.children(2, {3});
+  tx.set_root(2);
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult f{};
+  CHECK(engine.frame(&f, &error) == PN_OK);
+  PnUiRect r{};
+  CHECK(engine.node_bounds(3, &r, &error) == PN_OK);
+  CHECK(std::abs(r.width - 300.0f) < 0.01f);
+  CHECK(std::abs(r.x) < 0.01f);
   return true;
 }
 
@@ -2200,6 +2303,8 @@ int main() {
        test_native_hover_background_and_descendant_color_no_python_events},
       {"active_and_hover_highlight_single_item_coalescing",
        test_active_and_hover_highlight_single_item_coalescing},
+      {"text_padding_measure_and_update", test_text_padding_measure_and_update},
+      {"cross_axis_fill_under_center_align", test_cross_axis_fill_under_center_align},
       {"wrap_icon_and_border_primitives", test_wrap_icon_and_border_primitives},
       {"paint_only_partial_repaint_and_idle_noop",
        test_paint_only_partial_repaint_and_idle_noop},

@@ -8,7 +8,8 @@ from typing import Any
 import pywing.ui.protocol as p
 from pywing.ui.elements import Column, Icon, Row, Text
 from pywing.ui.events import KeyEvent
-from pywing.ui.signal import Signal
+from pywing.ui.signal import Signal, combine
+from pywing.ui.theme import themed
 
 _KEY_LEFT = 37
 _KEY_UP = 38
@@ -58,9 +59,9 @@ class Select(Column):
         height: float = 32.0,
         font_size: float = 13.0,
         accent: str = "#007aff",
-        text_color: str = "#1d1d1f",
-        button_color: str = "#f4f4f6",
-        popup_color: str = "#ffffff",
+        text_color: str | None = None,
+        button_color: str | None = None,
+        popup_color: str | None = None,
         enabled: bool | Signal[bool] = True,
         z_index: int = 500,
     ) -> None:
@@ -69,6 +70,11 @@ class Select(Column):
         self.enabled_signal = enabled if isinstance(enabled, Signal) else Signal(bool(enabled))
         self.open_signal = Signal(False)
         self.highlight = Signal(0)
+        label_text_color = themed("#1d1d1f", "#f5f5f7") if text_color is None else text_color
+        trigger_bg = themed("#f4f4f6", "#2c2c30") if button_color is None else button_color
+        trigger_border = themed("#d4d4d8", "#3a3a40")
+        menu_bg = themed("#ffffff", "#1c1c1e") if popup_color is None else popup_color
+        option_text_color = themed("#1d1d1f", "#f5f5f7") if text_color is None else text_color
         self._on_change = on_change
         self._placeholder = placeholder
 
@@ -76,8 +82,10 @@ class Select(Column):
             self.value_signal.map(self._label_for),
             font_size=font_size,
             font_weight=500,
-            color=self.open_signal.map(
-                lambda opened: "#ffffff" if opened else text_color
+            color=combine(
+                self.open_signal,
+                label_text_color,
+                lambda opened, tc: "#ffffff" if opened else tc,
             ),
             wrap=False,
             ellipsis=True,
@@ -108,11 +116,15 @@ class Select(Column):
             width=width,
             height=height,
             padding=(12, 0),
-            background=self.open_signal.map(
-                lambda opened: accent if opened else button_color
+            background=combine(
+                self.open_signal,
+                trigger_bg,
+                lambda opened, bc: accent if opened else bc,
             ),
-            border_color=self.open_signal.map(
-                lambda opened: accent if opened else "#d4d4d8"
+            border_color=combine(
+                self.open_signal,
+                trigger_border,
+                lambda opened, brc: accent if opened else brc,
             ),
             border_width=1.0,
             radius=7.0,
@@ -154,7 +166,7 @@ class Select(Column):
                 Text(
                     opt_label,
                     font_size=font_size,
-                    color=text_color if item_enabled else "#86868b",
+                    color=option_text_color if item_enabled else "#86868b",
                     hover_color="#ffffff",
                     wrap=False,
                     ellipsis=True,
@@ -200,8 +212,8 @@ class Select(Column):
             width=resolved_popup_width,
             padding=5.0,
             gap=1.0,
-            background=popup_color,
-            border_color="#d2d2d7",
+            background=menu_bg,
+            border_color=themed("#d2d2d7", "#3a3a40"),
             border_width=1,
             radius=10.0,
             shadow=True,

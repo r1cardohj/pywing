@@ -87,3 +87,40 @@ def as_binding(value: T | Signal[T] | Binding[T]) -> Binding[T] | None:
     if isinstance(value, Signal):
         return Binding(value, lambda item: item)
     return None
+
+
+class CombinedBinding(Binding[U]):
+    """A Binding derived from multiple Signals or Bindings."""
+
+    def __init__(self, sources: list[Any], transform: Callable[..., U]) -> None:
+        self._sources = tuple(sources)
+        self._transform = transform
+
+    @property
+    def value(self) -> U:
+        return self._transform(*(source.value for source in self._sources))
+
+    def subscribe(self, callback: Callable[[U], None]) -> Callable[[], None]:
+        unsubscribes = [
+            source.subscribe(lambda _value: callback(self.value))
+            for source in self._sources
+        ]
+
+        def unsubscribe() -> None:
+            for unsub in unsubscribes:
+                unsub()
+
+        return unsubscribe
+
+    def map(self, transform: Callable[[U], Any]) -> Binding[Any]:
+        return CombinedBinding([self], lambda value: transform(value))
+
+
+def combine(
+    first: Signal[Any] | Binding[Any],
+    second: Signal[Any] | Binding[Any],
+    transform: Callable[[Any, Any], U],
+) -> Binding[U]:
+    left = as_binding(first) or Signal(first)
+    right = as_binding(second) or Signal(second)
+    return CombinedBinding([left, right], lambda a, b: transform(a, b))

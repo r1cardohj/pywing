@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from pywing.ui.protocol import Color
+from pywing.ui.signal import Binding, Signal
 
 
 @dataclass(frozen=True)
@@ -40,3 +41,23 @@ class Theme:
             scrollbar_thumb="#64748b99",
             scrollbar_thumb_active="#94a3b8d9",
         )
+
+
+def is_dark_theme(theme: Theme) -> bool:
+    from pywing.ui.protocol import color
+
+    c = theme.surface_background if isinstance(theme.surface_background, Color) else color(theme.surface_background)
+    return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) < 0.5
+
+
+current_theme: Signal[Theme] = Signal(Theme.light())
+
+
+def set_current_theme(theme: Theme) -> None:
+    if isinstance(theme, Theme):
+        current_theme.set(theme)
+
+
+def themed(light: str, dark: str | None = None) -> Binding[str]:
+    dark_value = light if dark is None else dark
+    return current_theme.map(lambda t: dark_value if is_dark_theme(t) else light)

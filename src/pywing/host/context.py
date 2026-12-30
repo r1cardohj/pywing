@@ -654,6 +654,9 @@ class HostUiContext:
 
     def set_theme(self, theme: Any) -> bool:
         self._ensure_open()
+        from pywing.ui.theme import set_current_theme
+
+        set_current_theme(theme)
 
         def to_color(value: Any) -> PnUiColor:
             from pywing.ui.protocol import Color

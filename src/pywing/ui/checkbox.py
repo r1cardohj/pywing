@@ -6,6 +6,7 @@ from typing import Any
 import pywing.ui.protocol as p
 from pywing.ui.elements import Column, Element, Icon, Row, Text
 from pywing.ui.signal import Signal
+from pywing.ui.theme import themed
 
 
 def Checkbox(
@@ -14,7 +15,7 @@ def Checkbox(
     label: str | Signal[str] = "",
     on_change: Callable[[bool], Any] | None = None,
     color: str = "#007aff",
-    text_color: str = "#1d1d1f",
+    text_color: str | None = None,
     font_size: float = 13.0,
     gap: float = 8.0,
     margin: Any = 0,
@@ -43,7 +44,7 @@ def Checkbox(
         label,
         font_size=font_size,
         line_height=font_size * 1.45,
-        color=text_color,
+        color=themed("#1d1d1f", "#f5f5f7") if text_color is None else text_color,
         wrap=False,
     )
 

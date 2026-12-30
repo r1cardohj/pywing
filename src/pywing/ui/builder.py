@@ -66,6 +66,9 @@ class UiBuilder:
         self._theme_subscription: Any = None
 
     def set_theme(self, theme: Any) -> None:
+        from pywing.ui.theme import set_current_theme
+
+        set_current_theme(theme)
         setter = getattr(self._native, "set_theme", None)
         if callable(setter):
             setter(theme)
@@ -76,14 +79,14 @@ class UiBuilder:
         if view.theme is not None and callable(set_theme):
             binding = as_binding(view.theme)
             if binding is not None:
-                set_theme(binding.value)
+                self.set_theme(binding.value)
                 self._theme_subscription = binding.subscribe(
                     lambda _value: self._post(
                         lambda: self.set_theme(binding.value)
                     )
                 )
             else:
-                set_theme(view.theme)
+                self.set_theme(view.theme)
         transaction = Transaction()
         root = self._build(view.build(), transaction)
         transaction.set_root_child(root)

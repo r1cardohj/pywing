@@ -7,7 +7,8 @@ from typing import Any
 
 import pywing.ui.protocol as p
 from pywing.ui.elements import Column, Element, Row, Text
-from pywing.ui.signal import Signal
+from pywing.ui.signal import Signal, combine
+from pywing.ui.theme import themed
 
 
 def Switch(
@@ -16,12 +17,12 @@ def Switch(
     label: str | Signal[str] = "",
     on_change: Callable[[bool], Any] | None = None,
     accent: str = "#007aff",
-    track_color: str = "#e9e9eb",
+    track_color: str | None = None,
     thumb_color: str = "#ffffff",
     track_width: float = 46.0,
     track_height: float = 28.0,
     font_size: float = 13.0,
-    text_color: str = "#1d1d1f",
+    text_color: str | None = None,
     gap: float = 10.0,
     inset: float = 3.0,
     margin: Any = 0,
@@ -30,6 +31,8 @@ def Switch(
     transition: float | None = 180.0,
 ) -> Element:
     value_signal = value if isinstance(value, Signal) else Signal(bool(value))
+    track_bg = themed("#e9e9eb", "#3a3a3e") if track_color is None else track_color
+    label_color = themed("#1d1d1f", "#f5f5f7") if text_color is None else text_color
     thumb_d = max(4.0, track_height - 2.0 * inset)
     travel = max(0.0, track_width - 2.0 * inset - thumb_d)
 
@@ -56,7 +59,7 @@ def Switch(
         justify="start",
         padding=inset,
         radius=track_height * 0.5,
-        background=value_signal.map(lambda on: p.color(accent if on else track_color)),
+        background=combine(value_signal, track_bg, lambda on, tb: p.color(accent if on else tb)),
         flex_shrink=0,
         transition=transition,
     )
@@ -84,7 +87,7 @@ def Switch(
 
     row = Row(
         track,
-        Text(label, font_size=font_size, color=text_color, wrap=False)
+        Text(label, font_size=font_size, color=label_color, wrap=False)
         if label
         else Column(),
         gap=gap if label else 0.0,

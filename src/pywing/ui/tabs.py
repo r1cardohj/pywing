@@ -7,7 +7,8 @@ from typing import Any
 
 import pywing.ui.protocol as p
 from pywing.ui.elements import Column, Element, Row, Text
-from pywing.ui.signal import Signal
+from pywing.ui.signal import Signal, combine
+from pywing.ui.theme import themed
 
 _KEY_LEFT = 37
 _KEY_UP = 38
@@ -43,7 +44,7 @@ def Tabs(
     height: float = 40.0,
     font_size: float = 14.0,
     accent: str = "#007aff",
-    text_color: str = "#64748b",
+    text_color: str | None = None,
     indicator_height: float = 2.5,
     indicator_inset: float = 12.0,
     gap: float = 0.0,
@@ -52,6 +53,7 @@ def Tabs(
     transition: float | None = 180.0,
 ) -> Element:
     specs = [_tab_spec(item) for item in items]
+    resolved_text_color = themed("#64748b", "#94a3b8") if text_color is None else text_color
     enabled_indices = [i for i, spec in enumerate(specs) if spec[2]]
     if not specs:
         raise ValueError("Tabs requires at least one item")
@@ -112,8 +114,10 @@ def Tabs(
                 label,
                 font_size=font_size,
                 font_weight=500,
-                color=value_signal.map(
-                    lambda v, vk=k: accent if v == vk else text_color
+                color=combine(
+                    value_signal,
+                    resolved_text_color,
+                    lambda v, tc, vk=k: accent if v == vk else tc,
                 ),
                 wrap=False,
                 ellipsis=True,

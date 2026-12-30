@@ -1,160 +1,136 @@
-"""macOS System Settings 风格示例：整窗 Liquid Glass 毛玻璃背景。
+"""macOS System Settings 1:1 风格示例：整窗 Liquid Glass + 官方设置组件。
 
 运行：
     pyw dev examples/liquid-glass
 
-关键点：
-1. pywing.toml 里 [app].material = "glass"（或 App(material="glass")）开启整窗原生玻璃材质，
-   底层是 NSGlassEffectView（macOS 26+），旧系统自动降级为 NSVisualEffectView。
-2. 根容器不要设置不透明的 background，否则会盖住玻璃。
-3. 玻璃模式默认开启 fullSizeContentView 并隐藏系统标题文字，左侧栏顶部需留出
-   红黄绿窗口按钮的安全间距（示例中留 48px）。
+参数对照本机 macOS System Settings 实测（逻辑点 pt）：
+- 窗口宽 740，侧栏宽 232，选中蓝 #2f6eed，选中行高 32，圆角 8
+- 侧栏图标块 20x20 距行左 9pt、距文字 8pt，搜索框高 28
+- 右侧主内容水平内边距 20、卡片底色 #f7f7f7、圆角 12、行高 48、分隔线 #ebebeb 缩进对齐文字
 """
 
 from __future__ import annotations
 
+import pywing.ui.protocol as p
 from pywing import App, Column, NativeView, Row, Signal, Text
-from pywing.ui import Checkbox, Select, Switch, TextInput
-from pywing.ui.elements import Element
+from pywing.ui import (
+    Card,
+    Divider,
+    SegmentedControl,
+    Select,
+    SettingRow,
+    Sidebar,
+    Switch,
+    TextInput,
+)
+from pywing.ui.elements import Element, Icon
+from pywing.ui.protocol import Insets
+from pywing.ui.theme import Theme
 from pywing.window_api import get_window
 
 selected_key = Signal("general")
-search_query = Signal("")
 wifi_on = Signal(True)
 bluetooth_on = Signal(True)
-airdrop_mode = Signal("仅限联系人")
-receive_notify = Signal(True)
-device_name = Signal("Jun 的 MacBook Pro")
+airdrop_mode = Signal("Contacts Only")
+notify_on = Signal(True)
+device_name = Signal("MacBook Pro")
 material_choice = Signal("glass")
-appearance_choice = Signal("system")
+accent_color = Signal("#2f6eed")
 
-# (key, 名称, 徽标底色, 徽标字, 分组)
 SIDEBAR_ITEMS = [
-    ("wifi", "Wi-Fi", "#007aff", "网", "无线与网络"),
-    ("bluetooth", "蓝牙", "#007aff", "牙", "无线与网络"),
-    ("network", "网络", "#32ade6", "络", "无线与网络"),
-    ("vpn", "VPN", "#32ade6", "V", "无线与网络"),
-    ("battery", "电池", "#30d158", "电", "无线与网络"),
-    ("general", "通用", "#8e8e93", "通", "系统设置"),
-    ("appearance", "外观", "#1d1d1f", "颜", "系统设置"),
-    ("displays", "显示器", "#007aff", "显", "系统设置"),
-    ("wallpaper", "壁纸", "#32ade6", "壁", "系统设置"),
-    ("sound", "声音", "#ff2d55", "声", "系统设置"),
-    ("focus", "专注模式", "#5856d6", "焦", "系统设置"),
+    {"key": "wifi", "label": "Wi-Fi", "icon": "wifi", "color": "#2f86f6"},
+    {"key": "bluetooth", "label": "Bluetooth", "icon": "bluetooth", "color": "#2f86f6"},
+    {"key": "network", "label": "Network", "icon": "globe", "color": "#2f86f6"},
+    {"key": "vpn", "label": "VPN", "icon": "lock", "color": "#2f86f6"},
+    {"key": "battery", "label": "Battery", "icon": "battery", "color": "#2fc65c"},
+    {"key": "general", "label": "General", "icon": "gear", "color": "#8e8e93"},
+    {"key": "accessibility", "label": "Accessibility", "icon": "accessibility", "color": "#2f86f6"},
+    {"key": "appearance", "label": "Appearance", "icon": "sun", "color": "#1d1d1f"},
+    {"key": "displays", "label": "Displays", "icon": "display", "color": "#2f86f6"},
+    {"key": "wallpaper", "label": "Wallpaper", "icon": "wallpaper", "color": "#32ade6"},
+    {"key": "sound", "label": "Sound", "icon": "sound", "color": "#ff3b30"},
+    {"key": "notifications", "label": "Notifications", "icon": "bell", "color": "#ff3b30"},
+    {"key": "focus", "label": "Focus", "icon": "moon", "color": "#5e5ce6"},
 ]
 
 PAGES = {
-    "wifi": ("Wi-Fi", "连接到无线网络并查看网络详情。"),
-    "bluetooth": ("蓝牙", "管理附近的蓝牙设备与配对连接。"),
-    "network": ("网络", "查看以太网、Wi-Fi 与防火墙状态。"),
-    "vpn": ("VPN", "连接组织或私人网络。"),
-    "battery": ("电池", "低电量模式与电池健康管理。"),
-    "general": ("通用", "关于本机、软件更新、存储空间与隔空投送。"),
-    "appearance": ("外观", "切换浅色 / 深色外观，玻璃材质会跟随系统外观变化。"),
-    "displays": ("显示器", "分辨率、亮度和原彩显示。"),
-    "wallpaper": ("壁纸", "桌面壁纸与屏幕保护程序。"),
-    "sound": ("声音", "输出、输入与提示音设置。"),
-    "focus": ("专注模式", "减少干扰，集中处理当前任务。"),
+    "wifi": ("Wi-Fi", "Connect to wireless networks and view network details."),
+    "bluetooth": ("Bluetooth", "Manage nearby Bluetooth devices and pairings."),
+    "network": ("Network", "View Ethernet, Wi-Fi, firewall and VPN status."),
+    "vpn": ("VPN", "Connect to an organization or private network."),
+    "battery": ("Battery", "Low power mode, battery health and charging options."),
+    "general": ("General", "Manage your overall setup and preferences for Mac, such as software updates, device language, AirDrop, and more."),
+    "accessibility": ("Accessibility", "Vision, hearing, motor and cognitive accessibility features."),
+    "appearance": ("Appearance", "Switch light or dark appearance; glass and controls follow."),
+    "displays": ("Displays", "Resolution, brightness, True Tone and Night Shift."),
+    "wallpaper": ("Wallpaper", "Desktop pictures and screen savers."),
+    "sound": ("Sound", "Sound effects, output volume and input devices."),
+    "notifications": ("Notifications", "Alerts, banners and Do Not Disturb delivery."),
+    "focus": ("Focus", "Reduce distractions and stay focused on the task at hand."),
 }
 
-MATERIALS = [
-    ("glass", "Liquid Glass"),
-    ("glass-clear", "Clear 玻璃"),
+MATERIAL_SEGMENTS = [
+    ("glass", "Glass"),
+    ("glass-clear", "Clear"),
     ("vibrancy", "Vibrancy"),
-    ("none", "关闭玻璃"),
+    ("none", "Off"),
 ]
 
 
-def badge(color: str, char: str) -> Column:
-    return Column(
-        Text(char, font_size=12, font_weight=700, color="#ffffff", wrap=False),
-        width=22,
-        height=22,
-        radius=6,
-        background=color,
+def native_switch(sig: Signal[bool], on_change=None) -> Element:
+    return Switch(
+        sig,
+        on_change=on_change,
+        accent="#2f6eed",
+        track_width=38.0,
+        track_height=22.0,
+        inset=2.0,
+    )
+
+
+
+def profile_header() -> Column:
+    avatar = Column(
+        Icon("person", size=22.0, color="#ffffff", flex_shrink=0),
+        width=38.0,
+        height=38.0,
+        radius=19.0,
+        background="#9b9ba0",
         align="center",
         justify="center",
         flex_shrink=0,
     )
-
-
-def sidebar_row(key: str, label: str, color: str, char: str) -> Row:
-    active = selected_key.map(lambda current, k=key: current == k)
-
-    def choose(k: str = key) -> bool:
-        selected_key.set(k)
-        return True
-
-    text_color = active.map(lambda on: "#ffffff" if on else "#1d1d1f")
-    bg = active.map(lambda on: "#007aff" if on else "#00000000")
-    hover_bg = active.map(lambda on: "#007aff" if on else "#ffffff66")
-    return Row(
-        badge(color, char),
-        Text(label, font_size=14, font_weight=500, color=text_color, wrap=False),
-        width="fill",
-        height=34,
-        padding=(9, 0),
-        gap=10,
-        align="center",
-        radius=8,
-        background=bg,
-        hover_background=hover_bg,
-        cursor="pointer",
-        on_click=choose,
-    )
-
-
-def sidebar_section(title: str, items: list[tuple]) -> Column:
-    return Column(
-        Text(title, font_size=11, font_weight=600, color="#4b4b50", wrap=False, margin=(10, 8, 0, 2)),
-        *[sidebar_row(k, label, color, char) for k, label, color, char, _sec in items],
-        width="fill",
-        gap=4,
-        margin=(0, 4),
-    )
-
-
-def pill(label: str, value: str, current: Signal[str], on_pick) -> Row:
-    active = current.map(lambda v, val=value: v == val)
-    return Row(
-        Text(label, font_size=12, font_weight=500, color=active.map(lambda on: "#ffffff" if on else "#1d1d1f"), wrap=False),
-        height=28,
-        padding=(12, 0),
-        align="center",
+    name_block = Column(
+        Text("Jun Hou", font_size=13.0, font_weight=600, color="#1d1d1f", wrap=False),
+        Text("Apple Account", font_size=11.0, color="#6e6e73", wrap=False),
+        gap=2.0,
         justify="center",
-        radius=14,
-        background=active.map(lambda on: "#007aff" if on else "#ffffff99"),
-        hover_background=active.map(lambda on: "#007aff" if on else "#ffffffcc"),
-        cursor="pointer",
-        on_click=lambda val=value: on_pick(val),
     )
-
-
-def divider() -> Column:
-    return Column(width="fill", height=1, background="#00000012")
-
-
-def setting_row(label: str, control: Element, hint: str = "") -> Row:
-    left = Column(
-        Text(label, font_size=14, font_weight=500, color="#1d1d1f", wrap=False),
-        *( [Text(hint, font_size=12, color="#6e6e73", wrap=False)] if hint else [] ),
-        gap=3,
-        flex_grow=1,
-    )
-    return Row(left, control, width="fill", align="center", justify="space-between", gap=16)
-
-
-def card(*children: Element, gap: float = 12) -> Column:
     return Column(
-        *children,
+        Row(avatar, name_block, gap=10.0, align="center", padding=(8, 0), width="fill"),
+        Column(
+            Row(
+                Text("Update Apple Account", font_size=11.0, font_weight=500, color="#1d1d1f", wrap=False, flex_grow=1),
+                Column(
+                    Text("1", font_size=10.0, font_weight=600, color="#ffffff", wrap=False),
+                    width=16.0,
+                    height=16.0,
+                    radius=8.0,
+                    background="#ff3b30",
+                    align="center",
+                    justify="center",
+                ),
+                align="center",
+                width="fill",
+            ),
+            width="fill",
+            padding=(10, 4),
+            background="#ffffff55",
+            radius=7.0,
+        ),
         width="fill",
-        padding=(18, 16),
-        gap=gap,
-        background="#fffffff0",
-        border_color="#00000014",
-        border_width=1,
-        radius=14,
-        shadow=True,
+        gap=12.0,
+        margin=(0, 12, 0, 26),
     )
 
 
@@ -165,118 +141,137 @@ def apply_material(value: str) -> bool:
 
 
 def apply_appearance(value: str) -> bool:
-    appearance_choice.set(value)
-    get_window().set_theme(value)
+    controller = get_window()
+    controller.set_theme(value)
+    ctx = getattr(controller, "_context", None)
+    if ctx is not None and hasattr(ctx, "set_theme"):
+        ctx.set_theme(Theme.dark() if value == "dark" else Theme.light())
+    return True
+
+
+def apply_accent(value: str) -> bool:
+    accent_color.set(value)
     return True
 
 
 def build_page() -> Element:
-    q = search_query.value.strip().lower()
-    groups: list[Element] = []
-    for section in ("无线与网络", "系统设置"):
-        items = [
-            item for item in SIDEBAR_ITEMS
-            if item[4] == section and (not q or q in item[1].lower())
-        ]
-        if items:
-            groups.append(sidebar_section(section, items))
+    title = PAGES.get(selected_key.value, PAGES["general"])[0]
+    subtitle = PAGES.get(selected_key.value, PAGES["general"])[1]
 
-    key = selected_key.value
-    title, subtitle = PAGES.get(key, PAGES["general"])
+    sidebar = Sidebar(
+        SIDEBAR_ITEMS,
+        value=selected_key,
+        searchable=True,
+        search_placeholder="Search",
+        header=profile_header(),
+        width=232.0,
+        accent=accent_color.value,
+        font_size=13.0,
+        item_height=32.0,
+        badge_size=20.0,
+        top_padding=56.0,
+        background="#ececee59",
+        on_change=lambda key: selected_key.set(key),
+    )
+    # Search inset aligned to native 14pt leading inset (sidebar pad is 10pt).
+    sidebar.search._property(p.PROP_MARGIN, Insets(4.0, 6.0, 4.0, 6.0))
 
-    sidebar = Column(
-        TextInput(
-            search_query,
-            placeholder="搜索设置",
-            background="#ffffffe0",
-            border_color="#00000018",
-            border_width=1,
-            radius=8,
-            height=32,
-            font_size=13,
+    back_forward = Row(
+        Icon("chevron-left", size=13.0, color="#3a3a3c", flex_shrink=0),
+        Column(width=1.0, height=14.0, background="#00000018", flex_shrink=0),
+        Icon("chevron-right", size=13.0, color="#8e8e93", flex_shrink=0),
+        width=64.0,
+        height=28.0,
+        radius=14.0,
+        background="#ffffff99",
+        border_color="#00000012",
+        border_width=1.0,
+        align="center",
+        justify="space-around",
+        flex_shrink=0,
+    )
+    toolbar = Row(
+        back_forward,
+        Text(title, font_size=15.0, font_weight=600, color="#1d1d1f", wrap=False),
+        gap=14.0,
+        align="center",
+        width="fill",
+        height=34.0,
+    )
+
+    hero_icon = Column(
+        Icon("gear", size=30.0, color="#ffffff", flex_shrink=0),
+        width=48.0,
+        height=48.0,
+        radius=11.0,
+        background="#8e8e93",
+        align="center",
+        justify="center",
+    )
+    hero = Card(
+        Column(
+            hero_icon,
+            Text(title, font_size=20.0, font_weight=700, color="#1d1d1f", wrap=False),
+            Text(subtitle, font_size=11.5, color="#6e6e73", wrap=True, align="center", width="fill"),
+            gap=8.0,
+            align="center",
             width="fill",
         ),
-        *groups,
-        width=276,
-        height="fill",
-        padding=(12, 48, 12, 20),
-        gap=4,
-        flex_shrink=0,
-        background="#33415512",
+        background="#f7f7f7",
+        radius=12.0,
+        padding=(20, 16),
+        width="fill",
     )
 
+    about_group = Card(
+        SettingRow("About", icon="display", icon_color="#8e8e93", trailing=Text("MacBook Pro", font_size=12.0, color="#6e6e73", wrap=False), chevron=True, min_height=48.0, padding=(10, 12), gap=14.0),
+        Divider(inset=46.0, end_inset=12.0),
+        SettingRow("Software Update", icon="gear", icon_color="#8e8e93", trailing=Text("macOS 27.3", font_size=12.0, color="#6e6e73", wrap=False), chevron=True, min_height=48.0, padding=(10, 12), gap=14.0),
+        Divider(inset=46.0, end_inset=12.0),
+        SettingRow("Storage", icon="drive", icon_color="#8e8e93", trailing=Text("512 GB", font_size=12.0, color="#6e6e73", wrap=False), chevron=True, min_height=48.0, padding=(10, 12), gap=14.0),
+        background="#f7f7f7",
+        radius=12.0,
+        padding=0.0,
+        width="fill",
+    )
+
+    controls_group = Card(
+        SettingRow("Glass material", SegmentedControl(material_choice, MATERIAL_SEGMENTS, on_change=apply_material, height=28.0, font_size=11.5, gap=2.0, padding=2.0), icon="display", icon_color="#3a82f6", min_height=48.0, padding=(10, 10), gap=14.0),
+        Divider(inset=46.0, end_inset=12.0),
+        SettingRow("Wi-Fi", native_switch(wifi_on), icon="wifi", icon_color="#2f86f6", min_height=46.0, padding=(10, 10), gap=14.0),
+        Divider(inset=46.0, end_inset=12.0),
+        SettingRow("Appearance", Select(["light", "dark", "system"], value="system", on_change=lambda v: apply_appearance(str(v)), height=28.0, font_size=12.0, width=128.0), icon="sun", icon_color="#1d1d1f", min_height=46.0, padding=(10, 10), gap=14.0),
+        Divider(inset=46.0, end_inset=12.0),
+        SettingRow("Device name", TextInput(device_name, background="#ffffffcc", border_color="#00000018", radius=6.0, height=28.0, font_size=12.0, width=168.0), icon="info", icon_color="#8e8e93", min_height=46.0, padding=(10, 10), gap=14.0),
+        background="#f7f7f7",
+        radius=12.0,
+        padding=0.0,
+        width="fill",
+    )
+
+    hero._property(p.PROP_MARGIN, Insets(0.0, 12.0, 0.0, 0.0))
+    toolbar._property(p.PROP_MARGIN, Insets(0.0, 6.0, 0.0, 0.0))
     detail = Column(
-        Text(title, font_size=26, font_weight=700, color="#111114", wrap=False),
-        Text(subtitle, font_size=13, color="#3a3a3c", wrap=False),
-        card(
-            Text("窗口玻璃材质（点击实时切换）", font_size=12, font_weight=600, color="#6e6e73", wrap=False),
-            Row(
-                *[
-                    pill(label, value, material_choice, apply_material)
-                    for value, label in MATERIALS
-                ],
-                gap=8,
-                align="center",
-                width="fill",
-            ),
-            setting_row(
-                "系统外观",
-                Select(
-                    ["system", "light", "dark"],
-                    value="system",
-                    on_change=lambda v: apply_appearance(str(v)),
-                    width=160,
-                    height=30,
-                ),
-                hint="macOS 26+ 使用原生 NSGlassEffectView，更低版本自动回退 NSVisualEffectView",
-            ),
-        ),
-        card(
-            setting_row("Wi-Fi", Switch(wifi_on), hint="透明玻璃不会拦截内部控件的点击和 hover"),
-            divider(),
-            setting_row("蓝牙", Switch(bluetooth_on)),
-            divider(),
-            setting_row(
-                "隔空投送",
-                Select(["关闭", "仅限联系人", "所有人"], value=airdrop_mode, width=160, height=30),
-            ),
-        ),
-        card(
-            Row(
-                Text("设备名称", font_size=14, font_weight=500, color="#1d1d1f", flex_grow=1),
-                TextInput(
-                    device_name,
-                    background="#ffffff99",
-                    border_color="#d2d2d7",
-                    radius=7,
-                    height=30,
-                    font_size=13,
-                    width=260,
-                ),
-                align="center",
-                width="fill",
-            ),
-            divider(),
-            Row(
-                Checkbox(receive_notify, label="接收系统通知"),
-                width="fill",
-            ),
-        ),
+        toolbar,
+        hero,
+        about_group,
+        controls_group,
         width="fill",
         height="fill",
-        padding=(30, 52, 28, 28),
-        gap=16,
-        background="#ffffff30",
+        padding=Insets(20.0, 0.0, 20.0, 20.0),
+        gap=10.0,
+        background="#ffffffb8",
     )
-
-    return Row(sidebar, detail, width="fill", height="fill", gap=0)
+    root = Row(sidebar, detail, width="fill", height="fill", gap=0.0)
+    root.sidebar_ref = sidebar
+    return root
 
 
 if __name__ == "__main__":
     App(
-        title="Liquid Glass Settings",
-        width=1040,
-        height=700,
+        title="General",
+        width=740,
+        height=680,
         content=NativeView(build_page),
         splash=False,
     ).run()

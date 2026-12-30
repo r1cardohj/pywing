@@ -49,6 +49,19 @@ WebView 并重新加载页面，需要保留的前端状态应由应用自行持
 也会变透明（HTML 的 `body` 需设置透明背景）。根容器不要画不透明的 `background`，
 否则会盖住玻璃。其他平台会忽略该选项。运行时控制器也提供 `set_material(material)`
 方法，传 `"none"` 或 `None` 可关闭材质。
+
+原生设置类组件（`pywing.ui`）：`Card`（圆角主题表面分组容器）、`Divider`（`inset` 可缩进左端
+以对齐文字）、`SettingRow`（左侧可选图标徽标或自定义组件 + 标题/副说明，右侧控件/箭头）、
+`SegmentedControl`（胶囊轨道分段选择器，`accent=None` 时默认原生白胶囊样式，传入 `accent` 则为
+强调色选中样式，支持 `←`/`→` 方向键切换，`role="radiogroup"`）、`SearchField`（带放大镜图标和
+内嵌清空按钮的圆角搜索框）、`Sidebar`（分组导航项、彩底矢量图标块或自定义 `icon` 组件、
+`searchable` 搜索过滤、`badge` 计数红点与 `trailing` 扩展槽、支持 `↑`/`↓` 方向键切换选中项）。
+`Text` 现已支持响应式 `font_weight`（传 `Signal`/`Binding`）和 `padding` 参数。新增内置矢量
+`Icon` 图标包括 `search`、`wifi`、`bluetooth`、`globe`、`battery`、`gear`、`sun`、`moon`、
+`display`、`sound`、`bell`、`lock`、`person`、`menu`、`wallpaper`、`accessibility`、`hourglass`、
+`info`、`drive`、`chevron-left`。`Select`、`Switch`、`Tabs`、`Checkbox`、`TextField` 的默认颜色
+现在跟随当前引擎主题（通过 `set_theme` / `NativeView(theme=...)` 更新），深色主题下自动切换为
+深色配色；显式传入的颜色参数仍然优先于主题默认值。
 在 Windows 上，未指定 `icon` 时窗口与默认托盘图标使用内置的 pywing logo；可用
 `icon` / `setIcon` 指定其他 `.ico`，`setIcon(null)` 恢复默认图标。打包后的 `.exe`
 默认也嵌入该 logo（可通过 `[build].icon` 自定义覆盖）。
@@ -772,7 +785,7 @@ mockInvoke(async (cmd, args) => {
 
 | 小节 | 常用键 |
 | --- | --- |
-| `[app]` | `name`、`entry`（默认 `src-pywing/main.py`）、`title`、`width`、`height`、`url`、`frontend_dir` |
+| `[app]` | `name`、`entry`（默认 `src-pywing/main.py`）、`title`、`width`、`height`、`url`、`ui`（`web`/`native`）、`material`（macOS `glass`/`glass-clear`/`vibrancy`）、`frontend_dir` |
 | `[security]` | `remote_origins`：允许加载并调用 IPC 的 https 来源列表（默认空，最严格） |
 | `[plugins]` | `dialogs` / `clipboard` / `notifications` / `single_instance` / `global_shortcut` 设为 `true`；或 `[plugins.fs]` 配 `roots = [...]` 和权限项；或 `[plugins.updater]` 配 `public_key`、`url`、`channel`、`version`、`app_id`、`app_name`、`icon`、`auto_check`、`language`（Experimental，见上文）；或 `[plugins.<name>]` 指定 `factory = "模块:工厂函数"` 及自定义参数 |
 | `[ipc]` | `types_out`：`pyw types` 输出路径（相对项目根目录，默认 `src/generated/pywing.ts`）；`auto_generate`（bool）：`pyw dev` / `pyw build` 自动重新生成开关（默认在输出文件已存在时开启） |

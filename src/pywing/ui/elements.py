@@ -85,7 +85,9 @@ _FONT_WEIGHTS = {
 }
 
 
-def _font_weight_value(value: int | float | str) -> int:
+def _font_weight_value(value: int | float | str | Signal | Binding) -> Any:
+    if isinstance(value, (Signal, Binding)):
+        return value.map(_font_weight_value)
     if isinstance(value, str):
         key = value.strip().lower().replace("-", "_")
         if key in _FONT_WEIGHTS:
@@ -411,9 +413,10 @@ class Text(Element):
         border_color: str | p.Color | None = None,
         border_width: float | None = None,
         radius: float | None = None,
-        font_weight: int | float | str | None = None,
+        font_weight: int | float | str | Signal | Binding | None = None,
         font_family: str | None = None,
         selectable: bool = False,
+        padding: float | tuple[float, ...] | p.Insets | None = None,
         transition: float | None = None,
         hover_color: str | p.Color | None = None,
     ) -> None:
@@ -426,6 +429,8 @@ class Text(Element):
         )
         if font_weight is not None:
             self._property(p.PROP_FONT_WEIGHT, _font_weight_value(font_weight))
+        if padding is not None:
+            self._property(p.PROP_PADDING, p.insets(padding))
         if font_family is not None:
             self._property(p.PROP_FONT_FAMILY, font_family)
         if selectable:

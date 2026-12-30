@@ -53,6 +53,21 @@ so HTML pages should use a transparent `body` background. Root containers should
 avoid painting an opaque `background` or they will cover the glass. Other platforms
 ignore the option. Runtime controllers also expose `set_material(material)` with
 `"none"` (or `None`) to turn it off.
+
+Native settings composites (`pywing.ui`): `Card` (rounded theme-surface group container),
+`Divider` (`inset` indents its leading edge), `SettingRow` (leading icon/badge or custom
+element + label/hint on the left, trailing control/chevron on the right), `SegmentedControl`
+(capsule track, native white-capsule default when `accent=None` or accent-colored selection,
+`←`/`→` keyboard navigation, `role="radiogroup"`), `SearchField` (rounded input with search
+icon and inline clear button), and `Sidebar` (grouped items, colored icon badges or custom
+`icon` elements, `searchable` filter, `badge` count pill / `trailing` slot, `↑`/`↓` selection
+navigation). `Text` accepts reactive `font_weight` (`Signal`/`Binding`) and `padding`.
+Additional built-in vector `Icon` names include `search`, `wifi`, `bluetooth`, `globe`,
+`battery`, `gear`, `sun`, `moon`, `display`, `sound`, `bell`, `lock`, `person`, `menu`,
+`wallpaper`, `accessibility`, `hourglass`, `info`, `drive`, and `chevron-left`. Default colors
+of `Select`, `Switch`, `Tabs`, `Checkbox`, and `TextField` follow the current engine theme
+(updated via `set_theme` / `NativeView(theme=...)`), falling back to `Theme.dark()` colors
+when a dark theme is set; explicit color arguments still override the theme.
 On Windows, windows and default tray icons use the bundled pywing logo unless
 `icon` / `setIcon` specifies another `.ico`; `setIcon(null)` restores the default.
 Packaged `.exe` files embed the same logo by default (custom `[build].icon` overrides it).
@@ -781,7 +796,7 @@ mockInvoke(async (cmd, args) => {
 
 | Section | Keys |
 | --- | --- |
-| `[app]` | `name`, `entry` (`src-pywing/main.py`), `title`, `width`, `height`, `url`, `frontend_dir` |
+| `[app]` | `name`, `entry` (`src-pywing/main.py`), `title`, `width`, `height`, `url`, `ui` (`web`/`native`), `material` (`glass`/`glass-clear`/`vibrancy` on macOS), `frontend_dir` |
 | `[security]` | `remote_origins` — list of https origins allowed to load and call IPC (empty by default) |
 | `[plugins]` | `dialogs = true`, `clipboard = true`, `notifications = true`, `single_instance = true`, `global_shortcut = true`; or `[plugins.fs]` with `roots = [...]` and permission options; or `[plugins.updater]` with `public_key`, `url`, `channel`, `version`, `app_id`, `app_name`, `icon`, `auto_check`, `language` (Experimental, see above); or `[plugins.sqlite]` with optional `path`, `app_id`, `filename`, `foreign_keys`, `wal` (bundles stdlib `sqlite3` only when enabled); or `[plugins.<name>]` with `factory = "module:attr"` plus factory options |
 | `[ipc]` | `types_out` — output path for `pyw types` relative to project root (default `src/generated/pywing.ts`); `auto_generate` (bool) — override auto-generation in `pyw dev` / `pyw build` (default: on when output file exists) |

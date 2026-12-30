@@ -1,3 +1,4 @@
+from pywing.ui.card import Card, Divider, SettingRow
 from pywing.ui.checkbox import Checkbox
 from pywing.ui.elements import (
     Button,
@@ -17,7 +18,10 @@ from pywing.ui.form import TextField
 from pywing.ui.modal import Modal
 from pywing.ui.radio import RadioGroup
 from pywing.ui.router import Router
+from pywing.ui.search import SearchField
+from pywing.ui.segmented import SegmentedControl
 from pywing.ui.select import Select
+from pywing.ui.sidebar import Sidebar
 from pywing.ui.signal import Binding, Signal
 from pywing.ui.structure import For, Show, VirtualList
 from pywing.ui.switch import Switch
@@ -29,8 +33,10 @@ from pywing.ui.view import NativeView
 __all__ = [
     "Binding",
     "Button",
+    "Card",
     "Checkbox",
     "Column",
+    "Divider",
     "Element",
     "Icon",
     "Image",
@@ -46,7 +52,11 @@ __all__ = [
     "Row",
     "Scroll",
     "ScrollEvent",
+    "SearchField",
+    "SegmentedControl",
     "Select",
+    "Sidebar",
+    "SettingRow",
     "Show",
     "Signal",
     "Switch",
