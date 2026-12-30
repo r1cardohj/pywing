@@ -403,6 +403,7 @@ struct PnHost {
   std::atomic<bool> quitting{false};
   bool loop_running = false;
   uint64_t next_frame_at_ns = 0;
+  HANDLE frame_timer_handle = nullptr;
   bool tracking_mouse = false;
   bool composing = false;
   bool smoke = false;
@@ -2571,6 +2572,14 @@ int PN_CALL pn_host_run_loop(PnHost* host) {
     SetTimer(host->hwnd, kSmokeClickTimerId, 1200, nullptr);
     SetTimer(host->hwnd, kSmokeQuitTimerId, 2100, nullptr);
   }
+  if (!host->frame_timer_handle) {
+    host->frame_timer_handle = CreateWaitableTimerExW(
+        nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (!host->frame_timer_handle) {
+      host->frame_timer_handle =
+          CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
+    }
+  }
   MSG msg{};
   int result = 0;
   bool quit_seen = false;
@@ -2585,9 +2594,22 @@ int PN_CALL pn_host_run_loop(PnHost* host) {
         if (diff_ms > 1000) diff_ms = 1000;
         timeout_ms = static_cast<DWORD>(diff_ms);
       }
+      if (host->frame_timer_handle && timeout_ms > 0) {
+        LARGE_INTEGER due{};
+        uint64_t now2 = now_ns();
+        uint64_t delay_ns =
+            host->next_frame_at_ns > now2 ? (host->next_frame_at_ns - now2) : 0;
+        uint64_t delay_100ns = delay_ns / 100ull;
+        due.QuadPart = -static_cast<LONGLONG>(delay_100ns > 1 ? delay_100ns : 1);
+        SetWaitableTimer(host->frame_timer_handle, &due, 0, nullptr, nullptr, FALSE);
+      }
+    } else if (host->frame_timer_handle) {
+      CancelWaitableTimer(host->frame_timer_handle);
     }
+    HANDLE wait_handles[1] = {host->frame_timer_handle};
+    DWORD wait_count = host->frame_timer_handle ? 1 : 0;
     DWORD wait_rc = MsgWaitForMultipleObjectsEx(
-        0, nullptr, timeout_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        wait_count, wait_handles, timeout_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     if (wait_rc == WAIT_FAILED) {
       result = 1;
       break;
@@ -2611,6 +2633,11 @@ int PN_CALL pn_host_run_loop(PnHost* host) {
       do_frame(host);
       drain_native_events(host);
     }
+  }
+  if (host->frame_timer_handle) {
+    CancelWaitableTimer(host->frame_timer_handle);
+    CloseHandle(host->frame_timer_handle);
+    host->frame_timer_handle = nullptr;
   }
   host->loop_running = false;
   cancel_pending_sync(host, "UI loop exited");
