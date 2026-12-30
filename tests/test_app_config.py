@@ -153,3 +153,62 @@ def test_load_project_preserves_dev_url_normalization(tmp_path: Path) -> None:
     assert project.dev_url == "http://127.0.0.1:5173"
     assert project.dev_host == "127.0.0.1"
     assert project.dev_port == 5173
+
+
+def test_window_material_option(tmp_path: Path) -> None:
+    from pywing.window import WindowOptions
+
+    app = App(material="glass", base_dir=tmp_path)
+    assert app.options.material == "glass"
+    default_app = App(base_dir=tmp_path)
+    assert default_app.options.material is None
+    assert WindowOptions(material="glass-clear").material == "glass-clear"
+
+
+def test_mac_host_window_controller_set_material(monkeypatch) -> None:
+    from pywing.host.mac_window_ops import MacHostWindowController
+
+    calls: list[tuple] = []
+
+    def fake_set_material(host_ptr, value):
+        calls.append((host_ptr, value))
+        return 0
+
+    class FakeDll:
+        pn_host_window_set_material = staticmethod(fake_set_material)
+
+    controller = MacHostWindowController(101, host_ptr=202, dll=FakeDll())
+    monkeypatch.setattr(controller, "_is_alive", lambda hwnd: hwnd == 101)
+    controller.set_material("glass")
+    assert calls[-1] == (202, b"glass")
+    assert controller.window_states[101]["material"] == "glass"
+
+    controller.set_material(None)
+    assert calls[-1] == (202, b"none")
+    assert controller.window_states[101]["material"] is None
+
+    with pytest.raises(ValueError, match="unsupported window material"):
+        controller.set_material("mirror")
+
+
+def test_missing_material_abi_is_noop(monkeypatch) -> None:
+    from pywing.host.window_ops import HostWindowController
+
+    controller = HostWindowController(101, host_ptr=202, dll=object())
+    monkeypatch.setattr(controller, "_is_alive", lambda hwnd: hwnd == 101)
+    controller.set_material("glass")
+    assert controller.window_states[101]["material"] == "glass"
+
+
+def test_app_reads_material_from_toml(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("PYWING_DEV_URL", raising=False)
+    _write_project(tmp_path)
+    toml_path = tmp_path / "pywing.toml"
+    toml_path.write_text(
+        toml_path.read_text(encoding="utf-8").replace(
+            'url = "pywing://localhost/"', 'url = "pywing://localhost/"\nmaterial = "glass"'
+        ),
+        encoding="utf-8",
+    )
+    assert App(base_dir=tmp_path).options.material == "glass"
+    assert App(base_dir=tmp_path, material="vibrancy").options.material == "vibrancy"

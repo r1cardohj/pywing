@@ -313,4 +313,9 @@ PnStatus pn_ui_request_redraw(PnUiContext* context) {
   return PN_OK;
 }
 
+extern "C" void pn_ui_internal_set_transparent_background(PnUiContext* context,
+                                                         int enabled) {
+  if (context) context->renderer.set_transparent_background(enabled != 0);
+}
+
 }  // extern "C"

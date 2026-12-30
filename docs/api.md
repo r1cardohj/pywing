@@ -41,6 +41,18 @@ Methods:
 - `app.register_plugin(plugin)` — add a `Plugin` before `run()`.
 
 `app.options` is a `WindowOptions` instance (experimental, frozen dataclass).
+On macOS, `WindowOptions.material` / `App(material=...)` / `[app].material` in
+`pywing.toml` sets a whole-window background material: `"glass"` uses
+`NSGlassEffectView` (Regular Liquid Glass on macOS 26+, falling back to
+`NSVisualEffectView` on older macOS), `"glass-clear"` uses `NSGlassEffectViewStyleClear`
+where available, and `"vibrancy"` uses `NSVisualEffectView`. Setting a material
+makes the window non-opaque, extends content into the transparent titlebar
+(`fullSizeContentView`, hidden titlebar separator and hidden window title text, so
+leave top padding for the traffic-light buttons), and makes `WKWebView` transparent
+so HTML pages should use a transparent `body` background. Root containers should
+avoid painting an opaque `background` or they will cover the glass. Other platforms
+ignore the option. Runtime controllers also expose `set_material(material)` with
+`"none"` (or `None`) to turn it off.
 On Windows, windows and default tray icons use the bundled pywing logo unless
 `icon` / `setIcon` specifies another `.ico`; `setIcon(null)` restores the default.
 Packaged `.exe` files embed the same logo by default (custom `[build].icon` overrides it).

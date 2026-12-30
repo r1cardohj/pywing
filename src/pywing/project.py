@@ -107,6 +107,7 @@ class PywingProject:
     bundle_id: str | None = None
     remote_origins: tuple[str, ...] = ()
     ui: str = "web"
+    material: str | None = None
 
     @property
     def is_native_ui(self) -> bool:
@@ -720,6 +721,7 @@ _APP_FIELDS = {
     "height",
     "url",
     "ui",
+    "material",
     "bundle_id",
     "frontend_dir",
     "dev_url",
@@ -986,6 +988,9 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
         bundle_id=bundle_id,
         remote_origins=remote_origins,
         ui=ui,
+        material=_require_str(
+            app.get("material"), toml_path, "app.material", default=""
+        ).strip() or None,
     )
 
 

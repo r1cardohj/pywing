@@ -491,6 +491,7 @@ uint32_t key_for_selector(SEL selector) {
   Engine* _engine;
   uint32_t _last_width_px;
   uint32_t _last_height_px;
+  BOOL _syncing_drawable_size;
   float _last_scale;
   uint32_t _last_key;
   uint32_t _last_modifiers;
@@ -563,6 +564,7 @@ uint32_t key_for_selector(SEL selector) {
 }
 
 - (void)syncDrawableSize {
+  if (_syncing_drawable_size) return;
   CAMetalLayer* layer = (CAMetalLayer*)self.layer;
   if (!layer) return;
   NSRect backing = [self convertRectToBacking:self.bounds];
@@ -571,6 +573,7 @@ uint32_t key_for_selector(SEL selector) {
   uint32_t width = static_cast<uint32_t>(std::max<CGFloat>(1, std::lround(backing.size.width)));
   uint32_t height = static_cast<uint32_t>(std::max<CGFloat>(1, std::lround(backing.size.height)));
   if (width == _last_width_px && height == _last_height_px && scale == _last_scale) return;
+  _syncing_drawable_size = YES;
   _last_width_px = width;
   _last_height_px = height;
   _last_scale = static_cast<float>(scale);
@@ -582,6 +585,7 @@ uint32_t key_for_selector(SEL selector) {
   event.y = static_cast<float>(height);
   event.w = static_cast<float>(scale);
   [self emit:event];
+  _syncing_drawable_size = NO;
 }
 
 - (void)setFrameSize:(NSSize)size {
@@ -947,6 +951,7 @@ struct pywing::ui::MetalRenderer::Impl {
   std::vector<DrawOp> ops;
   std::vector<pywing::ui::Rect> clip_stack;
   pywing::ui::Color clear_color{1, 1, 1, 1};
+  bool transparent_background = false;
   bool frame_skipped = false;
   __strong id<CAMetalDrawable> drawable = nil;
   std::unordered_map<TextKey, TextMetrics, TextKeyHash> measure_cache;
@@ -1944,8 +1949,6 @@ PnStatus MetalRenderer::resize(uint32_t width_px, uint32_t height_px, float scal
   impl_->scale = new_scale;
   impl_->layer.drawableSize = CGSizeMake(impl_->width_px, impl_->height_px);
   impl_->layer.contentsScale = new_scale;
-  impl_->view.frame = NSMakeRect(0, 0, impl_->width_px / new_scale, impl_->height_px / new_scale);
-  [impl_->view syncDrawableSize];
   return PN_OK;
 }
 
@@ -1978,7 +1981,15 @@ PnStatus MetalRenderer::begin_frame() {
 
 void MetalRenderer::clear(const Color& color) {
   if (impl_->frame_skipped) return;
-  impl_->clear_color = color;
+  impl_->clear_color = impl_->transparent_background
+                           ? Color{0.0f, 0.0f, 0.0f, 0.0f}
+                           : color;
+}
+
+void MetalRenderer::set_transparent_background(bool enabled) {
+  impl_->transparent_background = enabled;
+  impl_->layer.opaque = enabled ? NO : YES;
+  if (enabled) impl_->clear_color = Color{0.0f, 0.0f, 0.0f, 0.0f};
 }
 
 void MetalRenderer::fill_rect(const Rect& rect, const Color& color, float radius) {

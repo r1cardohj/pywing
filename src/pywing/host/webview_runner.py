@@ -211,6 +211,8 @@ class _WebViewSession:
         )
         self.controller.window_states[self.hwnd]["url"] = self.target_url
         install_window_controller(self.controller)
+        if getattr(options, "material", None):
+            self.controller.set_material(options.material)
         if not options.decorations:
             self.controller.set_decorations(False)
         if not options.resizable:

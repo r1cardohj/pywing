@@ -670,6 +670,27 @@ class MacHostWindowController(HostWindowController):
     def _ex_topmost(hwnd: int) -> bool:
         return False
 
+    def set_material(
+        self, material: str | None, *, window: WindowRef = None
+    ) -> None:
+        hwnd = self.resolve_window(window)
+        normalized = "none" if material is None else str(material).strip().lower()
+        if normalized in ("", "off"):
+            normalized = "none"
+        if normalized not in ("none", "glass", "glass-clear", "vibrancy"):
+            raise ValueError(f"unsupported window material: {material!r}")
+        value = None if normalized == "none" else normalized
+        super().set_material(value, window=hwnd)
+        lib = self._dll
+        fn = getattr(lib, "pn_host_window_set_material", None) if lib is not None else None
+        if fn is not None:
+            try:
+                fn.argtypes = [c.c_void_p, c.c_char_p]
+                fn.restype = c.c_int32
+            except (AttributeError, TypeError):
+                pass
+        self._call(hwnd, "pn_host_window_set_material", normalized.encode("utf-8"))
+
     def set_theme(self, theme: str, *, window: WindowRef = None) -> None:
         hwnd = self.resolve_window(window)
         value = normalize_theme(theme)

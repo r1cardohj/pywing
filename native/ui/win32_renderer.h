@@ -52,6 +52,7 @@ class Win32Renderer final : public Renderer {
                   float opacity = 1.0f) override;
   PnStatus begin_frame() override;
   void clear(const Color& color) override;
+  void set_transparent_background(bool) {}
   void fill_rect(const Rect& rect, const Color& color, float radius) override;
   void draw_text(const std::string& text, const Rect& rect, float font_size,
                  const Color& color, bool centered) override;

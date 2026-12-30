@@ -313,6 +313,11 @@ PN_EXPORT PnStatus PN_CALL pn_host_window_set_appearance(PnHost* host,
                                                          const char* theme_utf8);
 PN_EXPORT PnStatus PN_CALL pn_host_window_set_icon(PnHost* host,
                                                    const char* path_utf8);
+/* macOS window background material: "glass", "glass-clear", "vibrancy",
+ * or NULL/""/"none" to disable. Optional symbol: callers must tolerate its
+ * absence on binaries that predate it. */
+PN_EXPORT PnStatus PN_CALL pn_host_window_set_material(PnHost* host,
+                                                       const char* material_utf8);
 PN_EXPORT PnStatus PN_CALL pn_host_window_client_to_screen(PnHost* host, double x,
                                                            double y, int* out_x,
                                                            int* out_y);

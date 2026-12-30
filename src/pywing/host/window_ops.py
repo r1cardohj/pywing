@@ -813,6 +813,15 @@ class HostWindowController(WindowController):
         if hicon_big:
             _SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
 
+    def set_material(
+        self, material: str | None, *, window: WindowRef = None
+    ) -> None:
+        hwnd = self.resolve_window(window)
+        value = None if material is None else str(material)
+        if hwnd in self.window_states:
+            self.window_states[hwnd]["material"] = value
+        self._material = value
+
     def is_focused(self, *, window: WindowRef = None) -> bool:
         hwnd = self.resolve_window(window)
         return _GetForegroundWindow() == hwnd

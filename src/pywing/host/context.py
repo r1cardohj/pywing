@@ -138,6 +138,7 @@ def _bind_window_abi(dll: Any) -> Any:
     )
     _bind_fn(d, "pn_host_window_set_appearance", [h, c.c_char_p], c.c_int32)
     _bind_fn(d, "pn_host_window_set_icon", [h, c.c_char_p], c.c_int32)
+    _bind_fn(d, "pn_host_window_set_material", [h, c.c_char_p], c.c_int32)
     _bind_fn(
         d,
         "pn_host_window_client_to_screen",

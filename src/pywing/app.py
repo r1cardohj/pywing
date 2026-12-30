@@ -46,6 +46,7 @@ class App:
         menu: Menu | None = None,
         splash: SplashOptions | bool | None = True,
         background: str | None = None,
+        material: str | None = None,
         background_destroy_after: float | None = None,
         plugins: Sequence[Plugin] | None = None,
     ) -> None:
@@ -118,6 +119,11 @@ class App:
             url=resolved_url,
             debug=debug,
             close_to_tray=close_to_tray,
+            material=(
+                material
+                if material is not None
+                else (project.material if project is not None else None)
+            ),
             content=content,
         )
         self.registry = registry or get_global_registry()

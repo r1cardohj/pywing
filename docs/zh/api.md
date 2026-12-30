@@ -40,6 +40,15 @@ WebView 并重新加载页面，需要保留的前端状态应由应用自行持
 - `app.register_plugin(plugin)`：在 `run()` 前注册插件。
 
 `app.options` 是 `WindowOptions` 实例（experimental，frozen dataclass）。
+在 macOS 上，`WindowOptions.material` / `App(material=...)` / `pywing.toml` 的
+`[app].material` 可开启整窗背景材质：`"glass"` 使用 `NSGlassEffectView`（macOS 26+
+为 Regular Liquid Glass，更低版本自动降级为 `NSVisualEffectView`），`"glass-clear"`
+在支持时使用 Clear 玻璃样式，`"vibrancy"` 使用 `NSVisualEffectView`。开启后窗口
+变为非不透明，内容延伸到透明标题栏区域（开启 `fullSizeContentView`，隐藏标题栏
+分隔线和窗口标题文字，因此界面顶部需留出红黄绿按钮的安全间距），`WKWebView`
+也会变透明（HTML 的 `body` 需设置透明背景）。根容器不要画不透明的 `background`，
+否则会盖住玻璃。其他平台会忽略该选项。运行时控制器也提供 `set_material(material)`
+方法，传 `"none"` 或 `None` 可关闭材质。
 在 Windows 上，未指定 `icon` 时窗口与默认托盘图标使用内置的 pywing logo；可用
 `icon` / `setIcon` 指定其他 `.ico`，`setIcon(null)` 恢复默认图标。打包后的 `.exe`
 默认也嵌入该 logo（可通过 `[build].icon` 自定义覆盖）。
