@@ -515,8 +515,6 @@ def test_window_ready_and_shutdown_errors_are_isolated(tmp_path: Path) -> None:
 
 
 def test_app_plugins_registration_and_run(monkeypatch, tmp_path: Path) -> None:
-    import pywing.platforms as platforms
-
     plugin = _RecorderPlugin("demo")
     app = App(base_dir=tmp_path, plugins=[plugin])
     app.register_plugin(_RecorderPlugin("extra"))
@@ -530,8 +528,7 @@ def test_app_plugins_registration_and_run(monkeypatch, tmp_path: Path) -> None:
             assert self.app.registry.get("plugin:extra|cmd_extra") is not None
             assert self.app.registry.get("window_get_info") is not None
 
-    monkeypatch.setattr(platforms, "create_host", lambda app: FakeHost(app))
-    app.run()
+    app.run(host_factory=lambda app: FakeHost(app))
 
 
 # ---------------------------------------------------------------------------

@@ -18,8 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-import win32con
-import win32gui
+import win32_smoke as w32
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
@@ -75,11 +74,11 @@ def _find_hwnd(title: str) -> int | None:
     found: list[int] = []
 
     def cb(hwnd: int, _lparam) -> bool:
-        if win32gui.IsWindowVisible(hwnd) and win32gui.GetWindowText(hwnd) == title:
+        if w32.IsWindowVisible(hwnd) and w32.GetWindowText(hwnd) == title:
             found.append(hwnd)
         return True
 
-    win32gui.EnumWindows(cb, None)
+    w32.EnumWindows(cb, None)
     return found[0] if found else None
 
 
@@ -141,15 +140,15 @@ start().catch(() => {});
             assert primary is not None
             hwnd_box["primary"] = primary
 
-            win32gui.PostMessage(primary, win32con.WM_CLOSE, 0, 0)
+            w32.PostMessage(primary, w32.WM_CLOSE, 0, 0)
             _wait_for(
                 lambda: len([e for e in _CLOSE_EVENTS if e["label"] == "main"]) >= 1,
                 "first close-requested event",
             )
             time.sleep(0.3)
-            assert win32gui.IsWindow(primary), "first cancelled close destroyed window"
+            assert w32.IsWindow(primary), "first cancelled close destroyed window"
 
-            win32gui.PostMessage(primary, win32con.WM_CLOSE, 0, 0)
+            w32.PostMessage(primary, w32.WM_CLOSE, 0, 0)
             _wait_for(
                 lambda: len([e for e in _CLOSE_EVENTS if e["label"] == "main"]) >= 2,
                 "second close-requested event after cancel",
@@ -159,7 +158,7 @@ start().catch(() => {});
             assert all(e["prevented"] for e in main_events[:2]), main_events
             assert all(e["window_id"] == primary for e in main_events[:2]), main_events
             time.sleep(0.3)
-            assert win32gui.IsWindow(primary), "second cancelled close destroyed window"
+            assert w32.IsWindow(primary), "second cancelled close destroyed window"
 
             child = int(
                 get_window().open(
@@ -170,7 +169,7 @@ start().catch(() => {});
                 )
             )
             _wait_for(
-                lambda: "force-child" in _READY_LABELS and win32gui.IsWindow(child),
+                lambda: "force-child" in _READY_LABELS and w32.IsWindow(child),
                 "secondary force-child window ready",
                 timeout=20.0,
             )
@@ -179,13 +178,13 @@ start().catch(() => {});
                 lambda: _MODE_ACKS.get("force-child") == "force",
                 "force mode ack on child",
             )
-            win32gui.PostMessage(child, win32con.WM_CLOSE, 0, 0)
+            w32.PostMessage(child, w32.WM_CLOSE, 0, 0)
             _wait_for(
-                lambda: not win32gui.IsWindow(child),
+                lambda: not w32.IsWindow(child),
                 "force close to destroy child window",
             )
             time.sleep(0.3)
-            assert win32gui.IsWindow(primary), "closing child destroyed primary window"
+            assert w32.IsWindow(primary), "closing child destroyed primary window"
             child_events = [e for e in _CLOSE_EVENTS if e["label"] == "force-child"]
             assert len(child_events) == 1, child_events
             assert child_events[0]["window_id"] == child, child_events
@@ -195,9 +194,9 @@ start().catch(() => {});
                 lambda: _MODE_ACKS.get("main") == "allow",
                 "allow mode ack on primary",
             )
-            win32gui.PostMessage(primary, win32con.WM_CLOSE, 0, 0)
+            w32.PostMessage(primary, w32.WM_CLOSE, 0, 0)
             _wait_for(
-                lambda: not win32gui.IsWindow(primary),
+                lambda: not w32.IsWindow(primary),
                 "unprevented close-requested to destroy primary window",
             )
             RESULT["passed"] = True
@@ -213,11 +212,11 @@ start().catch(() => {});
         titles: set[str] = set()
 
         def cb(hwnd: int, _lparam) -> bool:
-            if win32gui.IsWindowVisible(hwnd):
-                titles.add(win32gui.GetWindowText(hwnd))
+            if w32.IsWindowVisible(hwnd):
+                titles.add(w32.GetWindowText(hwnd))
             return True
 
-        win32gui.EnumWindows(cb, None)
+        w32.EnumWindows(cb, None)
         return titles
 
     with tempfile.TemporaryDirectory(prefix="pywing-close-smoke-") as tmp:

@@ -27,7 +27,7 @@ def test_colorref_byte_order() -> None:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="uses system colors")
 def test_splash_colors_contrast() -> None:
-    from pywing.platforms.win.splash_renderer import splash_colors
+    from pywing.host.services import splash_colors
 
     dark_bg, dark_fg = splash_colors((30, 30, 30))
     assert dark_fg == 0x00FFFFFF  # light text on a dark splash

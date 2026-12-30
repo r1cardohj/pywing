@@ -7,7 +7,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
+from pywing.content import Content
 from pywing.platforms.base import WindowController, WindowRef
+from pywing.platforms.capabilities import NotSupportedError
+from pywing.ui.view import NativeView
 from pywing.window import WindowOptions
 
 T = TypeVar("T")
@@ -96,7 +99,10 @@ class LinuxWindowController(WindowController):
         fullscreen: bool = False,
         theme: str = "system",
         icon: str | Path | None = None,
+        content: Content | None = None,
     ) -> int:
+        if isinstance(content, NativeView):
+            raise NotSupportedError("NativeView is currently supported on Windows only")
         with self._lock:
             default_url = self._default_url
             default_debug = self._default_debug
@@ -119,6 +125,7 @@ class LinuxWindowController(WindowController):
             fullscreen=bool(fullscreen),
             theme=theme,
             icon=icon,
+            content=content,
         )
         return self._submit(lambda host: int(host.open_window(options)))
 

@@ -26,6 +26,13 @@ def test_native_dll_loads() -> None:
     assert native._pn_browser_accelerator_keys is not None
     assert native._pn_background_mode is not None
     assert native._pn_env_destroy is not None
+    assert native.dll.pn_ui_get_abi_major() == 1
+    assert native.dll.pn_ui_create is not None
+    assert native.dll.pn_ui_apply is not None
+    assert native.dll.pn_ui_input is not None
+    assert native.dll.pn_ui_frame is not None
+    assert native.dll.pn_ui_get_focused_node is not None
+    assert native.dll.pn_ui_get_caret_rect is not None
 
 
 def test_native_error_on_bad_hresult() -> None:

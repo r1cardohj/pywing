@@ -27,6 +27,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from pywing.automation_driver import get_automation_driver
 from pywing.plugins.base import Plugin, PluginContext
 from pywing.window_api import get_window
 
@@ -327,7 +328,10 @@ class AutomationPlugin(Plugin):
             return self._do_snapshot(params)
         if method == "screenshot":
             return self._do_screenshot(params)
-        if method in {"click", "press", "fill", "key", "type", "eval", "text"}:
+        if method in {
+            "click", "press", "fill", "key", "type", "eval", "text",
+            "hover", "wheel", "drag",
+        }:
             return self._do_action(method, params)
         raise AutomationError(f"unknown automation method: {method!r}")
 
@@ -362,6 +366,28 @@ class AutomationPlugin(Plugin):
         wid = int(info["id"])
         interactive = bool(params.get("interactive"))
         full = bool(params.get("full"))
+        driver = get_automation_driver(wid)
+        if driver is not None:
+            snap = driver.snapshot(
+                session, interactive=interactive, full=full
+            )
+            entries = list(snap.get("entries") or [])
+            with self._state_lock:
+                self._snapshots[(session, wid)] = {
+                    str(e["ref"]): str(e["line"]) for e in entries
+                }
+                self._snapshot_opts[(session, wid)] = {
+                    "interactive": interactive,
+                    "full": full,
+                }
+            self._remember_refs(session, entries, wid)
+            return {
+                "text": format_tree(entries),
+                "entries": entries,
+                "title": "",
+                "url": "",
+                "window": wid,
+            }
         snap = self._run_in_page(
             wid,
             {
@@ -398,6 +424,14 @@ class AutomationPlugin(Plugin):
         partial = Path(str(out) + ".partial")
         partial.unlink(missing_ok=True)
 
+        driver = get_automation_driver(wid)
+        if driver is not None:
+            driver.screenshot(str(out))
+            return {
+                "path": str(out),
+                "size": out.stat().st_size if out.is_file() else 0,
+                "window": wid,
+            }
         get_window().screenshot(str(out), window=wid)
         timeout_s = max(1.0, float(params.get("timeout") or 15.0))
         deadline = time.monotonic() + timeout_s
@@ -457,8 +491,24 @@ class AutomationPlugin(Plugin):
             page_req["settle"] = False
         elif action == "eval":
             page_req["expr"] = str(params.get("expr") or "")
+        elif action == "hover":
+            page_req["selector"] = selector or None
+        elif action == "wheel":
+            page_req["selector"] = selector or None
+            page_req["dx"] = float(params.get("dx", 0.0))
+            page_req["dy"] = float(params.get("dy", -120.0))
+        elif action == "drag":
+            page_req["selector"] = selector
+            page_req["dx"] = float(params.get("dx", 80.0))
+            page_req["dy"] = float(params.get("dy", 0.0))
 
-        result = self._run_in_page(wid, page_req, timeout_s=timeout_s)
+        driver = get_automation_driver(wid)
+        if driver is not None:
+            result = driver.action(action, session=session, params=page_req)
+        elif action in {"hover", "wheel", "drag"}:
+            raise AutomationError(f"{action} is only supported on native UI windows")
+        else:
+            result = self._run_in_page(wid, page_req, timeout_s=timeout_s)
         payload: dict[str, Any] = {"ok": True, "window": wid}
         if action == "text":
             return {"value": result.get("value", ""), "window": wid}

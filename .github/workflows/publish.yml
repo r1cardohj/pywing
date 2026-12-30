@@ -25,9 +25,6 @@ jobs:
           - os: ubuntu-latest
             artifact: pywing-launcher-linux-x86_64
             output: src/pywing/platforms/linux/bin/pywing-launcher-x86_64
-          - os: windows-latest
-            artifact: pywing-launcher-windows-x86_64
-            output: src/pywing/platforms/win/bin/pywing-launcher.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -37,12 +34,6 @@ jobs:
           chmod +x scripts/build_launcher.sh
           scripts/build_launcher.sh "${{ matrix.output }}"
           test -f "${{ matrix.output }}"
-      - name: Build Windows launcher
-        if: runner.os == 'Windows'
-        shell: cmd
-        run: |
-          scripts\build_launcher.bat src\pywing\platforms\win\bin\pywing-launcher.exe
-          if not exist src\pywing\platforms\win\bin\pywing-launcher.exe exit /b 1
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
@@ -57,20 +48,55 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build macOS launcher
+      - name: Build macOS C++ host and native UI shim
         shell: bash
         run: |
-          chmod +x scripts/build_launcher.sh
-          scripts/build_launcher.sh src/pywing/platforms/mac/bin/pywing-launcher-arm64
-          test -f src/pywing/platforms/mac/bin/pywing-launcher-arm64
+          chmod +x scripts/build_host.sh scripts/build_native.sh
+          scripts/build_host.sh src/pywing/platforms/mac/bin/pywing_host
+          test -f src/pywing/platforms/mac/bin/pywing_host
+          scripts/build_native.sh src/pywing/platforms/mac/bin/pywing_native.dylib
+          test -f src/pywing/platforms/mac/bin/pywing_native.dylib
       - uses: actions/upload-artifact@v4
         with:
-          name: pywing-launcher-darwin-arm64
-          path: src/pywing/platforms/mac/bin/pywing-launcher-arm64
+          name: pywing-host-darwin-arm64
+          path: src/pywing/platforms/mac/bin/pywing_host
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pywing-native-darwin
+          path: src/pywing/platforms/mac/bin/pywing_native.dylib
+          if-no-files-found: error
+
+  build-windows-native:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch WebView2 native SDK
+        shell: pwsh
+        run: scripts/fetch_webview2_sdk.ps1
+      - name: Build Windows native UI shim
+        shell: cmd
+        run: |
+          scripts\build_native.bat
+          if not exist src\pywing\platforms\win\bin\pywing_native.dll exit /b 1
+      - name: Build Windows C++ host executable
+        shell: cmd
+        run: |
+          scripts\build_host.bat src\pywing\platforms\win\bin\pywing_host.exe
+          if not exist src\pywing\platforms\win\bin\pywing_host.exe exit /b 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pywing-native-windows
+          path: src/pywing/platforms/win/bin/pywing_native.dll
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pywing-host-windows
+          path: src/pywing/platforms/win/bin/pywing_host.exe
           if-no-files-found: error
 
   build:
-    needs: [build-launchers, build-macos-launcher]
+    needs: [build-launchers, build-macos-launcher, build-windows-native]
     # Run even when a launcher matrix leg failed/cancelled (capacity), as long
     # as this workflow itself was not cancelled. Staging keeps VCS binaries.
     if: ${{ always() && !cancelled() }}
@@ -83,17 +109,40 @@ jobs:
           pattern: pywing-launcher-*
           path: .launcher-artifacts
           merge-multiple: false
-      - name: Stage launchers into package tree
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: pywing-native-darwin
+          path: src/pywing/platforms/mac/bin
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: pywing-host-darwin-arm64
+          path: src/pywing/platforms/mac/bin
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: pywing-native-windows
+          path: src/pywing/platforms/win/bin
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: pywing-host-windows
+          path: src/pywing/platforms/win/bin
+      - name: Stage launchers and native UI shim into package tree
         run: |
           chmod +x scripts/stage_launcher_artifacts.sh
           mkdir -p .launcher-artifacts
           scripts/stage_launcher_artifacts.sh .launcher-artifacts
           # Hatchling only packs VCS-tracked files by default; mark staged
-          # binaries so the universal wheel includes every platform launcher.
+          # binaries so the universal wheel includes every platform binary.
           git add -f \
             src/pywing/platforms/linux/bin/pywing-launcher-* \
             src/pywing/platforms/mac/bin/pywing-launcher-* \
-            src/pywing/platforms/win/bin/pywing-launcher.exe
+            src/pywing/platforms/mac/bin/pywing_host \
+            src/pywing/platforms/mac/bin/pywing_native.dylib \
+            src/pywing/platforms/win/bin/pywing_host.exe \
+            src/pywing/platforms/win/bin/pywing_native.dll
           ls -la src/pywing/platforms/linux/bin/
           ls -la src/pywing/platforms/mac/bin/
           ls -la src/pywing/platforms/win/bin/
@@ -111,7 +160,7 @@ jobs:
             exit 1
           fi
       - run: uv build
-      - name: Confirm wheel ships launchers
+      - name: Confirm wheel ships platform binaries
         run: |
           python3 - <<'PY'
           import zipfile
@@ -122,13 +171,16 @@ jobs:
               names = set(zf.namelist())
           required = {
               "pywing/platforms/linux/bin/pywing-launcher-x86_64",
-              "pywing/platforms/mac/bin/pywing-launcher-arm64",
-              "pywing/platforms/win/bin/pywing-launcher.exe",
+              "pywing/platforms/mac/bin/pywing_host",
+              "pywing/platforms/mac/bin/pywing_native.dylib",
+              "pywing/platforms/win/bin/pywing_host.exe",
+              "pywing/platforms/win/bin/pywing_native.dll",
+              "pywing/platforms/win/bin/WebView2Loader.dll",
           }
           missing = sorted(required - names)
           if missing:
-              raise SystemExit(f"wheel missing launchers: {missing}")
-          print("wheel includes required launchers")
+              raise SystemExit(f"wheel missing binaries: {missing}")
+          print("wheel includes required binaries")
           PY
       - run: uvx --from twine twine check dist/*
       - uses: actions/upload-artifact@v4

@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
+from pywing.content import Content
 from pywing.platforms.base import WindowController, WindowRef
 from pywing.window import WindowOptions
 
@@ -97,6 +98,7 @@ class MacWindowController(WindowController):
         fullscreen: bool = False,
         theme: str = "system",
         icon: str | Path | None = None,
+        content: Content | None = None,
     ) -> int:
         with self._lock:
             default_url = self._default_url
@@ -120,6 +122,7 @@ class MacWindowController(WindowController):
             fullscreen=bool(fullscreen),
             theme=theme,
             icon=icon,
+            content=content,
         )
         return self._submit(lambda host: int(host.open_window(options)))
 

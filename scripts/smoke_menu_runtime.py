@@ -19,16 +19,15 @@ import time
 from pathlib import Path
 from typing import Any
 
-import win32con
-import win32gui
+import win32_smoke as w32
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
 from pywing import App, Menu, MenuItem, command, emit, get_window  # noqa: E402
+from pywing.host.menus import client_css_to_screen  # noqa: E402
 from pywing.menu import set_checked, set_enabled  # noqa: E402
-from pywing.platforms.win.native_menu import client_css_to_screen  # noqa: E402
 
 RESULT: dict[str, Any] = {
     "js": None,
@@ -61,8 +60,8 @@ def _toggle_wrap() -> None:
 def _menu_states(sub: int, count: int = 3) -> list[tuple[bool, bool]]:
     out: list[tuple[bool, bool]] = []
     for i in range(count):
-        st = win32gui.GetMenuState(sub, i, win32con.MF_BYPOSITION)
-        out.append((bool(st & win32con.MF_CHECKED), bool(st & win32con.MF_GRAYED)))
+        st = w32.GetMenuState(sub, i, w32.MF_BYPOSITION)
+        out.append((bool(st & w32.MF_CHECKED), bool(st & w32.MF_GRAYED)))
     return out
 
 
@@ -70,11 +69,11 @@ def _popup_windows() -> list[int]:
     found: list[int] = []
 
     def cb(hwnd: int, _lparam) -> bool:
-        if win32gui.IsWindowVisible(hwnd) and win32gui.GetClassName(hwnd) == "#32768":
+        if w32.IsWindowVisible(hwnd) and w32.GetClassName(hwnd) == "#32768":
             found.append(hwnd)
         return True
 
-    win32gui.EnumWindows(cb, None)
+    w32.EnumWindows(cb, None)
     return found
 
 
@@ -83,7 +82,7 @@ def _wait_popup_window(timeout: float, exclude: set[int] | None = None) -> int |
     deadline = time.perf_counter() + timeout
     while time.perf_counter() < deadline:
         for hwnd in _popup_windows():
-            if hwnd not in exclude and win32gui.IsWindow(hwnd):
+            if hwnd not in exclude and w32.IsWindow(hwnd):
                 return hwnd
         time.sleep(0.05)
     return None
@@ -92,14 +91,14 @@ def _wait_popup_window(timeout: float, exclude: set[int] | None = None) -> int |
 def _post_menu_key(hwnd: int, vk: int) -> None:
     scan = _USER32.MapVirtualKeyW(vk, 0)
     try:
-        win32gui.PostMessage(hwnd, win32con.WM_KEYDOWN, vk, 1 | (scan << 16))
-    except win32gui.error:
+        w32.PostMessage(hwnd, w32.WM_KEYDOWN, vk, 1 | (scan << 16))
+    except OSError:
         return
     time.sleep(0.04)
     try:
         # Menu may already be closed/destroyed by the keydown above — ignore.
-        win32gui.PostMessage(hwnd, win32con.WM_KEYUP, vk, 1 | (scan << 16) | (3 << 30))
-    except win32gui.error:
+        w32.PostMessage(hwnd, w32.WM_KEYUP, vk, 1 | (scan << 16) | (3 << 30))
+    except OSError:
         pass
 
 
@@ -130,11 +129,11 @@ def main() -> int:
         found: list[int] = []
 
         def cb(hwnd: int, _lparam) -> bool:
-            if win32gui.IsWindowVisible(hwnd) and win32gui.GetWindowText(hwnd) == title:
+            if w32.IsWindowVisible(hwnd) and w32.GetWindowText(hwnd) == title:
                 found.append(hwnd)
             return True
 
-        win32gui.EnumWindows(cb, None)
+        w32.EnumWindows(cb, None)
         return found[0] if found else None
 
     def controller() -> None:
@@ -146,12 +145,12 @@ def main() -> int:
             assert hwnd is not None, f"window not found: {RESULT}"
             assert RESULT["js"] == [True, True, False], f"unexpected JS replies: {RESULT['js']}"
             time.sleep(0.4)
-            sub = win32gui.GetSubMenu(win32gui.GetMenu(hwnd), 0)
+            sub = w32.GetSubMenu(w32.GetMenu(hwnd), 0)
             states = _menu_states(sub)
             assert states == [(False, False), (False, True), (False, False)], f"after JS updates got {states}"
 
-            cmd_toggle = win32gui.GetMenuItemID(sub, 2)
-            win32gui.SendMessage(hwnd, win32con.WM_COMMAND, cmd_toggle, 0)
+            cmd_toggle = w32.GetMenuItemID(sub, 2)
+            w32.SendMessage(hwnd, w32.WM_COMMAND, cmd_toggle, 0)
             time.sleep(0.6)
             states2 = _menu_states(sub)
             assert states2 == [(True, False), (False, False), (False, False)], f"after UI menu action got {states2}"
@@ -167,7 +166,7 @@ def main() -> int:
             emit("popup-go", {"stage": "select"})
             popup_hwnd = _wait_popup_window(10.0)
             assert popup_hwnd is not None, "select popup #32768 did not appear"
-            left, top = win32gui.GetWindowRect(popup_hwnd)[:2]
+            left, top = w32.GetWindowRect(popup_hwnd)[:2]
             exp_x, exp_y = client_css_to_screen(hwnd, 140, 90)
             assert abs(left - exp_x) < 45 and abs(top - exp_y) < 45, (
                 f"popup position ({left},{top}) far from expected ({exp_x},{exp_y})"

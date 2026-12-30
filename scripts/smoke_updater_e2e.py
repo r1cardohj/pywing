@@ -26,8 +26,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import win32gui
-import win32process
+import win32_smoke as w32
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
@@ -46,6 +45,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import traceback
 from pathlib import Path
 
 from pywing import App, get_window
@@ -55,11 +55,15 @@ HERE = Path(__file__).resolve()
 ROOT = resolve_app_root(HERE)
 
 
+_LOG_LOCK = threading.Lock()
+
+
 def _log(msg: str) -> None:
     path = os.environ.get("E2E_LOG")
     if path:
-        with open(path, "a", encoding="utf-8") as fh:
+        with _LOG_LOCK, open(path, "a", encoding="utf-8") as fh:
             fh.write(msg + "\n")
+            fh.flush()
 
 
 def _version() -> str:
@@ -82,12 +86,24 @@ def main() -> None:
         _log("page_info_ipc")
         return orig_info()
 
+    _check_state = {"spy_hits": 0}
+
     def check_spy(user_initiated: bool = True):
+        _check_state["spy_hits"] += 1
         _log(f"page_check_ipc:{user_initiated}")
         return orig_check(user_initiated=user_initiated)
 
+    orig_fetch = u._fetch_manifest
+
+    def fetch_spy(url: str):
+        if _check_state["spy_hits"] == 0:
+            frames = [f"{f.name}:{f.lineno}" for f in traceback.extract_stack(limit=12)[:-1]]
+            _log("check_bypass:" + "|".join(reversed(frames)))
+        return orig_fetch(url)
+
     u.info = info_spy
     u.check = check_spy
+    u._fetch_manifest = fetch_spy
     _log(f"startup:{ver}:{os.getpid()}")
 
     if ver == "1.0.0" and os.environ.get("PYWING_UPD_E2E_AUTO_INSTALL") == "1":
@@ -143,15 +159,15 @@ def _find_windows_for_pid(pid: int, titles: list[str] | None = None) -> list[tup
     out: list[tuple[int, str]] = []
 
     def cb(hwnd: int, _lparam):
-        if win32gui.IsWindowVisible(hwnd):
-            _tid, wpid = win32process.GetWindowThreadProcessId(hwnd)
+        if w32.IsWindowVisible(hwnd):
+            _tid, wpid = w32.GetWindowThreadProcessId(hwnd)
             if wpid == pid:
-                title = win32gui.GetWindowText(hwnd)
+                title = w32.GetWindowText(hwnd)
                 if not titles or any(t in title for t in titles):
                     out.append((hwnd, title))
         return True
 
-    win32gui.EnumWindows(cb, None)
+    w32.EnumWindows(cb, None)
     return out
 
 
@@ -159,13 +175,13 @@ def _all_matching_titles(substrings: tuple[str, ...]) -> set[str]:
     found: set[str] = set()
 
     def cb(hwnd: int, _lparam):
-        if win32gui.IsWindowVisible(hwnd):
-            title = win32gui.GetWindowText(hwnd)
+        if w32.IsWindowVisible(hwnd):
+            title = w32.GetWindowText(hwnd)
             if any(s in title for s in substrings):
                 found.add(title)
         return True
 
-    win32gui.EnumWindows(cb, None)
+    w32.EnumWindows(cb, None)
     return found
 
 

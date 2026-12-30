@@ -13,9 +13,6 @@ authors = [{ name = "pywing contributors" }]
 dependencies = [
   "click>=8.1",
   "packaging>=24",
-  "pywin32>=308; sys_platform == 'win32'",
-  "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
-  "pyobjc-framework-WebKit>=10.0; sys_platform == 'darwin'",
   "watchdog>=4.0",
 ]
 
@@ -38,7 +35,9 @@ packages = ["src/pywing"]
 "src/pywing/assets/updater/icon.png" = "pywing/assets/updater/icon.png"
 "src/pywing/platforms/linux/bin/pywing-launcher-x86_64" = "pywing/platforms/linux/bin/pywing-launcher-x86_64"
 "src/pywing/platforms/mac/bin/pywing-launcher-arm64" = "pywing/platforms/mac/bin/pywing-launcher-arm64"
-"src/pywing/platforms/win/bin/pywing-launcher.exe" = "pywing/platforms/win/bin/pywing-launcher.exe"
+"src/pywing/platforms/mac/bin/pywing_host" = "pywing/platforms/mac/bin/pywing_host"
+"src/pywing/platforms/mac/bin/pywing_native.dylib" = "pywing/platforms/mac/bin/pywing_native.dylib"
+"src/pywing/platforms/win/bin/pywing_host.exe" = "pywing/platforms/win/bin/pywing_host.exe"
 "src/pywing/platforms/win/bin/pywing_native.dll" = "pywing/platforms/win/bin/pywing_native.dll"
 "src/pywing/platforms/win/bin/WebView2Loader.dll" = "pywing/platforms/win/bin/WebView2Loader.dll"
 "src/pywing/templates/app/package.json" = "pywing/templates/app/package.json"

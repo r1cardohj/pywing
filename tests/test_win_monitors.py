@@ -39,11 +39,13 @@ def test_available_monitors_and_primary() -> None:
 
 
 def test_current_monitor_for_window() -> None:
-    import win32gui
+    import ctypes
 
     from pywing.platforms.win import monitors
 
-    monitor = monitors.current_monitor(win32gui.GetDesktopWindow())
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetDesktopWindow.restype = ctypes.c_void_p
+    monitor = monitors.current_monitor(int(user32.GetDesktopWindow() or 0))
     if monitors.available_monitors():
         assert monitor is not None
         _assert_monitor_shape(monitor)

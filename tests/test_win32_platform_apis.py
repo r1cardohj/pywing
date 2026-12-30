@@ -1,37 +1,51 @@
-"""Every win32gui/win32con attribute used by the Windows backend must exist.
-
-pywin32 does not expose every Win32 API (IsZoomed was a real miss), so this
-catches attribute typos and missing wrappers before they reach a running app.
-"""
+"""Windows platform helpers and host runtime do not require pywin32."""
 
 from __future__ import annotations
 
-import re
 import sys
-from pathlib import Path
 
 import pytest
-
-import pywing
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows-only")
 
 
-def test_win32gui_and_win32con_names_exist() -> None:
-    import win32con
-    import win32gui
+def test_win32_window_helpers_and_host_modules_are_pywin32_free() -> None:
+    code = (
+        "import sys, ctypes; "
+        "from pywing.platforms.win.win32_window import create_main_window, "
+        "get_client_size, desired_style, destroy_window; "
+        "w = create_main_window(title='ctypes-check', width=320, height=200); "
+        "assert get_client_size(w.hwnd)[0] > 0; "
+        "destroy_window(w.hwnd); "
+        "import pywing.host.app_runner, pywing.host.webview_runner, "
+        "pywing.host.webview_backend, pywing.host.services, pywing.host.menus; "
+        "bad = [m for m in sys.modules if m in {'win32gui', 'win32api', 'win32con', "
+        "'win32clipboard', 'pythoncom'}]; "
+        "assert not bad, bad"
+    )
+    import subprocess
 
-    root = Path(pywing.__file__).parent / "platforms" / "win"
-    missing: list[str] = []
-    modules = {"win32gui": win32gui, "win32con": win32con}
-    for path in sorted(root.glob("*.py")):
-        text = path.read_text(encoding="utf-8")
-        for module_name, module in modules.items():
-            pattern = rf"\b{module_name}\.([A-Za-z_][A-Za-z0-9_]*)"
-            for name in sorted(set(re.findall(pattern, text))):
-                if not hasattr(module, name):
-                    missing.append(f"{path.name}: {module_name}.{name}")
-    assert not missing, "Missing pywin32 attributes:\n" + "\n".join(missing)
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=30)
+
+
+def test_desired_style_and_ctypes_user32_symbols_exist() -> None:
+    import ctypes
+
+    from pywing.platforms.win.win32_window import desired_style
+
+    assert desired_style(True, True) & 0x00040000
+    assert not (desired_style(True, False) & 0x00040000)
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    for name in (
+        "CreateWindowExW",
+        "DestroyWindow",
+        "GetWindowRect",
+        "SetWindowPos",
+        "DefWindowProcW",
+        "AppendMenuW",
+        "RegisterHotKey",
+    ):
+        assert getattr(user32, name)
 
 
 def test_default_window_icon_is_valid_ico() -> None:

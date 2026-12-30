@@ -1,7 +1,7 @@
 """ctypes bindings for pywing_native.dll — WebView2 without the CLR.
 
-The shim owns only WebView2 COM objects; pywin32 keeps the window, menu,
-tray and message pump. All calls must happen on the UI thread.
+The shim owns WebView2 COM objects. Window, menu, tray and message pump are
+owned by the C++ PnHost host; Python hosts call it via ``pn_host_*``.
 """
 
 from __future__ import annotations

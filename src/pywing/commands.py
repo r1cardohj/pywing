@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import contextvars
 import inspect
 from collections.abc import Awaitable, Callable
@@ -190,6 +189,8 @@ async def _run_command_inner(
 
             def _call() -> Any:
                 return call_context.run(handler, *positional, **kwargs)
+
+            import asyncio
 
             result = await asyncio.get_running_loop().run_in_executor(None, _call)
         if context is not None:

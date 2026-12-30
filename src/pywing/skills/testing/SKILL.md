@@ -9,17 +9,21 @@ Choose the right layer:
 
 - `MockRuntime` (headless, no window): fast unit tests of `@command` logic,
   input validation, and emitted events. Use for the bulk of backend tests.
-- `pywing.testing.launch` (real window + webview): end-to-end tests that
-  exercise the real HTML/JS frontend, bridge IPC, and Python commands together.
+- `pyw automation` (real WebView or native window): agent-style real-window
+  snapshots, refs, click/fill/key actions and screenshots. Native UI apps should
+  set `[app] ui = "native"` and use `pyw automation` for live verification.
+- `pywing.testing.launch` (real WebView or native UI window): Python E2E tests
+  using the same automation driver as `pyw automation`. It starts and cleans up
+  the app and attaches UI snapshots, logs and screenshots on test failure.
 
 ## Real-window E2E tests with `pywing.testing.launch`
 
-`launch` starts the app's entry script as a child process in an isolated
-automation runtime directory (so tests never connect to a developer's
-`pyw dev` window and parallel tests don't collide), waits until the native
-window's webview is executing JavaScript, and yields an `E2ESession`. It
-requires a desktop session (real webview); skip on headless CI runners unless
-a display server is available.
+`launch` starts the app's entry script or executable as a child process in an
+isolated automation runtime directory (so tests never connect to a developer's
+`pyw dev` window and parallel tests don't collide), waits until an automation
+snapshot works, and yields an `E2ESession`. It works with both WebView and Native
+UI windows and requires a desktop session; skip on headless CI runners unless a
+display server is available.
 
 ```python
 from pywing.testing import launch
@@ -30,6 +34,17 @@ def test_greet_end_to_end():
         app.click("button#greet", settle=True)
         assert "Hello, Ada" in app.text("#greeting")
         app.screenshot("artifacts/greet.png")   # returns Path; Windows/macOS/Linux
+```
+
+Native example (works with `ui = "native"` and `App(content=NativeView(...))`):
+
+```python
+def test_native_greeting():
+    with launch("examples/native-greeting", startup_timeout=20.0) as app:
+        app.fill("text=Enter your name", "Ada")
+        app.click("Greet")
+        assert app.wait_for("Hello, Ada!", text="Hello, Ada!") == "Hello, Ada!"
+        app.screenshot("artifacts/native-greet.png")
 ```
 
 `target` is a Python entry script (like `src-pywing/main.py`) or a project
@@ -68,11 +83,14 @@ Methods on the yielded `E2ESession`:
   (e.g. `app.key("Enter", "CmdOrCtrl+A")`), `type_text(text)`.
 - Window selection: pass `window=` (id or label) to `launch` for a session
   default; any method's `window=` overrides it for that call only.
+- Native selectors: `@eN` refs, `role=button`, `text=Greet`, or label text.
+  Native `fill`/`key`/`type_text`/`wait_for`/`screenshot` use native input and D3D
+  capture. `eval()` and `wait_until()` are WebView-only because they run JS.
 - Explicit waits (prefer these over `time.sleep` in tests):
-  `wait_for(selector, text="expected substring", timeout=10.0)` and
-  `wait_until("jsTruthyExpr", timeout=10.0)` raise `E2ETimeoutError` on timeout.
+  `wait_for(selector, text="expected substring", timeout=10.0)` works for both
+  WebView and Native; `wait_until("jsTruthyExpr", timeout=10.0)` is WebView-only.
 - Failure diagnostics are automatic on exception inside `with launch(...)`:
-  the last DOM snapshot and `app.log` tail are attached to `exc.__notes__`
+  the last UI snapshot and `app.log` tail are attached to `exc.__notes__`
   (pytest prints them in the failure report), and a failure screenshot is
   saved to `test-results/` by default (`screenshots_dir=` overrides,
   `screenshot_on_failure=False` disables). Child processes and temp discovery
@@ -176,7 +194,7 @@ A dev run can pass while a packaged build fails (missing dynamic imports,
 changing dependencies, plugins, packaging settings, or updater logic:
 
 - Build a directory bundle for a fast check: `pyw build --bundle dir`
-  (or `pyw build --bundle dir --skip-frontend` when `dist-frontend` is current).
+  (or `pyw build --bundle dir --skip-frontend` when `dist-frontend` is current; `ui = "native"` projects never need frontend assets).
 - Launch the produced executable and confirm startup, a round-trip
   `@command` call, and plugin features actually work.
 - For plugins with native/optional deps (e.g. `updater` needing

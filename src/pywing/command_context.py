@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import threading
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -44,6 +43,8 @@ class CancellationToken:
             raise CommandCancelledError("command cancelled")
 
     async def wait_cancelled(self) -> None:
+        import asyncio
+
         while not self.is_cancelled:
             await asyncio.sleep(0.05)
 

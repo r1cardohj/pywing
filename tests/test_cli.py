@@ -285,6 +285,31 @@ def test_dev_missing_project_is_clean(tmp_path: Path) -> None:
     assert "Traceback" not in result.output
 
 
+@pytest.mark.parametrize("platform_name", ["darwin", "win32"])
+def test_dev_uses_native_cpp_host_on_macos_and_windows(
+    tmp_path: Path, monkeypatch, platform_name: str
+) -> None:
+    import pywing.devserver as devserver
+    import pywing.host.launcher as host_launcher
+
+    project_dir = _demo_project(tmp_path)
+    calls: list[dict[str, object]] = []
+
+    def fake_run_native_dev(project, *, reload, log=None, on_python_change=None):
+        calls.append({"root": project.root, "reload": reload})
+
+    monkeypatch.setattr("sys.platform", platform_name)
+    monkeypatch.setattr(host_launcher, "run_native_dev", fake_run_native_dev)
+    monkeypatch.setattr(
+        devserver,
+        "run_with_reload",
+        lambda *a, **kw: pytest.fail("native host mode must not use run_with_reload"),
+    )
+    result = CliRunner().invoke(main, ["dev", "--path", str(project_dir), "--no-types"])
+    assert result.exit_code == 0, result.output
+    assert calls == [{"root": project_dir.resolve(), "reload": True}]
+
+
 def _demo_project(tmp_path: Path) -> Path:
     app_dir = tmp_path / "demo"
     (app_dir / "src-pywing").mkdir(parents=True)
@@ -448,6 +473,7 @@ def test_plugin_list_without_project(tmp_path: Path, monkeypatch) -> None:
         "global_shortcut",
         "notifications",
         "single_instance",
+        "sqlite",
         "updater",
     }
     assert data["project"] is None

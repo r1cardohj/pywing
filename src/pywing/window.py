@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pywing.content import Content, WebView
+
 if TYPE_CHECKING:
     from pywing.menu import Menu
     from pywing.tray import TrayOptions
@@ -72,6 +74,11 @@ class WindowOptions:
     # Default off outside debug mode; DOM keydown events still reach the page.
     # Ignored by non-Windows hosts. WindowOptions is experimental.
     browser_accelerator_keys: bool = False
+    content: Content | None = None
+
+
+def window_content(options: WindowOptions) -> Content:
+    return options.content if options.content is not None else WebView(options.url)
 
 
 @dataclass(frozen=True)

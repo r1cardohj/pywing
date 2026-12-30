@@ -456,7 +456,8 @@ global_shortcut = true
 | `global_shortcut` | `globalShortcut`（注意驼峰） | `register("Ctrl+Shift+K", (e) => ...)`（或传数组）、`unregister(...)`、`unregisterAll()`、`isRegistered(key)`。`e` 为 `{ shortcut, id, state: "Pressed" \| "Released" }`，一次性操作建议只在 `state === "Pressed"` 时触发。Linux 下仅支持 X11。 |
 | `single_instance` | 用 `listen` 监听 | 二次启动时聚焦已有窗口并触发 `"second-instance"` 事件，payload 为 `{ args: string[], cwd: string }`。自定义 Python 回调：`App(plugins=[single_instance(on_second_instance=cb)])`。 |
 | `fs`（Experimental） | `fs`（也可 `plugins.fs`） | 可选启用的沙箱文件读写，默认关闭且必须配置 `roots`，见下节。 |
-| `updater`（Experimental） | `updater`（也可 `plugins.updater`） | 签名自动更新与内置 Sparkle 风格更新窗口：`updater.openWindow()` 或 `updater.check()`，支持检查、下载、跳过版本、Inno 原地升级与重启，见下节。 |
+| `updater`（Experimental） | `updater`（也可 `plugins.updater`） | 签名自动更新与内置 Sparkle 风格更新窗口：`updater.openWindow()` 或 `updater.check()`，支持检查、下载、跳过版本、原地升级与重启（Windows Inno / macOS `.app` zip），见下节。 |
+| `sqlite` | `invoke("plugin:sqlite\|query")` 等，或 Python `from pywing.plugins.sqlite import sqlite` | 可选启用的标准库 SQLite 插件（支持参数化 `query`/`query_one`/`execute`/`execute_script` 命令与 Python 侧 `transaction()`）。默认落在 `user_data_dir(app_id)` 下，仅在配置启用时才把 `sqlite3` 打入产物。 |
 
 辅助函数：`plugins.list()` / `listPlugins()` 返回已启用插件名列表，`plugins.isAvailable(name)` / `isPluginAvailable(name)` 判断插件是否可用；`plugins.dialogs` 等属性与单独导入的 `dialogs` 是同一个对象。
 
@@ -510,7 +511,7 @@ if (path) {
 
 ### `updater` 自动更新插件（Experimental）
 
-`updater` 是官方可选插件，提供 **Ed25519 签名更新清单构建、`update-keygen` 密钥工具、类型化检查/下载/安装接口，以及内置的 Sparkle 风格默认更新窗口**（布局和交互对齐 mygo / Sparkle）。当前一键安装支持 **Windows Inno Setup 安装版**；检查、验签和下载接口跨平台可用。
+`updater` 是官方可选插件，提供 **Ed25519 签名更新清单构建、`update-keygen` 密钥工具、类型化检查/下载/安装接口，以及内置的 Sparkle 风格默认更新窗口**（布局和交互对齐 mygo / Sparkle）。当前一键安装支持 **Windows Inno Setup 安装版**和 **macOS `.app` ZIP 压缩包**；检查、验签和下载接口跨平台可用。
 
 安装可选加密依赖（仅启用该插件的应用会在 `pyw build` 时把 `cryptography` 等依赖打进安装包，其他应用不打包）：
 
@@ -527,11 +528,11 @@ pyw update-keygen
 
 默认写到 **`~/.pywing/keys/`（项目目录外，避免误提交）**，生成 `pywing-update.key`（私钥）和 `pywing-update.pub`（公钥）。文件已存在时拒绝覆盖（除非传 `--force` 轮换密钥——轮换后旧 App 不会再信任新密钥签的清单）。私钥内容**不会打印到终端**。公钥是 32 字节原始 Ed25519 公钥的 base64（44 字符）。
 
-2. 在 `pywing.toml` 配置并构建 Windows 安装包：
+2. 在 `pywing.toml` 配置并构建可更新安装包：
 
 ```toml
 [build]
-bundle = "installer"   # 一键安装目前支持 Windows installer 包
+bundle = "installer"   # Windows 一键安装用 "installer"；macOS 用 "zip"（.app 压缩包）
 
 [plugins.updater]
 url = "https://github.com/you/my-app/releases/latest/download/"  # feed 目录 URL，须以 / 结尾（会自动补）
@@ -552,15 +553,15 @@ version = "0.2.0"       # 可选 PEP 440 版本；默认读 pyproject.toml [proj
   - `PYWING_UPDATE_PRIVATE_KEY`：私钥的 base64 内容（推荐放 CI Secret）；
   - `PYWING_UPDATE_PRIVATE_KEY_FILE`：私钥 `.key` 文件路径（适合本机构建），优先级低于上面的内联变量；
   - `PYWING_UPDATE_REQUIRE_KEY=1`（或 `true`）：要求必须提供私钥，缺失时让构建直接失败。默认不配置私钥时，本地构建正常产出安装包并打印跳过签名清单的日志。
-- 构建时还会校验**私钥推导出的公钥与 `public_key` 完全一致**，防止密钥配错导致安装后验签失败。`pyw build --bundle installer`（Windows）会在 `dist/` 额外生成 **`update-windows-x64.json`**。`bundle` 为其他格式时暂跳过更新清单并打印原因；若开启了 `updater` 但本次构建无私钥/格式不支持，也会清理 `dist/` 里旧的过期清单，避免旧签名留在新安装包旁边。
+- 构建时还会校验**私钥推导出的公钥与 `public_key` 完全一致**，防止密钥配错导致安装后验签失败。`pyw build --bundle installer`（Windows）会在 `dist/` 额外生成 **`update-windows-x64.json`**；`pyw build --bundle zip`（macOS）会在 `dist/` 生成 **`update-macos-arm64.json`** 或 **`update-macos-x64.json`** 以及对应的 `<name>.zip`。`bundle` 为其他格式（`app`、`dmg`、`dir`）时暂跳过更新清单并打印原因；若开启了 `updater` 但本次构建无私钥/格式不支持，也会清理 `dist/` 里旧的过期清单，避免旧签名留在新安装包旁边。
 - 清单与安装包采用事务性替换（先在临时 staging 目录签好名再替换正式产物）：签名出错时保留旧的安装包和旧清单不动。
 - 构建器还会在包内 `app/updater-info.json` 写入构建时的 `{ version, app_id, channel, platform, arch, launcher, app_name }`，使打包后的插件无需依赖 `pyproject.toml` 就能读取当前安装版本与启动器名；该文件包含在 `build-manifest.json` 的文件哈希清单里。若不用 TOML 而在代码里 `App(plugins=[updater(...)])` 注册，因 fastbuild 静态配置看不到插件表，请在 `[build]` 显式加 `include_packages = ["cryptography"]`（推荐直接用 `[plugins.updater]` TOML 配置以自动收集依赖）。
 
 3. 签名清单格式与防重放设计：
 
-- 文件字段：`schema`（`1`）、`app_id`（取 `app.bundle_id` 或构建默认标识）、`channel`、`platform`（如 `windows`）、`arch`（如 `x64`）、`version`（规范化 PEP 440）、`published_at`（UTC ISO 时间）、`kind`（`"inno-installer"`）、`url`（安装包文件名，默认如 `demo-setup.exe`，固定文件名配合 GitHub `releases/latest/download/` 不会变）、`size`（字节数）、`sha256`（小写 hex）、可选 `notes`（构建器自动从项目根 `CHANGELOG.md` 的 `## <version>` 或 `## [version]` 小节提取，最长 12000 字符）和 `signature`（base64 编码的 64 字节 Ed25519 签名）。
+- 文件字段：`schema`（`1`）、`app_id`（取 `app.bundle_id` 或构建默认标识）、`channel`、`platform`（`windows` / `macos`）、`arch`（`x64` / `arm64`）、`version`（规范化 PEP 440）、`published_at`（UTC ISO 时间）、`kind`（`"inno-installer"` 或 `"macos-app-zip"`）、`url`（产物文件名，默认如 `demo-setup.exe` 或 `demo.zip`，固定文件名配合 GitHub `releases/latest/download/` 不会变）、`size`（字节数）、`sha256`（小写 hex）、可选 `notes`（构建器自动从项目根 `CHANGELOG.md` 的 `## <version>` 或 `## [version]` 小节提取，最长 12000 字符）和 `signature`（base64 编码的 64 字节 Ed25519 签名）。
 - 签名消息为 `"pywing-update-manifest-v1\n"`（域分隔前缀）+ 去掉 `signature` 字段后的 **canonical JSON**（键排序、紧凑分隔符、UTF-8、禁止 NaN/Inf）字节。`app_id`、`channel`、`platform`、`arch`（以及 `notes` 等所有非 signature 字段）都参与签名，防止跨应用、跨平台、跨频道、防回滚篡改或跨平台重放。
-- 默认 Inno 安装包名为 `<name>-setup.exe`（可用 `[build].artifact_name` 覆盖，清单 `url` 随之使用实际文件名），把安装包和 `update-windows-x64.json` 一起上传到 GitHub Release 即可通过固定 URL 下载。传输强制 **HTTPS**（仅 loopback HTTP 例外），安装包下载后还有 **sha256 与字节数双重校验**，Windows `signtool` 代码签名（如配置）可叠加保护。
+- 默认产物名为 Windows `<name>-setup.exe`、macOS `<name>.zip`（可用 `[build].artifact_name` 覆盖，清单 `url` 随之使用实际文件名），把安装包/zip 和对应的 `update-<platform>-<arch>.json` 一起上传到 GitHub Release 即可通过固定 URL 下载。传输强制 **HTTPS**（仅 loopback HTTP 例外），下载后还有 **SHA-256 与字节数双重校验**，Windows `signtool` / macOS `codesign` 与公证（如配置）可叠加保护；macOS 正式分发建议保持默认签名开启并按需开启 `notarize`。
 
 4. 发布到 GitHub Releases（`pyw update-publish`）：
 
@@ -579,7 +580,7 @@ pyw update-publish --repo OWNER/REPO
 - **失败恢复与不可变保护**：如果中途上传失败，草稿会保持未发布状态留在 GitHub 上（`releases/latest` 不受影响）。排除原因后加 `--overwrite` 重新执行即可在同一个草稿上续传（同名旧附件会先删再传）。**已正式发布的 Release 永远不会被修改**（即使加 `--overwrite` 也会拒绝），发新版本请用新版本号。
 - **任何网络请求之前的本地预检**：`dist/` 下每个 `update-*.json` 都必须通过 `[plugins.updater].public_key` 验签、匹配 `app_id` 和 `channel`、文件名与签名的 `platform`/`arch` 一致、清单版本与发布版本一致；`url` 指向的安装包必须存在于 `dist/` 且 SHA-256 和字节数匹配。tag 默认 `v<version>` 且必须匹配版本号（自定义 `--tag` 也会校验）。清单只能从 `dist/` 自动发现并验签，不能通过 `--files` 绕过；`--files` 用于上传额外的 checksum 等附件（不允许重名文件）。
 - **仓库与凭证推断**：`--repo` 缺省依次取 `updater.url` 的 github.com 地址推断（避免 CI 环境注入的 `GITHUB_REPOSITORY` 盖过项目配置的发布地址）→ `GITHUB_REPOSITORY` 环境变量（`updater.url` 为自建域名时回退使用）→ `git remote get-url origin`。Token 依次取 `--token` → `GITHUB_TOKEN` → `GH_TOKEN` → `gh auth token`（本机已 `gh auth login` 时直接复用）。GitHub Enterprise 可通过 `GITHUB_API_URL` 环境变量（或 Python API 的 `api_url`/`upload_url` 参数）支持。
-- **其他参数**：`--path`（项目目录）、`--dist-dir`、`--platform windows/x64`（过滤特定平台/架构清单；缺省发布 `dist/` 下全部 `update-*.json`——矩阵多平台 CI 构建时，建议先把各平台产物下载汇总到一个目录，再由单个 job 调一次 `update-publish`，避免并发抢同一个 Release）、`--draft`（传完后保留为草稿不发布）、`--prerelease`（默认按 PEP 440 预发布版本自动判断；预发布不会标为 latest，与 GitHub 行为一致）、`--latest`、`--title`、`--body`（默认取 `CHANGELOG.md` 的 `## <version>` 小节，其次用清单 `notes`）和 `--target-commitish`（新建 tag 指向的分支或 commit SHA）。
+- **其他参数**：`--path`（项目目录）、`--dist-dir`、`--platform windows/x64` 或 `macos/arm64`（过滤特定平台/架构清单；缺省发布 `dist/` 下全部 `update-*.json`——矩阵多平台 CI 构建时，建议先把各平台产物下载汇总到一个目录，再由单个 job 调一次 `update-publish`，避免并发抢同一个 Release）、`--draft`（传完后保留为草稿不发布）、`--prerelease`（默认按 PEP 440 预发布版本自动判断；预发布不会标为 latest，与 GitHub 行为一致）、`--latest`、`--title`、`--body`（默认取 `CHANGELOG.md` 的 `## <version>` 小节，其次用清单 `notes`）和 `--target-commitish`（新建 tag 指向的分支或 commit SHA）。
 - 底层只用标准库 `urllib`，不要求本机安装 `gh` CLI，也不引入额外依赖。
 
 应用仓库可参考下面的 `.github/workflows/release.yml`（推送 `v*` tag 自动构建签名并发布 Release）：
@@ -642,7 +643,7 @@ const unlisten = updater.onEvent((state) => {
 | `updater.openWindow({ autoCheck?: boolean })` | 打开或聚焦内置更新窗口（不可拉伸、自动居中并按有无发布说明切换紧凑状态尺寸与 620×440 发布说明尺寸）。返回窗口 id（重复调用已存在窗口时聚焦；`autoCheck=true` 时后台再触发一次手动检查）。 |
 | `updater.download({ version?: string })` | 下载最近一次 `check` 验证通过的资产（**不接受调用方传任意 URL 或本地路径**）。流式写入 `.part` 临时文件并校验大小与 SHA-256 后原子改名；本地已有同哈希缓存文件直接复用。支持 `cancelDownload()` 中断并清理 `.part`。 |
 | `updater.cancelDownload()` | 取消正在进行的下载；未在下载返回 `false`。 |
-| `updater.install({ version?: string })` | 安装已下载并二次 SHA-256 复核通过的安装包。仅打包后的 **Windows Inno installer 安装版**支持（需要包内 `updater-info.json` 与 launcher 定位）；开发目录或未打包构建返回 `state: "error"`。成功后进入 `installing` 状态并在约 0.6 秒后正常退出旧应用。 |
+| `updater.install({ version?: string })` | 安装已下载并二次 SHA-256 复核通过的 `.exe` 或 `.zip`。支持打包后的 **Windows Inno 安装版**和 **macOS `.app` 包**（需符合 `Contents/Resources/launcher.conf` + `Info.plist` 布局、含 `updater-info.json` 且 `.app` 所在父目录可写）；开发目录、未打包构建或不支持的类型返回 `state: "error"`。成功后进入 `installing` 状态并在约 0.6 秒后正常退出旧应用。 |
 | `updater.skipVersion({ version?: string })` | 把当前/指定版本记入用户偏好（存于用户数据目录 `pywing-updater/.../preferences.json`），后台检查不再提示该版本，但更新的版本仍会提示。 |
 | `updater.setAutomaticChecks(enabled)` / `updater.setAutomaticDownloads(enabled)` | 读写持久化的“后台自动检查”与“自动下载”偏好。后台自动检查仅在启用后运行（非 dev 会话启动 10 秒后进行，间隔 `check_interval_hours`）。 |
 | `updater.onEvent(cb)` | 订阅状态/进度事件，返回取消订阅函数；等价 `listen(UPDATER_EVENT, (e) => cb(e.payload))`。 |
@@ -652,16 +653,26 @@ Python 侧同名方法（snake_case 参数如 `user_initiated` / `auto_check`）
 6. 内置默认更新窗口（参考 mygo / Sparkle 交互）：
 
 - 纯平面对话框（Windows 白底、深色模式自动适配），左侧 64px 应用图标（默认内置更新图标，可用 `icon` 配置应用图标，或 `icon.png` 资源），右侧依次为**粗体标题**、自然语言版本说明（如“`{app} {version} 现已推出，你当前的版本是 {current}。要现在安装吗？`”）、进度条（下载态显示 `已下载 / 总大小` 和速度明细）、小字错误详情、**更新说明：标签 + 白底 1px 细边框内部滚动面板**（支持安全 Markdown 行解析：标题字号、列表符号、代码块、引用、粗体与行内代码，全部用 DOM `textContent` 渲染），以及发布说明视图下的“以后自动下载并安装更新”复选框。
-- 按钮布局与快捷键与 Sparkle 一致：左下角“跳过这个版本”；右侧“稍后提醒我”（Escape 取消键）和蓝色主按钮“安装更新”（Enter 默认键）；下载/检查中右侧为“取消”（关闭窗口并中断下载）；安装中取消按钮置灰；“已是最新版本！/更新出错！”显示单个“好”按钮（Enter/Esc 均关闭）。窗口有发布说明时客户区约 620×440，普通状态视图约 480×138~158，状态切换自动调整外框并居中（Windows 按物理像素边框差换算，不受 DPI 缩放影响）。
+- 按钮布局与快捷键与 Sparkle 一致：左下角“跳过这个版本”；右侧“稍后提醒我”（Escape 取消键）和蓝色主按钮“安装更新”（Enter 默认键）；下载/检查中右侧为“取消”（关闭窗口并中断下载）；安装中取消按钮置灰；“已是最新版本！/更新出错！”显示单个“好”按钮（Enter/Esc 均关闭）。窗口有发布说明时客户区约 640×480，无发布说明的更新提示约 520×224，普通状态视图约 520×156~192，状态切换自动调整外框并居中（Windows 按物理像素边框差换算不受 DPI 缩放影响，macOS 在外框尺寸上额外补偿 28pt 标准标题栏高度）。
 - 语言 `language = "auto"` 默认跟随系统：中文环境自动显示简体中文文案与“软件更新”窗口标题，其他环境显示英文；也可显式指定 `"en"` 或 `"zh-CN"`。英文与简中文案与 mygo updater 原文对齐。
 - 窗口运行在受信 `pywing://localhost/__pywing_updater__/index.html` 保留路径（由框架资源目录提供，不会覆盖应用同名文件；`..`/编码穿越一律拒绝），CSP 为 `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'`（无内联脚本、禁用页面直接联网），远程 `notes` 只能作为纯文本进入 DOM，不能执行脚本。
 
-7. 安装与重启机制（Windows Inno 原地升级）：
+7. 安装与重启机制：
+
+Windows（Inno 原地升级）：
 
 - 安装前再次计算已下载 `.exe` 的 SHA-256 与大小，不匹配立即拒绝。
 - 插件启动一个脱离 App 目录的隐藏 **PowerShell helper**（`-EncodedCommand` 传 UTF-16LE base64 脚本，不走磁盘临时脚本文件，避免路径编码问题）：先等待旧 App 进程退出（超时 60 秒仍未退出则写日志退出，不强杀），再同步运行 `ISCC` 生成的安装包（`/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG=...`）。
 - Inno 安装器的 `[Setup]` 模板已显式开启 `CloseApplications=yes`，沿用固定 AppId 原地覆盖升级（0.1.0 已验证 Inno 升级保留 `%APPDATA%` 用户数据）。安装器退出码为 `0` 或 `3010` 时 helper 拉起安装目录中的新启动器（如 `<InstallDir>\<name>.exe`）；非零则保留退出码供诊断，不启动半成品。
-- 诊断文件位于下载缓存目录（默认 `%LOCALAPPDATA%/pywing-updater/<app_id>/downloads/<version>/`，可用环境变量 `PYWING_UPDATER_DATA_DIR` 覆盖根目录）：`install-result.log`（`app-still-running` 或 Inno 数字退出码）和 `inno-setup.log`（Inno 详细安装日志）。
+
+macOS（`.app` zip 原地替换）：
+
+- 安装前再次校验 SHA-256 与大小，要求当前 `.app` 的 `CFBundleIdentifier` 与签名清单 `app_id` 一致，且 `.app` 父目录可写（在 DMG 挂载卷或 App Translocation 只读路径中运行的应用会明确报错拒绝）。
+- 外部独立的 `/bin/sh` helper（以 `start_new_session=True` 脱离会话启动，路径全部通过位置参数 argv 传入脚本，绝不拼进 shell 命令文本）等待旧 App 进程退出（最多 60 秒，识别僵尸进程 `Z*` 状态为已退出，避免父进程未及时回收导致卡死），然后用 `/usr/bin/ditto -x -k` 解压 zip（完整保留符号链接、权限与代码签名）到**目标 `.app` 同级目录**下的临时目录，保证后续移动都在同一文件系统内、走原子 `rename(2)`。
+- 替换前先校验压缩包内恰好只有一个 `.app`、其 `CFBundleIdentifier` 与已安装包一致；若存在 `Contents/_CodeSignature` 则运行 `codesign --verify --deep --strict` 验签，并清除 `com.apple.quarantine` 属性。
+- 替换时先把旧 `.app` `mv` 到备份目录，再把新 `.app` `mv` 到原路径，然后 `/usr/bin/open` 重启。若 `open` 失败会自动把旧包移回原位恢复并重新打开。完成后清理 helper 脚本、解压残留和旧包备份。用户配置和数据在 `.app` 外的 `~/Library/...` 目录，不受影响。
+
+诊断文件位于下载缓存目录（Windows 默认 `%LOCALAPPDATA%/pywing-updater/<app_id>/downloads/<version>/`，macOS 默认 `~/Library/Application Support/pywing-updater/<app_id>/downloads/<version>/`，可用环境变量 `PYWING_UPDATER_DATA_DIR` 覆盖根目录）：`install-result.log`（成功为 `0` 或 Inno 退出码；失败为 `app-still-running` 或 `extract-failed` / `bundle-id-mismatch` / `codesign-verification-failed` / `relaunch-failed-restored` 等标识）以及 `inno-setup.log` / `macos-install.log`。
 
 8. Python 底层验签与版本工具（`from pywing.update_manifest import ...`）：
 

@@ -169,14 +169,14 @@ def test_create_host_rejects_unsupported_platform(monkeypatch) -> None:
 def test_create_host_selects_macos_lazily(monkeypatch) -> None:
     from pywing import App
 
-    module = types.ModuleType("pywing.platforms.mac.host")
+    module = types.ModuleType("pywing.host.mac_host")
 
     class FakeMacHost:
         def __init__(self, app) -> None:
             self.app = app
 
     module.MacHost = FakeMacHost
-    monkeypatch.setitem(sys.modules, "pywing.platforms.mac.host", module)
+    monkeypatch.setitem(sys.modules, "pywing.host.mac_host", module)
     monkeypatch.setattr(sys, "platform", "darwin")
     app = App()
     host = create_host(app)
