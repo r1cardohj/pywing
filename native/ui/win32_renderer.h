@@ -110,6 +110,7 @@ class Win32Renderer final : public Renderer {
   Microsoft::WRL::ComPtr<ID2D1Bitmap1> canvas_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
   Microsoft::WRL::ComPtr<IDWriteFactory> dwrite_factory_;
+  Microsoft::WRL::ComPtr<IDWriteRenderingParams> text_rendering_params_;
   std::unordered_map<FormatKey, Microsoft::WRL::ComPtr<IDWriteTextFormat>,
                      FormatKeyHash> formats_;
   struct LayoutKey {
