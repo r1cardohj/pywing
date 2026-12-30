@@ -619,7 +619,7 @@ def build_fast(
         native_host_build = sys.platform in {"win32", "darwin"}
         seed_modules_for_prune = seed_modules
         stdlib_include = options.include_stdlib
-        if options.prune_stdlib and native_host_build:
+        if native_host_build:
             seed_modules_for_prune = tuple(
                 dict.fromkeys(
                     (
@@ -683,6 +683,7 @@ def build_fast(
                     )
                 )
             )
+        if options.prune_stdlib:
             prune_runtime_stdlib(
                 bundle_root / "runtime",
                 app_dir=app_dir,

@@ -1605,9 +1605,10 @@ def test_fast_build_creates_macos_app_bundle(tmp_path: Path, monkeypatch) -> Non
 
     launcher_file = contents / "MacOS" / "demo"
     assert launcher_file.read_bytes() == b"pywing-host"
-    assert launcher_file.stat().st_mode & stat.S_IXUSR
-    assert launcher_file.stat().st_mode & stat.S_IXGRP
-    assert launcher_file.stat().st_mode & stat.S_IXOTH
+    if os.name != "nt":
+        assert launcher_file.stat().st_mode & stat.S_IXUSR
+        assert launcher_file.stat().st_mode & stat.S_IXGRP
+        assert launcher_file.stat().st_mode & stat.S_IXOTH
     resources = contents / "Resources"
     assert (resources / "launcher.conf").read_text(encoding="utf-8") == (
         "entry=src-pywing/main.py\napp=app\n"

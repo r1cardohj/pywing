@@ -18,6 +18,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
 import uuid
@@ -204,6 +205,20 @@ class E2ESession:
 
         child_env = dict(os.environ)
         child_env.update(self._env)
+        child_env.setdefault("PYWING_HOST_PYTHON_HOME", str(Path(sys.base_prefix)))
+        paths = sysconfig.get_paths()
+        site_dirs: list[str] = []
+        for key in ("purelib", "platlib"):
+            value = paths.get(key)
+            if value and value not in site_dirs and os.path.isdir(value):
+                site_dirs.append(value)
+        if site_dirs:
+            child_env.setdefault("PYWING_HOST_SITE_PACKAGES", os.pathsep.join(site_dirs))
+        pywing_src = str(Path(__file__).resolve().parents[1])
+        existing_pp = child_env.get("PYTHONPATH", "")
+        child_env["PYTHONPATH"] = (
+            pywing_src if not existing_pp else os.pathsep.join([pywing_src, existing_pp])
+        )
         child_env["PYWING_AUTOMATION"] = "1"
         child_env["PYWING_AUTOMATION_HOME"] = str(runtime_dir)
         child_env.setdefault("PYTHONUNBUFFERED", "1")

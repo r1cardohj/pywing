@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <memory>
 #include <process.h>
 #include <string>
@@ -73,6 +74,14 @@ std::wstring normalize_dir(const std::wstring& path) {
     if (ch == L'\\') ch = L'/';
   }
   return out;
+}
+
+std::wstring full_path_normalized(const std::wstring& path) {
+  if (path.empty()) return {};
+  wchar_t buf[32768]{};
+  DWORD n = GetFullPathNameW(path.c_str(), 32767, buf, nullptr);
+  if (n == 0 || n >= 32767) return normalize_dir(path);
+  return normalize_dir(std::wstring(buf, n));
 }
 
 using PyInitializeFn = void(__cdecl*)(void);
@@ -196,9 +205,71 @@ std::wstring registry_python_home() {
   return {};
 }
 
+std::wstring venv_base_python_home(const std::wstring& venv_dir) {
+  std::ifstream cfg((venv_dir + L"/pyvenv.cfg").c_str());
+  std::string line;
+  while (std::getline(cfg, line)) {
+    size_t eq = line.find('=');
+    if (eq == std::string::npos) continue;
+    std::string key = line.substr(0, eq);
+    size_t ks = key.find_first_not_of(" \t\r\n");
+    if (ks == std::string::npos) continue;
+    key = key.substr(ks, key.find_last_not_of(" \t\r\n") - ks + 1);
+    if (key != "home") continue;
+    std::string val = line.substr(eq + 1);
+    size_t vs = val.find_first_not_of(" \t\r\n");
+    if (vs == std::string::npos) continue;
+    val = val.substr(vs, val.find_last_not_of(" \t\r\n") - vs + 1);
+    std::wstring home_dir = full_path_normalized(utf8_to_wide(val));
+    if (valid_python_home(home_dir)) return home_dir;
+  }
+  return {};
+}
+
+std::wstring python_home_for_dir(const std::wstring& dir) {
+  std::wstring norm = full_path_normalized(dir);
+  if (valid_python_home(norm)) return norm;
+  if (file_exists(norm + L"/pyvenv.cfg")) {
+    std::wstring base = venv_base_python_home(norm);
+    if (!base.empty()) return base;
+  }
+  std::wstring parent = full_path_normalized(norm + L"/..");
+  if (file_exists(parent + L"/pyvenv.cfg")) {
+    std::wstring base = venv_base_python_home(parent);
+    if (!base.empty()) return base;
+  }
+  return {};
+}
+
+std::wstring path_python_home() {
+  std::wstring path = get_env_wide(L"PATH");
+  size_t start = 0;
+  while (start <= path.size() && !path.empty()) {
+    size_t sep = path.find(L';', start);
+    std::wstring entry = path.substr(
+        start, sep == std::wstring::npos ? std::wstring::npos : sep - start);
+    if (!entry.empty() && file_exists(entry + L"/python.exe")) {
+      std::wstring home_dir = python_home_for_dir(entry);
+      if (!home_dir.empty()) return home_dir;
+    }
+    if (sep == std::wstring::npos) break;
+    start = sep + 1;
+  }
+  return {};
+}
+
 std::wstring default_python_home() {
   std::wstring from_env = get_env_wide(L"PYWING_HOST_PYTHON_HOME");
   if (!from_env.empty() && valid_python_home(from_env)) return normalize_dir(from_env);
+
+  std::wstring venv = get_env_wide(L"VIRTUAL_ENV");
+  if (!venv.empty()) {
+    std::wstring home_dir = python_home_for_dir(venv);
+    if (!home_dir.empty()) return home_dir;
+  }
+
+  std::wstring path_home = path_python_home();
+  if (!path_home.empty()) return path_home;
 
   std::wstring conda = get_env_wide(L"CONDA_PREFIX");
   if (!conda.empty() && valid_python_home(conda)) return normalize_dir(conda);
@@ -261,10 +332,11 @@ std::string find_repo_src() {
     }
   }
   std::wstring exe_dir = exe_directory_wide();
+  candidates.push_back(exe_dir + L"/../../../../src");
   candidates.push_back(exe_dir + L"/../../../src");
   candidates.push_back(L"./src");
   for (auto& c : candidates) {
-    std::wstring norm = normalize_dir(c);
+    std::wstring norm = full_path_normalized(c);
     if (directory_exists(norm + L"/pywing")) return wide_to_utf8(norm);
   }
   return {};
@@ -399,7 +471,7 @@ unsigned __stdcall python_worker(void* param) {
       push_unique(app_root + "/.venv/Lib/site-packages");
     }
     std::string repo_src =
-        (!args->packaged && env_site.empty()) ? find_repo_src() : "";
+        !args->packaged ? find_repo_src() : "";
     if (!repo_src.empty()) {
       size_t slash = repo_src.find_last_of('/');
       std::string repo_root = slash == std::string::npos ? repo_src : repo_src.substr(0, slash);

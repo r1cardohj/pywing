@@ -760,7 +760,7 @@ void drain_sync_requests(PnHost* host) {
 }
 
 // Runs req on the UI thread. Returns false when the host is closed or the
-// 5s wait timed out; otherwise req->status carries the operation result.
+// 30s wait timed out; otherwise req->status carries the operation result.
 bool run_sync_request(PnHost* host, const std::shared_ptr<SyncRequest>& req) {
   if (!host || !host->ctx || host->quitting.load()) {
     set_request_error(*req, PN_E_DEVICE_LOST, "host is closed or quitting");
@@ -784,10 +784,10 @@ bool run_sync_request(PnHost* host, const std::shared_ptr<SyncRequest>& req) {
                  static_cast<unsigned long>(GetLastError()));
   }
   std::unique_lock<std::mutex> lock(req->mutex);
-  if (!req->cv.wait_for(lock, std::chrono::seconds(5),
+  if (!req->cv.wait_for(lock, std::chrono::seconds(30),
                         [&] { return req->done; })) {
     set_request_error(*req, PN_E_DEVICE_LOST,
-                      "sync UI request timed out after 5s");
+                      "sync UI request timed out after 30s");
     std::fprintf(stderr, "pn_host sync request timed out\n");
     return false;
   }
