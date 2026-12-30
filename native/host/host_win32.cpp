@@ -74,7 +74,6 @@ void __cdecl pn_destroy(void* view);
 namespace {
 
 constexpr wchar_t kClassName[] = L"PywingNativeHostWindow";
-constexpr UINT_PTR kFrameTimerId = 0x5101;
 constexpr UINT_PTR kSmokeClickTimerId = 0x5102;
 constexpr UINT_PTR kSmokeQuitTimerId = 0x5103;
 constexpr UINT_PTR kSplashTimerId = 0x5104;
@@ -403,7 +402,7 @@ struct PnHost {
   uint32_t cursor = PN_CURSOR_DEFAULT;
   std::atomic<bool> quitting{false};
   bool loop_running = false;
-  bool frame_timer_active = false;
+  uint64_t next_frame_at_ns = 0;
   bool tracking_mouse = false;
   bool composing = false;
   bool smoke = false;
@@ -452,20 +451,14 @@ struct PnHost {
 namespace {
 
 void schedule_frame_timer(PnHost* host, uint64_t next_ns) {
-  if (!host || !host->hwnd) return;
-  if (host->frame_timer_active) {
-    KillTimer(host->hwnd, kFrameTimerId);
-    host->frame_timer_active = false;
-  }
+  if (!host) return;
   if (next_ns == 0) {
+    host->next_frame_at_ns = 0;
     return;
   }
-  uint64_t ms = (next_ns + 999999ull) / 1000000ull;
-  if (ms < 1) ms = 1;
-  if (ms > 60000) ms = 60000;
-  if (SetTimer(host->hwnd, kFrameTimerId, static_cast<UINT>(ms), nullptr)) {
-    host->frame_timer_active = true;
-  }
+  if (host->next_frame_at_ns != 0) return;
+  uint64_t delay = next_ns < 1000000ull ? 1000000ull : next_ns;
+  host->next_frame_at_ns = now_ns() + delay;
 }
 
 void drain_native_events(PnHost* host) {
@@ -494,13 +487,22 @@ void drain_native_events(PnHost* host) {
 
 void do_frame(PnHost* host) {
   if (!host->ctx || host->webview) return;
+  uint64_t frame_start_ns = now_ns();
+  host->next_frame_at_ns = 0;
   PnUiFrameResult result{};
   result.struct_size = sizeof(result);
   PnUiError error{};
   error.struct_size = sizeof(error);
-  pn_ui_frame(host->ctx, now_ns(), &result, &error);
+  pn_ui_frame(host->ctx, frame_start_ns, &result, &error);
   drain_native_events(host);
-  schedule_frame_timer(host, result.next_frame_ns);
+  if (result.next_frame_ns > 0) {
+    uint64_t now = now_ns();
+    uint64_t next_at = frame_start_ns + result.next_frame_ns;
+    if (now > next_at && now - next_at > 33000000ull) {
+      next_at = now + result.next_frame_ns;
+    }
+    host->next_frame_at_ns = next_at;
+  }
 }
 
 void apply_feedback(PnHost* host, uint32_t flags, uint64_t next_frame_ns,
@@ -629,7 +631,7 @@ void execute_sync_request(PnHost* host, SyncRequest& req) {
       if (req.status >= 0) {
         schedule_frame_timer(host, req.update.next_frame_ns);
         drain_native_events(host);
-        if (req.update.change_flags) do_frame(host);
+        if (req.update.change_flags) InvalidateRect(host->hwnd, nullptr, FALSE);
       }
       break;
     }
@@ -2287,12 +2289,6 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
       return 0;
     case WM_TIMER: {
       if (!host) break;
-      if (wParam == kFrameTimerId) {
-        KillTimer(hwnd, kFrameTimerId);
-        host->frame_timer_active = false;
-        do_frame(host);
-        return 0;
-      }
       if (wParam == kSmokeClickTimerId) {
         KillTimer(hwnd, kSmokeClickTimerId);
         synthesize_demo_click(host);
@@ -2364,8 +2360,7 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
         ev.type = PN_HOST_WINDOW_CLOSED;
         ev.window = hwnd;
         push_web_event(host, std::move(ev));
-        KillTimer(hwnd, kFrameTimerId);
-        host->frame_timer_active = false;
+        host->next_frame_at_ns = 0;
         if (host->ctx) {
           pn_ui_destroy(host->ctx);
           host->ctx = nullptr;
@@ -2578,18 +2573,44 @@ int PN_CALL pn_host_run_loop(PnHost* host) {
   }
   MSG msg{};
   int result = 0;
+  bool quit_seen = false;
   for (;;) {
-    BOOL got = GetMessageW(&msg, nullptr, 0, 0);
-    if (got == 0) break;
-    if (got < 0) {
+    DWORD timeout_ms = INFINITE;
+    if (host->next_frame_at_ns != 0) {
+      uint64_t now = now_ns();
+      if (host->next_frame_at_ns <= now) {
+        timeout_ms = 0;
+      } else {
+        uint64_t diff_ms = (host->next_frame_at_ns - now + 999999ull) / 1000000ull;
+        if (diff_ms > 1000) diff_ms = 1000;
+        timeout_ms = static_cast<DWORD>(diff_ms);
+      }
+    }
+    DWORD wait_rc = MsgWaitForMultipleObjectsEx(
+        0, nullptr, timeout_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    if (wait_rc == WAIT_FAILED) {
       result = 1;
       break;
     }
-    drain_input_queue(host);
-    drain_apply_and_theme(host);
-    TranslateMessage(&msg);
-    DispatchMessageW(&msg);
-    drain_native_events(host);
+    int handled = 0;
+    while (handled < 64 && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+      if (msg.message == WM_QUIT) {
+        quit_seen = true;
+        result = static_cast<int>(msg.wParam);
+        break;
+      }
+      drain_input_queue(host);
+      drain_apply_and_theme(host);
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+      drain_native_events(host);
+      ++handled;
+    }
+    if (quit_seen || host->quitting.load()) break;
+    if (host->next_frame_at_ns != 0 && now_ns() >= host->next_frame_at_ns) {
+      do_frame(host);
+      drain_native_events(host);
+    }
   }
   host->loop_running = false;
   cancel_pending_sync(host, "UI loop exited");
@@ -2699,9 +2720,8 @@ void PN_CALL pn_host_destroy(PnHost* host) {
     std::lock_guard<std::mutex> lock(host->web_wait_mutex);
     host->web_wait_cv.notify_all();
   }
-  host->frame_timer_active = false;
+  host->next_frame_at_ns = 0;
   if (host->hwnd) {
-    KillTimer(host->hwnd, kFrameTimerId);
     KillTimer(host->hwnd, kSmokeClickTimerId);
     KillTimer(host->hwnd, kSmokeQuitTimerId);
     if (GetCapture() == host->hwnd) ReleaseCapture();
