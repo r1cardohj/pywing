@@ -20,6 +20,8 @@ from pywing.ui.router import Router
 from pywing.ui.select import Select
 from pywing.ui.signal import Binding, Signal
 from pywing.ui.structure import For, Show, VirtualList
+from pywing.ui.switch import Switch
+from pywing.ui.tabs import Tabs
 from pywing.ui.theme import Theme
 from pywing.ui.toast import Toast
 from pywing.ui.view import NativeView
@@ -47,6 +49,8 @@ __all__ = [
     "Select",
     "Show",
     "Signal",
+    "Switch",
+    "Tabs",
     "Text",
     "TextField",
     "TextInput",
