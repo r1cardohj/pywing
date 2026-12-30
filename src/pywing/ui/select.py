@@ -173,6 +173,7 @@ class Select(Column):
                 enabled=item_enabled,
                 active=active_binding,
                 hover_background=accent,
+                on_pointer=lambda e, i=idx, ie=item_enabled: self._on_option_pointer(i, ie, e),
                 on_click=lambda v=opt_value, ie=item_enabled: self._choose(v, ie),
             )
             option_row._property(p.PROP_TEXT, opt_label)
@@ -260,6 +261,15 @@ class Select(Column):
             self.close_dropdown()
             return True
         return self.open_dropdown()
+
+    def _on_option_pointer(self, idx: int, item_enabled: bool, event: Any) -> bool:
+        if (
+            item_enabled
+            and getattr(event, "phase", None) in ("move", "down")
+            and self.highlight.value != idx
+        ):
+            self.highlight.set(idx)
+        return False
 
     def _choose(self, opt_value: Any, item_enabled: bool = True) -> bool:
         if not bool(self.enabled_signal.value) or not item_enabled:
