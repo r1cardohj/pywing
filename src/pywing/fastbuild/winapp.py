@@ -75,6 +75,10 @@ def windows_version_info(
     )
 
 
+def default_windows_icon() -> Path:
+    return Path(__file__).resolve().parent.parent / "assets" / "icon.ico"
+
+
 def validate_windows_icon(options: FastBuildOptions) -> Path | None:
     icon = options.icon
     if icon is None:

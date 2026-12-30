@@ -149,7 +149,7 @@ class _WorkerSession:
             self.controller.set_resizable(False)
         if options.always_on_top:
             self.controller.set_always_on_top(True)
-        if options.icon:
+        if options.icon or sys.platform == "win32":
             try:
                 self.controller.set_icon(options.icon)
             except Exception:  # noqa: BLE001

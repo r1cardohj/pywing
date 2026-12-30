@@ -221,7 +221,7 @@ class _WebViewSession:
             self.controller.set_fullscreen(True)
         if options.x is not None or options.y is not None:
             self.controller.set_bounds(x=options.x, y=options.y)
-        if options.icon:
+        if options.icon or sys.platform == "win32":
             try:
                 self.controller.set_icon(options.icon)
             except Exception:  # noqa: BLE001
@@ -408,6 +408,12 @@ class _WebViewSession:
                 self.app.options.title
             )
             icon_path = tray.icon if tray is not None else None
+            if icon_path is None and sys.platform == "win32":
+                from pywing.fastbuild.winapp import default_windows_icon
+
+                default_icon = default_windows_icon()
+                if default_icon.is_file():
+                    icon_path = default_icon
             icon_str = ""
             if icon_path is not None:
                 p = Path(icon_path).expanduser()

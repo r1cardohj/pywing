@@ -46,3 +46,19 @@ def test_desired_style_and_ctypes_user32_symbols_exist() -> None:
         "RegisterHotKey",
     ):
         assert getattr(user32, name)
+
+
+def test_default_window_icon_is_valid_ico() -> None:
+    from pywing.fastbuild.winapp import default_windows_icon
+    from pywing.platforms.win.win32_window import (
+        default_window_icon,
+        destroy_icon,
+        load_window_icon,
+    )
+
+    icon = default_window_icon()
+    assert icon.is_file()
+    assert icon == default_windows_icon()
+    hicon = load_window_icon(icon)
+    assert hicon
+    destroy_icon(hicon)

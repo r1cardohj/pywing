@@ -121,6 +121,7 @@ jobs:
             'scripts/build_host.bat' \
             'scripts/test_native_engine.py' \
             'scripts/smoke_fastbuild.py' \
+            'src/pywing/assets/icon.ico' \
             'src/pywing/cli.py' \
             'src/pywing/fastbuild/**' \
             'src/pywing/host/**' \

@@ -774,9 +774,16 @@ class HostWindowController(WindowController):
             self.window_states[hwnd]["icon"] = value
         if hwnd == self.hwnd:
             self._icon = value
-        if not value or _LoadImageW is None:
+        load_path = value
+        if load_path is None:
+            from pywing.platforms.win.win32_window import default_window_icon
+
+            default_icon = default_window_icon()
+            if default_icon.is_file():
+                load_path = str(default_icon)
+        if not load_path or _LoadImageW is None:
             return
-        path = Path(value).expanduser()
+        path = Path(load_path).expanduser()
         if not path.is_absolute() and not path.exists():
             base_dir = getattr(self._app, "base_dir", None)
             if base_dir is not None:

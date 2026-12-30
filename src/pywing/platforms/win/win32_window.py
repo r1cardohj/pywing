@@ -443,6 +443,9 @@ LR_DEFAULTSIZE = 0x0040
 ICON_SMALL = 0
 ICON_BIG = 1
 
+def default_window_icon() -> Path:
+    return Path(__file__).resolve().parents[2] / "assets" / "icon.ico"
+
 
 def load_window_icon(path: str | Path) -> int:
     handle = user32.LoadImageW(
