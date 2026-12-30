@@ -1,0 +1,14 @@
+[app]
+name = "liquid-glass-settings"
+ui = "native"
+entry = "src-pywing/main.py"
+title = "Liquid Glass Settings"
+width = 1040
+height = 700
+material = "glass"
+url = "about:blank"
+
+[build]
+output = "dist"
+frontend_dir = "src"
+frontend_dist = "src"
