@@ -26,9 +26,7 @@ CASES = ("default", "opt-in", "debug")
 
 
 def _run_case(case: str) -> int:
-    import win32con
-    import win32gui
-    import win32process
+    import win32_smoke as w32
 
     from pywing import App, command, get_window
 
@@ -115,17 +113,17 @@ tick();
         found: list[tuple[int, str, str]] = []
 
         def _cb(hwnd: int, _lparam) -> bool:
-            if win32gui.IsWindowVisible(hwnd):
+            if w32.IsWindowVisible(hwnd):
                 found.append(
                     (
                         hwnd,
-                        win32gui.GetWindowText(hwnd) or "",
-                        win32gui.GetClassName(hwnd) or "",
+                        w32.GetWindowText(hwnd) or "",
+                        w32.GetClassName(hwnd) or "",
                     )
                 )
             return True
 
-        win32gui.EnumWindows(_cb, None)
+        w32.EnumWindows(_cb, None)
         return found
 
     def _visible_titled_windows() -> list[tuple[int, str]]:
@@ -135,12 +133,12 @@ tick();
         return [
             (w, t)
             for w, t in _visible_titled_windows()
-            if win32process.GetWindowThreadProcessId(w)[1] == pid
+            if w32.GetWindowThreadProcessId(w)[1] == pid
         ]
 
     def _main_hwnd(pid: int, title: str) -> int | None:
         for hwnd, text in _visible_pid_windows(pid):
-            if text == title and hwnd != win32gui.GetWindow(hwnd, win32con.GW_OWNER):
+            if text == title and hwnd != w32.GetWindow(hwnd, w32.GW_OWNER):
                 return hwnd
         for hwnd, text in _visible_pid_windows(pid):
             if text == title:
@@ -151,10 +149,10 @@ tick();
         children: list[tuple[int, str]] = []
 
         def _child_cb(child: int, _lparam) -> bool:
-            children.append((child, win32gui.GetClassName(child)))
+            children.append((child, w32.GetClassName(child)))
             return True
 
-        win32gui.EnumChildWindows(hwnd, _child_cb, None)
+        w32.EnumChildWindows(hwnd, _child_cb, None)
         target = hwnd
         for class_name in ("Chrome_RenderWidgetHostHWND", "Chrome_WidgetWin_0"):
             match = next((c for c, cls in children if cls == class_name), None)
@@ -163,19 +161,19 @@ tick();
                 break
 
         fg = user32.GetForegroundWindow()
-        fg_tid = win32process.GetWindowThreadProcessId(fg)[0] if fg else 0
-        tid = win32process.GetWindowThreadProcessId(hwnd)[0]
+        fg_tid = w32.GetWindowThreadProcessId(fg)[0] if fg else 0
+        tid = w32.GetWindowThreadProcessId(hwnd)[0]
         current = kernel32.GetCurrentThreadId()
         attached_fg = bool(fg_tid and fg_tid != current)
         user32.AttachThreadInput(current, tid, True)
         if attached_fg:
             user32.AttachThreadInput(current, fg_tid, True)
         try:
-            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-            win32gui.BringWindowToTop(hwnd)
+            w32.ShowWindow(hwnd, w32.SW_RESTORE)
+            w32.BringWindowToTop(hwnd)
             user32.SetActiveWindow(hwnd)
             try:
-                win32gui.SetForegroundWindow(hwnd)
+                w32.SetForegroundWindow(hwnd)
             except Exception:
                 user32.SwitchToThisWindow(hwnd, True)
             try:
@@ -192,7 +190,7 @@ tick();
         for _attempt in range(4):
             _focus(hwnd)
             if _wait_for(lambda: user32.GetForegroundWindow() == hwnd, 4.0):
-                point = win32gui.ClientToScreen(hwnd, (100, 40))
+                point = w32.ClientToScreen(hwnd, (100, 40))
                 old = _Point()
                 user32.GetCursorPos(ctypes.byref(old))
                 try:
@@ -314,7 +312,7 @@ tick();
                         and (
                             "print" in t.lower()
                             or "打印" in t
-                            or win32gui.GetClassName(w) == "#32770"
+                            or w32.GetClassName(w) == "#32770"
                         )
                     ]
                     if len(tokens) != 1:
@@ -373,7 +371,7 @@ tick();
                             f"new windows={_new_windows()}"
                         )
                     for dev_hwnd, _ in _devtools_windows():
-                        win32gui.PostMessage(dev_hwnd, win32con.WM_CLOSE, 0, 0)
+                        w32.PostMessage(dev_hwnd, w32.WM_CLOSE, 0, 0)
                     passed = True
                     error = ""
             except Exception as exc:  # noqa: BLE001 - reported in JSON

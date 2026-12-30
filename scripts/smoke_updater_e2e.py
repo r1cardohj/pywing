@@ -26,8 +26,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import win32gui
-import win32process
+import win32_smoke as w32
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
@@ -143,15 +142,15 @@ def _find_windows_for_pid(pid: int, titles: list[str] | None = None) -> list[tup
     out: list[tuple[int, str]] = []
 
     def cb(hwnd: int, _lparam):
-        if win32gui.IsWindowVisible(hwnd):
-            _tid, wpid = win32process.GetWindowThreadProcessId(hwnd)
+        if w32.IsWindowVisible(hwnd):
+            _tid, wpid = w32.GetWindowThreadProcessId(hwnd)
             if wpid == pid:
-                title = win32gui.GetWindowText(hwnd)
+                title = w32.GetWindowText(hwnd)
                 if not titles or any(t in title for t in titles):
                     out.append((hwnd, title))
         return True
 
-    win32gui.EnumWindows(cb, None)
+    w32.EnumWindows(cb, None)
     return out
 
 
@@ -159,13 +158,13 @@ def _all_matching_titles(substrings: tuple[str, ...]) -> set[str]:
     found: set[str] = set()
 
     def cb(hwnd: int, _lparam):
-        if win32gui.IsWindowVisible(hwnd):
-            title = win32gui.GetWindowText(hwnd)
+        if w32.IsWindowVisible(hwnd):
+            title = w32.GetWindowText(hwnd)
             if any(s in title for s in substrings):
                 found.add(title)
         return True
 
-    win32gui.EnumWindows(cb, None)
+    w32.EnumWindows(cb, None)
     return found
 
 
