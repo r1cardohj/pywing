@@ -211,15 +211,15 @@ def build_page() -> Element:
     hero = Card(
         Column(
             hero_icon,
-            Text(title, font_size=20.0, font_weight=700, color="#1d1d1f", wrap=False),
-            Text(subtitle, font_size=11.5, color="#6e6e73", wrap=True, align="center", width="fill"),
-            gap=8.0,
+            Text(title, font_size=20.0, font_weight=700, line_height=26.0, color="#1d1d1f", wrap=False, margin=(0, 14, 0, 10)),
+            Text(subtitle, font_size=12.0, line_height=17.0, color="#6e6e73", wrap=True, align="center", width="fill"),
+            gap=0.0,
             align="center",
             width="fill",
         ),
         background="#f7f7f7",
         radius=12.0,
-        padding=(20, 16),
+        padding=Insets(24.0, 22.0, 24.0, 20.0),
         width="fill",
     )
 
