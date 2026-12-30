@@ -66,6 +66,7 @@ constexpr uint32_t kPropHoverFactor = 0x011C;
 constexpr uint32_t kPropPressedFactor = 0x011D;
 constexpr uint32_t kPropDisabledOpacity = 0x011E;
 constexpr uint32_t kPropFocusOutlineOffset = 0x011F;
+constexpr uint32_t kPropTransition = 0x0120;
 constexpr uint32_t kPropFontWeight = 0x0308;
 constexpr uint32_t kPropFontFamily = 0x0309;
 constexpr uint32_t kPropTextSpans = 0x030A;
@@ -1636,6 +1637,106 @@ bool test_selectable_text_mouse_drag_and_clipboard_copy() {
 
 }  // namespace
 
+bool test_property_transitions_interpolate_interrupt_and_idle() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(400, 200, 1.0f, &error) == PN_OK);
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.length_prop(2, kPropWidth, 100.0f);
+  tx.length_prop(2, kPropHeight, 40.0f);
+  tx.float_prop(2, kPropOpacity, 1.0);
+  tx.color_prop(2, kPropBackground, 1.0f, 0.0f, 0.0f, 1.0f);
+  tx.set_root(2);
+  CHECK(apply_ok(engine, tx));
+
+  const uint64_t t0 = 2000000000ULL;
+  PnUiFrameResult f{};
+  CHECK(engine.frame(&f, &error, t0) == PN_OK);
+  CHECK(f.next_frame_ns == 0);
+
+  // Setting transition duration alone is non-visual and schedules nothing.
+  Tx cfg;
+  cfg.float_prop(2, kPropTransition, 100.0);
+  CHECK(apply_ok(engine, cfg));
+  renderer.clear_records();
+  CHECK(engine.frame(&f, &error, t0) == PN_OK);
+  CHECK((f.flags & PN_FRAME_PRESENTED) == 0);
+  CHECK(f.next_frame_ns == 0);
+
+  Tx anim;
+  anim.float_prop(2, kPropOpacity, 0.0);
+  anim.color_prop(2, kPropBackground, 0.0f, 0.0f, 1.0f, 1.0f);
+  anim.length_prop(2, kPropWidth, 200.0f);
+  PnUiUpdateResult upd = apply_result(engine, anim);
+  CHECK((upd.change_flags & PN_FEEDBACK_NEEDS_FRAME) != 0);
+  CHECK(upd.next_frame_ns > 0);
+
+  // First frame after apply starts transition at t = 0 (initial visual values).
+  renderer.clear_records();
+  CHECK(engine.frame(&f, &error, t0) == PN_OK);
+  CHECK(f.next_frame_ns > 0);
+  CHECK(!renderer.fill_colors.empty());
+  CHECK(std::abs(renderer.fill_colors.back().r - 1.0f) < 0.02f);
+  CHECK(std::abs(renderer.fill_colors.back().a - 1.0f) < 0.02f);
+  CHECK(std::abs(bounds_of(engine, 2).width - 100.0f) < 0.5f);
+
+  // Halfway in time: cubic ease-out t=0.5 -> ease=0.875.
+  renderer.clear_records();
+  CHECK(engine.frame(&f, &error, t0 + 50000000ULL) == PN_OK);
+  CHECK(f.next_frame_ns > 0);
+  CHECK(std::abs(bounds_of(engine, 2).width - 187.5f) < 0.8f);
+  CHECK(std::abs(renderer.fill_colors.back().a - 0.125f) < 0.02f);
+  CHECK(std::abs(renderer.fill_colors.back().r - 0.125f) < 0.03f);
+  CHECK(std::abs(renderer.fill_colors.back().b - 0.875f) < 0.03f);
+
+  // Completion frame lands on exact target and immediately stops frame requests.
+  renderer.clear_records();
+  CHECK(engine.frame(&f, &error, t0 + 100000000ULL) == PN_OK);
+  CHECK(f.next_frame_ns == 0);
+  CHECK(std::abs(bounds_of(engine, 2).width - 200.0f) < 0.01f);
+  CHECK(std::abs(renderer.fill_colors.back().a - 0.0f) < 0.01f);
+  CHECK(std::abs(renderer.fill_colors.back().b - 1.0f) < 0.01f);
+
+  renderer.clear_records();
+  CHECK(engine.frame(&f, &error, t0 + 200000000ULL) == PN_OK);
+  CHECK((f.flags & PN_FRAME_PRESENTED) == 0);
+
+  // Interrupt an in-flight opacity transition: starts from current visual value.
+  Tx up;
+  up.float_prop(2, kPropOpacity, 1.0);
+  CHECK(apply_ok(engine, up));
+  CHECK(engine.frame(&f, &error, t0 + 300000000ULL) == PN_OK);
+  CHECK(engine.frame(&f, &error, t0 + 320000000ULL) == PN_OK);
+  renderer.clear_records();
+  CHECK(engine.frame(&f, &error, t0 + 340000000ULL) == PN_OK);
+  float mid_alpha = renderer.fill_colors.back().a;
+  CHECK(mid_alpha > 0.7f && mid_alpha < 0.85f);
+
+  Tx down;
+  down.float_prop(2, kPropOpacity, 0.0);
+  CHECK(apply_ok(engine, down));
+  renderer.clear_records();
+  CHECK(engine.frame(&f, &error, t0 + 360000000ULL) == PN_OK);
+  CHECK(std::abs(renderer.fill_colors.back().a - mid_alpha) < 0.01f);
+  CHECK(engine.frame(&f, &error, t0 + 380000000ULL) == PN_OK);
+  float redirected_alpha = renderer.fill_colors.back().a;
+  CHECK(redirected_alpha < mid_alpha - 0.1f);
+  CHECK(redirected_alpha > 0.1f);
+
+  // Disabling transition snaps immediately with no scheduled frames.
+  Tx off;
+  off.float_prop(2, kPropTransition, 0.0);
+  off.float_prop(2, kPropOpacity, 0.75);
+  CHECK(apply_ok(engine, off));
+  renderer.clear_records();
+  CHECK(engine.frame(&f, &error, t0 + 400000000ULL) == PN_OK);
+  CHECK(f.next_frame_ns == 0);
+  CHECK(std::abs(renderer.fill_colors.back().a - 0.75f) < 0.01f);
+  return true;
+}
+
 int main() {
   struct Case {
     const char* name;
@@ -1668,6 +1769,8 @@ int main() {
        test_updater_primitives_layout_spans_and_snapshot},
       {"progress_animations_synthetic_time_and_visibility",
        test_progress_animations_synthetic_time_and_visibility},
+      {"property_transitions_interpolate_interrupt_and_idle",
+       test_property_transitions_interpolate_interrupt_and_idle},
       {"button_factors_disabled_opacity_opacity_stack_and_focus_visible",
        test_button_factors_disabled_opacity_opacity_stack_and_focus_visible},
       {"selectable_text_mouse_drag_and_clipboard_copy",

@@ -195,10 +195,9 @@ void pn_ui_event_release(PnUiContext* context, const PnUiEvent* event) {
 
 PnStatus pn_ui_frame(PnUiContext* context, uint64_t now_ns, PnUiFrameResult* result,
                      PnUiError* error) {
-  (void)now_ns;
   return guarded(error, [&]() -> PnStatus {
     if (!context) return fail(error, PN_E_INVALID_ARGUMENT, "missing UI context");
-    return context->engine.frame(result, error);
+    return context->engine.frame(result, error, now_ns);
   });
 }
 
