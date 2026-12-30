@@ -738,7 +738,7 @@ void Win32Renderer::draw_image(const std::string& source, const Rect& rect,
 
 PnStatus Win32Renderer::begin_frame() {
   clip_depth_ = 0;
-  if (!target_ || !canvas_) {
+  if (!canvas_) {
     PnStatus status = create_target();
     if (status < 0) return status;
   }
@@ -841,9 +841,21 @@ PnStatus Win32Renderer::end_frame() {
   }
   if (FAILED(hr)) return hr;
 
-  if (!target_) {
-    PnStatus status = create_target();
-    if (status < 0) return status;
+  target_.Reset();
+  ComPtr<IDXGISurface> back_surface;
+  hr = swap_chain_->GetBuffer(0, IID_PPV_ARGS(back_surface.GetAddressOf()));
+  if (FAILED(hr)) {
+    d2d_context_->SetTarget(canvas_.Get());
+    return hr;
+  }
+  D2D1_BITMAP_PROPERTIES1 back_props = D2D1::BitmapProperties1(
+      D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+  hr = d2d_context_->CreateBitmapFromDxgiSurface(
+      back_surface.Get(), &back_props, target_.GetAddressOf());
+  if (FAILED(hr)) {
+    d2d_context_->SetTarget(canvas_.Get());
+    return hr;
   }
   d2d_context_->SetTarget(target_.Get());
   d2d_context_->SetDpi(96.0f * scale_, 96.0f * scale_);
@@ -853,14 +865,15 @@ PnStatus Win32Renderer::end_frame() {
   d2d_context_->DrawBitmap(canvas_.Get(), &dest, 1.0f,
                            D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &dest);
   hr = d2d_context_->EndDraw();
+  d2d_context_->SetTarget(canvas_.Get());
+  target_.Reset();
   if (hr == kRecreateTarget) {
-    target_.Reset();
     canvas_.Reset();
     return PN_E_DEVICE_LOST;
   }
   if (FAILED(hr)) return hr;
 
-  hr = swap_chain_->Present(0, 0);
+  hr = swap_chain_->Present(1, 0);
   if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
     return PN_E_DEVICE_LOST;
   }
