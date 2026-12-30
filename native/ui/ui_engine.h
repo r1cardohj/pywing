@@ -6,6 +6,7 @@
 #include <deque>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace pywing::ui {
@@ -108,6 +109,7 @@ struct Node {
   bool progress_seeded = false;
   bool progress_anim_pending = false;
   bool progress_anim_active = false;
+  uint64_t overlay_seq = 0;
 };
 
 struct TextSpan {
@@ -253,6 +255,8 @@ class Engine {
   std::vector<Node*> ordered_children(Node& node, bool descending = false);
   void arrange_overlays(Node& node);
   void collect_overlay_roots(Node& node, std::vector<Node*>* out);
+  void sync_overlay_sequences();
+  std::vector<Node*> ordered_overlays();
   void layout_children(Node& parent, std::vector<Node*>* out);
   void sync_fragment_bounds(Node& node);
   bool set_scroll_offset(Node& node, float x, float y, PnUiFeedback* feedback = nullptr);
@@ -328,7 +332,9 @@ class Engine {
   PnNodeId selecting_ = 0;
   PnNodeId pointer_capture_node_ = 0;
   PnNodeId focus_scope_ = 0;
-  std::unordered_map<PnNodeId, PnNodeId> scope_saved_focus_;
+  std::vector<std::pair<PnNodeId, PnNodeId>> focus_scope_stack_;
+  std::unordered_set<PnNodeId> active_overlay_ids_;
+  uint64_t next_overlay_seq_ = 1;
   bool caret_blink_on_ = true;
   uint64_t caret_blink_deadline_ms_ = 0;
   float last_pointer_x_ = -1.0f;
