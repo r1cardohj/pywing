@@ -122,5 +122,5 @@ jobs:
             echo "Prebuilt binaries already up to date."
             exit 0
           fi
-          git commit -m "chore(native): rebuild prebuilt host and native shim binaries [skip ci]"
+          git commit -m "chore(native): rebuild prebuilt host and native shim binaries"
           git push origin "HEAD:${TARGET_REF}"

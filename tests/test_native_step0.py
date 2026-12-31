@@ -57,6 +57,22 @@ def test_source_hash_and_binary_stamp(tmp_path: Path) -> None:
     assert "no build stamp" in reason3
 
 
+def test_source_hash_normalizes_line_endings(tmp_path: Path) -> None:
+    repo_lf = _make_repo(tmp_path / "lf")
+    repo_crlf = _make_repo(tmp_path / "crlf")
+    for rel in ("native/ui/ui_engine.cpp", "native/include/pn_ui.h", "src/pywing/ui/protocol.py"):
+        p_lf = repo_lf / rel
+        p_lf.write_bytes(p_lf.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n"))
+        p_crlf = repo_crlf / rel
+        p_crlf.write_bytes(p_lf.read_bytes().replace(b"\n", b"\r\n"))
+    assert native_freshness.source_hash(repo_lf) == native_freshness.source_hash(repo_crlf)
+    stamp = native_freshness.expected_stamp_bytes(repo_crlf)
+    bin_file = tmp_path / "stamped.exe"
+    bin_file.write_bytes(b"MZ" + stamp)
+    ok, reason = native_freshness.binary_stamp_status(bin_file, repo_lf)
+    assert ok, reason
+
+
 def test_write_build_stamp_and_cli_verify(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path)
     script = ROOT / "scripts" / "write_build_stamp.py"

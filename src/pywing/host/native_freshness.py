@@ -59,7 +59,10 @@ def source_hash(repo: Path) -> str:
     digest = hashlib.sha256()
     for path in _hash_inputs(repo):
         rel = path.relative_to(repo).as_posix().encode("utf-8")
-        file_hash = hashlib.sha256(path.read_bytes()).digest()
+        # Normalize line endings so Windows (autocrlf=true) and POSIX checkouts
+        # produce the exact same source hash for cross-OS CI binary verification.
+        raw = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        file_hash = hashlib.sha256(raw).digest()
         digest.update(rel)
         digest.update(b"\0")
         digest.update(file_hash)
