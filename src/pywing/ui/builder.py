@@ -63,6 +63,7 @@ class UiBuilder:
         self._structure_subscriptions: dict[int, Callable[[], None]] = {}
         self._pending_subscriptions: list[Callable[[], None]] = []
         self._closed = False
+        self._in_engine_value_change = False
         self._theme_subscription: Any = None
 
     def set_theme(self, theme: Any) -> None:
@@ -190,6 +191,13 @@ class UiBuilder:
         self._unsubscribe_property(node, prop)
 
         def changed(_value: Any) -> None:
+            if self._in_engine_value_change and prop in (
+                p.PROP_SLIDER_VALUE,
+                p.PROP_NUMERIC_VALUE,
+            ):
+                if node in self._elements:
+                    self._elements[node].properties[prop] = binding.value
+                return
             self._post(lambda: self._update_binding(node, prop, binding))
 
         self._property_subscriptions[node, prop] = binding.subscribe(changed)
@@ -510,13 +518,21 @@ class UiBuilder:
                 return bool(handler())
             return False
         if event.type == p.EventType.CHANGE:
-            if getattr(element, "kind", None) == p.NodeKind.SLIDER:
+            is_slider = getattr(element, "kind", None) == p.NodeKind.SLIDER
+            if is_slider:
                 value: Any = float(event.value or 0.0)
             else:
                 value = str(event.value or "")
             value_signal = getattr(element, "value_signal", None)
             if value_signal is not None:
-                value_signal.set(value)
+                if is_slider:
+                    self._in_engine_value_change = True
+                    try:
+                        value_signal.set(value)
+                    finally:
+                        self._in_engine_value_change = False
+                else:
+                    value_signal.set(value)
             handler = element.handlers.get("change")
             if handler is not None:
                 handler(value)

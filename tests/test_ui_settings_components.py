@@ -219,17 +219,28 @@ def test_slider_keyboard_signal_and_dispatch_float_change() -> None:
     assert sl.value_signal.value == 0.0
 
     class FakeNative:
+        def __init__(self):
+            self.batches: list[bytes] = []
+
         def apply(self, operations):
+            self.batches.append(operations)
             return None
 
+    fake_native = FakeNative()
     sl2 = Slider(0.1, min=0.0, max=1.0, on_change=changes.append)
     changes.clear()
-    builder = UiBuilder(FakeNative(), post=lambda fn: fn(), changed=lambda: None)
+    builder = UiBuilder(fake_native, post=lambda fn: fn(), changed=lambda: None)
     tx = Transaction()
     builder._build(sl2, tx)
     builder._commit(tx)
     nid = next(nid for nid, el in builder._elements.items() if el is sl2)
+    before = len(fake_native.batches)
     builder.dispatch(UiEvent(type=EventType.CHANGE, node=nid, sequence=1, value=0.75))
     assert sl2.value_signal.value == 0.75
     assert isinstance(sl2.value_signal.value, float)
     assert changes == [0.75]
+    # Native drag already updated engine value: binding must not echo stale apply back.
+    assert len(fake_native.batches) == before
+    # Programmatic signal updates still write through to the engine.
+    sl2.value_signal.set(0.5)
+    assert len(fake_native.batches) > before
