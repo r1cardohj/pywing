@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import sys
+
 import pywing.ui.protocol as p
 from pywing import App, Column, NativeView, Row, Signal, Text
 from pywing.ui import (
@@ -38,7 +40,24 @@ true_tone_on = Signal(False)
 airdrop_mode = Signal("Contacts Only")
 notify_on = Signal(True)
 device_name = Signal("MacBook Pro")
-material_choice = Signal("glass")
+FULL_CONTENT_MATERIALS = frozenset({"glass", "glass-clear", "vibrancy"})
+
+
+def supports_window_material() -> bool:
+    return sys.platform in ("darwin", "win32")
+
+
+def sidebar_top_inset(material: str) -> float:
+    if sys.platform == "darwin" and material in FULL_CONTENT_MATERIALS:
+        return 56.0
+    return 12.0
+
+
+def sidebar_padding(material: str) -> Insets:
+    return Insets(10.0, sidebar_top_inset(material), 10.0, 12.0)
+
+
+material_choice = Signal("glass" if supports_window_material() else "none")
 accent_color = Signal("#2f6eed")
 
 SIDEBAR_ITEMS = [
@@ -127,6 +146,8 @@ def profile_header() -> Column:
 
 
 def apply_material(value: str) -> bool:
+    if not supports_window_material():
+        return False
     get_window().set_material(value)
     material_choice.set(value)
     return True
@@ -150,6 +171,13 @@ def build_page() -> Element:
     title = PAGES.get(selected_key.value, PAGES["general"])[0]
     subtitle = PAGES.get(selected_key.value, PAGES["general"])[1]
 
+    if supports_window_material():
+        controller = get_window()
+        if controller is not None:
+            material_choice.set(getattr(controller, "_material", None) or "none")
+    else:
+        material_choice.set("none")
+
     sidebar = Sidebar(
         SIDEBAR_ITEMS,
         value=selected_key,
@@ -161,10 +189,11 @@ def build_page() -> Element:
         font_size=13.0,
         item_height=32.0,
         badge_size=20.0,
-        top_padding=56.0,
+        top_padding=sidebar_top_inset(material_choice.value),
         background="#ececee59",
         on_change=lambda key: selected_key.set(key),
     )
+    sidebar._property(p.PROP_PADDING, material_choice.map(sidebar_padding))
     # Search inset aligned to native 14pt leading inset (sidebar pad is 10pt).
     sidebar.search._property(p.PROP_MARGIN, Insets(4.0, 6.0, 4.0, 6.0))
 
@@ -235,7 +264,7 @@ def build_page() -> Element:
         align="center",
         flex_shrink=0,
     )
-    controls_group = Card(
+    control_rows = [
         SettingRow("Brightness", brightness_slider, min_height=46.0, padding=(14, 10)),
         Divider(inset=14.0, end_inset=14.0),
         SettingRow("Automatically adjust brightness", Switch(brightness_on, accent="#007aff"), hint="", min_height=44.0, padding=(14, 10)),
@@ -243,8 +272,14 @@ def build_page() -> Element:
         SettingRow("True Tone", Switch(true_tone_on, accent="#007aff"), hint="Automatically adapt display to make colors appear consistent in different ambient lighting conditions.", min_height=44.0, padding=(14, 10)),
         Divider(inset=14.0, end_inset=14.0),
         SettingRow("Color profile", Select(["Color LCD", "Display P3", "sRGB IEC61966-2.1", "Adobe RGB"], value=color_profile, font_size=13.0, accent="#007aff"), min_height=44.0, padding=(14, 10)),
-        Divider(inset=14.0, end_inset=14.0),
-        SettingRow("Glass material", SegmentedControl(material_choice, MATERIAL_SEGMENTS, on_change=apply_material, height=28.0, font_size=11.5, gap=2.0, padding=2.0), min_height=46.0, padding=(14, 10)),
+    ]
+    if supports_window_material():
+        control_rows.extend([
+            Divider(inset=14.0, end_inset=14.0),
+            SettingRow("Glass material", SegmentedControl(material_choice, MATERIAL_SEGMENTS, on_change=apply_material, height=28.0, font_size=11.5, gap=2.0, padding=2.0), min_height=46.0, padding=(14, 10)),
+        ])
+    controls_group = Card(
+        *control_rows,
         background="#f7f7f7",
         radius=12.0,
         padding=0.0,

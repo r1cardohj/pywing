@@ -191,6 +191,33 @@ def test_mac_host_window_controller_set_material(monkeypatch) -> None:
         controller.set_material("mirror")
 
 
+def test_win_host_window_controller_set_material(monkeypatch) -> None:
+    from pywing.host.window_ops import HostWindowController
+
+    calls: list[tuple] = []
+
+    def fake_set_material(host_ptr, value):
+        calls.append((host_ptr, value))
+        return 0
+
+    class FakeDll:
+        pn_host_window_set_material = staticmethod(fake_set_material)
+
+    monkeypatch.setattr("pywing.host.window_ops.sys.platform", "win32")
+    controller = HostWindowController(101, host_ptr=202, dll=FakeDll())
+    monkeypatch.setattr(controller, "_is_alive", lambda hwnd: hwnd == 101)
+    controller.set_material("glass")
+    assert calls[-1] == (202, b"glass")
+    assert controller.window_states[101]["material"] == "glass"
+
+    controller.set_material(None)
+    assert calls[-1] == (202, b"none")
+    assert controller.window_states[101]["material"] is None
+
+    with pytest.raises(ValueError, match="unsupported window material"):
+        controller.set_material("mirror")
+
+
 def test_missing_material_abi_is_noop(monkeypatch) -> None:
     from pywing.host.window_ops import HostWindowController
 

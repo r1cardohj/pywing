@@ -7,6 +7,7 @@
 #endif
 #include <d2d1_1.h>
 #include <d3d11.h>
+#include <dcomp.h>
 #include <dwrite.h>
 #include <dxgi1_2.h>
 #include <windows.h>
@@ -22,6 +23,7 @@ namespace pywing::ui {
 class Win32Renderer final : public Renderer {
  public:
   explicit Win32Renderer(void* hwnd);
+  ~Win32Renderer() override;
   PnStatus initialize(uint32_t width_px, uint32_t height_px, float scale) override;
 
   PnStatus resize(uint32_t width_px, uint32_t height_px, float scale) override;
@@ -52,7 +54,7 @@ class Win32Renderer final : public Renderer {
                   float opacity = 1.0f) override;
   PnStatus begin_frame() override;
   void clear(const Color& color) override;
-  void set_transparent_background(bool) {}
+  void set_transparent_background(bool enabled);
   void fill_rect(const Rect& rect, const Color& color, float radius) override;
   void draw_text(const std::string& text, const Rect& rect, float font_size,
                  const Color& color, bool centered) override;
@@ -62,7 +64,7 @@ class Win32Renderer final : public Renderer {
   void set_clipboard_text(const std::string& text) override;
   PnStatus end_frame() override;
   PnStatus capture_png(const char* path) override;
-  bool supports_partial_repaint() const override { return true; }
+  bool supports_partial_repaint() const override { return !transparent_background_; }
   void request_redraw() override;
   void set_event_callback(PnUiViewCallback callback, void* user_data) override;
 
@@ -107,6 +109,10 @@ class Win32Renderer final : public Renderer {
   Microsoft::WRL::ComPtr<ID2D1Factory1> d2d_factory_;
   Microsoft::WRL::ComPtr<ID2D1Device> d2d_device_;
   Microsoft::WRL::ComPtr<ID2D1DeviceContext> d2d_context_;
+  Microsoft::WRL::ComPtr<IDCompositionDevice> dcomp_device_;
+  Microsoft::WRL::ComPtr<IDCompositionTarget> dcomp_target_;
+  Microsoft::WRL::ComPtr<IDCompositionVisual> dcomp_visual_;
+  bool transparent_background_ = false;
   Microsoft::WRL::ComPtr<ID2D1Bitmap1> target_;
   Microsoft::WRL::ComPtr<ID2D1Bitmap1> canvas_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;

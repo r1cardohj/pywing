@@ -315,7 +315,15 @@ PnStatus pn_ui_request_redraw(PnUiContext* context) {
 
 extern "C" void pn_ui_internal_set_transparent_background(PnUiContext* context,
                                                          int enabled) {
-  if (context) context->renderer.set_transparent_background(enabled != 0);
+  if (context) {
+    context->renderer.set_transparent_background(enabled != 0);
+    context->engine.mark_full_damage();
+    context->renderer.request_redraw();
+  }
+}
+
+extern "C" void pn_ui_internal_mark_full_damage(PnUiContext* context) {
+  if (context) context->engine.mark_full_damage();
 }
 
 }  // extern "C"

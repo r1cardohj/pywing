@@ -70,7 +70,8 @@ class WindowOptions:
     fullscreen: bool = False
     theme: str = "system"
     icon: str | Path | None = None
-    # macOS window background material: "glass", "glass-clear", "vibrancy".
+    # Window background material: "glass", "glass-clear", "vibrancy" on macOS,
+    # mapped to Acrylic / low-tint Acrylic / Mica on Windows.
     # None keeps the opaque default; ignored on other platforms.
     material: str | None = None
     # Windows WebView2 browser-chrome accelerators (print/find/reload etc.).
