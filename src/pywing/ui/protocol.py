@@ -6,6 +6,8 @@ from enum import IntEnum
 from typing import Any
 
 ABI_MAJOR = 1
+# Must match PN_UI_PROTOCOL_VERSION in native/include/pn_ui.h.
+PROTOCOL_VERSION = 1
 ROOT_ID = 1
 
 

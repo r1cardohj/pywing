@@ -16,6 +16,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 mkdir -p "$BUILD_DIR"
+python3 "$ROOT/scripts/write_build_stamp.py" >/dev/null
 
 ARCHS="${ARCHS:-$(uname -m)}"
 BUILT=()
@@ -24,7 +25,7 @@ for ARCH in $ARCHS; do
   clang++ \
     -std=c++17 -arch "$ARCH" -mmacosx-version-min=11.0 -O2 -Wall -Wextra \
     -fobjc-arc \
-    -I"$ROOT/native/include" -I"$ROOT/native/ui" -I"$ROOT/native/host" \
+    -I"$ROOT/native/build" -I"$ROOT/native/include" -I"$ROOT/native/ui" -I"$ROOT/native/host" \
     "$ROOT/native/host/host_mac.mm" \
     "$ROOT/native/host/main_mac.cpp" \
     "$ROOT/native/pywing_ui.cpp" \

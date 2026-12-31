@@ -197,6 +197,9 @@ struct PnHost {
 
   std::mutex apply_mutex;
   std::vector<std::vector<uint8_t>> apply_queue;
+  std::mutex last_error_mutex;
+  PnStatus last_error_status = PN_OK;
+  std::string last_error_message;
   std::mutex theme_mutex;
   std::vector<PnUiTheme> theme_queue;
   std::mutex event_mutex;
@@ -263,6 +266,27 @@ PnStatus sync_on_main(const std::function<PnStatus()>& operation,
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
   return done->load() ? status->load() : PN_E_DEVICE_LOST;
+}
+
+void clear_host_error(PnHost* host) {
+  if (!host) return;
+  std::lock_guard<std::mutex> lock(host->last_error_mutex);
+  host->last_error_status = PN_OK;
+  host->last_error_message.clear();
+}
+
+void record_host_error(PnHost* host, PnStatus status, const std::string& message) {
+  if (!host) return;
+  std::lock_guard<std::mutex> lock(host->last_error_mutex);
+  if (status < 0) {
+    host->last_error_status = status;
+    host->last_error_message = message.empty()
+                                   ? "native UI operation failed"
+                                   : message;
+  } else {
+    host->last_error_status = PN_OK;
+    host->last_error_message.clear();
+  }
 }
 
 PnStatus status_on_ui(PnHost* host, const std::function<PnStatus()>& operation,
@@ -2088,17 +2112,23 @@ void PN_CALL pn_host_destroy(PnHost* host) {
 PnUiUpdateResult PN_CALL pn_host_apply_sync(PnHost* host, const uint8_t* data,
                                             size_t size) {
   PN_HOST_FORWARD_IF_EXTERNAL(pn_host_apply_sync, host, data, size);
+  clear_host_error(host);
   PnUiUpdateResult out{};
   out.struct_size = sizeof(out);
-  if (!host || !data || size == 0) return out;
+  if (!host || !data || size == 0) {
+    record_host_error(host, PN_E_INVALID_ARGUMENT, "invalid transaction buffer");
+    return out;
+  }
   std::vector<uint8_t> copy(data, data + size);
-  status_on_ui(host, [&]() -> PnStatus {
+  std::string message;
+  PnStatus status = status_on_ui(host, [&]() -> PnStatus {
     drain_host_queues(host);
     if (!host->ctx) return PN_E_DEVICE_LOST;
     PnUiError error{};
     error.struct_size = sizeof(error);
     PnStatus st = pn_ui_apply(host->ctx, copy.data(), copy.size(), &out, &error);
     if (st < 0) {
+      message = error.message;
       std::fprintf(stderr, "pn_host_apply_sync failed: %s\n", error.message);
       out.change_flags = 0;
       return st;
@@ -2114,14 +2144,16 @@ PnUiUpdateResult PN_CALL pn_host_apply_sync(PnHost* host, const uint8_t* data,
     }
     return st;
   });
+  record_host_error(host, status, message);
   return out;
 }
 
 PnUiFrameResult PN_CALL pn_host_frame_sync(PnHost* host) {
   PN_HOST_FORWARD_IF_EXTERNAL(pn_host_frame_sync, host);
+  clear_host_error(host);
   PnUiFrameResult out{};
   out.struct_size = sizeof(out);
-  status_on_ui(host, [&]() -> PnStatus {
+  PnStatus status = status_on_ui(host, [&]() -> PnStatus {
     drain_host_queues(host);
     if (!host->ctx) return PN_E_DEVICE_LOST;
     PnStatus st = render_frame(host, &out);
@@ -2132,7 +2164,24 @@ PnUiFrameResult PN_CALL pn_host_frame_sync(PnHost* host) {
     }
     return st;
   });
+  record_host_error(host, status,
+                    status < 0 ? "native frame render failed" : "");
   return out;
+}
+
+int32_t PN_CALL pn_host_take_last_error(PnHost* host, char* out_message,
+                                       uint32_t capacity) {
+  if (out_message && capacity > 0) out_message[0] = '\0';
+  if (!host) return PN_E_INVALID_ARGUMENT;
+  std::lock_guard<std::mutex> lock(host->last_error_mutex);
+  PnStatus status = host->last_error_status;
+  if (out_message && capacity > 0 && !host->last_error_message.empty()) {
+    std::strncpy(out_message, host->last_error_message.c_str(), capacity - 1);
+    out_message[capacity - 1] = '\0';
+  }
+  host->last_error_status = PN_OK;
+  host->last_error_message.clear();
+  return static_cast<int32_t>(status);
 }
 
 PnUiFeedback PN_CALL pn_host_input_sync(PnHost* host, const PnUiInputEvent* event) {

@@ -53,12 +53,19 @@ PN_EXPORT void PN_CALL pn_host_free(PnHost* host);
  * helpers drain pending apply/theme/input queues first, execute inline when
  * called from the UI thread, and otherwise wait up to ~5 seconds. On timeout
  * or UI failure, PnStatus-returning helpers return a PN_E_* code and
- * value-returning helpers return zeroed result flags and log to stderr. */
+ * value-returning helpers return zeroed result flags; callers can retrieve
+ * the last apply/frame error with pn_host_take_last_error. */
 
 PN_EXPORT PnUiUpdateResult PN_CALL pn_host_apply_sync(PnHost* host,
                                                        const uint8_t* data,
                                                        size_t size);
 PN_EXPORT PnUiFrameResult PN_CALL pn_host_frame_sync(PnHost* host);
+/* Returns and clears the last sync apply/frame error status (<0) or PN_OK,
+ * copying its UTF-8 message into out_message when capacity > 0. Optional
+ * symbol on older host binaries. */
+PN_EXPORT int32_t PN_CALL pn_host_take_last_error(PnHost* host,
+                                                  char* out_message,
+                                                  uint32_t capacity);
 PN_EXPORT PnUiFeedback PN_CALL pn_host_input_sync(PnHost* host,
                                                    const PnUiInputEvent* event);
 

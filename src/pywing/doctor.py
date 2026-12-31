@@ -22,6 +22,7 @@ from pywing.fastbuild.runtime import (
     runtime_python_series,
     runtime_triple,
 )
+from pywing.host import native_freshness
 from pywing.host.launcher import host_exe_path
 from pywing.platforms.capabilities import NotSupportedError
 from pywing.plugins.config import (
@@ -694,6 +695,48 @@ def _plugin_checks(project: PywingProject) -> list[CheckResult]:
     return checks
 
 
+def _native_stamp_checks() -> list[CheckResult]:
+    repo = native_freshness.default_repo_root()
+    if sys.platform not in {"win32", "darwin"}:
+        return []
+    if not native_freshness.watched_sources(repo):
+        return []
+
+    platform = "win32" if sys.platform == "win32" else "darwin"
+    rebuild_cmd = f"python scripts/native_prebuilt_check.py build --platform {platform}"
+
+    host_exe = host_exe_path()
+    host_ok, host_reason = native_freshness.binary_stamp_status(host_exe, repo)
+    host_check = CheckResult(
+        "native-host-freshness",
+        "Build: native host freshness",
+        "ok" if host_ok else "warn",
+        f"{host_reason} ({host_exe})",
+        None if host_ok else f"pyw dev auto-rebuilds the local host; or run: {rebuild_cmd}",
+    )
+
+    plat_dir = "win" if platform == "win32" else "mac"
+    plat_bin = Path(__file__).resolve().parent / "platforms" / plat_dir / "bin"
+    names = ("pywing_host.exe", "pywing_native.dll") if platform == "win32" else ("pywing_host", "pywing_native.dylib")
+    reasons: list[str] = []
+    all_ok = True
+    for name in names:
+        ok, reason = native_freshness.binary_stamp_status(plat_bin / name, repo)
+        if not ok:
+            all_ok = False
+            reasons.append(f"{name}: {reason}")
+    prebuilt_check = CheckResult(
+        "native-prebuilt-freshness",
+        "Build: prebuilt native binaries",
+        "ok" if all_ok else "warn",
+        "Packaged native host and UI shim match current sources"
+        if all_ok
+        else "; ".join(reasons),
+        None if all_ok else f"Rebuild prebuilt native binaries with: {rebuild_cmd}",
+    )
+    return [host_check, prebuilt_check]
+
+
 def _build_checks(project: PywingProject, fastbuild: CheckResult) -> list[CheckResult]:
     checks = [
         CheckResult(
@@ -791,6 +834,8 @@ def _build_checks(project: PywingProject, fastbuild: CheckResult) -> list[CheckR
                 webview.fix,
             )
         )
+    if project.is_native_ui or sys.platform == "win32":
+        checks.extend(_native_stamp_checks())
     return checks
 
 

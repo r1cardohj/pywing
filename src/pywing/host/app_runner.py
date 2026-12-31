@@ -8,8 +8,10 @@ import os
 import queue
 import runpy
 import sys
+import tempfile
 import threading
 import time
+import traceback
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -18,7 +20,7 @@ from pywing.automation_driver import (
     register_automation_driver,
     unregister_automation_driver,
 )
-from pywing.devprotocol import clear_dev_state, is_dev_mode, write_hwnd
+from pywing.devprotocol import clear_dev_state, dev_dir, is_dev_mode, write_hwnd
 from pywing.events import EMITTER
 from pywing.host.backend import HostNativeBackend
 from pywing.host.context import (
@@ -108,8 +110,31 @@ class _WorkerSession:
         self.thread_id = threading.get_ident()
         try:
             self._run_inner()
+        except Exception as exc:  # noqa: BLE001 — surface worker errors in-window
+            self._handle_worker_failure(exc)
         finally:
             self._cleanup()
+
+    def _handle_worker_failure(self, exc: Exception) -> None:
+        root = Path(
+            os.environ.get("PYWING_PROJECT_ROOT")
+            or getattr(self.app, "base_dir", None)
+            or Path.cwd()
+        )
+        title = str(getattr(getattr(self.app, "options", None), "title", "") or "pywing")
+        try:
+            present_worker_failure(
+                self.dll,
+                self.host_ptr,
+                self.hwnd,
+                exc,
+                title,
+                root,
+                should_stop=lambda: self._stopping.is_set()
+                or self._external_stop_requested(),
+            )
+        except Exception:  # noqa: BLE001 — never break worker teardown
+            logger.exception("worker failure handler failed")
 
     def _run_inner(self) -> None:
         if not self.hwnd:
@@ -376,6 +401,94 @@ class _WorkerSession:
             attempt(self.context.destroy)
 
 
+def _worker_error_log_path(root: Path) -> Path:
+    if is_dev_mode():
+        candidate_dir = dev_dir(root)
+        name = "worker-error.log"
+    else:
+        candidate_dir = Path(tempfile.gettempdir()) / "pywing"
+        name = f"worker-error-{os.getpid()}.log"
+    candidate_dir.mkdir(parents=True, exist_ok=True)
+    return candidate_dir / name
+
+
+def write_worker_error_log(root: Path, title: str, trace_text: str) -> Path | None:
+    try:
+        path = _worker_error_log_path(root)
+        header = (
+            f"=== pywing native worker failure ({time.strftime('%Y-%m-%d %H:%M:%S')}) ===\n"
+            f"window title: {title}\n\n"
+        )
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(header + trace_text + "\n")
+        return path
+    except OSError:
+        fallback = Path(tempfile.gettempdir()) / f"pywing-worker-error-{os.getpid()}.log"
+        try:
+            fallback.write_text(trace_text, encoding="utf-8")
+            return fallback
+        except OSError:
+            return None
+
+
+def build_worker_error_transaction(
+    summary: str, trace_text: str, log_path: str, hint: str
+) -> bytes:
+    import pywing.ui.protocol as p
+
+    tx = p.Transaction()
+    next_node = [900_000]
+
+    def new_node(kind: Any) -> int:
+        next_node[0] += 1
+        node_id = next_node[0]
+        tx.create_node(node_id, kind)
+        return node_id
+
+    def add_text(text_value: str, color: str, size: float, weight: int | None = None) -> int:
+        node_id = new_node(p.NodeKind.TEXT)
+        tx.set_property(node_id, p.PROP_TEXT, text_value[:4000])
+        tx.set_property(node_id, p.PROP_COLOR, p.color(color))
+        tx.set_property(node_id, p.PROP_FONT_SIZE, float(size))
+        tx.set_property(node_id, p.PROP_TEXT_WRAP, p.WRAP_WRAP)
+        if weight is not None:
+            tx.set_property(node_id, p.PROP_FONT_WEIGHT, int(weight))
+        return node_id
+
+    root_id = new_node(p.NodeKind.COLUMN)
+    tx.set_property(root_id, p.PROP_WIDTH, p.length("fill"))
+    tx.set_property(root_id, p.PROP_HEIGHT, p.length("fill"))
+    tx.set_property(root_id, p.PROP_BACKGROUND, p.color("#f8f5f5"))
+    tx.set_property(root_id, p.PROP_PADDING, p.insets((24.0, 20.0, 24.0, 24.0)))
+    tx.set_property(root_id, p.PROP_GAP, 10.0)
+
+    header = add_text("pywing native worker error", "#b00020", 17.0, 700)
+    summary_node = add_text(summary[:800], "#1d1d1f", 13.0, 600)
+
+    scroll_id = new_node(p.NodeKind.SCROLL)
+    tx.set_property(scroll_id, p.PROP_WIDTH, p.length("fill"))
+    tx.set_property(scroll_id, p.PROP_HEIGHT, p.length("fill"))
+    tx.set_property(scroll_id, p.PROP_FLEX_GROW, 1.0)
+
+    inner_col = new_node(p.NodeKind.COLUMN)
+    tx.set_property(inner_col, p.PROP_WIDTH, p.length("fill"))
+    tx.set_property(inner_col, p.PROP_GAP, 2.0)
+    lines = trace_text.rstrip().splitlines()[-40:] or [summary[:800]]
+    line_nodes = [
+        add_text(line if line.strip() else " ", "#2d2d2d", 11.0)
+        for line in lines
+    ]
+    for line_id in line_nodes:
+        tx.set_property(line_id, p.PROP_LINE_HEIGHT, 15.0)
+    tx.set_children(inner_col, line_nodes)
+    tx.set_children(scroll_id, [inner_col])
+
+    note = add_text(f"Full traceback: {log_path}\n{hint}", "#6e6e73", 11.0)
+    tx.set_children(root_id, [header, summary_node, scroll_id, note])
+    tx.set_root_child(root_id)
+    return tx.finish()
+
+
 def run_host_loop_for_app(
     app: Any,
     host_ptr: int,
@@ -402,6 +515,126 @@ def run_for_current_app(app: Any) -> None:
     run_direct_app(app)
 
 
+def _render_worker_error_panel(
+    dll: Any, host_ptr: int, hwnd: int, summary: str, trace_text: str, log_path: str, hint: str
+) -> bool:
+    apply_sync = getattr(dll, "pn_host_apply_sync", None)
+    frame_sync = getattr(dll, "pn_host_frame_sync", None)
+    if apply_sync is None or frame_sync is None or not host_ptr:
+        return False
+    data = build_worker_error_transaction(summary, trace_text, log_path, hint)
+    buffer = c.create_string_buffer(data)
+    apply_sync(host_ptr, buffer, len(data))
+    frame_sync(host_ptr)
+    redraw = getattr(dll, "pn_host_request_redraw", None)
+    if redraw is not None:
+        redraw(host_ptr)
+    try:
+        if sys.platform == "win32":
+            user32 = c.windll.user32
+            user32.ShowWindow(c.c_void_p(hwnd), 9)
+            user32.InvalidateRect(c.c_void_p(hwnd), None, 0)
+        else:
+            action = getattr(dll, "pn_host_window_action", None)
+            if action is not None:
+                action(host_ptr, 2, 0)
+    except Exception:  # noqa: BLE001
+        pass
+    return True
+
+
+def _hold_host_window_open(
+    dll: Any,
+    host_ptr: int,
+    hwnd: int,
+    should_stop: Callable[[], bool] | None = None,
+) -> None:
+    should_quit = dll.pn_host_should_quit
+    app_quitting = getattr(dll, "pn_host_app_quitting", None)
+    while should_stop is None or not should_stop():
+        if should_quit(host_ptr):
+            break
+        if app_quitting is not None and app_quitting():
+            break
+        try:
+            if sys.platform == "win32":
+                from pywing.host.window_ops import _IsWindow
+
+                if not _IsWindow(hwnd):
+                    break
+            else:
+                alive_fn = getattr(dll, "pn_host_window_is_alive", None)
+                if alive_fn is not None and not alive_fn(hwnd):
+                    break
+        except Exception:  # noqa: BLE001
+            break
+        time.sleep(0.05)
+
+
+def present_worker_failure(
+    dll: Any,
+    host_ptr: int,
+    hwnd: int,
+    exc: Exception,
+    title: str,
+    root: Path,
+    should_stop: Callable[[], bool] | None = None,
+) -> bool:
+    try:
+        trace_text = "".join(
+            traceback.format_exception(type(exc), exc, exc.__traceback__)
+        )
+        banner = f"\n[pywing] native UI worker failed:\n{trace_text}\n"
+        written = False
+        for stream in (sys.stderr, sys.stdout):
+            if written:
+                break
+            try:
+                if stream is not None:
+                    stream.write(banner)
+                    stream.flush()
+                    written = True
+            except Exception:  # noqa: BLE001
+                continue
+
+        log_path = write_worker_error_log(root, title, trace_text)
+        log_label = str(log_path) if log_path is not None else "<log write failed>"
+        summary = f"{type(exc).__name__}: {exc}"
+        hint = (
+            "Close this window to exit; pyw dev will restart on Python file changes."
+            if is_dev_mode()
+            else "Close this window to exit."
+        )
+        shown = False
+        try:
+            shown = _render_worker_error_panel(
+                dll, host_ptr, hwnd, summary, trace_text, log_label, hint
+            )
+        except Exception:  # noqa: BLE001
+            logger.debug("failed to render worker error view", exc_info=True)
+
+        if shown:
+            os.environ["_PYWING_WORKER_RC"] = "1"
+            _hold_host_window_open(dll, host_ptr, hwnd, should_stop)
+            return True
+
+        if sys.platform == "win32":
+            try:
+                user32 = c.windll.user32
+                msg = f"{summary}\n\nFull traceback: {log_label}\n\nSee stderr for details."
+                user32.MessageBoxW(
+                    c.c_void_p(hwnd),
+                    msg,
+                    "pywing native worker error",
+                    0x10 | 0x40000,
+                )
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception:  # noqa: BLE001 — never break worker teardown
+        logger.exception("worker failure handler failed")
+    return False
+
+
 def run_app(
     host_ptr: int,
     stop_ptr: int,
@@ -411,51 +644,68 @@ def run_app(
     from pywing.content import WebView
 
     root = Path(app_root).resolve()
+    previous_cwd = Path.cwd()
     os.chdir(root)
     os.environ["PYWING_PROJECT_ROOT"] = str(root)
     root_str = str(root)
     if root_str not in sys.path:
         sys.path.insert(0, root_str)
 
-    project = load_project(root)
-    entry = project.entry
-    if not entry.is_file() and entry.with_suffix(".pyc").is_file():
-        entry = entry.with_suffix(".pyc")
-    entry_dir = str(entry.parent.resolve())
-    if entry_dir not in sys.path:
-        sys.path.insert(0, entry_dir)
-    sys.argv = [str(entry), *(str(arg) for arg in (extra_args or ()))]
-
-    _WORKER_LOCAL.worker_mode = True
-    _WORKER_LOCAL.host_ptr = int(host_ptr)
-    _WORKER_LOCAL.stop_ptr = int(stop_ptr or 0)
-    _WORKER_LOCAL.app_run_invoked = False
+    webview_started = False
     try:
-        namespace = runpy.run_path(str(entry), run_name="__main__")
-        if not _WORKER_LOCAL.app_run_invoked:
-            from pywing.app import App
+        try:
+            project = load_project(root)
+            entry = project.entry
+            if not entry.is_file() and entry.with_suffix(".pyc").is_file():
+                entry = entry.with_suffix(".pyc")
+            entry_dir = str(entry.parent.resolve())
+            if entry_dir not in sys.path:
+                sys.path.insert(0, entry_dir)
+            sys.argv = [str(entry), *(str(arg) for arg in (extra_args or ()))]
 
-            candidates = [
-                value
-                for value in namespace.values()
-                if isinstance(value, App)
-                and isinstance(value.content, (NativeView, WebView))
-            ]
-            if not candidates:
-                return
-            candidate = candidates[0]
-            if isinstance(candidate.content, WebView):
-                from pywing.host.webview_runner import run_webview_loop_for_app
+            _WORKER_LOCAL.worker_mode = True
+            _WORKER_LOCAL.host_ptr = int(host_ptr)
+            _WORKER_LOCAL.stop_ptr = int(stop_ptr or 0)
+            _WORKER_LOCAL.app_run_invoked = False
+            try:
+                namespace = runpy.run_path(str(entry), run_name="__main__")
+                if not _WORKER_LOCAL.app_run_invoked:
+                    from pywing.app import App
 
-                run_webview_loop_for_app(
-                    candidate, int(host_ptr), int(stop_ptr or 0)
-                )
-            else:
-                run_host_loop_for_app(
-                    candidate, int(host_ptr), int(stop_ptr or 0)
-                )
+                    candidates = [
+                        value
+                        for value in namespace.values()
+                        if isinstance(value, App)
+                        and isinstance(value.content, (NativeView, WebView))
+                    ]
+                    if not candidates:
+                        return
+                    candidate = candidates[0]
+                    if isinstance(candidate.content, WebView):
+                        webview_started = True
+                        from pywing.host.webview_runner import run_webview_loop_for_app
+
+                        run_webview_loop_for_app(
+                            candidate, int(host_ptr), int(stop_ptr or 0)
+                        )
+                    else:
+                        run_host_loop_for_app(
+                            candidate, int(host_ptr), int(stop_ptr or 0)
+                        )
+            finally:
+                _WORKER_LOCAL.worker_mode = False
+        except Exception as exc:
+            if not webview_started and not _WORKER_LOCAL.app_run_invoked:
+                library = load_host_library()
+                hwnd = int(library.pn_host_hwnd(int(host_ptr)) or 0)
+                present_worker_failure(library, int(host_ptr), hwnd, exc, root.name, root)
+            raise
     finally:
         _WORKER_LOCAL.worker_mode = False
+        try:
+            os.chdir(previous_cwd)
+        except OSError:
+            pass
 
 
 def run_direct_app(app: Any) -> None:

@@ -423,13 +423,14 @@ class UpdaterPlugin(Plugin):
 
     def info(self) -> dict[str, Any]:
         snapshot = self._public_state()
+        self._push_native_state(snapshot)
         self._maybe_fit_window(snapshot)
         return snapshot
 
     def _emit_state(self) -> dict[str, Any]:
         snapshot = self._public_state()
-        emit(UPDATER_EVENT, snapshot)
         self._push_native_state(snapshot)
+        emit(UPDATER_EVENT, snapshot)
         return snapshot
 
     def _set_status(self, **changes: Any) -> dict[str, Any]:
@@ -448,9 +449,9 @@ class UpdaterPlugin(Plugin):
                 if key in changes:
                     setattr(self, attr, changes[key])
             snapshot = self._public_state()
+        self._push_native_state(snapshot)
         self._maybe_fit_window(snapshot)
         emit(UPDATER_EVENT, snapshot)
-        self._push_native_state(snapshot)
         return snapshot
 
     def _push_native_state(self, snapshot: dict[str, Any]) -> None:
@@ -470,11 +471,16 @@ class UpdaterPlugin(Plugin):
             snapshot.get("state") == "available" and snapshot.get("notes")
         ) else 520
         if target_w == 640:
-            target_h = 480
+            default_h = 480
         elif snapshot.get("state") == "available":
-            target_h = 224
+            default_h = 224
         else:
-            target_h = _UPDATER_STATUS_HEIGHTS.get(snapshot.get("state"), 156)
+            default_h = _UPDATER_STATUS_HEIGHTS.get(snapshot.get("state"), 156)
+        native_ctrl = self._native_controller
+        if native_ctrl is not None and window_id == native_ctrl.window_id:
+            target_h = self._measure_native_client_height(window_id) or default_h
+        else:
+            target_h = default_h
         try:
             from pywing.window_api import get_window
 
@@ -489,6 +495,32 @@ class UpdaterPlugin(Plugin):
             ctrl.center(window=window_id)
         except Exception:  # noqa: BLE001 — window may have closed or Mock controller
             return
+
+    @staticmethod
+    def _measure_native_client_height(window_id: int) -> int | None:
+        import math
+
+        try:
+            from pywing.ui.protocol import NodeKind
+            from pywing.window_api import get_window
+
+            ctrl = get_window()
+            ctx = getattr(ctrl, "window_states", {}).get(int(window_id), {}).get("context")
+            if ctx is None:
+                return None
+            nodes = ctx.snapshot()
+            button_kind = int(NodeKind.BUTTON)
+            bottoms = [
+                float(n["bounds"]["y"]) + float(n["bounds"]["height"])
+                for n in nodes
+                if n.get("kind") == button_kind and n.get("bounds")
+            ]
+            if not bottoms:
+                return None
+            # Native root Column has bottom padding 22 below the button row.
+            return max(120, math.ceil(max(bottoms) + 22.0))
+        except Exception:  # noqa: BLE001 — fall back to fixed height table
+            return None
 
     @staticmethod
     def _client_to_outer(window_id: int, target_cw: int, target_ch: int) -> tuple[int, int]:
@@ -1093,6 +1125,12 @@ class UpdaterPlugin(Plugin):
                 self._ui_window_id = new_id
                 self._last_fit = None
             native_ctrl.start_boot(auto_check=check_flag)
+            try:
+                boot_snapshot = self._public_state()
+                self._push_native_state(boot_snapshot)
+                self._maybe_fit_window(boot_snapshot)
+            except Exception:  # noqa: BLE001 — initial fit is best-effort
+                pass
             return new_id
 
         url = f"{UPDATER_WINDOW_URL}?autocheck={'1' if check_flag else '0'}"

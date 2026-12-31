@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Native host reliability and error surfacing:
+  - `pn_host_apply_sync` / `pn_host_frame_sync` on Windows and macOS now record native error status/message (retrievable via `pn_host_take_last_error`), and `HostUiContext.apply()` / `frame()` raise `NativeUiError` on engine rejections (such as unknown `NodeKind` from a mismatched binary) instead of silently leaving a blank window. Device-lost frames on normal window close remain non-fatal.
+  - Added native UI protocol version handshake (`pn_ui_get_protocol_version`, `PN_UI_PROTOCOL_VERSION` / `PROTOCOL_VERSION`) plus a source-hash build stamp embedded by the native build scripts into `pywing_host` and `pywing_native` binaries. `HostUiContext` rejects mismatched or stale native binaries with explicit rebuild instructions.
+  - Native Python worker failures (including `run_app` entry script top-level errors before `App.run()`) render an in-window native error panel with traceback, write full tracebacks to a log file (`.pywing-dev/worker-error.log` in dev) and stderr/stdout, and keep the window open until closed; bootstrap fallback shows a native dialog where supported.
+  - `pyw dev` auto-rebuilds missing or source-stale local `pywing_host` binaries in source checkouts; `pyw doctor` reports local host and packaged prebuilt freshness. Added `scripts/native_prebuilt_check.py` (`build` / `verify`), `write_build_stamp.py`, a `native-prebuilt` CI workflow (strict stamp check, Windows/macOS fresh builds, optional commit of refreshed binaries via `workflow_dispatch`), and a release-time check in `publish.yml` rejecting stale VCS binary fallbacks.
+- Fixed native updater window auto-fit on Windows/macOS applying WebView height constants to native windows (leaving large bottom whitespace); native windows now measure button row bounds after applying native state and fit client height to content plus native bottom padding.
+- Window composition style is now chosen per window kind at creation time (`PYWING_NATIVE_UI_WINDOW` from `pywing.toml` `ui = "native"` / `native_host_env`, plus C++ child windows): native UI windows use `WS_EX_NOREDIRECTIONBITMAP` with the DirectComposition renderer, while WebView primary windows keep default window style and detach the native renderer's DirectComposition visual when WebView2 is created (avoiding non-client menu-bar black band artifacts on WebView and GDI redirection rectangles on native glass). Also treated `PN_E_DEVICE_LOST` during window close as non-fatal in `HostUiContext.frame()`.
+
 ## 0.1.7
 
 - Experimental cancellable IPC, typed async streams, command context, and middleware:

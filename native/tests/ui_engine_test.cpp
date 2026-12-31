@@ -454,6 +454,41 @@ bool test_fragment_flattens_row_items() {
   return true;
 }
 
+bool test_unknown_node_kind_rejected_atomically() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(400, 200, 1.0f, &error) == PN_OK);
+
+  Tx good;
+  good.create(2, kColumn);
+  good.set_root(2);
+  CHECK(apply_ok(engine, good));
+
+  Tx bad;
+  bad.create(3, kButton);
+  bad.create(4, 99);
+  bad.set_root(3);
+  PnUiError tx_error{};
+  tx_error.struct_size = sizeof(tx_error);
+  PnUiUpdateResult result{};
+  result.struct_size = sizeof(result);
+  std::vector<uint8_t> data = bad.finish();
+  PnStatus st = engine.apply(data.data(), data.size(), &result, &tx_error);
+  CHECK(st == PN_E_INVALID_TRANSACTION);
+  CHECK(std::string(tx_error.message).find("unsupported node kind") !=
+        std::string::npos);
+
+  PnUiRect rect{};
+  CHECK(engine.node_bounds(3, &rect, &error) < 0);
+  CHECK(engine.node_bounds(2, &rect, &error) == PN_OK);
+  Tx follow_up;
+  follow_up.create(5, kColumn);
+  follow_up.set_root(5);
+  CHECK(apply_ok(engine, follow_up));
+  return true;
+}
+
 bool test_transaction_tree_safety() {
   MockRenderer renderer;
   pywing::ui::Engine engine(&renderer);
@@ -2447,6 +2482,7 @@ int main() {
       {"text_padding_measure_and_update", test_text_padding_measure_and_update},
       {"cross_axis_fill_under_center_align", test_cross_axis_fill_under_center_align},
       {"wrapped_text_in_row_flex_sizes_parent_height", test_wrapped_text_in_row_flex_sizes_parent_height},
+      {"unknown_node_kind_rejected_atomically", test_unknown_node_kind_rejected_atomically},
       {"slider_native_drag_and_change_event", test_slider_native_drag_and_change_event},
       {"wrap_icon_and_border_primitives", test_wrap_icon_and_border_primitives},
       {"paint_only_partial_repaint_and_idle_noop",

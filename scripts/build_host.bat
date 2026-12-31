@@ -13,6 +13,8 @@ if not exist "%SDK%\include\WebView2.h" (
   exit /b 1
 )
 if not exist "%OUT%" mkdir "%OUT%"
+if not exist "%ROOT%\native\build" mkdir "%ROOT%\native\build"
+python "%ROOT%\scripts\write_build_stamp.py" >nul || exit /b 1
 
 if defined VCVARS64 (
   set "VCVARS=%VCVARS64%"
@@ -27,7 +29,7 @@ call "%VCVARS%" >nul || exit /b 1
 
 cd /d "%OUT%"
 cl /nologo /std:c++17 /O2 /EHsc /MT /W3 ^
-  /I"%SDK%\include" /I"%ROOT%\native\include" /I"%ROOT%\native\ui" /I"%ROOT%\native\host" ^
+  /I"%SDK%\include" /I"%ROOT%\native\build" /I"%ROOT%\native\include" /I"%ROOT%\native\ui" /I"%ROOT%\native\host" ^
   "%ROOT%\native\host\host_win32.cpp" ^
   "%ROOT%\native\host\main_win32.cpp" ^
   "%ROOT%\native\pywing_native.cpp" ^

@@ -55,6 +55,7 @@ class Win32Renderer final : public Renderer {
   PnStatus begin_frame() override;
   void clear(const Color& color) override;
   void set_transparent_background(bool enabled);
+  void set_composition_attached(bool attached);
   void fill_rect(const Rect& rect, const Color& color, float radius) override;
   void draw_text(const std::string& text, const Rect& rect, float font_size,
                  const Color& color, bool centered) override;
@@ -113,6 +114,7 @@ class Win32Renderer final : public Renderer {
   Microsoft::WRL::ComPtr<IDCompositionTarget> dcomp_target_;
   Microsoft::WRL::ComPtr<IDCompositionVisual> dcomp_visual_;
   bool transparent_background_ = false;
+  bool composition_attached_ = true;
   Microsoft::WRL::ComPtr<ID2D1Bitmap1> target_;
   Microsoft::WRL::ComPtr<ID2D1Bitmap1> canvas_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;

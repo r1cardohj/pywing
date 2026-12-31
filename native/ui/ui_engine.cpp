@@ -1047,7 +1047,7 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
            op.kind != kTextInput && op.kind != kScroll && op.kind != kFragment &&
            op.kind != kIcon && op.kind != kImage && op.kind != kRichText &&
            op.kind != kProgress && op.kind != kSlider)) {
-        return fail_tx(PN_E_INVALID_TRANSACTION, "invalid node creation");
+        return fail_tx(PN_E_INVALID_TRANSACTION, "invalid node creation (unsupported node kind; host and Python protocol versions may differ)");
       }
       alive.insert(op.node);
       parent_of[op.node] = 0;

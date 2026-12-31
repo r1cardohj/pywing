@@ -1,0 +1,126 @@
+name: Native prebuilt binaries
+
+"on":
+  pull_request:
+    paths:
+      - "native/**"
+      - "src/pywing/ui/protocol.py"
+      - "scripts/build_host.bat"
+      - "scripts/build_host.sh"
+      - "scripts/build_native.bat"
+      - "scripts/build_native.sh"
+      - "scripts/write_build_stamp.py"
+      - "scripts/native_prebuilt_check.py"
+      - ".github/workflows/native-prebuilt.yml"
+      - "src/pywing/platforms/win/bin/pywing_host.exe"
+      - "src/pywing/platforms/win/bin/pywing_native.dll"
+      - "src/pywing/platforms/mac/bin/pywing_host"
+      - "src/pywing/platforms/mac/bin/pywing_native.dylib"
+  push:
+    branches: [master, main]
+    paths:
+      - "native/**"
+      - "src/pywing/ui/protocol.py"
+      - "scripts/build_host.bat"
+      - "scripts/build_host.sh"
+      - "scripts/build_native.bat"
+      - "scripts/build_native.sh"
+      - "scripts/write_build_stamp.py"
+      - "scripts/native_prebuilt_check.py"
+      - "src/pywing/platforms/win/bin/pywing_host.exe"
+      - "src/pywing/platforms/win/bin/pywing_native.dll"
+      - "src/pywing/platforms/mac/bin/pywing_host"
+      - "src/pywing/platforms/mac/bin/pywing_native.dylib"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch to checkout (also target of commit_prebuilt push)"
+        type: string
+        required: false
+        default: ""
+      commit_prebuilt:
+        description: "Commit and push freshly built prebuilt binaries to the branch"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  verify-prebuilt:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.commit_prebuilt) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.ref }}
+      - name: Check committed prebuilt binary source stamps and protocol version
+        run: python3 scripts/native_prebuilt_check.py verify
+
+  build-prebuilt:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win32
+          - os: macos-latest
+            platform: darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build native UI shim and C++ host from source and verify stamp
+        run: python scripts/native_prebuilt_check.py build --platform ${{ matrix.platform }}
+      - name: Run headless native UI engine tests
+        run: python scripts/test_native_engine.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prebuilt-native-${{ matrix.platform }}
+          path: |
+            src/pywing/platforms/${{ matrix.platform == 'win32' && 'win' || 'mac' }}/bin/pywing_host*
+            src/pywing/platforms/${{ matrix.platform == 'win32' && 'win' || 'mac' }}/bin/pywing_native*
+          if-no-files-found: error
+
+  commit-rebuilt-prebuilt:
+    if: github.event_name == 'workflow_dispatch' && inputs.commit_prebuilt
+    needs: [build-prebuilt]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.ref }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: prebuilt-native-win32
+          path: src/pywing/platforms/win/bin
+      - uses: actions/download-artifact@v4
+        with:
+          name: prebuilt-native-darwin
+          path: src/pywing/platforms/mac/bin
+      - name: Verify staged artifacts before commit
+        run: python3 scripts/native_prebuilt_check.py verify
+      - name: Commit and push refreshed prebuilt binaries
+        shell: bash
+        env:
+          TARGET_REF: ${{ github.event.inputs.ref || github.ref_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -f \
+            src/pywing/platforms/win/bin/pywing_host.exe \
+            src/pywing/platforms/win/bin/pywing_native.dll \
+            src/pywing/platforms/mac/bin/pywing_host \
+            src/pywing/platforms/mac/bin/pywing_native.dylib
+          if git diff --cached --quiet; then
+            echo "Prebuilt binaries already up to date."
+            exit 0
+          fi
+          git commit -m "chore(native): rebuild prebuilt host and native shim binaries [skip ci]"
+          git push origin "HEAD:${TARGET_REF}"

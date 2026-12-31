@@ -827,6 +827,17 @@ void Win32Renderer::set_transparent_background(bool enabled) {
   request_redraw();
 }
 
+void Win32Renderer::set_composition_attached(bool attached) {
+  if (!dcomp_target_ || composition_attached_ == attached) return;
+  composition_attached_ = attached;
+  if (attached) {
+    dcomp_target_->SetRoot(dcomp_visual_.Get());
+  } else {
+    dcomp_target_->SetRoot(nullptr);
+  }
+  if (dcomp_device_) dcomp_device_->Commit();
+}
+
 void Win32Renderer::fill_rect(const Rect& rect, const Color& color, float radius) {
   if (rect.width <= 0 || rect.height <= 0) return;
   set_brush(color);

@@ -12,6 +12,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pywing.host import native_freshness
+
 if TYPE_CHECKING:
     from pywing.project import PywingProject
 
@@ -56,11 +58,52 @@ def host_exe_path() -> Path:
     return built if _build_script().is_file() else packaged
 
 
+def _run_host_build_script(script: Path) -> None:
+    cmd = (
+        ["bash", str(script)]
+        if sys.platform == "darwin"
+        else ["cmd.exe", "/c", str(script)]
+    )
+    result = subprocess.run(cmd, cwd=str(_REPO_ROOT), check=False)
+    if result.returncode != 0:
+        script_label = script.relative_to(_REPO_ROOT).as_posix()
+        raise RuntimeError(f"failed to build {_host_binary_name()} via {script_label} (exit {result.returncode})")
+
+
 def ensure_host_exe(*, build: bool = True) -> Path:
+    script = _build_script()
+    sources_present = bool(native_freshness.watched_sources(_REPO_ROOT))
+    check_stamp = (
+        script.is_file()
+        and sources_present
+        and os.environ.get("PYWING_HOST_SKIP_FRESHNESS") != "1"
+    )
+    if check_stamp:
+        built = _built_host_exe()
+        fresh, reason = native_freshness.binary_stamp_status(built, _REPO_ROOT)
+        if fresh:
+            return built
+        script_label = script.relative_to(_REPO_ROOT).as_posix()
+        if not build:
+            raise RuntimeError(
+                f"{_host_binary_name()} at {built} is missing or stale: {reason}. "
+                f"Run {script_label} to rebuild, or run pyw dev with auto-rebuild enabled."
+            )
+        print(
+            f"[pywing] native host is missing or stale ({reason}); rebuilding via {script_label}...",
+            flush=True,
+        )
+        _run_host_build_script(script)
+        fresh_after, reason_after = native_freshness.binary_stamp_status(built, _REPO_ROOT)
+        if not fresh_after:
+            raise RuntimeError(
+                f"native host build via {script_label} did not produce a current stamped binary: {reason_after}"
+            )
+        return built
+
     exe = host_exe_path()
     if exe.is_file():
         return exe
-    script = _build_script()
     script_label = script.relative_to(_REPO_ROOT).as_posix()
     if not build or not script.is_file():
         raise RuntimeError(
@@ -68,14 +111,9 @@ def ensure_host_exe(*, build: bool = True) -> Path:
             f"bundle it (reinstall pywing), or run {script_label} in a source "
             "checkout"
         )
-    cmd = (
-        ["bash", str(script)]
-        if sys.platform == "darwin"
-        else ["cmd.exe", "/c", str(script)]
-    )
-    result = subprocess.run(cmd, cwd=str(_REPO_ROOT), check=False)
+    _run_host_build_script(script)
     exe = host_exe_path()
-    if result.returncode != 0 or not exe.is_file():
+    if not exe.is_file():
         raise RuntimeError(f"failed to build {_host_binary_name()} via {script}")
     return exe
 
@@ -85,6 +123,7 @@ def native_host_env(
 ) -> dict[str, str]:
     env = os.environ.copy()
     env["PYWING_DEV"] = "1"
+    env["PYWING_NATIVE_UI_WINDOW"] = "1" if project.is_native_ui else "0"
     env["PYWING_PROJECT_ROOT"] = str(project.root)
     # Embed the same CPython build that runs pyw, and make its site-packages
     # (including venvs outside project root) visible to the worker thread.

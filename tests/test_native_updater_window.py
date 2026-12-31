@@ -44,7 +44,7 @@ def _wait_ack(work: Path, seq: int, timeout: float = 15.0) -> dict:
                 data = json.loads(ack.read_text(encoding="utf-8"))
                 if data.get("seq") == seq:
                     return data
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, PermissionError):
             pass
         time.sleep(0.05)
     raise AssertionError(f"command {seq} not acknowledged")
@@ -91,7 +91,7 @@ def loop():
             if cmd_file.is_file():
                 data = json.loads(cmd_file.read_text(encoding="utf-8"))
                 if data["seq"] != seq:
-                    seq = data["seq"]
+                    next_seq = data["seq"]
                     p = data["payload"]
                     result = {{}}
                     op = p.get("op")
@@ -118,8 +118,14 @@ def loop():
                         result["auto_dl"] = bool(u._load_prefs().get("automatic_downloads"))
                     time.sleep(0.25)
                     tmp = WORK / "ack.tmp"
-                    tmp.write_text(json.dumps({{"seq": seq, **result}}), encoding="utf-8")
-                    tmp.replace(WORK / "ack.json")
+                    tmp.write_text(json.dumps({{"seq": next_seq, **result}}), encoding="utf-8")
+                    for _attempt in range(80):
+                        try:
+                            tmp.replace(WORK / "ack.json")
+                            break
+                        except PermissionError:
+                            time.sleep(0.02)
+                    seq = next_seq
         except Exception as exc:
             (WORK / "error.txt").write_text(repr(exc), encoding="utf-8")
         time.sleep(0.05)
@@ -274,6 +280,23 @@ if __name__ == "__main__":
             while time.monotonic() < deadline and "up to date" not in sess.snapshot(window=child_hwnd):
                 time.sleep(0.1)
             assert "up to date" in sess.snapshot(window=child_hwnd)
+            class _ClientRect(ctypes.Structure):
+                _fields_ = [
+                    ("left", ctypes.c_long),
+                    ("top", ctypes.c_long),
+                    ("right", ctypes.c_long),
+                    ("bottom", ctypes.c_long),
+                ]
+
+            cr = _ClientRect()
+            ctypes.windll.user32.GetClientRect(ctypes.c_void_p(child_hwnd), ctypes.byref(cr))
+            raw_snap = sess._call("snapshot", {"window": child_hwnd, "full": True})
+            btn_bottom = max(
+                float(e["bounds"]["y"]) + float(e["bounds"]["height"])
+                for e in raw_snap["entries"]
+                if e.get("role") == "button"
+            )
+            assert abs((cr.bottom - btn_bottom) - 22.0) < 4.0, (cr.bottom, btn_bottom)
             sess.click("OK", window=child_hwnd, timeout=10.0)
             deadline = time.monotonic() + 8.0
             user32 = ctypes.WinDLL("user32", use_last_error=True)

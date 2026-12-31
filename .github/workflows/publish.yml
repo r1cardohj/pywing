@@ -146,6 +146,8 @@ jobs:
           ls -la src/pywing/platforms/linux/bin/
           ls -la src/pywing/platforms/mac/bin/
           ls -la src/pywing/platforms/win/bin/
+      - name: Reject stale prebuilt native binaries from VCS fallback
+        run: python3 scripts/native_prebuilt_check.py verify
       - uses: astral-sh/setup-uv@v5
       - name: Check lockstep release versions
         run: python3 scripts/check_release_versions.py
