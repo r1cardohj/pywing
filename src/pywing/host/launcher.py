@@ -80,7 +80,7 @@ def _host_build_lock(repo: Path):
         handle.write(b"0")
         handle.flush()
         handle.seek(0)
-        if sys.platform == "win32":
+        if os.name == "nt":
             import msvcrt
 
             deadline = time.monotonic() + 600.0
