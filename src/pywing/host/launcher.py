@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 import sys
@@ -70,6 +71,42 @@ def _run_host_build_script(script: Path) -> None:
         raise RuntimeError(f"failed to build {_host_binary_name()} via {script_label} (exit {result.returncode})")
 
 
+@contextlib.contextmanager
+def _host_build_lock(repo: Path):
+    lock_path = repo / "native" / "build" / "host" / ".build.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+b") as handle:
+        handle.seek(0)
+        handle.write(b"0")
+        handle.flush()
+        handle.seek(0)
+        if sys.platform == "win32":
+            import msvcrt
+
+            deadline = time.monotonic() + 600.0
+            while True:
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as exc:
+                    if time.monotonic() > deadline:
+                        raise TimeoutError(f"timed out waiting for native build lock {lock_path}") from exc
+                    time.sleep(0.2)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 def ensure_host_exe(*, build: bool = True) -> Path:
     script = _build_script()
     sources_present = bool(native_freshness.watched_sources(_REPO_ROOT))
@@ -80,20 +117,34 @@ def ensure_host_exe(*, build: bool = True) -> Path:
     )
     if check_stamp:
         built = _built_host_exe()
+        packaged = _packaged_host_exe()
         fresh, reason = native_freshness.binary_stamp_status(built, _REPO_ROOT)
         if fresh:
             return built
+        pkg_fresh, _ = native_freshness.binary_stamp_status(packaged, _REPO_ROOT)
+        if pkg_fresh:
+            return packaged
+
         script_label = script.relative_to(_REPO_ROOT).as_posix()
         if not build:
             raise RuntimeError(
-                f"{_host_binary_name()} at {built} is missing or stale: {reason}. "
+                f"{_host_binary_name()} is missing or stale (local: {reason}; packaged prebuilt also stale/missing). "
                 f"Run {script_label} to rebuild, or run pyw dev with auto-rebuild enabled."
             )
-        print(
-            f"[pywing] native host is missing or stale ({reason}); rebuilding via {script_label}...",
-            flush=True,
-        )
-        _run_host_build_script(script)
+        with _host_build_lock(_REPO_ROOT):
+            # Re-check after acquiring the inter-process lock: another test/dev
+            # process may have completed the rebuild while we waited.
+            fresh_locked, _ = native_freshness.binary_stamp_status(built, _REPO_ROOT)
+            if fresh_locked:
+                return built
+            pkg_fresh_locked, _ = native_freshness.binary_stamp_status(packaged, _REPO_ROOT)
+            if pkg_fresh_locked:
+                return packaged
+            print(
+                f"[pywing] native host is missing or stale; rebuilding via {script_label}...",
+                flush=True,
+            )
+            _run_host_build_script(script)
         fresh_after, reason_after = native_freshness.binary_stamp_status(built, _REPO_ROOT)
         if not fresh_after:
             raise RuntimeError(

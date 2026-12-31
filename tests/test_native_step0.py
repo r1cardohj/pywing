@@ -248,6 +248,7 @@ def test_launcher_auto_rebuilds_stale_host_and_strict_no_build(tmp_path: Path, m
     built.write_bytes(b"old unstamped host")
 
     monkeypatch.setattr(launcher, "_REPO_ROOT", repo)
+    monkeypatch.setattr(launcher, "_packaged_host_exe", lambda: tmp_path / "missing-packaged.exe")
     monkeypatch.setattr(launcher.sys, "platform", "win32")
     monkeypatch.delenv("PYWING_HOST_SKIP_FRESHNESS", raising=False)
 
@@ -314,6 +315,36 @@ def test_updater_native_fit_uses_measured_button_bottom(monkeypatch) -> None:
     u = updater(public_key=pub, url="https://example.invalid/feed.json", auto_check=False)
     # ceil(238.2 + 28.0 + 22.0) = ceil(288.2) = 289
     assert u._measure_native_client_height(55) == 289
+
+
+def test_launcher_uses_fresh_packaged_without_rebuild(tmp_path: Path, monkeypatch) -> None:
+    from pywing.host import launcher
+
+    repo = tmp_path / "repo"
+    (repo / "native" / "ui").mkdir(parents=True)
+    (repo / "native" / "ui" / "ui_engine.cpp").write_text("// src", encoding="utf-8")
+    (repo / "native" / "pywing_ui.cpp").write_text("// ui", encoding="utf-8")
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts" / "build_host.bat").write_text("@echo off\n", encoding="utf-8")
+
+    built = repo / "native" / "build" / "host" / "pywing_host.exe"
+    built.parent.mkdir(parents=True)
+    built.write_bytes(b"stale local build")
+    stamp = native_freshness.expected_stamp_bytes(repo)
+    packaged = tmp_path / "packaged" / "pywing_host.exe"
+    packaged.parent.mkdir(parents=True)
+    packaged.write_bytes(b"MZ" + stamp + b"fresh packaged")
+
+    monkeypatch.setattr(launcher, "_REPO_ROOT", repo)
+    monkeypatch.setattr(launcher, "_packaged_host_exe", lambda: packaged)
+    monkeypatch.setattr(launcher.sys, "platform", "win32")
+    monkeypatch.setattr(
+        launcher.subprocess,
+        "run",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not rebuild")),
+    )
+    assert launcher.ensure_host_exe() == packaged
+    assert launcher.ensure_host_exe(build=False) == packaged
 
 
 def test_native_host_env_sets_window_kind_env(tmp_path: Path) -> None:
