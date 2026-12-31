@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -41,8 +42,11 @@ def build_platform(repo: Path, platform: str) -> None:
             / "include" / "WebView2.h"
         )
         if not sdk_header.is_file():
+            # Expand-Archive -Force in this helper relies on PowerShell 7 (pwsh),
+            # matching the CI default shell; Windows PowerShell 5.1 can fail here.
+            ps = shutil.which("pwsh") or "powershell"
             _run(
-                ["powershell", "-NoProfile", "-File", str(repo / "scripts" / "fetch_webview2_sdk.ps1")],
+                [ps, "-NoProfile", "-File", str(repo / "scripts" / "fetch_webview2_sdk.ps1")],
                 repo,
             )
         _run(["cmd.exe", "/c", str(repo / "scripts" / "build_native.bat")], repo)
