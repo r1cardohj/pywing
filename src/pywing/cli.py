@@ -154,7 +154,7 @@ def _echo_scaffold_next_steps(target: Path, *, cd_into: str | None = None) -> No
     click.echo("Next:")
     if cd_into:
         click.echo(f"  cd {cd_into}")
-    click.echo("  pyw dev          # run native UI directly (no npm / Vite needed)")
+    click.echo("  pyw dev          # run native C++ host UI directly")
     click.echo("  pyw build        # fastbuild native bundle")
     click.echo("Needs: Python 3.12+ on Windows or macOS.")
 
@@ -267,7 +267,7 @@ def dev_cmd(project_path: Path | None, reload: bool) -> None:
 @click.option(
     "--skip-frontend",
     is_flag=True,
-    help="Skip npm/vite build (use existing dist-frontend).",
+    help="Compatibility no-op flag (native apps never run a frontend build).",
 )
 @click.option(
     "--no-sign",

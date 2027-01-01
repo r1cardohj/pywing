@@ -1,4 +1,4 @@
-"""pywing: lightweight Python desktop apps with web or native UI."""
+"""pywing: lightweight native desktop apps in Python."""
 
 from importlib import import_module
 

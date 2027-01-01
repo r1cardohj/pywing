@@ -10,8 +10,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-DEFAULT_FRONTEND_DIR = "src"
-DEFAULT_FRONTEND_DIST = "dist-frontend"
 ARTIFACT_NAME_FIELDS = frozenset({"name", "version", "platform", "arch", "format"})
 _BUNDLE_FORMATS = frozenset({"dir", "app", "dmg", "zip", "installer"})
 
@@ -93,34 +91,16 @@ class PywingProject:
     title: str
     width: int
     height: int
-    url: str
-    frontend_dir: Path
-    frontend_dist: Path
-    dev_url: str | None
-    dev_host: str
-    dev_port: int
     output_dir: Path
-    before_dev_command: str
-    before_build_command: str
     plugins: dict[str, Any] = field(default_factory=dict)
     fast_options: FastBuildOptions = field(default_factory=FastBuildOptions)
     bundle_id: str | None = None
-    remote_origins: tuple[str, ...] = ()
     ui: str = "native"
     material: str | None = None
 
     @property
     def is_native_ui(self) -> bool:
         return self.ui == "native"
-
-    @property
-    def uses_dev_server(self) -> bool:
-        """Explicit frontend dev-server mode (``dev_url``/``before_dev_command``)."""
-        return not self.is_native_ui and bool(self.dev_url or self.before_dev_command)
-
-    @property
-    def assets_ready(self) -> bool:
-        return self.is_native_ui or (self.frontend_dist / "index.html").is_file()
 
 
 DEFAULT_TOML = """\
@@ -648,81 +628,18 @@ def _parse_fast_options(
     )
 
 
-def _parse_dev_url(raw: str, path: Path, key: str) -> tuple[str, int]:
-    from urllib.parse import urlparse
-
-    from pywing.security import is_loopback_host
-
-    text = raw.strip()
-    parsed = urlparse(text if "://" in text else f"http://{text}")
-    if parsed.scheme and parsed.scheme not in {"http", "https"}:
-        raise ConfigError(
-            path,
-            key,
-            f"must be an http(s) URL, got {raw!r}",
-            hint='Use a URL such as "http://127.0.0.1:5173".',
-        )
-    host = (parsed.hostname or "127.0.0.1").lower()
-    if not is_loopback_host(host):
-        raise ConfigError(
-            path,
-            key,
-            f"must be a loopback host, got {host!r}",
-            hint=(
-                "Use 127.0.0.1, localhost, or ::1. Remote pages belong in "
-                "[security] remote_origins, not dev_url."
-            ),
-        )
-    port_text = ""
-    netloc = parsed.netloc.rsplit("@", 1)[-1]
-    if netloc.startswith("["):
-        _, _, rest = netloc.partition("]")
-        if rest.startswith(":"):
-            port_text = rest[1:]
-    elif ":" in netloc:
-        port_text = netloc.rsplit(":", 1)[-1]
-    if port_text:
-        try:
-            port = int(port_text)
-        except ValueError as exc:
-            raise ConfigError(
-                path,
-                key,
-                f"port must be an integer, got {port_text!r}",
-                hint='Use a URL such as "http://127.0.0.1:5173".',
-            ) from exc
-    else:
-        port = 5173
-    if not 1 <= port <= 65535:
-        raise ConfigError(
-            path,
-            key,
-            f"port must be between 1 and 65535, got {port}",
-            hint='Use a URL such as "http://127.0.0.1:5173".',
-        )
-    return host, port
-
-
 _APP_FIELDS = {
     "name",
     "entry",
     "title",
     "width",
     "height",
-    "url",
     "ui",
     "material",
     "bundle_id",
-    "frontend_dir",
-    "dev_url",
 }
 _BUILD_FIELDS = {
     "output",
-    "frontend_dir",
-    "frontend_dist",
-    "dev_url",
-    "before_dev_command",
-    "before_build_command",
     "include_packages",
     "exclude_packages",
     "extras",
@@ -748,9 +665,6 @@ _BUILD_FIELDS = {
     "entitlements",
     "notarize",
     "notarize_keychain_profile",
-}
-_SECURITY_FIELDS = {
-    "remote_origins",
 }
 
 
@@ -781,7 +695,6 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
     app = data.get("app") or {}
     build = data.get("build") or {}
     plugins = data.get("plugins") or {}
-    security = data.get("security") or {}
     if not isinstance(app, dict):
         raise ConfigError(
             toml_path,
@@ -803,30 +716,9 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
             f"must be a table, got {_type_name(plugins)}",
             hint="Use [plugins] to start the plugins section.",
         )
-    if not isinstance(security, dict):
-        raise ConfigError(
-            toml_path,
-            "security",
-            f"must be a table, got {_type_name(security)}",
-            hint="Use [security] to start the security section.",
-        )
 
     _warn_unknown_fields(app, _APP_FIELDS, "app", toml_path)
     _warn_unknown_fields(build, _BUILD_FIELDS, "build", toml_path)
-    _warn_unknown_fields(security, _SECURITY_FIELDS, "security", toml_path)
-
-    from pywing.security import SecurityPolicy, parse_remote_origins
-
-    try:
-        remote_origins = parse_remote_origins(security.get("remote_origins"))
-    except ValueError as exc:
-        raise ConfigError(
-            toml_path,
-            "security.remote_origins",
-            str(exc),
-            hint='Use origins such as remote_origins = ["https://app.example.com"].',
-        ) from exc
-    SecurityPolicy.from_origins(remote_origins)
 
     name = _require_str(
         app.get("name"), toml_path, "app.name", default=project_root.name
@@ -853,70 +745,11 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
     ):
         raise FileNotFoundError(f"entry not found: {entry}")
 
-    frontend_rel = _require_str(
-        build.get("frontend_dir") or app.get("frontend_dir"),
-        toml_path,
-        "build.frontend_dir",
-        default=DEFAULT_FRONTEND_DIR,
-    )
-    frontend_dir = (project_root / frontend_rel).resolve()
-    frontend_dist = (
-        project_root
-        / _require_str(
-            build.get("frontend_dist"),
-            toml_path,
-            "build.frontend_dist",
-            default=DEFAULT_FRONTEND_DIST,
-        )
-    ).resolve()
-
-    raw_dev_url = build.get("dev_url") or app.get("dev_url")
-    dev_url = (
-        _require_str(raw_dev_url, toml_path, "build.dev_url", allow_empty=True)
-        if raw_dev_url is not None
-        else None
-    )
-    if dev_url is not None:
-        dev_url = dev_url.rstrip("/")
-    if dev_url == "":
-        dev_url = None
-    host, port = (
-        _parse_dev_url(dev_url, toml_path, "build.dev_url")
-        if dev_url is not None
-        else ("127.0.0.1", 5173)
-    )
-    before_dev_command = _require_str(
-        build.get("before_dev_command"),
-        toml_path,
-        "build.before_dev_command",
-        allow_empty=True,
-        default="",
-    )
-    before_build_command = _require_str(
-        build.get("before_build_command"),
-        toml_path,
-        "build.before_build_command",
-        allow_empty=True,
-        default="",
-    )
-    if before_dev_command and dev_url is None:
-        raise ConfigError(
-            toml_path,
-            "build.before_dev_command",
-            "requires dev_url",
-            hint='Set dev_url, e.g. dev_url = "http://127.0.0.1:5173".',
-        )
     raw_bundle_id = app.get("bundle_id")
     bundle_id = (
         None
         if raw_bundle_id is None
         else _require_str(raw_bundle_id, toml_path, "app.bundle_id")
-    )
-    app_url = _require_str(
-        app.get("url"),
-        toml_path,
-        "app.url",
-        default="about:blank",
     )
     return PywingProject(
         root=project_root,
@@ -941,24 +774,15 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
             minimum=100,
             maximum=10000,
         ),
-        url=app_url,
-        frontend_dir=frontend_dir,
-        frontend_dist=frontend_dist,
-        dev_url=dev_url,
-        dev_host=host,
-        dev_port=port,
         output_dir=(
             project_root
             / _require_str(
                 build.get("output"), toml_path, "build.output", default="dist"
             )
         ).resolve(),
-        before_dev_command=before_dev_command,
-        before_build_command=before_build_command,
         plugins=dict(plugins),
         fast_options=_parse_fast_options(project_root, build, toml_path),
         bundle_id=bundle_id,
-        remote_origins=remote_origins,
         ui=ui,
         material=_require_str(
             app.get("material"), toml_path, "app.material", default=""
@@ -1018,18 +842,14 @@ def resolve_app_root(entry_file: Path) -> Path:
     """Project root from a backend entry (``src-pywing/main.py`` → parent).
 
     Also handles flat packaged layouts where ``main.py`` sits next to bundled
-    ``dist-frontend/`` or ``pywing.toml``.
+    ``pywing.toml``.
     """
     here = entry_file.resolve().parent
     if here.name in {"src-pywing", "src_pywing"}:
         return here.parent
 
     def _looks_like_root(path: Path) -> bool:
-        # Packaged apps always ship pywing.toml; dist-frontend is the default
-        # frontend_dist kept for flat layouts without config.
-        return (path / "pywing.toml").is_file() or (
-            path / DEFAULT_FRONTEND_DIST
-        ).is_dir()
+        return (path / "pywing.toml").is_file()
 
     # Packaged / flat: assets sit beside the entry script.
     if _looks_like_root(here):

@@ -57,7 +57,6 @@ def _symlink_or_skip(link: Path, target: str) -> None:
 def _demo_project(
     tmp_path: Path,
     *,
-    frontend_dist: str = "src",
     build_extra: str = "",
     pyproject: str | None = None,
     source_files: dict[str, str] | None = None,
@@ -77,7 +76,7 @@ def _demo_project(
     )
     (project_dir / "pywing.toml").write_text(
         '[app]\nname = "demo"\nentry = "src-pywing/main.py"\ntitle = "Demo"\n\n'
-        f'[build]\nfrontend_dist = "{frontend_dist}"\n{build_extra}\n',
+        f"[build]\n{build_extra}\n",
         encoding="utf-8",
     )
     if pyproject is not None:
@@ -863,7 +862,7 @@ def _import_scan_project(
     return site, project_dir
 
 
-def test_import_scan_skips_tests_and_frontend_dir_by_default(
+def test_import_scan_skips_tests_but_scans_src_by_default(
     tmp_path: Path,
 ) -> None:
     site, project_dir = _import_scan_project(tmp_path)
@@ -874,7 +873,8 @@ def test_import_scan_skips_tests_and_frontend_dir_by_default(
     names = {package.name for package in plan.packages}
     assert "backdep" in names
     assert "scriptdep" in names
-    assert not {"pytest", "frontenddep"} & names
+    assert "frontenddep" in names
+    assert "pytest" not in names
 
 
 def test_import_scan_honors_build_files_whitelist_and_exclusions(
@@ -1945,7 +1945,7 @@ def test_file_patterns_and_globs(tmp_path: Path) -> None:
             "notes.txt": "excluded\n",
         },
         build_extra=(
-            'files = ["src-pywing/**", "pywing.toml", "src/index.html", '
+            'files = ["src-pywing/**", "pywing.toml", '
             '"!src-pywing/secret.py"]\n'
         ),
     )
@@ -1958,7 +1958,6 @@ def test_file_patterns_and_globs(tmp_path: Path) -> None:
         "pywing.toml",
         "src-pywing/keep.py",
         "src-pywing/main.py",
-        "src/index.html",
     ]
     assert (destination / "src-pywing" / "keep.py").is_file()
     assert not (destination / "src-pywing" / "secret.py").exists()

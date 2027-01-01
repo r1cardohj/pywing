@@ -155,7 +155,6 @@ class NativeChildManager:
         st: dict[str, Any] = {
             "label": label,
             "host_ptr": child_host_ptr,
-            "webview": None,
             "min_size": (
                 (max(0, int(min_w or 0)), max(0, int(min_h or 0)))
                 if (min_w is not None or min_h is not None)

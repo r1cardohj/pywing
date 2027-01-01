@@ -263,8 +263,7 @@ class _WorkerSession:
         content = kwargs.get("content")
         if content is None:
             raise NotSupportedError(
-                "secondary WebView windows are not supported in a native session; "
-                "pass content=NativeView(...)"
+                "secondary native windows require content=NativeView(...)"
             )
         if not isinstance(content, NativeView):
             raise NotSupportedError(

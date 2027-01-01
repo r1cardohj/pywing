@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import socket
 import sys
 from pathlib import Path
 
@@ -21,7 +20,6 @@ from pywing.doctor import (
 def _demo_app(
     tmp_path: Path,
     *,
-    with_node_modules: bool = True,
     plugins: str = "",
 ) -> Path:
     app_dir = tmp_path / "demo"
@@ -29,18 +27,12 @@ def _demo_app(
     (app_dir / "src-pywing" / "main.py").write_text("print('hi')\n", encoding="utf-8")
     (app_dir / "pywing.toml").write_text(
         '[app]\nname = "demo"\nentry = "src-pywing/main.py"\n'
-        'title = "Demo"\n\n'
+        'title = "Demo"\nui = "native"\n\n'
         "[build]\n"
         'bundle = "dir"\n'
-        'dev_url = "http://127.0.0.1:5173"\n'
-        'before_dev_command = "npm run dev"\n'
-        'before_build_command = "npm run build"\n'
         + plugins,
         encoding="utf-8",
     )
-    (app_dir / "package.json").write_text('{"name":"demo"}\n', encoding="utf-8")
-    if with_node_modules:
-        (app_dir / "node_modules").mkdir()
     return app_dir
 
 
@@ -67,13 +59,15 @@ def test_doctor_json_schema_without_project(tmp_path: Path, monkeypatch) -> None
         "python",
         "pip",
         "uv",
-        "node",
-        "npm",
+        "platform-native",
         "fastbuild",
         "cache",
         "build-runtime",
         "project-toml",
     } <= ids
+    assert "node" not in ids
+    assert "npm" not in ids
+    assert "platform-webview" not in ids
     project = next(item for item in data["checks"] if item["id"] == "project-toml")
     assert project["status"] == "skip"
 
@@ -90,7 +84,7 @@ def test_doctor_json_exit_codes_for_healthy_and_broken_results(monkeypatch) -> N
     assert ok_data["summary"] == {"ok": 1, "warn": 0, "fail": 0, "skip": 0}
 
     broken = [
-        CheckResult("node", "Node.js", "fail", "missing", "Install Node.js")
+        CheckResult("platform-native", "Native host", "fail", "missing", "Rebuild host")
     ]
     monkeypatch.setattr(doctor, "run_doctor", lambda path: broken)
     fail_result = CliRunner().invoke(main, ["doctor", "--json"])
@@ -98,7 +92,7 @@ def test_doctor_json_exit_codes_for_healthy_and_broken_results(monkeypatch) -> N
     fail_data = json.loads(fail_result.output)
     assert fail_data["ok"] is False
     assert fail_data["summary"]["fail"] == 1
-    assert fail_data["checks"][0]["fix"] == "Install Node.js"
+    assert fail_data["checks"][0]["fix"] == "Rebuild host"
 
 
 def test_doctor_reports_project_and_builtin_plugin(tmp_path: Path) -> None:
@@ -107,18 +101,15 @@ def test_doctor_reports_project_and_builtin_plugin(tmp_path: Path) -> None:
     by_id = {item.id: item for item in results}
     assert by_id["project-toml"].status == "ok"
     assert by_id["project-entry"].status == "ok"
-    assert by_id["npm-install"].status == "ok"
+    assert "npm-install" not in by_id
+    assert "dev-port" not in by_id
+    assert "node" not in by_id
+    assert "npm" not in by_id
+    assert "platform-webview" not in by_id
+    assert by_id["platform-native"].id == "platform-native"
     assert by_id["plugin-clipboard"].status == "ok"
     assert "builtin" in by_id["plugin-clipboard"].detail
     assert "build-fastbuild" in by_id
-
-
-def test_doctor_reports_missing_node_modules(tmp_path: Path) -> None:
-    app_dir = _demo_app(tmp_path, with_node_modules=False)
-    results = run_doctor(app_dir)
-    by_id = {item.id: item for item in results}
-    assert by_id["npm-install"].status == "fail"
-    assert "npm install" in (by_id["npm-install"].fix or "")
 
 
 def test_doctor_reports_missing_entry(tmp_path: Path) -> None:
@@ -153,28 +144,6 @@ def test_doctor_captures_unknown_config_warnings(tmp_path: Path) -> None:
     assert warning.status == "warn"
     assert 'unknown field "titel"' in warning.detail
     assert 'did you mean "title"?' in warning.detail
-
-
-def test_doctor_detects_busy_dev_port(tmp_path: Path) -> None:
-    app_dir = _demo_app(tmp_path)
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    sock.listen(1)
-    try:
-        toml = app_dir / "pywing.toml"
-        toml.write_text(
-            toml.read_text(encoding="utf-8").replace("5173", str(port)),
-            encoding="utf-8",
-        )
-        results = run_doctor(app_dir)
-        by_id = {item.id: item for item in results}
-        assert by_id["dev-port"].status == "fail"
-        assert str(port) in by_id["dev-port"].detail
-        assert by_id["dev-port"].fix
-    finally:
-        sock.close()
 
 
 def test_doctor_missing_plugin_is_blocking(tmp_path: Path) -> None:
@@ -284,7 +253,7 @@ def test_fastbuild_uses_prebuilt_launcher(tmp_path: Path, monkeypatch) -> None:
     assert "prebuilt" in result.detail
 
 
-def test_macos_webview_check_uses_host_and_dylib_not_pyobjc(monkeypatch, tmp_path: Path) -> None:
+def test_macos_native_check_uses_host_and_dylib(monkeypatch, tmp_path: Path) -> None:
     import pywing.doctor as doctor
 
     monkeypatch.setattr(doctor.sys, "platform", "darwin")
@@ -300,51 +269,81 @@ def test_macos_webview_check_uses_host_and_dylib_not_pyobjc(monkeypatch, tmp_pat
         return real_is_file(self)
 
     monkeypatch.setattr(Path, "is_file", fake_is_file)
-    result = doctor._platform_webview_check()
+    result = doctor._platform_native_check()
+    assert result.id == "platform-native"
     assert result.status == "ok"
-    assert "PyObjC" not in result.name
-    assert "pyobjc" not in (result.fix or "").lower()
+    assert "pywing_native.dylib" in result.detail
 
     monkeypatch.setattr(Path, "is_file", lambda self: False)
-    missing = doctor._platform_webview_check()
+    missing = doctor._platform_native_check()
+    assert missing.id == "platform-native"
     assert missing.status == "fail"
     assert "pywing_host" in missing.detail
     assert "build_host.sh" in (missing.fix or "")
 
 
-def test_missing_node_and_npm_are_blocking(monkeypatch) -> None:
+def test_windows_native_check_ignores_webview2_and_checks_binaries(monkeypatch, tmp_path: Path) -> None:
     import pywing.doctor as doctor
 
-    monkeypatch.setattr(doctor.shutil, "which", lambda name: None)
-    for check in (doctor._node_check(), doctor._npm_check()):
-        assert check.status == "fail"
-        assert "Install Node.js" in check.fix
+    monkeypatch.setattr(doctor.sys, "platform", "win32")
+    host = tmp_path / "pywing_host.exe"
+    host.write_bytes(b"host")
+    monkeypatch.setattr(doctor, "host_exe_path", lambda: host)
 
+    real_is_file = Path.is_file
 
-def test_windows_webview_check(monkeypatch) -> None:
-    import pywing.doctor as doctor
+    def fake_is_file(self: Path) -> bool:
+        if self.name == "pywing_native.dll":
+            return True
+        return real_is_file(self)
 
-    monkeypatch.setattr(doctor, "_windows_webview2_version", lambda: "120.0.0.0")
-    result = doctor._windows_webview_check()
+    monkeypatch.setattr(Path, "is_file", fake_is_file)
+    result = doctor._platform_native_check()
+    assert result.id == "platform-native"
     assert result.status == "ok"
-    assert "120.0.0.0" in result.detail
+    assert "pywing_host.exe" in result.detail
+    assert "pywing_native.dll" in result.detail
+    assert "WebView2" not in f"{result.detail} {result.fix}"
 
-    monkeypatch.setattr(doctor, "_windows_webview2_version", lambda: None)
-    missing = doctor._windows_webview_check()
+    present = {"host": True, "dll": False}
+
+    def partial_is_file(self: Path) -> bool:
+        if self.name == "pywing_host.exe":
+            return present["host"]
+        if self.name == "pywing_native.dll":
+            return present["dll"]
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", partial_is_file)
+    missing = doctor._platform_native_check()
     assert missing.status == "fail"
-    assert "webview2" in missing.fix.lower()
+    assert "pywing_native.dll" in missing.detail
+    assert "pywing_host.exe" not in missing.detail
+    assert "build_host.bat" in (missing.fix or "")
+    assert "webview2" not in (missing.fix or "").lower()
+
+
+def test_linux_native_check_reports_unsupported_without_gi(monkeypatch) -> None:
+    import pywing.doctor as doctor
+
+    monkeypatch.setattr(doctor.sys, "platform", "linux")
+    result = doctor._platform_native_check()
+    assert result.id == "platform-native"
+    assert result.status == "fail"
+    assert "Linux" in result.detail or "unsupported" in result.detail
+    assert "WebKit" not in f"{result.detail} {result.fix}"
 
 
 def test_format_report_summary_and_exit_code() -> None:
     results = [
         CheckResult("python", "Python", "ok", "3.12"),
-        CheckResult("npm", "npm", "fail", "missing", "Install Node.js"),
+        CheckResult("platform-native", "Native host", "fail", "missing", "Rebuild host"),
         CheckResult("uv", "uv", "skip", "optional"),
     ]
     report = format_report(results)
     assert "[ok  ] Python: 3.12" in report
-    assert "[fail] npm: missing" in report
-    assert "Fix: Install Node.js" in report
+    assert "[fail] Native host: missing" in report
+    assert "Fix: Rebuild host" in report
     assert "Result: FAIL" in report
     assert summarize(results) == {"ok": 1, "warn": 0, "fail": 1, "skip": 1}
     assert doctor_exit_code(results) == 1

@@ -89,7 +89,6 @@ def copy_pywing_runtime(
 def project_ignore(
     project_root: Path,
     output_dir: Path,
-    frontend_dist: Path | None = None,
 ) -> Callable[[str, list[str]], set[str]]:
     output_resolved = output_dir.resolve()
 
@@ -118,19 +117,12 @@ def iter_project_python_files(project: PywingProject):
     When ``[build].files`` is set, scan only files selected for the bundle so
     tests and helper scripts outside the whitelist do not pull their tooling
     (for example ``pytest``) into ``site-packages``. Without a whitelist, scan
-    the project tree except ``tests/``/``test/`` directories and the frontend
-    source directory (unless it contains the backend entry).
+    the project tree except ``tests/``/``test/`` directories.
     """
     root = project.root.resolve()
     patterns = project.fast_options.files
-    ignore = project_ignore(project.root, project.output_dir, project.frontend_dist)
+    ignore = project_ignore(project.root, project.output_dir)
     entry_dir = project.entry.parent.resolve()
-    frontend_dir = project.frontend_dir.resolve()
-    skip_frontend = (
-        frontend_dir != root
-        and frontend_dir != entry_dir
-        and entry_dir not in frontend_dir.parents
-    )
     for dirpath, dirnames, filenames in os.walk(project.root):
         ignored = ignore(dirpath, list(dirnames) + list(filenames))
         kept_dirs: list[str] = []
@@ -144,8 +136,6 @@ def iter_project_python_files(project: PywingProject):
                 kept_dirs.append(name)
                 continue
             if name in _NON_BACKEND_SCAN_DIRS and child != entry_dir:
-                continue
-            if skip_frontend and child == frontend_dir:
                 continue
             kept_dirs.append(name)
         dirnames[:] = kept_dirs
@@ -271,7 +261,7 @@ def copy_project_tree(
     """Copy project files selected by ``[build].files`` patterns."""
     patterns = tuple(patterns)
     destination.mkdir(parents=True, exist_ok=True)
-    ignore = project_ignore(project.root, project.output_dir, project.frontend_dist)
+    ignore = project_ignore(project.root, project.output_dir)
     selected: set[str] = set()
     for dirpath, dirnames, filenames in os.walk(project.root):
         directory = Path(dirpath)
@@ -301,14 +291,6 @@ def copy_project_tree(
         pass
     if (project.root / "pywing.toml").is_file():
         required.append("pywing.toml")
-    try:
-        required.append(
-            (project.frontend_dist / "index.html")
-            .relative_to(project.root)
-            .as_posix()
-        )
-    except ValueError:
-        pass
     missing = [relative for relative in required if relative not in selected]
     if missing:
         raise RuntimeError(

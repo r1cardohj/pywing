@@ -35,7 +35,7 @@ PUBLIC_MODULES = [
     "plugins/global_shortcut.py",
     "plugins/notifications.py",
     "plugins/single_instance.py",
-    "protocol.py",
+    "shell.py",
     "splash.py",
     "tray.py",
     "window.py",

@@ -64,8 +64,7 @@ def test_native_updater_window_interactions_from_webview_main(
     (app_dir / "pywing.toml").write_text(
         '[app]\nname = "upd-native-it"\nentry = "src-pywing/main.py"\n'
         'title = "Updater Host Main"\nwidth = 720\nheight = 520\n'
-        'url = "pywing://localhost/"\n'
-        '[build]\nfrontend_dir = "src"\nfrontend_dist = "src"\n',
+        '[build]\noutput = "dist"\n',
         encoding="utf-8",
     )
     (app_dir / "src" / "index.html").write_text(

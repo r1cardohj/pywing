@@ -186,11 +186,7 @@ def _all_matching_titles(substrings: tuple[str, ...]) -> set[str]:
 
 def _build_version(src_dir: Path, version: str, pub: str, port: int, priv: str) -> tuple[Path, Path]:
     (src_dir / "src-pywing").mkdir(parents=True)
-    (src_dir / "dist-frontend").mkdir(parents=True)
     (src_dir / "src-pywing" / "main.py").write_text(ENTRY, encoding="utf-8")
-    (src_dir / "dist-frontend" / "index.html").write_text(
-        f"<!doctype html><title>App {version}</title>", encoding="utf-8"
-    )
     (src_dir / "pyproject.toml").write_text(
         f'[project]\nname = "upd-e2e"\nversion = "{version}"\ndependencies = []\n',
         encoding="utf-8",
@@ -203,7 +199,6 @@ bundle_id = "com.pywing.upd-e2e"
 entry = "src-pywing/main.py"
 [build]
 bundle = "installer"
-before_build_command = ""
 prune_pywin32 = true
 [plugins.updater]
 url = "http://127.0.0.1:{port}/"

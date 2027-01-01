@@ -455,13 +455,6 @@ def build_fast(
             "Windows installers are only supported on Windows"
         )
     app_bundle = requested_format in {"app", "dmg", "zip"} and sys.platform == "darwin"
-    assets = project.frontend_dist
-    if not project.is_native_ui and not (assets / "index.html").is_file():
-        raise RuntimeError(
-            f"frontend assets not found: {assets / 'index.html'}. "
-            "Configure [build] frontend_dist in pywing.toml and build the "
-            "frontend first."
-        )
 
     try:
         entry_rel = project.entry.relative_to(project.root).as_posix()
@@ -552,7 +545,7 @@ def build_fast(
                 project.root,
                 app_dir,
                 ignore=project_ignore(
-                    project.root, project.output_dir, project.frontend_dist
+                    project.root, project.output_dir
                 ),
                 symlinks=False,
             )

@@ -7,8 +7,7 @@ worker threads (never on the UI thread) and report progress through the
 
 Signed manifest builds, feed checking, hash-verified streaming downloads with
 cancellation, rollback and replay protection, skip-version / automatic-check
-preferences, and a bundled default update window served at
-``pywing://localhost/__pywing_updater__/``. In-place installation supports
+preferences, and a bundled native update window. In-place installation supports
 Windows Inno Setup installers (via an external PowerShell helper) and macOS
 ``.app`` ZIP bundles (via an external ``ditto`` + rename-swap shell helper)
 after the old app process exits, so runtime files are never locked or mutated
@@ -38,7 +37,6 @@ from typing import Any
 
 from pywing.events import emit
 from pywing.plugins.base import Plugin
-from pywing.security import is_dev_session
 from pywing.update_manifest import (
     UpdateManifestError,
     app_version_from_pyproject,
@@ -77,6 +75,10 @@ _UPDATER_STATUS_HEIGHTS = {
     "downloaded": 176,
 }
 _MACOS_TITLEBAR_HEIGHT = 28
+
+
+def _is_dev_session() -> bool:
+    return os.environ.get("PYWING_DEV") == "1"
 
 
 class _DownloadCancelled(Exception):
@@ -267,7 +269,7 @@ class UpdaterPlugin(Plugin):
         self.resolve_version(self._base_dir)
         self._load_prefs()
         self._load_icon_data_url()
-        if self._automatic_checks_enabled() and not is_dev_session():
+        if self._automatic_checks_enabled() and not _is_dev_session():
             self._schedule_auto_check(10.0)
         return True
 
@@ -416,7 +418,7 @@ class UpdaterPlugin(Plugin):
             "arch": self._arch,
             "public_key": self.public_key,
             "canInstall": self._can_install(),
-            "devBuild": is_dev_session(),
+            "devBuild": _is_dev_session(),
             "operation": self._last_operation,
         }
 
@@ -1042,7 +1044,7 @@ class UpdaterPlugin(Plugin):
         self._save_prefs(automatic_checks=value)
         if not value:
             self._cancel_timer()
-        elif not self._closed and not is_dev_session():
+        elif not self._closed and not _is_dev_session():
             self._schedule_auto_check(10.0)
         return self._set_status()
 
@@ -1066,7 +1068,7 @@ class UpdaterPlugin(Plugin):
             timer.start()
 
     def _auto_check_fire(self) -> None:
-        if self._closed or not self._automatic_checks_enabled() or is_dev_session():
+        if self._closed or not self._automatic_checks_enabled() or _is_dev_session():
             return
         snapshot = self.check(user_initiated=False)
         if snapshot.get("state") == "available" and self._can_install():

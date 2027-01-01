@@ -36,9 +36,8 @@ def counter_view(count: Signal[int]) -> NativeView:
 
 
 def test_app_accepts_native_content_without_frontend_url(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setenv("PYWING_DEV_URL", "http://127.0.0.1:5173")
     view = counter_view(Signal(0))
     app = App(content=view, base_dir=tmp_path)
     assert app.content is view

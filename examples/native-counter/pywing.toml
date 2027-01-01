@@ -5,9 +5,6 @@ entry = "src-pywing/main.py"
 title = "pywing flex counter"
 width = 640
 height = 360
-url = "about:blank"
 
 [build]
 output = "dist"
-frontend_dir = "src"
-frontend_dist = "src"

@@ -6,9 +6,6 @@ title = "Liquid Glass Settings"
 width = 740
 height = 680
 material = "glass"
-url = "about:blank"
 
 [build]
 output = "dist"
-frontend_dir = "src"
-frontend_dist = "src"

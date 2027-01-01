@@ -196,7 +196,6 @@ def _create_project(work_dir: Path) -> tuple[Path, Path]:
         'title = "Fastbuild Smoke"\n'
         "\n"
         "[build]\n"
-        'frontend_dist = "src"\n'
         'artifact_name = "smoke-fast"\n'
         'publisher = "Smoke Publisher"\n'
         'icon = "assets/App.ico"\n'
