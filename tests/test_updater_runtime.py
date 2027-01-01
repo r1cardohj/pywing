@@ -15,7 +15,6 @@ import pywing.plugins.updater as updater_mod
 from pywing.plugins.updater import (
     updater,
 )
-from pywing.protocol import UPDATER_WINDOW_URL, map_pywing_uri
 from pywing.update_manifest import (
     MANIFEST_SCHEMA_VERSION,
     UpdateManifestError,
@@ -99,7 +98,6 @@ def keypair():
 def env_ready(monkeypatch, tmp_path):
     monkeypatch.setenv("PYWING_UPDATER_DATA_DIR", str(tmp_path / "state"))
     monkeypatch.delenv("PYWING_DEV", raising=False)
-    monkeypatch.delenv("PYWING_DEV_URL", raising=False)
 
 
 def _make_plugin(keypair, base_url, version="1.0.0", **extra):
@@ -404,49 +402,27 @@ def test_inno_helper_powershell_script_encoding(tmp_path, keypair, monkeypatch):
     assert popen_spy.call_args.kwargs["close_fds"] is True
 
 
-def test_default_updater_window_route_and_security(tmp_path):
-    app_dist = tmp_path / "dist"
-    app_dist.mkdir()
-    index = map_pywing_uri(f"{UPDATER_WINDOW_URL}", app_dist)
-    assert index is not None and index.is_file()
-    assert "pywing" in str(index) and "assets" in str(index)
-    css = map_pywing_uri(UPDATER_WINDOW_URL.replace("index.html", "updater.css"), app_dist)
-    js = map_pywing_uri(UPDATER_WINDOW_URL.replace("index.html", "updater.js"), app_dist)
-    assert css and css.is_file() and js and js.is_file()
-    assert map_pywing_uri(UPDATER_WINDOW_URL.replace("/index.html", "/"), app_dist) == index or map_pywing_uri("pywing://localhost/__pywing_updater__/", app_dist) == index
-
-    # Traversal and unknown files inside reserved prefix are denied.
-    assert map_pywing_uri("pywing://localhost/__pywing_updater__/../bridge.js", app_dist) is None
-    assert map_pywing_uri("pywing://localhost/__pywing_updater__/%2e%2e/bridge.js", app_dist) is None
-    assert map_pywing_uri("pywing://localhost/__pywing_updater__/evil.js", app_dist) is None
-    assert map_pywing_uri(f"pywing://evil{UPDATER_WINDOW_URL.split('pywing://localhost', 1)[1]}", app_dist) is None
-    # Normal app routes still use app asset_root.
-    (app_dist / "app.js").write_text("1", encoding="utf-8")
-    assert map_pywing_uri("pywing://localhost/app.js", app_dist) == (app_dist / "app.js").resolve()
-
-    html = index.read_text(encoding="utf-8")
-    assert "Content-Security-Policy" in html
-    assert "script-src 'self'" in html and "connect-src 'none'" in html
-    assert "<script>" not in html  # no inline scripts
-    js_text = js.read_text(encoding="utf-8")
-    assert ".textContent" in js_text and "style.cssText" not in js_text
-    assert "eval(" not in js_text and "innerHTML" not in js_text
-
-
 def test_open_update_window_creates_focuses_reopens(keypair, monkeypatch):
     ctrl = MagicMock()
     ctrl.open.side_effect = [55, 66]
     ctrl.get_info.return_value = {"id": 55}
     install_window_controller(ctrl)
+    fake_native_ctrl = MagicMock()
+    fake_native_ctrl.native_view.return_value = MagicMock()
+    native_cls = MagicMock(return_value=fake_native_ctrl)
+    monkeypatch.setattr("pywing.plugins.updater_native.UpdaterNativeController", native_cls)
+    monkeypatch.setattr("pywing.plugins.updater.UpdaterPlugin._use_native_window", lambda self: True)
     try:
         plugin = _make_plugin(keypair, "https://example.com/feed")
-        monkeypatch.setattr(plugin, "_use_native_window", lambda: False)
         wid = plugin.open_window(auto_check=True)
         assert wid == 55
-        url = ctrl.open.call_args.kwargs["url"]
-        assert url.startswith(UPDATER_WINDOW_URL) and "autocheck=1" in url
-        assert ctrl.open.call_args.kwargs["width"] == 496
-        assert ctrl.open.call_args.kwargs["height"] == 187
+        kwargs = ctrl.open.call_args.kwargs
+        assert kwargs["label"] == "pywing-updater"
+        assert "url" not in kwargs
+        assert kwargs["width"] == 496
+        assert kwargs["height"] == 187
+        assert kwargs["content"] is fake_native_ctrl.native_view.return_value
+        fake_native_ctrl.start_boot.assert_called_with(auto_check=True)
 
         # Already open -> focus existing.
         assert plugin.open_window(auto_check=False) == 55

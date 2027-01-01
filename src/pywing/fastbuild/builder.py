@@ -239,7 +239,7 @@ def _slim_native_host_bundle(site_packages: Path, runtime_bundle: Path) -> None:
     # The host exe statically embeds the native engine and exports pn_host_*/pn_ui_*,
     # so the Python fallback DLL, old launcher and duplicate loader are unused.
     bin_dir = site_packages / "pywing" / "platforms" / "win" / "bin"
-    for name in ("pywing-launcher.exe", "pywing_native.dll", "WebView2Loader.dll"):
+    for name in ("pywing-launcher.exe", "pywing_native.dll"):
         target = bin_dir / name
         if target.is_file():
             target.unlink()
@@ -455,13 +455,6 @@ def build_fast(
             "Windows installers are only supported on Windows"
         )
     app_bundle = requested_format in {"app", "dmg", "zip"} and sys.platform == "darwin"
-    assets = project.frontend_dist
-    if not project.is_native_ui and not (assets / "index.html").is_file():
-        raise RuntimeError(
-            f"frontend assets not found: {assets / 'index.html'}. "
-            "Configure [build] frontend_dist in pywing.toml and build the "
-            "frontend first."
-        )
 
     try:
         entry_rel = project.entry.relative_to(project.root).as_posix()
@@ -552,7 +545,7 @@ def build_fast(
                 project.root,
                 app_dir,
                 ignore=project_ignore(
-                    project.root, project.output_dir, project.frontend_dist
+                    project.root, project.output_dir
                 ),
                 symlinks=False,
             )
@@ -670,8 +663,6 @@ def build_fast(
                         "pywing.host.context",
                         "pywing.host.menus",
                         "pywing.host.services",
-                        "pywing.host.webview_backend",
-                        "pywing.host.webview_runner",
                         "pywing.host.window_ops",
                         "pywing.plugins.automation",
                         "pywing.plugins.clipboard",
@@ -717,18 +708,6 @@ def build_fast(
                     windows_icon,
                 )
                 _slim_native_host_bundle(site_packages, bundle_root / "runtime")
-                loader_candidates = (
-                    host_exe.parent / "WebView2Loader.dll",
-                    Path(__file__).resolve().parent.parent
-                    / "platforms"
-                    / "win"
-                    / "bin"
-                    / "WebView2Loader.dll",
-                )
-                for loader_dll in loader_candidates:
-                    if loader_dll.is_file():
-                        shutil.copy2(loader_dll, staging / "WebView2Loader.dll")
-                        break
             else:
                 launcher_dest.chmod(
                     launcher_dest.stat().st_mode

@@ -71,9 +71,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch WebView2 native SDK
-        shell: pwsh
-        run: scripts/fetch_webview2_sdk.ps1
       - name: Build Windows native UI shim
         shell: cmd
         run: |
@@ -177,7 +174,6 @@ jobs:
               "pywing/platforms/mac/bin/pywing_native.dylib",
               "pywing/platforms/win/bin/pywing_host.exe",
               "pywing/platforms/win/bin/pywing_native.dll",
-              "pywing/platforms/win/bin/WebView2Loader.dll",
           }
           missing = sorted(required - names)
           if missing:
@@ -211,45 +207,3 @@ jobs:
   # Independent of Python launchers/wheel. Publishes packages/api version as-is
   # (may diverge from the pywing tag / PyPI version). Skips if that version is
   # already on the registry so Python-only tags stay green.
-  publish-npm:
-    runs-on: ubuntu-latest
-    environment:
-      name: npm
-      url: https://www.npmjs.com/package/@pywing/api
-    permissions:
-      id-token: write # npm Trusted Publishing (OIDC), no NPM_TOKEN
-      contents: read
-    defaults:
-      run:
-        working-directory: packages/api
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          # Trusted Publishing needs Node >= 22.14 and npm >= 11.5.1
-          node-version: "24"
-          registry-url: https://registry.npmjs.org
-      - name: Ensure npm supports Trusted Publishing
-        # Global install; working-directory from defaults is irrelevant here.
-        working-directory: .
-        run: npm install -g npm@latest
-      - name: Install and verify
-        run: |
-          python3 ../../scripts/check_release_versions.py
-          npm ci
-          npm test
-          npm run typecheck
-      - name: Publish @pywing/api
-        run: |
-          set -euo pipefail
-          version="$(node -p "require('./package.json').version")"
-          release_tag="latest"
-          if [[ "$version" == *-* ]]; then
-            release_tag="rc"
-          fi
-          if npm view "@pywing/api@${version}" version >/dev/null 2>&1; then
-            echo "Already published @pywing/api@${version} — skipping"
-            exit 0
-          fi
-          echo "Publishing @pywing/api@${version} with dist-tag ${release_tag}"
-          npm publish --access public --tag "$release_tag"

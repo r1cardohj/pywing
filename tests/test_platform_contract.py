@@ -7,13 +7,12 @@ into the public layer, or if window/event APIs leak native handle semantics.
 from __future__ import annotations
 
 import sys
-import types
 from pathlib import Path
 
 import pytest
 
 import pywing
-from pywing.events import EMITTER, EventEmitter
+from pywing.events import EventBus, emit, off, on
 from pywing.platforms import create_host
 from pywing.platforms.base import WindowController
 from pywing.window_api import (
@@ -24,13 +23,9 @@ from pywing.window_api import (
 
 PUBLIC_MODULES = [
     "app.py",
-    "async_runtime.py",
     "close_request.py",
-    "commands.py",
     "devprotocol.py",
     "events.py",
-    "frontend.py",
-    "ipc.py",
     "menu.py",
     "plugins/__init__.py",
     "plugins/base.py",
@@ -40,7 +35,7 @@ PUBLIC_MODULES = [
     "plugins/global_shortcut.py",
     "plugins/notifications.py",
     "plugins/single_instance.py",
-    "protocol.py",
+    "shell.py",
     "splash.py",
     "tray.py",
     "window.py",
@@ -50,11 +45,13 @@ PUBLIC_MODULES = [
 
 @pytest.fixture(autouse=True)
 def _reset_globals():
+    import pywing.events as events_mod
+
     reset_window_controller()
-    EMITTER.set_transport(None)
+    events_mod._BUS.clear()
     yield
     reset_window_controller()
-    EMITTER.set_transport(None)
+    events_mod._BUS.clear()
 
 
 def test_public_layer_has_no_os_specific_imports() -> None:
@@ -145,58 +142,47 @@ def test_unbound_controller_covers_window_surface() -> None:
         get_window().resolve_close("token", True)
 
 
-def test_emit_window_id_and_hwnd_alias() -> None:
-    sent: list[tuple[int | None, dict]] = []
-    emitter = EventEmitter()
-    emitter.set_transport(lambda target, message: sent.append((target, message)))
+def test_event_bus_contract() -> None:
+    bus = EventBus()
+    seen: list[object] = []
+    unsub = bus.on("tick", seen.append)
+    assert bus.emit("tick", {"i": 1}) == 1
+    unsub()
+    assert bus.emit("tick", {"i": 2}) == 0
+    assert seen == [{"i": 1}]
 
-    emitter.emit("tick", window=7)
-    emitter.emit("tick", hwnd=7)  # deprecated alias, same meaning
-    assert [target for target, _ in sent] == [7, 7]
-
-    with pytest.raises(ValueError, match="not conflicting"):
-        emitter.emit("tick", window=1, hwnd=2)
+    off("tick", lambda p: None)
+    off_unsub = on("tick", seen.append)
+    assert emit("tick", "global") == 1
+    off_unsub()
+    off("tick", seen.append)
+    assert emit("tick", "ignored") == 0
 
 
 def test_create_host_rejects_unsupported_platform(monkeypatch) -> None:
     from pywing import App
 
     monkeypatch.setattr(sys, "platform", "freebsd")
-    with pytest.raises(NotImplementedError, match="no backend"):
+    with pytest.raises(NotImplementedError, match="backend"):
         create_host(App())
 
 
-def test_create_host_selects_macos_lazily(monkeypatch) -> None:
+def test_create_host_selects_native_cpp_host_on_desktop(monkeypatch) -> None:
     from pywing import App
 
-    module = types.ModuleType("pywing.host.mac_host")
-
-    class FakeMacHost:
-        def __init__(self, app) -> None:
-            self.app = app
-
-    module.MacHost = FakeMacHost
-    monkeypatch.setitem(sys.modules, "pywing.host.mac_host", module)
-    monkeypatch.setattr(sys, "platform", "darwin")
-    app = App()
-    host = create_host(app)
-    assert isinstance(host, FakeMacHost)
-    assert host.app is app
+    monkeypatch.setattr("pywing.platforms._CppNativeHostAdapter.run", lambda self: None)
+    for platform_name in ("darwin", "win32"):
+        monkeypatch.setattr(sys, "platform", platform_name)
+        app = App()
+        host = create_host(app)
+        assert host.app is app
+        host.run()
 
 
-def test_create_host_selects_linux_lazily(monkeypatch) -> None:
+def test_create_host_rejects_linux_unsupported(monkeypatch) -> None:
     from pywing import App
+    from pywing.platforms.capabilities import NotSupportedError
 
-    module = types.ModuleType("pywing.platforms.linux.host")
-
-    class FakeLinuxHost:
-        def __init__(self, app) -> None:
-            self.app = app
-
-    module.LinuxHost = FakeLinuxHost
-    monkeypatch.setitem(sys.modules, "pywing.platforms.linux.host", module)
     monkeypatch.setattr(sys, "platform", "linux")
-    app = App()
-    host = create_host(app)
-    assert isinstance(host, FakeLinuxHost)
-    assert host.app is app
+    with pytest.raises(NotSupportedError, match="Linux is not supported"):
+        create_host(App())

@@ -1,1 +1,3 @@
-"""Linux backend using GTK 3 and WebKitGTK through PyGObject."""
+"""Linux platform placeholder — unsupported in native-only pywing."""
+
+SUPPORTED = False

@@ -7,9 +7,9 @@ Rules that keep the framework portable:
 - Public API deals in *window ids* (ints), never in native handle types.
   On Windows the id happens to be the HWND; on other platforms it will be
   whatever the backend assigns.
-- Optional platform capabilities (custom URL schemes, splash, background
-  color) are configured through platform-neutral option objects; a backend
-  may degrade gracefully instead of failing.
+- Optional platform capabilities (splash, background color, materials) are
+  configured through platform-neutral option objects; a backend may degrade
+  gracefully instead of failing.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from pywing.app import App
-    from pywing.content import Content
+    from pywing.ui.view import NativeView
 
 # A window reference accepted by every operation: None targets the primary
 # window, an int is a window id and a str is a window label.
@@ -57,7 +57,7 @@ class WindowController(ABC):
 
     @abstractmethod
     def set_close_interception(self, enabled: bool, *, window: WindowRef = None) -> None:
-        """Enable or disable frontend close-request interception for a window."""
+        """Enable or disable native close-request interception for a window."""
 
     @abstractmethod
     def resolve_close(
@@ -81,7 +81,6 @@ class WindowController(ABC):
         title: str = "pywing",
         width: int = 720,
         height: int = 480,
-        url: str | None = None,
         debug: bool | None = None,
         x: int | None = None,
         y: int | None = None,
@@ -95,7 +94,7 @@ class WindowController(ABC):
         fullscreen: bool = False,
         theme: str = "system",
         icon: str | Path | None = None,
-        content: Content | None = None,
+        content: NativeView | None = None,
     ) -> int:
         """Open an additional window, returning its window id."""
 
@@ -274,14 +273,10 @@ class WindowController(ABC):
         """All connected monitors."""
 
     @abstractmethod
-    def execute_js(self, script: str, *, window: WindowRef = None) -> None:
-        """Evaluate JavaScript in a window's webview on the UI thread (no return value)."""
-
-    @abstractmethod
     def screenshot(self, path: str | Path, *, window: WindowRef = None) -> str:
-        """Capture a window's webview to a PNG file and return its path.
+        """Capture a native window to a PNG file and return its path.
 
-        Raises NotSupportedError on platforms without webview capture support.
+        Raises NotSupportedError on platforms without native capture support.
         """
 
 
@@ -331,7 +326,6 @@ _UNBOUND_METHODS = [
     "current_monitor",
     "primary_monitor",
     "available_monitors",
-    "execute_js",
     "screenshot",
 ]
 

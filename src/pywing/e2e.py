@@ -49,22 +49,8 @@ def _window_arg(value: str | int | None) -> str | int | None:
     return value
 
 
-def _is_loopback_http_url(url: str) -> bool:
-    from urllib.parse import urlsplit
-
-    try:
-        parts = urlsplit(url)
-    except ValueError:
-        return False
-    return parts.scheme in {"http", "https"} and parts.hostname in {
-        "127.0.0.1",
-        "localhost",
-        "::1",
-    }
-
-
 class E2ESession:
-    """A running WebView or Native UI app driven through AutomationPlugin.
+    """A running native pywing app driven through AutomationPlugin.
 
     Construct via :func:`launch` and use as a context manager (starts in
     ``__enter__`` and closes the app in ``__exit__``), or call ``start()`` /
@@ -80,7 +66,6 @@ class E2ESession:
         python: str | Path | None = None,
         args: Sequence[str] | None = None,
         cwd: str | Path | None = None,
-        url: str | None = None,
         window: int | str | None = None,
         env: Mapping[str, str] | None = None,
         session: str = "e2e",
@@ -102,7 +87,6 @@ class E2ESession:
         self._python = str(python) if python is not None else sys.executable
         self._args = list(args or ())
         self._cwd = Path(cwd).resolve() if cwd is not None else None
-        self._url = url
         self._default_window: int | str | None = _window_arg(window)
         self._env = dict(env or {})
         self._session_name = session
@@ -169,11 +153,6 @@ class E2ESession:
     def start(self) -> E2ESession:
         if self._started:
             return self
-        if self._url is not None and not _is_loopback_http_url(self._url):
-            raise ValueError(
-                f"launch(url=...) only accepts loopback http(s) URLs (e.g. http://127.0.0.1:5173), got {self._url!r}"
-            )
-
         if self._executable is not None:
             if not self._executable.is_file():
                 raise FileNotFoundError(f"executable not found: {self._executable}")
@@ -223,8 +202,6 @@ class E2ESession:
         child_env["PYWING_AUTOMATION_HOME"] = str(runtime_dir)
         child_env.setdefault("PYTHONUNBUFFERED", "1")
         child_env.setdefault("PYTHONIOENCODING", "utf-8")
-        if self._url is not None:
-            child_env["PYWING_DEV_URL"] = self._url
 
         popen_kwargs: dict[str, Any] = {
             "cwd": str(workdir),
@@ -450,48 +427,6 @@ class E2ESession:
         )
         return str(result.get("value") or "")
 
-    def eval(
-        self, expr: str, *, window: int | str | None = None, timeout: float | None = None
-    ) -> Any:
-        result = self._call(
-            "eval",
-            {"expr": str(expr), "window": _window_arg(window), "settle": False},
-            timeout=timeout,
-        )
-        return result.get("result")
-
-    def wait_until(
-        self,
-        expr: str,
-        *,
-        timeout: float = 10.0,
-        poll: float = 0.2,
-        window: int | str | None = None,
-    ) -> Any:
-        deadline = time.monotonic() + float(timeout)
-        last_value: Any = None
-        while True:
-            remaining = deadline - time.monotonic()
-            attempt_timeout = max(1.0, min(4.0, remaining))
-            try:
-                last_value = self.eval(expr, window=window, timeout=attempt_timeout)
-            except AutomationClientError as exc:
-                # A script can land in a pre-navigation context and get wiped;
-                # treat transport/script timeouts as retryable until deadline.
-                if time.monotonic() >= deadline:
-                    raise E2ETimeoutError(
-                        f"wait_until({expr!r}) timed out after {timeout}s ({exc})"
-                    ) from exc
-                time.sleep(min(float(poll), 0.5))
-                continue
-            if last_value:
-                return last_value
-            if time.monotonic() >= deadline:
-                raise E2ETimeoutError(
-                    f"wait_until({expr!r}) timed out after {timeout}s (last value: {last_value!r})"
-                )
-            time.sleep(min(float(poll), 0.5))
-
     def wait_for(
         self,
         selector: str,
@@ -658,8 +593,7 @@ def launch(
 
     Pass exactly one of ``target`` (Python entry script like
     ``"src-pywing/main.py"``, app directory, or ``pywing.toml``) or ``executable``
-    (a built binary, e.g. a fastbuild ``dir`` bundle executable). Pass ``url``
-    to point at a running loopback dev server (sets ``PYWING_DEV_URL``).
+    (a built binary, e.g. a fastbuild ``dir`` bundle executable).
 
     With ``manage_process=True`` (default), closing the session terminates the
     app if it is still running and removes temp discovery/log files. With
@@ -669,12 +603,10 @@ def launch(
 
     Returns an :class:`E2ESession` for use as ``with launch(...) as app:``.
 
-    Native UI projects work through the same session methods: ``fill``,
-    ``click``, ``press``, ``key``, ``type_text``, ``text``, ``snapshot``,
-    ``wait_for``, ``windows`` and ``screenshot``. Native selectors can be refs,
-    ``role=...``, ``text=...`` or label text. ``eval`` and ``wait_until`` remain
-    WebView-only because they evaluate JavaScript. Native projects should set
-    ``[app] ui = "native"`` so Vite and frontend assets are not required.
+    Drive native widgets through ``fill``, ``click``, ``press``, ``key``,
+    ``type_text``, ``text``, ``snapshot``, ``wait_for``, ``windows`` and
+    ``screenshot``. Native selectors can be refs, ``role=...``, ``text=...`` or
+    visible label text.
     """
     return E2ESession(
         target,
@@ -683,7 +615,6 @@ def launch(
         python=python,
         args=args,
         cwd=cwd,
-        url=url,
         window=window,
         env=env,
         session=session,

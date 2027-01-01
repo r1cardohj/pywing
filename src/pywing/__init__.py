@@ -1,21 +1,17 @@
-"""pywing: lightweight Python desktop apps with web or native UI."""
+"""pywing: lightweight native desktop apps in Python."""
 
 from importlib import import_module
 
 from pywing.startup_trace import trace as _trace
 
-__version__ = "0.1.7"
+__version__ = "0.2.0"
 
 _EXPORTS = {
     "App": ("pywing.app", "App"),
     "Binding": ("pywing.ui", "Binding"),
     "Button": ("pywing.ui", "Button"),
-    "CancellationToken": ("pywing.command_context", "CancellationToken"),
-    "Column": ("pywing.ui", "Column"),
-    "CommandCancelledError": ("pywing.command_context", "CommandCancelledError"),
-    "CommandContext": ("pywing.command_context", "CommandContext"),
-    "Content": ("pywing.content", "Content"),
-    "Element": ("pywing.ui", "Element"),
+        "Column": ("pywing.ui", "Column"),
+            "Element": ("pywing.ui", "Element"),
     "Icon": ("pywing.ui", "Icon"),
     "For": ("pywing.ui", "For"),
     "Menu": ("pywing.menu", "Menu"),
@@ -31,20 +27,14 @@ _EXPORTS = {
     "TextInput": ("pywing.ui", "TextInput"),
     "Theme": ("pywing.ui", "Theme"),
     "TrayOptions": ("pywing.tray", "TrayOptions"),
-    "TypedEvent": ("pywing.typed_events", "TypedEvent"),
-    "VirtualList": ("pywing.ui", "VirtualList"),
-    "WebView": ("pywing.content", "WebView"),
+        "VirtualList": ("pywing.ui", "VirtualList"),
     "WindowNotFoundError": ("pywing.window", "WindowNotFoundError"),
     "WindowOptions": ("pywing.window", "WindowOptions"),
-    "command": ("pywing.commands", "command"),
-    "current_command_ctx": ("pywing.command_context", "current_command_ctx"),
-    "emit": ("pywing.events", "emit"),
+            "emit": ("pywing.events", "emit"),
+    "on": ("pywing.events", "on"),
     "get_window": ("pywing.window_api", "get_window"),
-    "middleware": ("pywing.commands", "middleware"),
-    "resources_path": ("pywing.project", "resources_path"),
-    "schema": ("pywing.schema", "schema"),
-    "typed_event": ("pywing.typed_events", "typed_event"),
-}
+        "resources_path": ("pywing.project", "resources_path"),
+        }
 
 __all__ = [*sorted(_EXPORTS), "__version__"]
 

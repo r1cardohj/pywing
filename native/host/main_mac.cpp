@@ -579,11 +579,6 @@ void python_worker_main(WorkerArgs* raw_args) {
   g_worker_done.store(true);
 }
 
-void write_text_file(const std::string& path, const std::string& content) {
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  out << content;
-}
-
 bool valid_png_file(const std::string& path, unsigned long long* size_out) {
   std::ifstream in(path, std::ios::binary);
   if (!in) return false;
@@ -596,43 +591,6 @@ bool valid_png_file(const std::string& path, unsigned long long* size_out) {
   unsigned long long size = static_cast<unsigned long long>(in.tellg());
   if (size_out) *size_out = size;
   return size > 100;
-}
-
-void pump_smoke_events(PnHost* host, const std::string& html_dir,
-                       std::atomic<int>& bridge_msgs) {
-  PnHostWebEventBatch* batch = nullptr;
-  size_t n = pn_host_webview_take_events(host, &batch);
-  if (n == 0 || !batch) return;
-  for (size_t i = 0; i < batch->count; ++i) {
-    const PnHostWebEvent& ev = batch->events[i];
-    std::string text = ev.text ? ev.text : "";
-    if (ev.type == PN_HOST_WEB_NAVIGATION_STARTING && ev.request_id != 0) {
-      pn_host_webview_complete_navigation(host, ev.request_id, 1);
-    } else if (ev.type == PN_HOST_WEB_RESOURCE_REQUESTED && ev.request_id != 0) {
-      std::string path = html_dir + (text.find("second") != std::string::npos
-                                        ? "/smoke-second.html"
-                                        : "/smoke-first.html");
-      pn_host_webview_complete_resource(
-          host, ev.request_id, 200,
-          "Content-Type: text/html; charset=utf-8\n"
-          "Access-Control-Allow-Origin: pywing://localhost\n"
-          "Cache-Control: no-cache",
-          path.c_str());
-    } else if (ev.type == PN_HOST_WEB_MESSAGE) {
-      if (text.find("bridge-ok") != std::string::npos) ++bridge_msgs;
-    }
-  }
-  pn_host_webview_release_events(host, batch);
-}
-
-void pump_smoke_for(PnHost* host, const std::string& html_dir,
-                    std::atomic<int>& bridge_msgs, int duration_ms) {
-  auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(duration_ms);
-  while (std::chrono::steady_clock::now() < deadline && !pn_host_should_quit(host)) {
-    pump_smoke_events(host, html_dir, bridge_msgs);
-    std::this_thread::sleep_for(std::chrono::milliseconds(15));
-  }
-  pump_smoke_events(host, html_dir, bridge_msgs);
 }
 
 int run_sync_smoke(PnHost* host) {
@@ -690,81 +648,6 @@ int run_sync_smoke(PnHost* host) {
   return ok ? 0 : 1;
 }
 
-int run_webview_smoke(PnHost* host) {
-  std::string html_dir = get_env("TMPDIR");
-  if (html_dir.empty()) html_dir = "/tmp";
-  html_dir = trim_right_slashes(html_dir) + "/pywing-webview-smoke";
-  mkdir(html_dir.c_str(), 0755);
-  write_text_file(
-      html_dir + "/smoke-first.html",
-      "<!doctype html><html><body style=\"margin:0;background:#2563eb;color:white;"
-      "font-family:sans-serif\"><h1 style=\"padding:40px\">pywing webview "
-      "smoke</h1><script>window.webkit.messageHandlers.pywing.postMessage(window.__pywingSmokeBridge "
-      "? 'bridge-ok' : 'bridge-missing');</script></body></html>");
-  write_text_file(
-      html_dir + "/smoke-second.html",
-      "<!doctype html><html><body style=\"margin:0;background:#16a34a;color:white;"
-      "font-family:sans-serif\"><h1 style=\"padding:40px\">navigated "
-      "ok</h1><script>window.webkit.messageHandlers.pywing.postMessage('bridge-ok-2');</script></body>"
-      "</html>");
-
-  std::atomic<int> bridge_msgs{0};
-  auto started = std::chrono::steady_clock::now();
-  PnStatus create_st = pn_host_webview_create(
-      host, "pywing://localhost/first.html", 1, 1,
-      "window.__pywingSmokeBridge = true;", "pywing", "pywing://localhost", 0);
-  if (create_st != PN_OK) {
-    std::fprintf(stderr, "WEBVIEW_SMOKE_FAIL create st=%d\n", create_st);
-    pn_host_post_quit(host);
-    return 1;
-  }
-
-  bool navigated = false;
-  std::string uri_str;
-  while (std::chrono::duration_cast<std::chrono::milliseconds>(
-             std::chrono::steady_clock::now() - started).count() < 5000) {
-    pump_smoke_for(host, html_dir, bridge_msgs, 100);
-    if (!navigated && bridge_msgs.load() >= 1 &&
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - started).count() >= 800) {
-      pn_host_webview_navigate(host, "pywing://localhost/second.html");
-      navigated = true;
-    }
-    if (bridge_msgs.load() >= 2) break;
-  }
-  for (int i = 0; i < 20; ++i) {
-    pump_smoke_for(host, html_dir, bridge_msgs, 50);
-    const char* uri = nullptr;
-    if (pn_host_webview_document_uri(host, &uri) == PN_OK && uri) {
-      uri_str = uri;
-      pn_host_free_string(host, uri);
-    }
-    if (uri_str == "pywing://localhost/second.html" && bridge_msgs.load() >= 2) break;
-  }
-
-  std::string png_path = html_dir + "/webview-smoke.png";
-  std::remove(png_path.c_str());
-  PnStatus cap_st = pn_host_webview_capture_preview(host, png_path.c_str());
-  unsigned long long png_bytes = 0;
-  for (int i = 0; i < 30; ++i) {
-    pump_smoke_for(host, html_dir, bridge_msgs, 50);
-    if (valid_png_file(png_path, &png_bytes)) break;
-  }
-
-  bool ok = create_st == PN_OK && cap_st == PN_OK && png_bytes > 0 &&
-            uri_str == "pywing://localhost/second.html" && bridge_msgs.load() >= 2;
-  if (ok) {
-    std::fprintf(stderr, "WEBVIEW_SMOKE_OK %llu bridge_msgs=%d\n",
-                 png_bytes, bridge_msgs.load());
-  } else {
-    std::fprintf(stderr, "WEBVIEW_SMOKE_FAIL cap=%d bytes=%llu uri=%s bridge_msgs=%d\n",
-                 cap_st, png_bytes, uri_str.c_str(), bridge_msgs.load());
-  }
-  std::fflush(stderr);
-  pn_host_post_quit(host);
-  return ok ? 0 : 1;
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -772,7 +655,6 @@ int main(int argc, char** argv) {
   bool force_demo = false;
   bool smoke_flag = false;
   bool sync_smoke = false;
-  bool webview_smoke = false;
   std::string python_home_arg;
   std::string project_path;
   std::vector<std::string> app_args;
@@ -792,8 +674,6 @@ int main(int argc, char** argv) {
       force_demo = true;
     } else if (arg == "--sync-smoke") {
       sync_smoke = true;
-    } else if (arg == "--webview-smoke") {
-      webview_smoke = true;
     } else {
       app_args.push_back(arg);
     }
@@ -807,7 +687,7 @@ int main(int argc, char** argv) {
       : "";
 
   bool packaged_app = false;
-  if (project_path.empty() && !force_demo && !sync_smoke && !webview_smoke) {
+  if (project_path.empty() && !force_demo && !sync_smoke) {
     if (!resources_dir.empty() && directory_exists(resources_dir + "/app")) {
       project_path = resources_dir + "/app";
       packaged_app = file_exists(resources_dir + "/bootstrap.py") ||
@@ -826,7 +706,7 @@ int main(int argc, char** argv) {
     }
   }
 
-  bool app_mode = !project_path.empty() && !force_demo && !webview_smoke && !sync_smoke;
+  bool app_mode = !project_path.empty() && !force_demo && !sync_smoke;
   if (app_mode) {
     set_env("PYWING_PROJECT_ROOT", project_path);
     if (packaged_app) {
@@ -850,10 +730,6 @@ int main(int argc, char** argv) {
   if (sync_smoke) {
     smoke_thread = std::thread([host, &smoke_rc]() {
       smoke_rc.store(run_sync_smoke(host));
-    });
-  } else if (webview_smoke) {
-    smoke_thread = std::thread([host, &smoke_rc]() {
-      smoke_rc.store(run_webview_smoke(host));
     });
   } else {
     PythonRuntime runtime;
@@ -905,7 +781,7 @@ int main(int argc, char** argv) {
 
   int rc = pn_host_run_loop(host);
   g_worker_stop.store(1);
-  if (!pn_host_app_quitting() && !sync_smoke && !webview_smoke) {
+  if (!pn_host_app_quitting() && !sync_smoke) {
     // Ensure worker loop observes stop if run loop ended by user closing window.
     pn_host_post_quit(host);
   }

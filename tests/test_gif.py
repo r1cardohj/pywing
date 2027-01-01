@@ -253,7 +253,7 @@ def test_rejects_an_animation_that_is_too_large(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_decodes_the_example_splash() -> None:
-    path = Path(__file__).resolve().parents[1] / "examples" / "hello" / "public" / "splash.gif"
+    path = Path(__file__).resolve().parent / "assets" / "splash.gif"
     gif = decode_gif(path.read_bytes())
     assert (gif.width, gif.height) == (96, 96)
     assert len(gif.frames) == 10

@@ -17,21 +17,13 @@ def test_native_ui_config_skips_frontend_requirements(tmp_path: Path) -> None:
     project = load_project(tmp_path, require_entry=False)
     assert project.is_native_ui
     assert project.ui == "native"
-    assert not project.uses_dev_server
-    assert project.assets_ready
-    assert project.url == "about:blank"
-
-    checks = _build_checks(project, _fastbuild_check())
-    frontend = next(item for item in checks if item.id == "build-frontend")
-    assert frontend.status == "ok"
-    assert "not required" in frontend.detail
+    assert not hasattr(project, "security")
 
 
 def test_native_examples_are_marked_native_ui() -> None:
     for name in ("native-counter", "native-greeting", "native-gallery", "native-showcase"):
         project = load_project(Path("examples") / name)
         assert project.is_native_ui
-        assert not project.uses_dev_server
 
 
 def test_ui_mode_rejects_unknown_value(tmp_path: Path) -> None:
@@ -121,9 +113,8 @@ def test_mac_host_import_has_no_pyobjc_dependency() -> None:
 
     code = (
         "import sys; "
-        "from pywing.host.mac_host import MacHost; "
-        "from pywing.host import webview_runner, mac_services; "
-        "assert MacHost is not None; "
+        "from pywing.host import app_runner, mac_services; "
+        "assert app_runner is not None and mac_services is not None; "
         "bad = [m for m in sys.modules if m in {'objc', 'AppKit', 'Foundation', 'WebKit'} "
         "or m.startswith('pyobjc')]; "
         "assert not bad, bad"

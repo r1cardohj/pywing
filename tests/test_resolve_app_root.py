@@ -26,7 +26,7 @@ def test_resolve_explicit_static_layout(tmp_path: Path) -> None:
     src.mkdir()
     (src / "index.html").write_text("<html></html>", encoding="utf-8")
     (tmp_path / "pywing.toml").write_text(
-        '[build]\nfrontend_dist = "src"\n', encoding="utf-8"
+        '[app]\nname = "static"\n', encoding="utf-8"
     )
     nested = tmp_path / "pkg"
     nested.mkdir()

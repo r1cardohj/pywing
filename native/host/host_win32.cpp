@@ -78,51 +78,10 @@ bool set_window_accent_policy(HWND hwnd, DWORD state, DWORD gradient_color_abgr)
 }
 }  // namespace
 
-/* Exports from native/pywing_native.cpp linked into this binary. PnWebView is
- * opaque here; handles are held as void*. */
 extern "C" {
 void __cdecl pn_ui_internal_set_transparent_background(PnUiContext* context,
                                                        int enabled);
 void __cdecl pn_ui_internal_mark_full_damage(PnUiContext* context);
-void __cdecl pn_ui_internal_set_composition_attached(PnUiContext* context,
-                                                    int attached);
-HRESULT __cdecl pn_env_create(const wchar_t* user_data, const wchar_t* scheme,
-                              const wchar_t** origins, int origin_count);
-void __cdecl pn_env_destroy(void);
-HRESULT __cdecl pn_webview_create(void* hwnd, void** out);
-HRESULT __cdecl pn_settings(void* view, int devtools, int context_menus);
-HRESULT __cdecl pn_set_browser_accelerator_keys(void* view, int enabled);
-void __cdecl pn_on_web_message(void* view,
-                               void(__cdecl* handler)(void*, const char*, const char*),
-                               void* user);
-void __cdecl pn_on_navigation_starting(void* view,
-                                       int(__cdecl* handler)(void*, const char*),
-                                       void* user);
-void __cdecl pn_on_new_window(void* view,
-                              void(__cdecl* handler)(void*, const char*),
-                              void* user);
-const wchar_t* __cdecl pn_document_uri(void* view);
-void __cdecl pn_on_navigation_completed(void* view,
-                                        void(__cdecl* handler)(void*));
-void __cdecl pn_on_resource_requested(void* view,
-                                      void(__cdecl* handler)(void*, void*));
-HRESULT __cdecl pn_add_resource_filter(void* view, const wchar_t* filter);
-const wchar_t* __cdecl pn_resource_uri(void* args);
-HRESULT __cdecl pn_respond_file(void* args, const wchar_t* path, int status,
-                                const wchar_t* headers);
-HRESULT __cdecl pn_respond_status(void* args, int status,
-                                  const wchar_t* reason);
-HRESULT __cdecl pn_add_init_script(void* view, const wchar_t* js);
-HRESULT __cdecl pn_execute_script(void* view, const wchar_t* js);
-HRESULT __cdecl pn_capture_preview(void* view, const wchar_t* path);
-HRESULT __cdecl pn_navigate(void* view, const wchar_t* url);
-HRESULT __cdecl pn_reload(void* view);
-HRESULT __cdecl pn_post_message(void* view, const wchar_t* json);
-HRESULT __cdecl pn_set_bounds(void* view, int width, int height);
-HRESULT __cdecl pn_set_background(void* view, int r, int g, int b);
-HRESULT __cdecl pn_set_visible(void* view, int visible);
-HRESULT __cdecl pn_set_background_mode(void* view, int background);
-void __cdecl pn_destroy(void* view);
 }
 
 namespace {
@@ -352,18 +311,6 @@ enum class SyncOp {
   SetTheme,
   CapturePng,
   SetMaterial,
-  WebViewCreate,
-  WebViewNavigate,
-  WebViewReload,
-  WebViewExecuteScript,
-  WebViewPostMessage,
-  WebViewDocumentUri,
-  WebViewCapturePreview,
-  WebViewClose,
-  WebViewSetBackgroundMode,
-  WebViewSetVisible,
-  WebViewSetBackground,
-  WebViewBrowserAccel,
   CreateChildWindow,
   MenuPopup,
   MenuBarSet,
@@ -425,26 +372,11 @@ struct OwnedWebEvent {
   uint64_t request_id = 0;
 };
 
-struct WebEventBatchStorage {
-  PnHostWebEventBatch pub{};
-  std::vector<PnHostWebEvent> events;
-  std::vector<std::string> texts;
-  std::vector<std::string> sources;
-};
-
-struct WebReply {
-  bool done = false;
-  int allow = 1;
-  int status = 0;
-  std::string headers;
-  std::string file_path;
-};
-
 void drain_apply_and_theme(PnHost* host);
 void execute_sync_request(PnHost* host, SyncRequest& req);
 void drain_sync_requests(PnHost* host);
 void drain_input_queue(PnHost* host);
-void execute_web_sync_op(PnHost* host, struct SyncRequest& req);
+void execute_service_sync_op(PnHost* host, struct SyncRequest& req);
 PnHost* create_window_on_ui(const char* title_utf8, int width_px,
                             int height_px, float scale, bool is_primary);
 
@@ -463,7 +395,6 @@ struct PnHost {
   bool tracking_mouse = false;
   bool composing = false;
   bool smoke = false;
-  bool webview_smoke = false;
   bool ole_initialized = false;
   uint64_t click_events = 0;
   std::string smoke_png_path;
@@ -487,14 +418,8 @@ struct PnHost {
   bool auto_free_on_destroy = false;
   bool registered_live = false;
   std::atomic<bool> close_interception{false};
-  void* webview = nullptr;
-  bool webview_background = false;
   std::string window_material;
   int material_redraw_ticks = 0;
-  std::mutex web_wait_mutex;
-  std::condition_variable web_wait_cv;
-  uint64_t next_web_request_id = 1;
-  std::unordered_map<uint64_t, WebReply> web_waiters;
 
   bool tray_added = false;
   HICON tray_icon = nullptr;
@@ -569,7 +494,7 @@ void record_host_error(PnHost* host, PnStatus status, const std::string& message
 }
 
 void do_frame(PnHost* host) {
-  if (!host->ctx || host->webview) return;
+  if (!host->ctx) return;
   uint64_t frame_start_ns = now_ns();
   host->next_frame_at_ns = 0;
   PnUiFrameResult result{};
@@ -612,7 +537,7 @@ PnStatus apply_window_material_impl(PnHost* host, std::string material) {
     set_window_accent_policy(host->hwnd, kAccentDisabled, 0);
     set_system_backdrop_type(host->hwnd, kBackdropNone);
     host->window_material.clear();
-    if (host->ctx && !host->webview) {
+    if (host->ctx) {
       pn_ui_internal_set_transparent_background(host->ctx, 0);
       pn_ui_request_redraw(host->ctx);
       host->material_redraw_ticks = 0;
@@ -622,7 +547,7 @@ PnStatus apply_window_material_impl(PnHost* host, std::string material) {
     return PN_OK;
   }
 
-  if (host->ctx && !host->webview) {
+  if (host->ctx) {
     pn_ui_internal_set_transparent_background(host->ctx, 1);
   }
 
@@ -647,7 +572,7 @@ PnStatus apply_window_material_impl(PnHost* host, std::string material) {
 
   host->window_material = normalized;
   DwmFlush();
-  if (host->ctx && !host->webview) {
+  if (host->ctx) {
     pn_ui_request_redraw(host->ctx);
     // Present fresh full frames over ~250ms so a frame rendered before DWM
     // finishes applying the new backdrop never stays frozen on screen.
@@ -850,18 +775,6 @@ void execute_sync_request(PnHost* host, SyncRequest& req) {
     case SyncOp::SetMaterial:
       req.status = apply_window_material_impl(host, req.s1);
       break;
-    case SyncOp::WebViewCreate:
-    case SyncOp::WebViewNavigate:
-    case SyncOp::WebViewReload:
-    case SyncOp::WebViewExecuteScript:
-    case SyncOp::WebViewPostMessage:
-    case SyncOp::WebViewDocumentUri:
-    case SyncOp::WebViewCapturePreview:
-    case SyncOp::WebViewClose:
-    case SyncOp::WebViewSetBackgroundMode:
-    case SyncOp::WebViewSetVisible:
-    case SyncOp::WebViewSetBackground:
-    case SyncOp::WebViewBrowserAccel:
     case SyncOp::CreateChildWindow:
     case SyncOp::MenuPopup:
     case SyncOp::MenuBarSet:
@@ -874,7 +787,7 @@ void execute_sync_request(PnHost* host, SyncRequest& req) {
     case SyncOp::SplashStop:
     case SyncOp::ClipboardGet:
     case SyncOp::ClipboardSet:
-      execute_web_sync_op(host, req);
+      execute_service_sync_op(host, req);
       break;
   }
 }
@@ -953,16 +866,11 @@ bool run_sync_request(PnHost* host, const std::shared_ptr<SyncRequest>& req) {
 }
 
 // ---------------------------------------------------------------------------
-// WebView2 host integration and window services (UI thread unless noted).
+// Window services (UI thread unless noted).
 // ---------------------------------------------------------------------------
-
-std::mutex g_web_lifecycle_mutex;
-int g_host_webview_count = 0;
-bool g_host_env_ready = false;
 
 std::mutex g_web_event_mutex;
 std::deque<OwnedWebEvent> g_web_event_queue;
-std::unique_ptr<WebEventBatchStorage> g_web_out_batch;
 std::mutex g_live_mutex;
 std::vector<PnHost*> g_live_hosts;
 std::atomic<bool> g_app_quit{false};
@@ -974,25 +882,6 @@ void push_web_event(PnHost* host, OwnedWebEvent ev) {
     std::lock_guard<std::mutex> lock(g_web_event_mutex);
     g_web_event_queue.push_back(std::move(ev));
   }
-}
-
-PnStatus hresult_to_status(HRESULT hr) {
-  return FAILED(hr) ? static_cast<PnStatus>(hr) : PN_OK;
-}
-
-void update_webview_bounds(PnHost* host) {
-  if (!host || !host->webview || !host->hwnd) return;
-  RECT rc{};
-  GetClientRect(host->hwnd, &rc);
-  int w = rc.right - rc.left;
-  int h = rc.bottom - rc.top;
-  if (w < 0) w = 0;
-  if (h < 0) h = 0;
-  pn_set_bounds(host->webview, w, h);
-}
-
-void* webview_handle(PnHost* host) {
-  return host ? host->webview : nullptr;
 }
 
 // --- Minimal JSON parser for menu item definitions ---
@@ -1218,307 +1107,6 @@ HMENU build_menu_from_array(const JsonVal& arr, int depth) {
     AppendMenuW(menu, flags, id, text.c_str());
   }
   return menu;
-}
-
-// --- WebView callbacks (all invoked by shim on the UI thread) ---
-
-int web_navigation_start_sync(PnHost* host, void* hwnd, const char* uri,
-                              int default_allow, int timeout_ms) {
-  int fallback = default_allow ? 1 : 0;
-  if (!host || host->quitting.load()) return fallback;
-  uint64_t id = 0;
-  {
-    std::lock_guard<std::mutex> lock(host->web_wait_mutex);
-    id = host->next_web_request_id++;
-    if (id == 0) id = host->next_web_request_id++;
-    WebReply reply;
-    reply.allow = fallback;
-    host->web_waiters[id] = reply;
-  }
-  OwnedWebEvent ev;
-  ev.type = PN_HOST_WEB_NAVIGATION_STARTING;
-  ev.window = hwnd ? hwnd : host->hwnd;
-  ev.text = uri ? uri : "";
-  ev.source = uri ? uri : "";
-  ev.request_id = id;
-  push_web_event(host, std::move(ev));
-
-  std::unique_lock<std::mutex> lock(host->web_wait_mutex);
-  bool woke = host->web_wait_cv.wait_for(
-      lock, std::chrono::milliseconds(timeout_ms), [&] {
-        if (host->quitting.load()) return true;
-        auto it = host->web_waiters.find(id);
-        return it != host->web_waiters.end() && it->second.done;
-      });
-  int allow = fallback;
-  auto it = host->web_waiters.find(id);
-  if (woke && !host->quitting.load() && it != host->web_waiters.end() &&
-      it->second.done) {
-    allow = it->second.allow ? 1 : 0;
-  }
-  host->web_waiters.erase(id);
-  return allow;
-}
-
-void apply_resource_reply(PnHost* host, void* args, int status,
-                          const std::string& headers,
-                          const std::string& file_path, bool worker_done) {
-  if (!args) return;
-  if (!worker_done) {
-    if (status > 0) {
-      if (!file_path.empty()) {
-        HRESULT hr = pn_respond_file(args, utf8_to_wide(file_path.c_str()).c_str(),
-                                     status, utf8_to_wide(headers.c_str()).c_str());
-        if (SUCCEEDED(hr)) return;
-      }
-      pn_respond_status(args, status, status == 404 ? L"Not Found" : L"Error");
-    } else {
-      pn_respond_status(args, 500, L"Error");
-    }
-    return;
-  }
-  if (!file_path.empty()) {
-    int st = status > 0 ? status : 200;
-    std::string hdrs = headers;
-    if (hdrs.empty()) hdrs = "Access-Control-Allow-Origin: *\nCache-Control: no-cache";
-    HRESULT hr = pn_respond_file(args, utf8_to_wide(file_path.c_str()).c_str(), st,
-                                 utf8_to_wide(hdrs.c_str()).c_str());
-    if (FAILED(hr)) {
-      pn_respond_status(args, 500, L"Error");
-    }
-    return;
-  }
-  if (status > 0) {
-    pn_respond_status(args, status, status == 200 ? L"OK" :
-                                     (status == 404 ? L"Not Found" : L"OK"));
-  }
-  // status == 0: leave response unset so WebView2 handles the request normally.
-}
-
-void web_resource_request_sync(PnHost* host, void* args, int fallback_status,
-                               const char* fallback_headers,
-                               const char* fallback_file, int timeout_ms) {
-  if (!host || !args) return;
-  if (host->quitting.load()) {
-    pn_respond_status(args, 500, L"Error");
-    return;
-  }
-  const wchar_t* uri_w = pn_resource_uri(args);
-  std::string uri = wide_to_utf8(uri_w, uri_w ? wcslen(uri_w) : 0);
-
-  uint64_t id = 0;
-  {
-    std::lock_guard<std::mutex> lock(host->web_wait_mutex);
-    id = host->next_web_request_id++;
-    if (id == 0) id = host->next_web_request_id++;
-    host->web_waiters[id] = WebReply{};
-  }
-  OwnedWebEvent ev;
-  ev.type = PN_HOST_WEB_RESOURCE_REQUESTED;
-  ev.window = host->hwnd;
-  ev.text = uri;
-  ev.request_id = id;
-  push_web_event(host, std::move(ev));
-
-  std::unique_lock<std::mutex> lock(host->web_wait_mutex);
-  bool woke = host->web_wait_cv.wait_for(
-      lock, std::chrono::milliseconds(timeout_ms), [&] {
-        if (host->quitting.load()) return true;
-        auto it = host->web_waiters.find(id);
-        return it != host->web_waiters.end() && it->second.done;
-      });
-  bool worker_done = false;
-  int status = fallback_status;
-  std::string headers = fallback_headers ? fallback_headers : "";
-  std::string file_path = fallback_file ? fallback_file : "";
-  auto it = host->web_waiters.find(id);
-  if (woke && !host->quitting.load() && it != host->web_waiters.end() &&
-      it->second.done) {
-    worker_done = true;
-    status = it->second.status;
-    headers = it->second.headers;
-    file_path = it->second.file_path;
-  }
-  host->web_waiters.erase(id);
-  lock.unlock();
-
-  apply_resource_reply(host, args, status, headers, file_path, worker_done);
-}
-
-void __cdecl shim_on_web_message(void* user, const char* json,
-                                 const char* source) {
-  auto* host = static_cast<PnHost*>(user);
-  if (!host || host->quitting.load()) return;
-  OwnedWebEvent ev;
-  ev.type = PN_HOST_WEB_MESSAGE;
-  ev.window = host->hwnd;
-  ev.text = json ? json : "";
-  ev.source = source ? source : "";
-  push_web_event(host, std::move(ev));
-}
-
-int __cdecl shim_on_nav_starting(void* user, const char* uri) {
-  auto* host = static_cast<PnHost*>(user);
-  return web_navigation_start_sync(host, host ? host->hwnd : nullptr, uri, 1,
-                                   2000);
-}
-
-void __cdecl shim_on_nav_completed(void* user) {
-  auto* host = static_cast<PnHost*>(user);
-  if (!host || host->quitting.load()) return;
-  OwnedWebEvent ev;
-  ev.type = PN_HOST_WEB_NAVIGATION_COMPLETED;
-  ev.window = host->hwnd;
-  if (host->webview) {
-    const wchar_t* uri = pn_document_uri(host->webview);
-    if (uri) ev.text = wide_to_utf8(uri, wcslen(uri));
-  }
-  push_web_event(host, std::move(ev));
-}
-
-void __cdecl shim_on_new_window(void* user, const char* uri) {
-  auto* host = static_cast<PnHost*>(user);
-  if (!host || host->quitting.load()) return;
-  OwnedWebEvent ev;
-  ev.type = PN_HOST_WEB_NEW_WINDOW;
-  ev.window = host->hwnd;
-  ev.text = uri ? uri : "";
-  push_web_event(host, std::move(ev));
-}
-
-void __cdecl shim_on_resource(void* user, void* args) {
-  auto* host = static_cast<PnHost*>(user);
-  web_resource_request_sync(host, args, 500, "", "", 3000);
-}
-
-void webview_close_impl(PnHost* host) {
-  void* view = host ? host->webview : nullptr;
-  if (view) {
-    host->webview = nullptr;
-    host->webview_background = false;
-    pn_destroy(view);
-    {
-      std::lock_guard<std::mutex> lock(g_web_lifecycle_mutex);
-      if (g_host_webview_count > 0) --g_host_webview_count;
-      if (g_host_webview_count == 0 && g_host_env_ready) {
-        pn_env_destroy();
-        g_host_env_ready = false;
-      }
-    }
-  }
-  if (host) {
-    std::lock_guard<std::mutex> lock(host->web_wait_mutex);
-    host->web_wait_cv.notify_all();
-  }
-}
-
-PnStatus webview_create_impl(PnHost* host, SyncRequest& req) {
-  if (!host || !host->hwnd) return PN_E_INVALID_ARGUMENT;
-  if (host->webview) return PN_OK;
-
-  // WebView2 owns client composition on web host windows; detach the native
-  // renderer's DirectComposition visual so it never overlays WebView2.
-  pn_ui_internal_set_composition_attached(host->ctx, 0);
-
-  std::wstring scheme_w = req.s2.empty() ? L"" : utf8_to_wide(req.s2.c_str());
-  std::wstring origin_w = req.s3.empty() ? L"" : utf8_to_wide(req.s3.c_str());
-  if (!scheme_w.empty() && origin_w.empty()) {
-    origin_w = scheme_w + L"://localhost";
-  }
-
-  bool have_env = false;
-  {
-    std::lock_guard<std::mutex> lock(g_web_lifecycle_mutex);
-    have_env = g_host_env_ready;
-  }
-  if (!have_env) {
-    std::wstring user_data;
-    DWORD env_len = GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
-    if (env_len > 0) {
-      std::wstring local(env_len, L'\0');
-      DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local.data(), env_len);
-      if (n > 0 && n < env_len) {
-        local.resize(n);
-        user_data = local + L"\\pywing\\WebView2";
-        SHCreateDirectoryExW(nullptr, user_data.c_str(), nullptr);
-      }
-    }
-    std::wstring default_origin = origin_w.empty() ? L"http://localhost" : origin_w;
-    const wchar_t* origins[1] = {default_origin.c_str()};
-    const wchar_t** origins_ptr = scheme_w.empty() ? nullptr : origins;
-    HRESULT env_hr = pn_env_create(
-        user_data.empty() ? nullptr : user_data.c_str(),
-        scheme_w.empty() ? nullptr : scheme_w.c_str(), origins_ptr,
-        scheme_w.empty() ? 0 : 1);
-    if (FAILED(env_hr)) {
-      std::fprintf(stderr, "pn_env_create failed: hr=0x%08lx\n",
-                   static_cast<unsigned long>(env_hr));
-      return hresult_to_status(env_hr);
-    }
-    std::lock_guard<std::mutex> lock(g_web_lifecycle_mutex);
-    g_host_env_ready = true;
-  }
-
-  void* view = nullptr;
-  HRESULT hr = pn_webview_create(host->hwnd, &view);
-  if (FAILED(hr) || !view) {
-    std::fprintf(stderr, "pn_webview_create failed: hr=0x%08lx\n",
-                 static_cast<unsigned long>(hr));
-    return FAILED(hr) ? hresult_to_status(hr) : PN_E_DEVICE_LOST;
-  }
-  host->webview = view;
-  {
-    std::lock_guard<std::mutex> lock(g_web_lifecycle_mutex);
-    ++g_host_webview_count;
-  }
-
-  pn_settings(view, req.a ? 1 : 0, req.b ? 1 : 0);
-  pn_set_browser_accelerator_keys(view, req.a ? 1 : 0);
-
-  pn_on_web_message(view, shim_on_web_message, host);
-  pn_on_navigation_starting(view, shim_on_nav_starting, host);
-  pn_on_new_window(view, shim_on_new_window, host);
-  pn_on_navigation_completed(view, shim_on_nav_completed);
-
-  if (!req.s1.empty()) {
-    std::wstring bridge = utf8_to_wide(req.s1.c_str());
-    pn_add_init_script(view, bridge.c_str());
-  }
-  if (!scheme_w.empty()) {
-    std::wstring filter = scheme_w + L":*";
-    pn_add_resource_filter(view, filter.c_str());
-    pn_on_resource_requested(view, shim_on_resource);
-  }
-
-  update_webview_bounds(host);
-  if (req.c) {
-    host->webview_background = true;
-    pn_set_background_mode(view, 1);
-  } else {
-    host->webview_background = false;
-    pn_set_visible(view, 1);
-  }
-
-  // WebView is visible now (unless background mode); splash is no longer needed.
-  if (host->splash_active && host->hwnd) {
-    KillTimer(host->hwnd, kSplashTimerId);
-    host->splash_active = false;
-    if (host->splash_title_font) {
-      DeleteObject(host->splash_title_font);
-      host->splash_title_font = nullptr;
-    }
-    if (host->splash_subtitle_font) {
-      DeleteObject(host->splash_subtitle_font);
-      host->splash_subtitle_font = nullptr;
-    }
-  }
-
-  if (!req.path.empty()) {
-    std::wstring url = utf8_to_wide(req.path.c_str());
-    HRESULT nav_hr = pn_navigate(view, url.c_str());
-    if (FAILED(nav_hr)) return hresult_to_status(nav_hr);
-  }
-  return PN_OK;
 }
 
 // --- Menus ---
@@ -1863,9 +1451,8 @@ PnStatus clipboard_set_impl(PnHost* host, const char* text) {
   return PN_OK;
 }
 
-void webview_cleanup_services(PnHost* host) {
+void cleanup_host_services(PnHost* host) {
   if (!host) return;
-  webview_close_impl(host);
   splash_stop_impl(host, false);
   tray_remove_impl(host);
   if (host->hwnd) {
@@ -1879,99 +1466,9 @@ void webview_cleanup_services(PnHost* host) {
   }
 }
 
-void execute_web_sync_op(PnHost* host, SyncRequest& req) {
+void execute_service_sync_op(PnHost* host, SyncRequest& req) {
   req.status = PN_OK;
   switch (req.op) {
-    case SyncOp::WebViewCreate:
-      req.status = webview_create_impl(
-          host, req);
-      break;
-    case SyncOp::WebViewNavigate: {
-      void* view = webview_handle(host);
-      if (!view || req.s1.empty()) {
-        req.status = PN_E_INVALID_ARGUMENT;
-        break;
-      }
-      req.status = hresult_to_status(pn_navigate(view, utf8_to_wide(req.s1.c_str()).c_str()));
-      break;
-    }
-    case SyncOp::WebViewReload: {
-      void* view = webview_handle(host);
-      if (!view) {
-        req.status = PN_E_DEVICE_LOST;
-        break;
-      }
-      req.status = hresult_to_status(pn_reload(view));
-      break;
-    }
-    case SyncOp::WebViewExecuteScript: {
-      void* view = webview_handle(host);
-      if (!view || req.s1.empty()) {
-        req.status = PN_E_INVALID_ARGUMENT;
-        break;
-      }
-      req.status = hresult_to_status(pn_execute_script(view, utf8_to_wide(req.s1.c_str()).c_str()));
-      break;
-    }
-    case SyncOp::WebViewPostMessage: {
-      void* view = webview_handle(host);
-      if (!view) {
-        req.status = PN_E_DEVICE_LOST;
-        break;
-      }
-      req.status = hresult_to_status(pn_post_message(view, utf8_to_wide(req.s1.c_str()).c_str()));
-      break;
-    }
-    case SyncOp::WebViewDocumentUri: {
-      void* view = webview_handle(host);
-      if (!view) {
-        req.status = PN_E_DEVICE_LOST;
-        break;
-      }
-      const wchar_t* uri = pn_document_uri(view);
-      req.result_string = wide_to_utf8(uri, uri ? wcslen(uri) : 0);
-      break;
-    }
-    case SyncOp::WebViewCapturePreview: {
-      void* view = webview_handle(host);
-      if (!view || req.s1.empty()) {
-        req.status = PN_E_INVALID_ARGUMENT;
-        break;
-      }
-      req.status = hresult_to_status(pn_capture_preview(view, utf8_to_wide(req.s1.c_str()).c_str()));
-      break;
-    }
-    case SyncOp::WebViewClose:
-      webview_close_impl(host);
-      break;
-    case SyncOp::WebViewSetBackgroundMode: {
-      void* view = webview_handle(host);
-      if (!view) {
-        req.status = PN_E_DEVICE_LOST;
-        break;
-      }
-      req.status = hresult_to_status(pn_set_background_mode(view, req.a ? 1 : 0));
-      if (req.status >= 0) host->webview_background = req.a != 0;
-      break;
-    }
-    case SyncOp::WebViewSetVisible: {
-      void* view = webview_handle(host);
-      if (!view) {
-        req.status = PN_E_DEVICE_LOST;
-        break;
-      }
-      req.status = hresult_to_status(pn_set_visible(view, req.a ? 1 : 0));
-      break;
-    }
-    case SyncOp::WebViewSetBackground: {
-      void* view = webview_handle(host);
-      if (!view) {
-        req.status = PN_E_DEVICE_LOST;
-        break;
-      }
-      req.status = hresult_to_status(pn_set_background(view, req.a, req.b, req.c));
-      break;
-    }
     case SyncOp::MenuPopup:
       req.int_result =
           menu_popup_impl(host, req.s1.c_str(), req.a, req.b, req.c);
@@ -1982,16 +1479,6 @@ void execute_web_sync_op(PnHost* host, SyncRequest& req) {
     case SyncOp::MenuItemState:
       req.status = menu_item_state_impl(host, static_cast<UINT>(req.a), req.b);
       break;
-    case SyncOp::WebViewBrowserAccel: {
-      void* view = webview_handle(host);
-      if (!view) {
-        req.status = PN_E_DEVICE_LOST;
-        break;
-      }
-      req.status = hresult_to_status(
-          pn_set_browser_accelerator_keys(view, req.a ? 1 : 0));
-      break;
-    }
     case SyncOp::CreateChildWindow: {
       PnHost* child = create_window_on_ui(
           req.s1.empty() ? "pywing" : req.s1.c_str(), req.a, req.b, 0.0f, false);
@@ -2182,7 +1669,7 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
         RECT rc{};
         GetClientRect(hwnd, &rc);
         paint_splash(host, hwnd, ps.hdc, rc);
-      } else if (host && host->ctx && !host->webview) {
+      } else if (host && host->ctx) {
         do_frame(host);
       }
       EndPaint(hwnd, &ps);
@@ -2200,9 +1687,8 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
         PnUiError err{};
         err.struct_size = sizeof(err);
         pn_ui_resize(host->ctx, w, h, host->scale, &err);
-        if (!host->webview) do_frame(host);
+        do_frame(host);
       }
-      if (host && host->webview) update_webview_bounds(host);
       return 0;
     }
     case WM_DPICHANGED: {
@@ -2219,9 +1705,8 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
         err.struct_size = sizeof(err);
         pn_ui_resize(host->ctx, static_cast<uint32_t>(rc.right),
                      static_cast<uint32_t>(rc.bottom), host->scale, &err);
-        if (!host->webview) do_frame(host);
+        do_frame(host);
       }
-      if (host && host->webview) update_webview_bounds(host);
       return 0;
     }
     case WM_PN_TRAYICON: {
@@ -2449,7 +1934,7 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
     case WM_TIMER: {
       if (!host) break;
       if (wParam == kMaterialRedrawTimerId) {
-        if (host->ctx && !host->webview) {
+        if (host->ctx) {
           pn_ui_internal_mark_full_damage(host->ctx);
           do_frame(host);
         }
@@ -2510,11 +1995,7 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
       }
       if (host) {
         host->quitting.store(true);
-        {
-          std::lock_guard<std::mutex> lock(host->web_wait_mutex);
-          host->web_wait_cv.notify_all();
-        }
-        webview_cleanup_services(host);
+        cleanup_host_services(host);
       }
       DestroyWindow(hwnd);
       return 0;
@@ -2524,7 +2005,7 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
       if (host) {
         host->quitting.store(true);
         cancel_pending_sync(host, "window destroyed");
-        webview_cleanup_services(host);
+        cleanup_host_services(host);
         OwnedWebEvent ev;
         ev.type = PN_HOST_WINDOW_CLOSED;
         ev.window = hwnd;
@@ -2692,12 +2173,8 @@ PnHost* create_window_on_ui(const char* title_utf8, int width_px,
     }
   }
 
-  const wchar_t* create_cmdline = GetCommandLineW();
-  host->webview_smoke =
-      is_primary && create_cmdline &&
-      wcsstr(create_cmdline, L"--webview-smoke") != nullptr;
-  if (!host->smoke || host->webview_smoke) {
-    ShowWindow(hwnd, host->webview_smoke ? SW_SHOWNOACTIVATE : SW_SHOW);
+  if (!host->smoke) {
+    ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
   }
 
@@ -2744,7 +2221,7 @@ int PN_CALL pn_host_run_loop(PnHost* host) {
   drain_apply_and_theme(host);
   drain_sync_requests(host);
   do_frame(host);
-  if (host->smoke && !host->webview_smoke) {
+  if (host->smoke) {
     SetTimer(host->hwnd, kSmokeClickTimerId, 1200, nullptr);
     SetTimer(host->hwnd, kSmokeQuitTimerId, 2100, nullptr);
   }
@@ -2899,10 +2376,6 @@ void PN_CALL pn_host_post_quit(PnHost* host) {
   for (PnHost* item : live) {
     if (!item) continue;
     item->quitting.store(true);
-    {
-      std::lock_guard<std::mutex> lock(item->web_wait_mutex);
-      item->web_wait_cv.notify_all();
-    }
     if (item->hwnd && PostMessageW(item->hwnd, WM_CLOSE, 1, 0)) {
       posted_any = true;
     }
@@ -2917,11 +2390,7 @@ void PN_CALL pn_host_destroy(PnHost* host) {
   if (!host) return;
   host->quitting.store(true);
   if (GetCurrentThreadId() == host->ui_thread_id || !host->hwnd) {
-    webview_cleanup_services(host);
-  }
-  {
-    std::lock_guard<std::mutex> lock(host->web_wait_mutex);
-    host->web_wait_cv.notify_all();
+    cleanup_host_services(host);
   }
   host->next_frame_at_ns = 0;
   if (host->hwnd) {
@@ -3157,213 +2626,6 @@ void PN_CALL pn_host_request_redraw(PnHost* host) {
 
 void PN_CALL pn_host_free(PnHost* host) { delete host; }
 
-PnStatus PN_CALL pn_host_webview_create(PnHost* host, const char* url_utf8,
-                                        int devtools, int context_menus,
-                                        const char* bridge_js_utf8,
-                                        const char* scheme_utf8,
-                                        const char* origin_utf8,
-                                        int background_mode) {
-  if (!host) return PN_E_INVALID_ARGUMENT;
-  auto req = std::make_shared<SyncRequest>(SyncOp::WebViewCreate);
-  if (url_utf8) req->path = url_utf8;
-  req->a = devtools;
-  req->b = context_menus;
-  if (bridge_js_utf8) req->s1 = bridge_js_utf8;
-  if (scheme_utf8) req->s2 = scheme_utf8;
-  if (origin_utf8) req->s3 = origin_utf8;
-  req->c = background_mode;
-  if (!run_sync_request(host, req)) return req->status;
-  return req->status;
-}
-
-PnStatus PN_CALL pn_host_webview_navigate(PnHost* host, const char* url_utf8) {
-  if (!host || !url_utf8 || !*url_utf8) return PN_E_INVALID_ARGUMENT;
-  auto req = std::make_shared<SyncRequest>(SyncOp::WebViewNavigate);
-  req->s1 = url_utf8;
-  if (!run_sync_request(host, req)) return req->status;
-  return req->status;
-}
-
-PnStatus PN_CALL pn_host_webview_reload(PnHost* host) {
-  auto req = std::make_shared<SyncRequest>(SyncOp::WebViewReload);
-  if (!run_sync_request(host, req)) return req->status;
-  return req->status;
-}
-
-PnStatus PN_CALL pn_host_webview_execute_script(PnHost* host,
-                                                const char* js_utf8) {
-  if (!host || !js_utf8) return PN_E_INVALID_ARGUMENT;
-  auto req = std::make_shared<SyncRequest>(SyncOp::WebViewExecuteScript);
-  req->s1 = js_utf8;
-  if (!run_sync_request(host, req)) return req->status;
-  return req->status;
-}
-
-PnStatus PN_CALL pn_host_webview_post_message(PnHost* host,
-                                              const char* json_utf8) {
-  if (!host || !json_utf8) return PN_E_INVALID_ARGUMENT;
-  auto req = std::make_shared<SyncRequest>(SyncOp::WebViewPostMessage);
-  req->s1 = json_utf8;
-  if (!run_sync_request(host, req)) return req->status;
-  return req->status;
-}
-
-PnStatus PN_CALL pn_host_webview_document_uri(PnHost* host,
-                                              const char** out_uri) {
-  if (out_uri) *out_uri = nullptr;
-  if (!host || !out_uri) return PN_E_INVALID_ARGUMENT;
-  auto req = std::make_shared<SyncRequest>(SyncOp::WebViewDocumentUri);
-  if (!run_sync_request(host, req) || req->status < 0) return req->status;
-  *out_uri = copy_cstring_alloc(req->result_string);
-  return PN_OK;
-}
-
-PnStatus PN_CALL pn_host_webview_capture_preview(PnHost* host,
-                                                 const char* path_utf8) {
-  if (!host || !path_utf8 || !*path_utf8) return PN_E_INVALID_ARGUMENT;
-  auto req = std::make_shared<SyncRequest>(SyncOp::WebViewCapturePreview);
-  req->s1 = path_utf8;
-  if (!run_sync_request(host, req)) return req->status;
-  return req->status;
-}
-
-PnStatus PN_CALL pn_host_webview_set_zoom(PnHost* host, float zoom) {
-  (void)host;
-  (void)zoom;
-  std::fprintf(stderr, "pn_host_webview_set_zoom unsupported: shim has no pn_set_zoom export\n");
-  return PN_E_UNSUPPORTED;
-}
-
-PnStatus PN_CALL pn_host_webview_show_devtools(PnHost* host) {
-  (void)host;
-  std::fprintf(stderr, "pn_host_webview_show_devtools unsupported: shim has no pn_show_devtools export\n");
-  return PN_E_UNSUPPORTED;
-}
-
-PnStatus PN_CALL pn_host_webview_close(PnHost* host) {
-  if (!host) return PN_E_INVALID_ARGUMENT;
-  if (GetCurrentThreadId() == host->ui_thread_id) {
-    webview_close_impl(host);
-    return PN_OK;
-  }
-  auto req = std::make_shared<SyncRequest>(SyncOp::WebViewClose);
-  if (!run_sync_request(host, req)) return req->status;
-  return req->status;
-}
-
-PnStatus PN_CALL pn_host_webview_set_background_mode(PnHost* host,
-                                                     int background) {
-  auto req = std::make_shared<SyncRequest>(SyncOp::WebViewSetBackgroundMode);
-  req->a = background;
-  if (!run_sync_request(host, req)) return req->status;
-  return req->status;
-}
-
-PnStatus PN_CALL pn_host_webview_set_visible(PnHost* host, int visible) {
-  auto req = std::make_shared<SyncRequest>(SyncOp::WebViewSetVisible);
-  req->a = visible;
-  if (!run_sync_request(host, req)) return req->status;
-  return req->status;
-}
-
-PnStatus PN_CALL pn_host_webview_set_background(PnHost* host, int r, int g, int b) {
-  auto req = std::make_shared<SyncRequest>(SyncOp::WebViewSetBackground);
-  req->a = r;
-  req->b = g;
-  req->c = b;
-  if (!run_sync_request(host, req)) return req->status;
-  return req->status;
-}
-
-size_t PN_CALL pn_host_webview_take_events(PnHost* host,
-                                           PnHostWebEventBatch** out_batch) {
-  if (out_batch) *out_batch = nullptr;
-  if (!out_batch) return 0;
-  (void)host;
-  std::lock_guard<std::mutex> lock(g_web_event_mutex);
-  g_web_out_batch.reset();
-  if (g_web_event_queue.empty()) return 0;
-  std::unique_ptr<WebEventBatchStorage> storage(new WebEventBatchStorage());
-  size_t count = g_web_event_queue.size();
-  storage->events.resize(count);
-  storage->texts.resize(count);
-  storage->sources.resize(count);
-  for (size_t i = 0; i < count; ++i) {
-    const OwnedWebEvent& front = g_web_event_queue.front();
-    storage->events[i].type = front.type;
-    storage->events[i].window = front.window;
-    storage->events[i].args = nullptr;
-    storage->events[i].request_id = front.request_id;
-    storage->texts[i] = front.text;
-    storage->sources[i] = front.source;
-    storage->events[i].text = storage->texts[i].c_str();
-    storage->events[i].source =
-        storage->sources[i].empty() ? nullptr : storage->sources[i].c_str();
-    g_web_event_queue.pop_front();
-  }
-  storage->pub.events = storage->events.data();
-  storage->pub.count = count;
-  *out_batch = &storage->pub;
-  g_web_out_batch = std::move(storage);
-  return count;
-}
-
-void PN_CALL pn_host_webview_release_events(PnHost* host,
-                                            PnHostWebEventBatch* batch) {
-  (void)host;
-  std::lock_guard<std::mutex> lock(g_web_event_mutex);
-  if (!batch || (g_web_out_batch && batch == &g_web_out_batch->pub)) {
-    g_web_out_batch.reset();
-  }
-}
-
-PnStatus PN_CALL pn_host_webview_complete_navigation(PnHost* host,
-                                                     uint64_t request_id,
-                                                     int allow) {
-  if (!host || request_id == 0) return PN_E_INVALID_ARGUMENT;
-  {
-    std::lock_guard<std::mutex> lock(host->web_wait_mutex);
-    auto it = host->web_waiters.find(request_id);
-    if (it == host->web_waiters.end()) return PN_E_INVALID_ARGUMENT;
-    it->second.allow = allow ? 1 : 0;
-    it->second.done = true;
-  }
-  host->web_wait_cv.notify_all();
-  return PN_OK;
-}
-
-PnStatus PN_CALL pn_host_webview_complete_resource(PnHost* host,
-                                                   uint64_t request_id,
-                                                   int status,
-                                                   const char* headers_utf8,
-                                                   const char* file_path_utf8) {
-  if (!host || request_id == 0) return PN_E_INVALID_ARGUMENT;
-  {
-    std::lock_guard<std::mutex> lock(host->web_wait_mutex);
-    auto it = host->web_waiters.find(request_id);
-    if (it == host->web_waiters.end()) return PN_E_INVALID_ARGUMENT;
-    it->second.status = status;
-    it->second.headers = headers_utf8 ? headers_utf8 : "";
-    it->second.file_path = file_path_utf8 ? file_path_utf8 : "";
-    it->second.done = true;
-  }
-  host->web_wait_cv.notify_all();
-  return PN_OK;
-}
-
-void PN_CALL pn_host_webview_respond_navigation(PnHost* host, void* hwnd,
-                                                const char* uri_utf8, int allow) {
-  (void)web_navigation_start_sync(host, hwnd, uri_utf8, allow, 2000);
-}
-
-void PN_CALL pn_host_webview_respond_resource(PnHost* host, void* args,
-                                              int status,
-                                              const char* headers_utf8,
-                                              const char* file_path_utf8) {
-  web_resource_request_sync(host, args, status, headers_utf8, file_path_utf8,
-                            3000);
-}
-
 int PN_CALL pn_host_menu_popup_at_cursor(PnHost* host,
                                          const char* items_json_utf8) {
   return pn_host_menu_popup(host, items_json_utf8, 0, 0, 0);
@@ -3389,15 +2651,6 @@ PnStatus PN_CALL pn_host_menu_item_state(PnHost* host, uint32_t cmd,
   req->a = static_cast<int>(cmd);
   req->b = (has_checked ? 1 : 0) | (checked ? 2 : 0) |
            (has_enabled ? 4 : 0) | (enabled ? 8 : 0);
-  if (!run_sync_request(host, req)) return req->status;
-  return req->status;
-}
-
-PnStatus PN_CALL pn_host_webview_set_browser_accelerator_keys(PnHost* host,
-                                                             int enabled) {
-  if (!host) return PN_E_INVALID_ARGUMENT;
-  auto req = std::make_shared<SyncRequest>(SyncOp::WebViewBrowserAccel);
-  req->a = enabled ? 1 : 0;
   if (!run_sync_request(host, req)) return req->status;
   return req->status;
 }

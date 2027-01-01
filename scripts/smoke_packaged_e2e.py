@@ -1,10 +1,11 @@
-"""Exercise IPC and plugins through a real fastbuild-packaged application.
+"""Exercise native window lifecycle, plugins, and config persistence in a fastbuild bundle.
 
-The fixture frontend drives the native bridge and writes a JSON report through a
-Python command. The app is launched twice to verify configuration persistence,
-plugin shutdown, and that neither the launcher nor backend process remains.
-Failed runs always retain the bundle, logs, and reports for CI artifacts.
+The packaged native app opens a real NativeView window, runs Python assertions
+against built-in and third-party plugins, writes a JSON report, and quits cleanly.
+The launcher is invoked twice (write then read) to verify persistence and clean
+process exit. Failed runs retain artifacts for CI diagnostics.
 """
+
 
 from __future__ import annotations
 
@@ -28,178 +29,100 @@ CONFIG_VALUE = "persisted-e2e-value"
 LAUNCH_TIMEOUT = float(os.environ.get("PYWING_E2E_LAUNCH_TIMEOUT", "90"))
 BUILD_TIMEOUT = float(os.environ.get("PYWING_E2E_BUILD_TIMEOUT", "600"))
 
-FRONTEND = r"""<!doctype html>
-<html><body><p>pywing packaged E2E</p>
-<script>
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitForBridge() {
-  if (window.pywing) return;
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("bridge readiness timeout")), 10000);
-    window.addEventListener("pywing-ready", () => {
-      clearTimeout(timer);
-      resolve();
-    }, { once: true });
-  });
-}
-
-async function run() {
-  const checks = {};
-  let phase = "unknown";
-  try {
-    await waitForBridge();
-    phase = await pywing.e2e_phase();
-
-    checks.sync = (await pywing.e2e_sync({ a: 2, b: 3 })) === 5;
-    checks.async = (await pywing.e2e_async({ a: 4, b: 5 })) === 9;
-
-    let rejection = "";
-    try {
-      await pywing.e2e_fail();
-    } catch (error) {
-      rejection = String(error && error.message ? error.message : error);
-    }
-    checks.exception = rejection.includes("intentional e2e failure");
-
-    const seen = [];
-    const unlisten = pywing.listen("e2e-progress", ({ payload }) => seen.push(payload.step));
-    const streamResult = await pywing.e2e_stream({ steps: 4 });
-    await sleep(100);
-    unlisten();
-    checks.events = streamResult === "done" &&
-      seen.length === 4 && seen.every((step, index) => step === index + 1);
-
-    const previousClipboard = await pywing.plugins.clipboard.readText();
-    try {
-      await pywing.plugins.clipboard.writeText("pywing-e2e-clipboard");
-      checks.builtinPlugin =
-        (await pywing.plugins.clipboard.readText()) === "pywing-e2e-clipboard";
-    } finally {
-      await pywing.plugins.clipboard.writeText(previousClipboard);
-    }
-
-    checks.thirdPartyPlugin =
-      (await pywing.plugin("e2e").ping({ value: "bridge" })) === "pong:bridge";
-
-    if (phase === "write") {
-      const initial = await pywing.e2e_read_config();
-      await pywing.e2e_write_config({ value: "persisted-e2e-value" });
-      const written = await pywing.e2e_read_config();
-      checks.configPersistence = initial === "" && written === "persisted-e2e-value";
-    } else {
-      checks.configPersistence =
-        (await pywing.e2e_read_config()) === "persisted-e2e-value";
-    }
-
-    await pywing.e2e_finish({
-      report: { ok: Object.values(checks).every(Boolean), checks, phase },
-    });
-  } catch (error) {
-    const message = String(error && error.message ? error.message : error);
-    await pywing.e2e_finish({
-      report: { ok: false, checks, error: message, phase },
-    });
-  }
-}
-
-run();
-</script></body></html>
-"""
-
 BACKEND = '''from __future__ import annotations
 
-import asyncio
 import json
 import os
 import threading
 import time
 from pathlib import Path
 
-from pywing import App, command, emit, get_window
+from pywing import App, get_window
 from pywing.project import resolve_app_root
+from pywing.ui.view import NativeView
 
 ROOT = resolve_app_root(Path(__file__))
 REPORT_PATH = Path(os.environ["PYWING_E2E_REPORT"])
 CONFIG_PATH = Path(os.environ["PYWING_E2E_CONFIG"])
 
 
-def _write_report(report):
-    report["python_pid"] = os.getpid()
-    REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    REPORT_PATH.write_text(json.dumps(report, indent=2), encoding="utf-8")
-
-
-@command
-def e2e_phase() -> str:
-    return os.environ.get("PYWING_E2E_PHASE", "unknown")
-
-
-@command
-def e2e_sync(a: int, b: int) -> int:
-    return int(a) + int(b)
-
-
-@command
-async def e2e_async(a: int, b: int) -> int:
-    await asyncio.sleep(0.05)
-    return int(a) + int(b)
-
-
-@command
-def e2e_fail() -> None:
-    raise RuntimeError("intentional e2e failure")
-
-
-@command
-async def e2e_stream(steps: int = 4) -> str:
-    for step in range(1, int(steps) + 1):
-        emit("e2e-progress", {"step": step})
-        await asyncio.sleep(0.03)
-    return "done"
-
-
-@command
-def e2e_read_config() -> str:
+def _read_config() -> str:
     if not CONFIG_PATH.is_file():
         return ""
     return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))["value"]
 
 
-@command
-def e2e_write_config(value: str) -> str:
+def _write_config(value: str) -> None:
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_PATH.write_text(json.dumps({"value": value}), encoding="utf-8")
-    return value
 
 
-@command
-def e2e_finish(report: dict) -> str:
-    _write_report(report)
-    get_window().quit()
-    return "ok"
+def _write_report(report: dict) -> None:
+    report["python_pid"] = os.getpid()
+    REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    REPORT_PATH.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 
-def _watchdog() -> None:
-    time.sleep(45)
-    if REPORT_PATH.is_file():
-        return
-    _write_report({"ok": False, "error": "backend watchdog timeout"})
-    try:
-        get_window().quit()
-    except Exception:
-        pass
-
-
-if __name__ == "__main__":
-    threading.Thread(target=_watchdog, daemon=True).start()
-    App(
+def main() -> None:
+    app = App(
         base_dir=ROOT,
-        title="pywing packaged E2E",
+        title="pywing native packaged E2E",
         width=640,
         height=400,
         splash=False,
-    ).run()
+    )
+    phase = os.environ.get("PYWING_E2E_PHASE", "unknown")
+    done = threading.Event()
+
+    def run_checks() -> None:
+        try:
+            time.sleep(1.5)
+            checks = {"nativeContent": isinstance(app.content, NativeView)}
+            plugins = {p.name: p for p in app.plugins.plugins}
+            clip = plugins.get("clipboard")
+            if clip is not None:
+                previous = clip.read_text()
+                try:
+                    clip.write_text("pywing-e2e-clipboard")
+                    checks["builtinPlugin"] = clip.read_text() == "pywing-e2e-clipboard"
+                finally:
+                    clip.write_text(previous)
+            e2e_plugin = plugins.get("e2e")
+            checks["thirdPartyPlugin"] = e2e_plugin is not None and e2e_plugin.ping(value="native") == "pong:native"
+
+            if phase == "write":
+                initial = _read_config()
+                _write_config("persisted-e2e-value")
+                checks["configPersistence"] = initial == "" and _read_config() == "persisted-e2e-value"
+            else:
+                checks["configPersistence"] = _read_config() == "persisted-e2e-value"
+
+            done.set()
+            _write_report({"ok": bool(checks) and all(checks.values()), "checks": checks, "phase": phase})
+        except Exception as exc:
+            done.set()
+            _write_report({"ok": False, "checks": {}, "error": f"{type(exc).__name__}: {exc}", "phase": phase})
+        finally:
+            get_window().quit()
+
+    def watchdog() -> None:
+        if done.wait(40):
+            return
+        _write_report({"ok": False, "error": "backend watchdog timeout", "phase": phase})
+        try:
+            get_window().quit()
+        except Exception:
+            pass
+        time.sleep(5)
+        os._exit(1)
+
+    threading.Thread(target=run_checks, daemon=True).start()
+    threading.Thread(target=watchdog, daemon=True).start()
+    app.run()
+
+
+if __name__ == "__main__":
+    main()
 '''
 
 PLUGIN = '''from __future__ import annotations
@@ -212,9 +135,6 @@ from pywing.plugins.base import Plugin
 
 class E2EPlugin(Plugin):
     name = "e2e"
-
-    def commands(self):
-        return {"ping": self.ping}
 
     def ping(self, value: str = "") -> str:
         if os.environ.get("PYWING_E2E_SIMULATE_FAILURE") == "1":
@@ -245,7 +165,7 @@ def _create_project(work_dir: Path) -> tuple[Path, Path]:
         "pywing-plugin-e2e",
         files={"pywing_plugin_e2e/__init__.py": PLUGIN},
         top_level=["pywing_plugin_e2e"],
-        requires=("pywing>=0.0.6,<0.2",),
+        requires=("pywing>=0.2.0,<0.3",),
         entry_points="[pywing.plugins]\ne2e = pywing_plugin_e2e:create\n",
     )
     _write_file(
@@ -264,7 +184,6 @@ def _create_project(work_dir: Path) -> tuple[Path, Path]:
         'title = "Packaged E2E"\n'
         "\n"
         "[build]\n"
-        'frontend_dist = "src"\n'
         f'artifact_name = "{BUNDLE_NAME}"\n'
         "prune_stdlib = true\n"
         "\n"
@@ -272,7 +191,6 @@ def _create_project(work_dir: Path) -> tuple[Path, Path]:
         "clipboard = true\n"
         "e2e = true\n",
     )
-    _write_file(project_dir / "src" / "index.html", FRONTEND)
     _write_file(project_dir / "src-pywing" / "main.py", BACKEND)
     return fixture_site, project_dir
 
@@ -484,7 +402,7 @@ def main() -> int:
         _launch(launcher, work_dir, "write")
         _launch(launcher, work_dir, "read")
         succeeded = True
-        print("packaged E2E IPC and plugin tests passed", flush=True)
+        print("packaged native E2E plugin and lifecycle tests passed", flush=True)
         if retain_on_success:
             print(f"artifacts: {work_dir}", flush=True)
         return 0

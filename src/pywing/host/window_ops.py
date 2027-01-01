@@ -295,7 +295,6 @@ class HostWindowController(WindowController):
         host_ptr: int = 0,
         dll: Any = None,
         label: str = "main",
-        webview: Any = None,
         on_background: Any = None,
         on_open: Any = None,
     ) -> None:
@@ -304,7 +303,6 @@ class HostWindowController(WindowController):
         self._context = context
         self._host_ptr = int(host_ptr)
         self._dll = dll
-        self._webview = webview
         self._on_background = on_background
         options = getattr(app, "options", None)
         self._label = (getattr(options, "label", None) or label) or "main"
@@ -337,7 +335,6 @@ class HostWindowController(WindowController):
             self.window_states[self.hwnd] = {
                 "label": self._label,
                 "host_ptr": self._host_ptr,
-                "webview": self._webview,
                 "min_size": self._min_size,
                 "max_size": self._max_size,
                 "theme": self._theme,
@@ -414,7 +411,7 @@ class HostWindowController(WindowController):
 
     def set_close_interception(self, enabled: bool, *, window: WindowRef = None) -> None:
         hwnd = self.resolve_window(window)
-        self.close_requests.set_js_enabled(hwnd, bool(enabled))
+        self.close_requests.set_enabled(hwnd, bool(enabled))
         c_enabled = bool(enabled) or self._close_to_tray_enabled(hwnd)
         fn = (
             getattr(self._dll, "pn_host_set_close_interception", None)
@@ -453,7 +450,6 @@ class HostWindowController(WindowController):
         title: str = "pywing",
         width: int = 720,
         height: int = 480,
-        url: str | None = None,
         debug: bool | None = None,
         x: int | None = None,
         y: int | None = None,
@@ -480,7 +476,6 @@ class HostWindowController(WindowController):
                     "title": title,
                     "width": width,
                     "height": height,
-                    "url": url,
                     "debug": debug,
                     "x": x,
                     "y": y,
@@ -867,66 +862,10 @@ class HostWindowController(WindowController):
     def available_monitors(self) -> list[dict[str, Any]]:
         return [_monitor_dict(None)]
 
-    def _webview_for(self, hwnd: int) -> Any:
-        wv = self._wstate(hwnd).get("webview")
-        if wv is not None:
-            return wv
-        return self._webview if hwnd == self.hwnd else None
-
-    def execute_js(self, script: str, *, window: WindowRef = None) -> None:
-        hwnd = self.resolve_window(window)
-        wv = self._webview_for(hwnd)
-        if wv is not None:
-            wv.execute_script(str(script))
-            return
-        raise NotSupportedError("execute_js is only supported for WebView windows")
-
-    def document_uri(self, *, window: WindowRef = None) -> str:
-        hwnd = self.resolve_window(window)
-        wv = self._webview_for(hwnd)
-        if wv is not None:
-            return str(wv.document_uri())
-        raise NotSupportedError("document_uri is only supported for WebView windows")
-
-    def navigate(self, url: str, *, window: WindowRef = None) -> None:
-        hwnd = self.resolve_window(window)
-        wv = self._webview_for(hwnd)
-        if wv is None:
-            raise NotSupportedError("navigate is only supported for WebView windows")
-        wv.navigate(str(url))
-
-    def reload(self, *, window: WindowRef = None) -> None:
-        hwnd = self.resolve_window(window)
-        wv = self._webview_for(hwnd)
-        if wv is None:
-            raise NotSupportedError("reload is only supported for WebView windows")
-        wv.reload()
-
-    def set_zoom(self, zoom: float, *, window: WindowRef = None) -> None:
-        hwnd = self.resolve_window(window)
-        wv = self._webview_for(hwnd)
-        if wv is None:
-            raise NotSupportedError("set_zoom is only supported for WebView windows")
-        wv.set_zoom(float(zoom))
-
-    def show_devtools(self, *, window: WindowRef = None) -> None:
-        hwnd = self.resolve_window(window)
-        wv = self._webview_for(hwnd)
-        if wv is None:
-            raise NotSupportedError(
-                "show_devtools is only supported for WebView windows"
-            )
-        wv.show_devtools()
-
     def screenshot(
         self, path: str | Path, *, window: WindowRef = None
     ) -> str:
         hwnd = self.resolve_window(window)
-        wv = self._webview_for(hwnd)
-        if wv is not None:
-            return str(
-                wv.capture_preview(str(path), wait_timeout=15.0)
-            )
         context = self._wstate(hwnd).get("context") or self._context
         if context is None:
             raise NotSupportedError("native context is unavailable")

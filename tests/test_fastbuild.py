@@ -57,7 +57,6 @@ def _symlink_or_skip(link: Path, target: str) -> None:
 def _demo_project(
     tmp_path: Path,
     *,
-    frontend_dist: str = "src",
     build_extra: str = "",
     pyproject: str | None = None,
     source_files: dict[str, str] | None = None,
@@ -77,7 +76,7 @@ def _demo_project(
     )
     (project_dir / "pywing.toml").write_text(
         '[app]\nname = "demo"\nentry = "src-pywing/main.py"\ntitle = "Demo"\n\n'
-        f'[build]\nfrontend_dist = "{frontend_dist}"\n{build_extra}\n',
+        f"[build]\n{build_extra}\n",
         encoding="utf-8",
     )
     if pyproject is not None:
@@ -632,16 +631,15 @@ def test_copy_pywing_runtime_prunes_build_and_other_platforms(
         "devserver.py",
         "fastbuild/__init__.py",
         "fastbuild/deps.py",
-        "templates/app/index.html",
         "plugins/__init__.py",
         "plugins/config.py",
         "plugins/package_template.py",
         "platforms/__init__.py",
         "platforms/base.py",
-        "platforms/mac/host.py",
         "platforms/win/host.py",
+        "platforms/mac/host.py",
         "platforms/linux/host.py",
-        "assets/bridge.js",
+        "assets/icon.ico",
     ]
     for relative in source_files:
         path = source / relative
@@ -663,9 +661,8 @@ def test_copy_pywing_runtime_prunes_build_and_other_platforms(
         assert (destination / "__init__.py").is_file()
         assert (destination / "app.py").is_file()
         assert (destination / "plugins" / "config.py").is_file()
-        assert (destination / "assets" / "bridge.js").is_file()
+        assert (destination / "assets" / "icon.ico").is_file()
         assert not (destination / "cli.py").exists()
-        assert not (destination / "devserver.py").exists()
         assert not (destination / "fastbuild").exists()
         assert not (destination / "templates").exists()
         assert not (destination / "plugins" / "package_template.py").exists()
@@ -865,7 +862,7 @@ def _import_scan_project(
     return site, project_dir
 
 
-def test_import_scan_skips_tests_and_frontend_dir_by_default(
+def test_import_scan_skips_tests_but_scans_src_by_default(
     tmp_path: Path,
 ) -> None:
     site, project_dir = _import_scan_project(tmp_path)
@@ -876,7 +873,8 @@ def test_import_scan_skips_tests_and_frontend_dir_by_default(
     names = {package.name for package in plan.packages}
     assert "backdep" in names
     assert "scriptdep" in names
-    assert not {"pytest", "frontenddep"} & names
+    assert "frontenddep" in names
+    assert "pytest" not in names
 
 
 def test_import_scan_honors_build_files_whitelist_and_exclusions(
@@ -1650,16 +1648,6 @@ def test_precompile_rejects_runtime_python_mismatch(tmp_path: Path) -> None:
         builder._precompile(app_dir, runtime_dir, log=None)
 
 
-def test_fast_build_requires_frontend_assets(tmp_path: Path, monkeypatch) -> None:
-    project_dir = _demo_project(tmp_path, frontend_dist="missing")
-    project = load_project(project_dir)
-    monkeypatch.setattr(
-        builder, "resolve_dependencies", lambda *args, **kwargs: pytest.fail("should not run")
-    )
-    with pytest.raises(RuntimeError, match="frontend assets not found"):
-        builder.build_fast(project)
-
-
 def test_cli_fast_calls_fast_builder(tmp_path: Path, monkeypatch) -> None:
     project_dir = _demo_project(tmp_path)
     bundle = tmp_path / "bundle"
@@ -1672,6 +1660,7 @@ def test_cli_fast_calls_fast_builder(tmp_path: Path, monkeypatch) -> None:
         return bundle
 
     monkeypatch.setattr(fastbuild, "build_fast", fake_build)
+    monkeypatch.setattr("pywing.cli.sys.platform", "win32")
     result = CliRunner().invoke(main, ["build", "--path", str(project_dir)])
     assert result.exit_code == 0, result.output
     assert calls == ["demo"]
@@ -1957,7 +1946,7 @@ def test_file_patterns_and_globs(tmp_path: Path) -> None:
             "notes.txt": "excluded\n",
         },
         build_extra=(
-            'files = ["src-pywing/**", "pywing.toml", "src/index.html", '
+            'files = ["src-pywing/**", "pywing.toml", '
             '"!src-pywing/secret.py"]\n'
         ),
     )
@@ -1970,7 +1959,6 @@ def test_file_patterns_and_globs(tmp_path: Path) -> None:
         "pywing.toml",
         "src-pywing/keep.py",
         "src-pywing/main.py",
-        "src/index.html",
     ]
     assert (destination / "src-pywing" / "keep.py").is_file()
     assert not (destination / "src-pywing" / "secret.py").exists()
@@ -4152,7 +4140,10 @@ def test_cli_fast_zip_rejected_on_linux(tmp_path: Path, monkeypatch) -> None:
         ],
     )
     assert result.exit_code != 0
-    assert "--bundle zip is only supported on macOS and Windows" in result.output
+    assert (
+        "pywing native UI currently supports Windows and macOS (Linux is unsupported)"
+        in result.output
+    )
 
 def test_compile_sourceless_tree_imports_and_preserves_traceback_lines(
     tmp_path: Path, monkeypatch

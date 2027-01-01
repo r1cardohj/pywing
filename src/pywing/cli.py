@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
-import runpy
 import shutil
 import sys
 from pathlib import Path
@@ -10,30 +8,17 @@ from typing import Any, Callable, TextIO, cast
 
 import click
 
+from pywing import __version__
 from pywing.project import DEFAULT_TOML, load_project
 
 TEMPLATES = Path(__file__).resolve().parent / "templates" / "app"
-TEMPLATE_FRONTENDS = Path(__file__).resolve().parent / "templates" / "frontend"
 
-# Top-level files/dirs written by scaffolding (excluding .gitignore, which is merged).
-_SCAFFOLD_ROOT_FILES = (
-    "package.json",
-    "vite.config.js",
-    "index.html",
+# Paths that would be overwritten by native Python scaffolding.
+_SCAFFOLD_CONFLICTS = (
     "pywing.toml",
-    "tsconfig.json",
+    "src-pywing/main.py",
+    "src_pywing/main.py.tmpl",
 )
-_SCAFFOLD_ROOT_DIRS = (
-    "src-pywing",
-    "src_pywing",
-)
-_SCAFFOLD_SRC_SHARED_FILES = (
-    "style.css",
-    "assets/mascot.png",
-    "assets/logo.svg",
-)
-_SCAFFOLD_SRC_TS_FILES = ("main.ts", "vite-env.d.ts")
-_SCAFFOLD_SRC_JS_FILES = ("main.js",)
 
 
 def _echo_safe(message: str = "", *, err: bool = False) -> None:
@@ -73,27 +58,9 @@ def _normalize_app_name(name: str) -> str:
     return slug
 
 
-def _find_scaffold_conflicts(target: Path, *, use_ts: bool = True) -> list[str]:
+def _find_scaffold_conflicts(target: Path) -> list[str]:
     """Return relative paths that would be overwritten by scaffolding."""
-    conflicts: list[str] = []
-    root_files = list(_SCAFFOLD_ROOT_FILES)
-    if not use_ts:
-        root_files.remove("tsconfig.json")
-    for name in root_files:
-        if (target / name).exists():
-            conflicts.append(name)
-    for name in _SCAFFOLD_ROOT_DIRS:
-        if (target / name).exists():
-            conflicts.append(name)
-    src_files = (
-        list(_SCAFFOLD_SRC_SHARED_FILES)
-        + (list(_SCAFFOLD_SRC_TS_FILES) if use_ts else list(_SCAFFOLD_SRC_JS_FILES))
-    )
-    for name in src_files:
-        rel = f"src/{name}"
-        if (target / rel).exists():
-            conflicts.append(rel)
-    return conflicts
+    return [rel for rel in _SCAFFOLD_CONFLICTS if (target / rel).exists()]
 
 
 def _merge_gitignore(target: Path) -> None:
@@ -135,10 +102,8 @@ def _copy_template_tree(src: Path, dest: Path) -> None:
             shutil.copy2(item, child)
 
 
-def _scaffold_into(
-    target: Path, *, name: str, title: str, use_ts: bool = True
-) -> None:
-    """Copy the Vite + src-pywing template into an existing directory."""
+def _scaffold_into(target: Path, *, name: str, title: str) -> None:
+    """Copy the pure native Python template into an existing directory."""
     if not TEMPLATES.is_dir():
         raise click.ClickException(
             f"templates missing at {TEMPLATES}. Reinstall pywing (uv sync)."
@@ -159,7 +124,6 @@ def _scaffold_into(
 
     _merge_gitignore(target)
 
-    # Template stores backend as src_pywing/*.tmpl; expose src-pywing/.
     stored_backend = target / "src_pywing"
     if stored_backend.is_dir():
         stored_backend.rename(target / "src-pywing")
@@ -170,90 +134,36 @@ def _scaffold_into(
     (target / "pywing.toml").write_text(
         DEFAULT_TOML.format(name=name, title=title),
         encoding="utf-8",
+        newline="\n",
     )
 
-    (target / "src").mkdir(parents=True, exist_ok=True)
-    if use_ts:
-        shutil.copy2(
-            TEMPLATE_FRONTENDS / "ts" / "main.ts", target / "src" / "main.ts"
-        )
-        shutil.copy2(
-            TEMPLATE_FRONTENDS / "ts" / "vite-env.d.ts",
-            target / "src" / "vite-env.d.ts",
-        )
-        shutil.copy2(
-            TEMPLATE_FRONTENDS / "ts" / "tsconfig.json",
-            target / "tsconfig.json",
-        )
-    else:
-        shutil.copy2(
-            TEMPLATE_FRONTENDS / "js" / "main.js", target / "src" / "main.js"
-        )
-        pkg_path = target / "package.json"
-        pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
-        if isinstance(pkg.get("scripts"), dict):
-            pkg["scripts"].pop("typecheck", None)
-        if isinstance(pkg.get("devDependencies"), dict):
-            pkg["devDependencies"].pop("typescript", None)
-        pkg_path.write_text(
-            json.dumps(pkg, indent=2) + "\n", encoding="utf-8", newline="\n"
-        )
-
-    entry = "/src/main.ts" if use_ts else "/src/main.js"
-    replacements = {
-        "__PYWING_TITLE__": title,
-        "__PYWING_NAME__": name,
-        "__PYWING_ENTRY__": entry,
-    }
-    for rel in (
-        "src-pywing/main.py",
-        "index.html",
-        "src/main.ts" if use_ts else "src/main.js",
-        "package.json",
-    ):
-        path = target / rel
-        text = path.read_text(encoding="utf-8")
-        for old, new in replacements.items():
-            text = text.replace(old, new)
-        path.write_text(text, encoding="utf-8", newline="\n")
-
-    if use_ts:
-        from pywing.ipc_codegen import run_codegen_subprocess, write_types_file
-
-        payload = run_codegen_subprocess(
-            target, target / "src-pywing" / "main.py"
-        )
-        write_types_file(target / "src" / "generated" / "pywing.ts", payload["code"])
+    main_py = target / "src-pywing" / "main.py"
+    text = main_py.read_text(encoding="utf-8")
+    text = text.replace("__PYWING_TITLE__", title).replace("__PYWING_NAME__", name)
+    main_py.write_text(text, encoding="utf-8", newline="\n")
 
     from pywing.skills import install_skills
 
     install_skills(target)
 
 
-def _echo_scaffold_next_steps(
-    target: Path, *, cd_into: str | None = None, use_ts: bool = True
-) -> None:
+def _echo_scaffold_next_steps(target: Path, *, cd_into: str | None = None) -> None:
     click.echo(f"Created {target}")
-    kind = "TypeScript" if use_ts else "JavaScript"
-    click.echo(f"  frontend: package.json + Vite ({kind}, index.html, src/)")
-    click.echo("  backend:  src-pywing/")
+    click.echo("  ui:       pure Python native UI (pywing.ui + NativeView)")
+    click.echo("  backend:  src-pywing/main.py")
     click.echo("  agent skills: .agents/skills/pywing-skills + .claude/skills/pywing-skills")
     click.echo("Next:")
     if cd_into:
         click.echo(f"  cd {cd_into}")
-    click.echo("  pyw dev          # first run will npm install")
-    if use_ts:
-        click.echo("  npm run typecheck  # strict TypeScript check")
-    click.echo("  pyw build        # vite build + fastbuild bundle")
-    click.echo(
-        "Needs: Node.js and a supported desktop OS (Windows, macOS, or Linux)."
-    )
+    click.echo("  pyw dev          # run native C++ host UI directly")
+    click.echo("  pyw build        # fastbuild native bundle")
+    click.echo("Needs: Python 3.12+ on Windows or macOS.")
 
 
 @click.group()
-@click.version_option(package_name="pywing")
+@click.version_option(version=__version__)
 def main() -> None:
-    """pywing — native desktop apps with Python and a web frontend."""
+    """pywing — native desktop apps in pure Python."""
 
 
 @main.command("new")
@@ -266,28 +176,22 @@ def main() -> None:
     show_default=True,
     help="Directory in which to create the app folder.",
 )
-@click.option(
-    "--ts/--js",
-    "use_ts",
-    default=True,
-    show_default=True,
-    help="Frontend template language: TypeScript with typed IPC (default) or JavaScript.",
-)
-def new_cmd(name: str, parent: Path, use_ts: bool) -> None:
-    """Scaffold a new pywing app into a subdirectory (Vite + src-pywing)."""
+def new_cmd(name: str, parent: Path) -> None:
+    """Scaffold a pure native Python app into a subdirectory."""
     slug = _normalize_app_name(name)
     target = (parent / slug).resolve()
     if target.exists():
         raise click.ClickException(f"already exists: {target}")
 
-    target.mkdir(parents=False)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.mkdir()
     try:
-        _scaffold_into(target, name=slug, title=name.strip() or slug, use_ts=use_ts)
+        _scaffold_into(target, name=slug, title=name.strip() or slug)
     except Exception:
         shutil.rmtree(target, ignore_errors=True)
         raise
 
-    _echo_scaffold_next_steps(target, cd_into=slug, use_ts=use_ts)
+    _echo_scaffold_next_steps(target, cd_into=slug)
 
 
 @main.command("dev")
@@ -302,57 +206,20 @@ def new_cmd(name: str, parent: Path, use_ts: bool) -> None:
     "--reload/--no-reload",
     default=True,
     show_default=True,
-    help="Restart Python when backend files change (Vite HMR for frontend).",
+    help="Restart Python when backend files change.",
 )
-@click.option(
-    "--no-types",
-    "no_types",
-    is_flag=True,
-    help="Disable automatic pyw types generation (default: on when output file exists or [ipc].auto_generate=true).",
-)
-def dev_cmd(project_path: Path | None, reload: bool, no_types: bool) -> None:
-    """Run Vite + the app in development mode."""
-    if sys.platform not in {"win32", "darwin"} and not sys.platform.startswith(
-        "linux"
-    ):
-        raise click.ClickException(
-            "pywing currently supports Windows, macOS, and Linux"
-        )
-
+def dev_cmd(project_path: Path | None, reload: bool) -> None:
+    """Run the native pywing app in development mode."""
     project = _load_project_or_die(project_path)
+    if sys.platform not in {"win32", "darwin"}:
+        raise click.ClickException(
+            "pywing native UI currently supports Windows and macOS (Linux is unsupported)"
+        )
     click.echo("")
     click.echo(f"  pywing dev  /  {project.title}")
-    if project.is_native_ui:
-        click.echo("  frontend    native UI (no Vite)")
-    else:
-        click.echo(f"  frontend    {project.dev_url}  (Vite HMR)")
+    click.echo("  UI          native Python UI (NativeView)")
     click.echo(f"  backend     {project.entry}  (auto-restart on save)")
     click.echo("")
-
-    from pywing.ipc_codegen import (
-        _project_types_out,
-        run_codegen_subprocess,
-        should_auto_generate,
-        write_types_file,
-    )
-
-    types_target = _project_types_out(project.root)
-    try:
-        auto_types = (not no_types) and should_auto_generate(project.root, types_target)
-    except ValueError as exc:
-        raise click.ClickException(str(exc)) from exc
-
-    def _refresh_dev_types() -> None:
-        payload = run_codegen_subprocess(project.root, project.entry)
-        changed = write_types_file(types_target, payload["code"])
-        if changed:
-            _echo_safe(f"[pywing dev] typed IPC types updated: {types_target}")
-
-    if auto_types:
-        try:
-            _refresh_dev_types()
-        except Exception as exc:  # noqa: BLE001 — keep dev running on intermediate bad annotations
-            _echo_safe(f"[pywing dev] typed IPC types generation skipped: {exc}")
 
     if sys.platform in {"win32", "darwin"}:
         from pywing.host.launcher import run_native_dev
@@ -362,45 +229,14 @@ def dev_cmd(project_path: Path | None, reload: bool, no_types: bool) -> None:
                 project,
                 reload=reload,
                 log=_echo_safe,
-                on_python_change=_refresh_dev_types if auto_types else None,
             )
         except RuntimeError as exc:
             raise click.ClickException(str(exc)) from exc
         return
 
-    if reload:
-        from pywing.devserver import run_with_reload
-
-        try:
-            run_with_reload(
-                project,
-                log=_echo_safe,
-                on_python_change=_refresh_dev_types if auto_types else None,
-            )
-        except RuntimeError as exc:
-            raise click.ClickException(str(exc)) from exc
-        return
-
-    # Single-shot: still start Vite if present, then run entry in-process.
-    vite_proc = None
-    try:
-        os.environ["PYWING_DEV"] = "1"
-        os.environ["PYWING_PROJECT_ROOT"] = str(project.root)
-        if project.uses_dev_server:
-            from pywing.frontend import start_vite_dev, stop_process
-
-            vite_proc, url = start_vite_dev(project, log=_echo_safe)
-            os.environ["PYWING_DEV_URL"] = url
-
-        os.chdir(project.root)
-        if str(project.root) not in sys.path:
-            sys.path.insert(0, str(project.root))
-        runpy.run_path(str(project.entry), run_name="__main__")
-    finally:
-        if vite_proc is not None:
-            from pywing.frontend import stop_process
-
-            stop_process(vite_proc)
+    raise click.ClickException(
+        "pyw dev native UI supports Windows and macOS only (Linux is unsupported)"
+    )
 
 
 @main.command("build")
@@ -431,18 +267,12 @@ def dev_cmd(project_path: Path | None, reload: bool, no_types: bool) -> None:
 @click.option(
     "--skip-frontend",
     is_flag=True,
-    help="Skip npm/vite build (use existing dist-frontend).",
+    help="Compatibility no-op flag (native apps never run a frontend build).",
 )
 @click.option(
     "--no-sign",
     is_flag=True,
     help="Skip macOS code signing and notarization for .app/.dmg/.zip builds.",
-)
-@click.option(
-    "--no-types",
-    "no_types",
-    is_flag=True,
-    help="Skip automatic typed IPC code generation before building.",
 )
 def build_cmd(
     project_path: Path | None,
@@ -450,17 +280,13 @@ def build_cmd(
     bundle_format: str | None,
     skip_frontend: bool,
     no_sign: bool,
-    no_types: bool,
 ) -> None:
-    """Build frontend (Vite) then package the app with fastbuild."""
-    if sys.platform not in {"win32", "darwin"} and not sys.platform.startswith(
-        "linux"
-    ):
-        raise click.ClickException(
-            "pywing currently supports Windows, macOS, and Linux"
-        )
-
+    """Package the native Python app with fastbuild."""
     project = _load_project_or_die(project_path)
+    if sys.platform not in {"win32", "darwin"}:
+        raise click.ClickException(
+            "pywing native UI currently supports Windows and macOS (Linux is unsupported)"
+        )
     if bundle_format is not None:
         selected_bundle = bundle_format
         bundle_source = f"--bundle {selected_bundle}"
@@ -481,34 +307,7 @@ def build_cmd(
         )
     project.output_dir.mkdir(parents=True, exist_ok=True)
 
-    if not no_types:
-        from pywing.ipc_codegen import auto_generate_types
-
-        try:
-            ran, _ = auto_generate_types(project)
-        except Exception as exc:  # noqa: BLE001
-            raise click.ClickException(
-                f"typed IPC generation failed (pass --no-types to skip): {exc}"
-            ) from exc
-        if ran:
-            click.echo("[pywing] typed IPC types checked and updated")
-
-    if project.is_native_ui and not skip_frontend:
-        skip_frontend = True
-        click.echo("[pywing] native UI app; skipping frontend build")
-    if not skip_frontend and project.before_build_command:
-        from pywing.frontend import build_frontend
-
-        try:
-            build_frontend(project, log=_echo_safe)
-        except Exception as exc:  # noqa: BLE001
-            raise click.ClickException(str(exc)) from exc
-    elif skip_frontend:
-        click.echo("[pywing] skipping frontend build (--skip-frontend)")
-    elif not project.before_build_command:
-        click.echo(
-            "[pywing] no before_build_command configured; skipping frontend build"
-        )
+    click.echo("[pywing] native UI app; skipping frontend build")
 
     from pywing.fastbuild import build_fast
 
@@ -532,11 +331,6 @@ def build_cmd(
     if not console and sys.platform == "win32":
         click.echo(
             "Tip: use --console if the window fails to open and you need logs."
-        )
-    elif sys.platform.startswith("linux"):
-        click.echo(
-            "Note: the binary still needs system GTK 3 + WebKitGTK "
-            "(gir1.2-gtk-3.0, gir1.2-webkit2-4.1 / distro equivalents)."
         )
 
 
@@ -728,91 +522,6 @@ def update_publish_cmd(
     _echo_safe(json.dumps(summary, ensure_ascii=False))
 
 
-@main.command("types")
-@click.option(
-    "--path",
-    "project_path",
-    type=click.Path(file_okay=False, path_type=Path),
-    default=None,
-    help="App directory containing pywing.toml.",
-)
-@click.option(
-    "--out",
-    "out_path",
-    type=click.Path(file_okay=True, dir_okay=False, path_type=Path),
-    default=None,
-    help="Output .ts path (default: [ipc].types_out or src/generated/pywing.ts, relative to project root).",
-)
-@click.option(
-    "--module",
-    "extra_modules",
-    multiple=True,
-    help="Extra importable Python module containing @command handlers (repeatable).",
-)
-@click.option(
-    "--check",
-    "check_only",
-    is_flag=True,
-    help="Check that the generated file is up to date without writing it (for CI).",
-)
-@click.option(
-    "--stdout",
-    "print_stdout",
-    is_flag=True,
-    help="Print generated TypeScript to stdout instead of writing a file.",
-)
-def types_cmd(
-    project_path: Path | None,
-    out_path: Path | None,
-    extra_modules: tuple[str, ...],
-    check_only: bool,
-    print_stdout: bool,
-) -> None:
-    """Generate typed TS clients and types from Python @command functions."""
-
-    from pywing.ipc_codegen import (
-        _project_types_out,
-        run_codegen_subprocess,
-        write_types_file,
-    )
-    from pywing.typed_ipc import TypedIpcError
-
-    project = _load_project_or_die(project_path)
-    target = (
-        (out_path if out_path.is_absolute() else (project.root / out_path))
-        if out_path is not None
-        else _project_types_out(project.root)
-    )
-    try:
-        payload = run_codegen_subprocess(project.root, project.entry, extra_modules)
-    except TypedIpcError as exc:
-        raise click.ClickException(str(exc)) from exc
-    code = payload["code"]
-
-    if print_stdout:
-        click.echo(code, nl=False)
-        return
-
-    if check_only:
-        existing = (
-            target.read_text(encoding="utf-8").replace("\r\n", "\n")
-            if target.is_file()
-            else None
-        )
-        if existing != code:
-            raise click.ClickException(
-                f"{target} is out of date; run `pyw types` to regenerate"
-            )
-        _echo_safe(f"Types up to date: {target} ({payload['commands']} commands)")
-        return
-
-    write_types_file(target, code)
-    event_note = f", {payload['events']} events" if payload.get("events") else ""
-    _echo_safe(
-        f"Generated {target} ({payload['commands']} commands, {payload['types']} model types{event_note})"
-    )
-
-
 @main.command("doctor")
 @click.option(
     "--path",
@@ -852,28 +561,20 @@ def doctor_cmd(project_path: Path | None, as_json: bool) -> None:
     "--name",
     "app_name",
     default=None,
-    help="App name for pywing.toml / package.json (default: current directory name).",
+    help="App name for pywing.toml (default: current directory name).",
 )
-@click.option(
-    "--ts/--js",
-    "use_ts",
-    default=True,
-    show_default=True,
-    help="Frontend template language: TypeScript with typed IPC (default) or JavaScript.",
-)
-def init_cmd(app_name: str | None, use_ts: bool) -> None:
-    """Scaffold a pywing app into the current directory (Vite + src-pywing).
+def init_cmd(app_name: str | None) -> None:
+    """Scaffold a pure native Python app into the current directory.
 
-    Drops package.json, Vite config, src/, src-pywing/, and pywing.toml into
-    cwd (Django-style). Frontend defaults to strict TypeScript (`--ts`); pass
-    `--js` for plain JavaScript. Refuses if conflicting files already exist;
-    .gitignore is merged. Use `pyw new <name>` to create a subdirectory instead.
+    Writes src-pywing/main.py and pywing.toml into cwd. Refuses if conflicting
+    files already exist; .gitignore is merged. Use `pyw new <name>` to create a
+    subdirectory instead.
     """
     root = Path.cwd().resolve()
     slug = _normalize_app_name(app_name if app_name is not None else root.name)
     title = (app_name.strip() if app_name else None) or root.name
 
-    conflicts = _find_scaffold_conflicts(root, use_ts=use_ts)
+    conflicts = _find_scaffold_conflicts(root)
     if conflicts:
         listed = ", ".join(conflicts)
         raise click.ClickException(
@@ -882,8 +583,8 @@ def init_cmd(app_name: str | None, use_ts: bool) -> None:
             "a subdirectory."
         )
 
-    _scaffold_into(root, name=slug, title=title, use_ts=use_ts)
-    _echo_scaffold_next_steps(root, use_ts=use_ts)
+    _scaffold_into(root, name=slug, title=title)
+    _echo_scaffold_next_steps(root)
 
 
 def _echo_skills_list() -> None:
@@ -1203,7 +904,7 @@ def automation_click_cmd(
     settle: bool,
     timeout: str,
 ) -> None:
-    """Click an element by @ref, key=<key>, or CSS selector."""
+    """Click a native control by @eN ref, role=..., text=..., or label."""
     from pywing.automation_client import send_request
 
     inst, params, timeout_s = _auto_action_params(pid, window, session, timeout, settle=settle)
@@ -1247,7 +948,7 @@ def automation_fill_cmd(
     settle: bool,
     timeout: str,
 ) -> None:
-    """Replace the text of a field (input, textarea, select, contenteditable)."""
+    """Replace the text of a native text field."""
     from pywing.automation_client import send_request
 
     inst, params, timeout_s = _auto_action_params(pid, window, session, timeout, settle=settle)
@@ -1294,7 +995,7 @@ def automation_type_cmd(
     settle: bool,
     timeout: str,
 ) -> None:
-    """Type text into the currently focused element."""
+    """Type text into the currently focused control."""
     from pywing.automation_client import send_request
 
     inst, params, timeout_s = _auto_action_params(pid, window, session, timeout, settle=settle)
@@ -1313,7 +1014,7 @@ def automation_text_cmd(
     window: str | None,
     session: str,
 ) -> None:
-    """Print the text (or input value) of an element matching SELECTOR."""
+    """Print the text or value of a native control matching SELECTOR."""
     from pywing.automation_client import send_request
 
     inst, window_ref = _auto_target(pid, window, session)
@@ -1324,27 +1025,6 @@ def automation_text_cmd(
         timeout=20.0,
     )
     click.echo(str(result.get("value") or ""))
-
-
-@automation_group.command("eval")
-@click.argument("expr", nargs=-1, required=True)
-@_auto_options(settle=True)
-@_auto_handle_errors
-def automation_eval_cmd(
-    expr: tuple[str, ...],
-    pid: int | None,
-    window: str | None,
-    session: str,
-    settle: bool,
-    timeout: str,
-) -> None:
-    """Evaluate a JavaScript expression in the window and print its JSON result."""
-    from pywing.automation_client import send_request
-
-    inst, params, timeout_s = _auto_action_params(pid, window, session, timeout, settle=settle)
-    params["expr"] = expr[0] if len(expr) == 1 else " ".join(expr)
-    result = send_request(inst, "eval", params, timeout=timeout_s + 5.0)
-    _echo_auto_action_result(result, settle=settle, show_value=True)
 
 
 @automation_group.command("screenshot")
@@ -1364,7 +1044,7 @@ def automation_screenshot_cmd(
     session: str,
     timeout: str,
 ) -> None:
-    """Save a PNG screenshot of a window's webview (currently Windows only)."""
+    """Save a PNG screenshot of a native window."""
     from pywing.automation_client import send_request
 
     inst, window_ref = _auto_target(pid, window, session)
@@ -1428,23 +1108,18 @@ Guide: __GUIDE__
 
 from __future__ import annotations
 
-from typing import Any
-
 from pywing.plugins.base import Plugin, PluginContext
 
 
 class __CLASS__(Plugin):
     name = "__NAME__"
 
-    def commands(self) -> dict[str, Any]:
-        return {"ping": self.ping}
-
     def on_startup(self, ctx: PluginContext) -> bool | None:
         super().on_startup(ctx)
         return True
 
     def ping(self, value: str = "") -> str:
-        """Example command; call from JS via pywing.invoke()."""
+        """Example Python method; call directly from app code."""
         return f"pong:{value}" if value else "pong"
 
 
@@ -1453,50 +1128,26 @@ def create() -> Plugin:
     return __CLASS__()
 '''
 
-_PLUGIN_JS_TEMPLATE = '''// Frontend wrapper for the "__NAME__" pywing plugin.
-// Guide: __GUIDE__
-// Import from your frontend, for example:
-//   import { ping } from "./plugins/__NAME__.js";
 
-/**
- * Example command exposed by the __NAME__ plugin.
- * Equivalent to window.pywing.plugin("__NAME__").ping({ value }).
- * @param {string} [value]
- * @returns {Promise<string>}
- */
-export async function ping(value = "") {
-  return window.pywing.invoke("plugin:__NAME__|ping", { value });
-}
-'''
-
-_PLUGIN_TS_TEMPLATE = '''// Frontend wrapper for the "__NAME__" pywing plugin.
-// Guide: __GUIDE__
-// Import from your frontend, for example:
-//   import { ping } from "./plugins/__NAME__";
-import { invoke } from "@pywing/api";
-
-/**
- * Example command exposed by the __NAME__ plugin.
- * Equivalent to window.pywing.plugin("__NAME__").ping({ value }).
- */
-export function ping(value: string = ""): Promise<string> {
-  return invoke<string>("plugin:__NAME__|ping", { value });
-}
-'''
 
 _PLUGINS_README_TEMPLATE = """# Local pywing plugins
 
+
 This directory contains app-local Python plugins created with `pyw plugin new`.
+
 Each module has a `create()` factory and is registered in `pywing.toml`:
+
 
 ```toml
 [plugins.my_tool]
 factory = "plugins.my_tool:create"
 ```
 
-Frontend wrappers live in the app's frontend `plugins/` directory (for example
-`src/plugins/`). Publishable plugin packages are generated with
-`pyw plugin new <name> --package`.
+
+Call the plugin methods directly from Python app code via `app.plugins.plugins`.
+
+Publishable packages are generated with `pyw plugin new <name> --package`.
+
 
 Full guide: __GUIDE__
 """
@@ -1504,13 +1155,6 @@ Full guide: __GUIDE__
 
 @plugin.command("new")
 @click.argument("name")
-@click.option(
-    "--ts/--js",
-    "use_ts",
-    default=None,
-    help="Generate a TypeScript or JavaScript wrapper for app-local plugins "
-    "(default: TypeScript when tsconfig.json exists).",
-)
 @click.option(
     "--package",
     "as_package",
@@ -1528,7 +1172,6 @@ Full guide: __GUIDE__
 def plugin_new_cmd(
     name: str,
     project_path: Path | None,
-    use_ts: bool | None,
     as_package: bool,
 ) -> None:
     """Scaffold a local app plugin or a distributable plugin package."""
@@ -1561,16 +1204,13 @@ def plugin_new_cmd(
         click.echo(f"Created plugin package {dist_name}")
         click.echo(f"  directory: {target}")
         click.echo(f"  backend:   {target / 'src' / module_name / '__init__.py'}")
-        click.echo(f"  frontend:  {target / 'js'} (npm package)")
         click.echo(f"  readme:    {target / 'README.md'}")
         click.echo("Next:")
         click.echo(f"  cd {target.name}")
         click.echo("  uv pip install -e .    # or: python -m pip install -e .")
-        click.echo("  cd js && npm install && npm run build")
         click.echo("  # add to your app's pywing.toml:")
         click.echo("  [plugins]")
         click.echo(f"  {plugin_name} = true")
-        click.echo(f"  # in your app frontend: npm install {dist_name}")
         return
 
     project = _load_project_or_die(project_path)
@@ -1596,16 +1236,6 @@ def plugin_new_cmd(
 
     plugins_dir = project.entry.parent / "plugins"
     module_path = plugins_dir / f"{canonical}.py"
-    if use_ts is None:
-        use_ts = (project.root / "tsconfig.json").is_file()
-    wrapper_ext = ".ts" if use_ts else ".js"
-    wrapper_path = project.frontend_dir / "plugins" / f"{canonical}{wrapper_ext}"
-    for existing in (
-        project.frontend_dir / "plugins" / f"{canonical}.js",
-        project.frontend_dir / "plugins" / f"{canonical}.ts",
-    ):
-        if existing.exists():
-            raise click.ClickException(f"plugin frontend module already exists: {existing}")
     if module_path.exists():
         raise click.ClickException(f"plugin module already exists: {module_path}")
 
@@ -1626,22 +1256,6 @@ def plugin_new_cmd(
         .replace("__GUIDE__", _PLUGIN_GUIDE_URL),
         encoding="utf-8",
     )
-    wrapper_path.parent.mkdir(parents=True, exist_ok=True)
-    if use_ts:
-        wrapper_path.write_text(
-            _PLUGIN_TS_TEMPLATE.replace("__NAME__", canonical).replace(
-                "__GUIDE__", _PLUGIN_GUIDE_URL
-            ),
-            encoding="utf-8",
-        )
-    else:
-        wrapper_path.write_text(
-            _PLUGIN_JS_TEMPLATE.replace("__NAME__", canonical).replace(
-                "__GUIDE__", _PLUGIN_GUIDE_URL
-            ),
-            encoding="utf-8",
-        )
-
     toml_path = project.root / "pywing.toml"
     existing = toml_path.read_text(encoding="utf-8")
     separator = "" if existing.endswith("\n") else "\n"
@@ -1653,17 +1267,10 @@ def plugin_new_cmd(
 
     click.echo(f"Created plugin {canonical}")
     click.echo(f"  backend:  {module_path}")
-    click.echo(f"  frontend: {wrapper_path}")
     click.echo(f"  config:   {toml_path} [plugins.{canonical}]")
     click.echo("Next:")
     click.echo("  pyw plugin list")
-    import_spec = (
-        f"./plugins/{canonical}" if use_ts else f"./plugins/{canonical}.js"
-    )
-    click.echo(f'  import {{ ping }} from "{import_spec}"; await ping("hi")')
-    click.echo(
-        f'  or: await pywing.plugin("{canonical}").ping({{ value: "hi" }})'
-    )
+    click.echo("Call its Python methods directly from your app code.")
 
 
 @plugin.command("list")

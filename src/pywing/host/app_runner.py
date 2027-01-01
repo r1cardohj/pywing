@@ -21,7 +21,6 @@ from pywing.automation_driver import (
     unregister_automation_driver,
 )
 from pywing.devprotocol import clear_dev_state, dev_dir, is_dev_mode, write_hwnd
-from pywing.events import EMITTER
 from pywing.host.backend import HostNativeBackend
 from pywing.host.context import (
     PN_E_DEVICE_LOST,
@@ -218,7 +217,6 @@ class _WorkerSession:
             )
         if not self.app.plugins.startup(
             app=self.app,
-            registry=self.app.registry,
             base_dir=self.app.base_dir,
             services=services,
         ):
@@ -265,8 +263,7 @@ class _WorkerSession:
         content = kwargs.get("content")
         if content is None:
             raise NotSupportedError(
-                "secondary WebView windows are not supported in a native session; "
-                "pass content=NativeView(...)"
+                "secondary native windows require content=NativeView(...)"
             )
         if not isinstance(content, NativeView):
             raise NotSupportedError(
@@ -384,7 +381,6 @@ class _WorkerSession:
         if self._plugins_started:
             attempt(self.app.plugins.shutdown)
         attempt(lambda: reset_window_controller())
-        attempt(lambda: EMITTER.set_transport(None))
         if is_dev_mode():
             attempt(
                 lambda: clear_dev_state(
@@ -644,7 +640,6 @@ def run_app(
     app_root: str | Path,
     extra_args: list[str] | None = None,
 ) -> None:
-    from pywing.content import WebView
 
     root = Path(app_root).resolve()
     previous_cwd = Path.cwd()
@@ -654,7 +649,6 @@ def run_app(
     if root_str not in sys.path:
         sys.path.insert(0, root_str)
 
-    webview_started = False
     try:
         try:
             project = load_project(root)
@@ -679,26 +673,18 @@ def run_app(
                         value
                         for value in namespace.values()
                         if isinstance(value, App)
-                        and isinstance(value.content, (NativeView, WebView))
+                        and isinstance(value.content, NativeView)
                     ]
                     if not candidates:
                         return
                     candidate = candidates[0]
-                    if isinstance(candidate.content, WebView):
-                        webview_started = True
-                        from pywing.host.webview_runner import run_webview_loop_for_app
-
-                        run_webview_loop_for_app(
-                            candidate, int(host_ptr), int(stop_ptr or 0)
-                        )
-                    else:
-                        run_host_loop_for_app(
-                            candidate, int(host_ptr), int(stop_ptr or 0)
-                        )
+                    run_host_loop_for_app(
+                        candidate, int(host_ptr), int(stop_ptr or 0)
+                    )
             finally:
                 _WORKER_LOCAL.worker_mode = False
         except Exception as exc:
-            if not webview_started and not _WORKER_LOCAL.app_run_invoked:
+            if not _WORKER_LOCAL.app_run_invoked:
                 library = load_host_library()
                 hwnd = int(library.pn_host_hwnd(int(host_ptr)) or 0)
                 present_worker_failure(library, int(host_ptr), hwnd, exc, root.name, root)

@@ -4,9 +4,9 @@ Builds two real Inno installers (v1.0.0 and v1.1.0) of a minimal pywing app with
 the built-in ``updater`` plugin enabled, installs v1.0.0 silently, then starts a
 local loopback HTTP server serving the signed v1.1.0 manifest and installer.
 
-The installed v1.0.0 process opens pywing's bundled update checker window
-(`Software Update`); page-driven IPC calls to ``info`` and ``check`` are recorded
-by the app harness to prove the bundled WebView page and bridge actually ran.
+The installed v1.0.0 process opens pywing's native update checker window
+(`Software Update`); calls to ``info`` and ``check`` on the native controller path
+are recorded by the app harness to prove the native updater UI actually ran.
 The app then downloads and verifies the installer and triggers in-place upgrade.
 The plugin's external helper waits for the old process to exit, runs Inno
 silently, and relaunches v1.1.0, which proves its version via its window title
@@ -76,21 +76,20 @@ def main() -> None:
     app = App(base_dir=ROOT, title=f"UpdSmoke {ver}", width=720, height=500, splash=False)
     u = next(p for p in app.plugins.plugins if p.name == "updater")
 
-    # Wrap instance attributes before app.run()/prepare() binds commands so the
-    # plugin is still enabled via standard [plugins.updater] TOML (fastbuild then
-    # bundles its optional crypto dependencies and stdlib roots normally).
+    # Wrap instance attributes before app.run() starts the native host so the
+    # plugin stays enabled via standard [plugins.updater] TOML.
     orig_info = u.info
     orig_check = u.check
 
     def info_spy():
-        _log("page_info_ipc")
+        _log("native_info")
         return orig_info()
 
     _check_state = {"spy_hits": 0}
 
     def check_spy(user_initiated: bool = True):
         _check_state["spy_hits"] += 1
-        _log(f"page_check_ipc:{user_initiated}")
+        _log(f"native_check:{user_initiated}")
         return orig_check(user_initiated=user_initiated)
 
     orig_fetch = u._fetch_manifest
@@ -116,7 +115,7 @@ def main() -> None:
                 deadline = _time.time() + 15
                 while _time.time() < deadline and getattr(u, "_state", None) != "available":
                     _time.sleep(0.1)
-                _log(f"page_check_reached:{getattr(u, '_state', None)}:{getattr(u, '_available_version', None)}")
+                _log(f"native_check_reached:{getattr(u, '_state', None)}:{getattr(u, '_available_version', None)}")
                 if getattr(u, "_state", None) != "available":
                     return
                 _time.sleep(1.2)
@@ -187,11 +186,7 @@ def _all_matching_titles(substrings: tuple[str, ...]) -> set[str]:
 
 def _build_version(src_dir: Path, version: str, pub: str, port: int, priv: str) -> tuple[Path, Path]:
     (src_dir / "src-pywing").mkdir(parents=True)
-    (src_dir / "dist-frontend").mkdir(parents=True)
     (src_dir / "src-pywing" / "main.py").write_text(ENTRY, encoding="utf-8")
-    (src_dir / "dist-frontend" / "index.html").write_text(
-        f"<!doctype html><title>App {version}</title>", encoding="utf-8"
-    )
     (src_dir / "pyproject.toml").write_text(
         f'[project]\nname = "upd-e2e"\nversion = "{version}"\ndependencies = []\n',
         encoding="utf-8",
@@ -204,7 +199,6 @@ bundle_id = "com.pywing.upd-e2e"
 entry = "src-pywing/main.py"
 [build]
 bundle = "installer"
-before_build_command = ""
 prune_pywin32 = true
 [plugins.updater]
 url = "http://127.0.0.1:{port}/"
@@ -323,8 +317,8 @@ def main() -> int:
             if (
                 "drive_error" in text
                 or "download:error" in text
-                or "page_check_reached:error" in text
-                or ("page_check_reached:up-to-date:" in text)
+                or "native_check_reached:error" in text
+                or ("native_check_reached:up-to-date:" in text)
             ):
                 break
             time.sleep(0.05)
@@ -362,9 +356,9 @@ def main() -> int:
         ]
 
         expected_lines = (
-            "page_info_ipc" in text
-            and "page_check_ipc:True" in text
-            and "page_check_reached:available:1.1.0" in text
+            "native_info" in text
+            and "native_check:True" in text
+            and "native_check_reached:available:1.1.0" in text
             and "download:downloaded" in text
             and "install:installing" in text
             and "startup:1.1.0:" in text

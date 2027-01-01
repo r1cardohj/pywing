@@ -1,37 +1,52 @@
-<p align="center">
-  <img src="https://raw.githubusercontent.com/r1cardohj/pywing/master/docs/public/logo.svg" width="96" height="96" alt="pywing logo">
-</p>
-
 # pywing
 
-[![CI](https://github.com/r1cardohj/pywing/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/r1cardohj/pywing/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/pywing.svg)](https://pypi.org/project/pywing/)
-[![npm](https://img.shields.io/npm/v/@pywing/api.svg)](https://www.npmjs.com/package/@pywing/api)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue.svg)](pyproject.toml)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](#)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 English | [中文](README.zh-CN.md)
 
-pywing is a lightweight desktop app framework in Python instead of Rust: a Vite frontend with a Python backend using native OS APIs and the system WebView (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux). `pyw build` packages apps with fastbuild into a pruned standalone Python runtime. Wheels ship prebuilt native launchers, so packaging does not need a local C++ toolchain.
+pywing is a pure native Python desktop UI framework for **Windows and macOS**. You write UI and logic in Python with `NativeView`, `Signal`, and native widgets; a C++ host with a self-drawn native UI engine renders the window — no WebView, HTML, or JS build chain. Linux is not supported (`pywing.platforms.linux` is only an unsupported placeholder).
 
-- **Platform notes:** Windows is the primary target; macOS is Beta; Linux support is Preview (Ubuntu 24.04 X11 / WebKitGTK 4.1). Windows and macOS artifacts are unsigned by default.
-
-## Quick start
+## Quickstart
 
 ```bash
-python -m pip install pywing
-mkdir my-app && cd my-app
-pyw init
-npm install
+pip install pywing
+pyw new myapp
+cd myapp
 pyw dev
 ```
 
-To create a subdirectory in one step: `pyw new my-app` (then `cd my-app && pyw dev`). Frontend templates default to strict TypeScript with generated typed IPC clients (`--js` for plain JavaScript).
+Or write it directly:
+
+```python
+from pywing import App, Button, Column, NativeView, Signal, Text
+
+count = Signal(0)
+
+
+def build():
+    return Column(
+        Text(count.map(lambda n: f"Count: {n}"), font_size=24),
+        Button("Increment", on_click=lambda: count.update(lambda n: n + 1)),
+        gap=12,
+        padding=24,
+    )
+
+
+App(title="Counter", content=NativeView(build)).run()
+```
+
+Package a standalone bundle with `pyw build`.
 
 ## Documentation
 
-- [Quickstart](docs/index.md) (English) · [快速开始](docs/zh/index.md)（中文）
-- [API reference](docs/api.md) (English) · [API 参考](docs/zh/api.md)（中文）
-- [Release notes & known limitations](CHANGELOG.md)
-- Docs site source lives in [`docs/`](docs/) (`cd docs && npm install && npm run dev`).
+All concepts, widgets, plugins, `pywing.toml` options, packaging, testing, and automation live in the docs:
+
+- [User guide](docs/index.md) · [API reference](docs/api.md) · [中文文档](docs/zh/index.md) · [中文 API](docs/zh/api.md)
+- [Examples](examples/)
+- [Changelog](CHANGELOG.md)
+
+## License
+
+MIT — see [LICENSE](LICENSE).

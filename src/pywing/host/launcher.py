@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pywing.devprotocol import DEV_DIR_NAME, classify_change
 from pywing.host import native_freshness
 
 if TYPE_CHECKING:
@@ -169,9 +170,127 @@ def ensure_host_exe(*, build: bool = True) -> Path:
     return exe
 
 
-def native_host_env(
-    project: PywingProject, dev_url: str | None = None
-) -> dict[str, str]:
+_WATCH_SUFFIXES = {
+    ".py",
+    ".toml",
+}
+_IGNORE_DIR_NAMES = {
+    ".git",
+    ".venv",
+    ".venv-uv",
+    "venv",
+    "dist",
+    "dist-frontend",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "node_modules",
+    ".smoke-webview2",
+    DEV_DIR_NAME,
+}
+
+
+_CONTENT_EVENT_TYPES = {"created", "modified", "moved", "deleted"}
+
+
+def _should_ignore(path: Path, root: Path) -> bool:
+    try:
+        rel = path.resolve().relative_to(root.resolve())
+    except ValueError:
+        return True
+    if set(rel.parts) & _IGNORE_DIR_NAMES:
+        return True
+    suffix = path.suffix.lower()
+    if suffix and suffix not in _WATCH_SUFFIXES:
+        return True
+    return False
+
+
+def _path_key(path: Path) -> Path:
+    return Path(os.path.normcase(os.path.abspath(path)))
+
+
+def _file_stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    if not path.is_file():
+        return None
+    return (stat.st_mtime_ns, stat.st_size)
+
+
+class _ChangeTracker:
+    """Filter filesystem events down to real content changes.
+
+    Windows can report attribute/access-time updates as ``modified`` events,
+    which used to restart the Python process right after launch. Compare
+    mtime/size against a baseline taken before the app starts instead.
+    """
+
+    def __init__(self, root: Path) -> None:
+        self._root = root.resolve()
+        self._stamps: dict[Path, tuple[int, int]] = {}
+        self._prime()
+
+    def _prime(self) -> None:
+        for current, dirs, files in os.walk(self._root):
+            dirs[:] = [d for d in dirs if d not in _IGNORE_DIR_NAMES]
+            base = Path(current)
+            for filename in files:
+                path = base / filename
+                if _should_ignore(path, self._root):
+                    continue
+                if classify_change(path, self._root) is None:
+                    continue
+                stamp = _file_stamp(path)
+                if stamp is not None:
+                    self._stamps[_path_key(path)] = stamp
+
+    def accept(self, event_type: str, path: Path) -> bool:
+        if event_type not in _CONTENT_EVENT_TYPES:
+            return False
+        key = _path_key(path)
+        stamp = _file_stamp(path)
+        if event_type == "created":
+            if stamp is None:
+                return False
+            self._stamps[key] = stamp
+            return True
+        if event_type == "modified":
+            if stamp is None:
+                self._stamps.pop(key, None)
+                return False
+            if self._stamps.get(key) == stamp:
+                return False
+            self._stamps[key] = stamp
+            return True
+        # deleted / moved away: the source path no longer has a stamp.
+        self._stamps.pop(key, None)
+        return stamp is None
+
+
+def _stop_process(proc: subprocess.Popen[bytes] | None) -> None:
+    if proc is None or proc.poll() is not None:
+        return
+    if sys.platform == "win32":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    else:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+
+def native_host_env(project: PywingProject) -> dict[str, str]:
     env = os.environ.copy()
     env["PYWING_DEV"] = "1"
     env["PYWING_NATIVE_UI_WINDOW"] = "1" if project.is_native_ui else "0"
@@ -187,10 +306,7 @@ def native_host_env(
             site_dirs.append(value)
     if site_dirs:
         env["PYWING_HOST_SITE_PACKAGES"] = os.pathsep.join(site_dirs)
-    if dev_url:
-        env["PYWING_DEV_URL"] = dev_url
-    else:
-        env.pop("PYWING_DEV_URL", None)
+    env.pop("PYWING_DEV_URL", None)
     existing = env.get("PYTHONPATH", "")
     root_str = str(project.root)
     env["PYTHONPATH"] = (
@@ -209,23 +325,17 @@ def run_native_dev(
     on_python_change: Callable[[], None] | None = None,
 ) -> None:
     from pywing.devprotocol import clear_dev_state
-    from pywing.devserver import _stop_process
-    from pywing.frontend import start_vite_dev, stop_process
 
     exe = ensure_host_exe()
     root = project.root.resolve()
     cmd = [str(exe), "--path", str(root)]
-    vite_proc: subprocess.Popen[bytes] | None = None
-    dev_url: str | None = None
-    if project.uses_dev_server:
-        vite_proc, dev_url = start_vite_dev(project, log=log)
 
     def launch() -> subprocess.Popen[bytes]:
         clear_dev_state(root)
         return subprocess.Popen(
             cmd,
             cwd=str(root),
-            env=native_host_env(project, dev_url=dev_url),
+            env=native_host_env(project),
         )
 
     if not reload:
@@ -240,7 +350,6 @@ def run_native_dev(
             log("\n[pywing dev] stopping")
         finally:
             _stop_process(proc)
-            stop_process(vite_proc)
             clear_dev_state(root)
         return
 
@@ -253,7 +362,6 @@ def run_native_dev(
         ) from exc
 
     from pywing.devprotocol import classify_change
-    from pywing.devserver import _ChangeTracker, _should_ignore
 
     state: dict[str, object] = {
         "proc": launch(),
@@ -354,7 +462,6 @@ def run_native_dev(
             if isinstance(timer, threading.Timer):
                 timer.cancel()
             _stop_process(state["proc"] if isinstance(state["proc"], subprocess.Popen) else None)
-        stop_process(vite_proc)
         clear_dev_state(root)
         observer.stop()
         observer.join(timeout=3)

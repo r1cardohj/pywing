@@ -176,7 +176,7 @@ def _create_project(work_dir: Path) -> tuple[Path, Path]:
             ),
         },
         top_level=["pywing_plugin_smoke"],
-        requires=("smoke-plugin-dep>=1.0", "pywing>=0.0.6,<0.2"),
+        requires=("smoke-plugin-dep>=1.0", "pywing>=0.2.0,<0.3"),
         entry_points="[pywing.plugins]\nsmoke = pywing_plugin_smoke:create\n",
     )
 
@@ -196,7 +196,6 @@ def _create_project(work_dir: Path) -> tuple[Path, Path]:
         'title = "Fastbuild Smoke"\n'
         "\n"
         "[build]\n"
-        'frontend_dist = "src"\n'
         'artifact_name = "smoke-fast"\n'
         'publisher = "Smoke Publisher"\n'
         'icon = "assets/App.ico"\n'
@@ -205,7 +204,7 @@ def _create_project(work_dir: Path) -> tuple[Path, Path]:
         "[plugins]\n"
         "smoke = true\n",
     )
-    icon_source = REPO_ROOT / "examples" / "window-demo" / "src" / "icon.ico"
+    icon_source = REPO_ROOT / "tests" / "assets" / "icon.ico"
     icon_path = project_dir / "assets" / "App.ico"
     icon_path.parent.mkdir(parents=True, exist_ok=True)
     icon_path.write_bytes(icon_source.read_bytes())
