@@ -399,7 +399,8 @@ def test_real_host_apply_unknown_node_kind_raises_and_recovers() -> None:
         ctx.apply(good.finish())
 
 
-def test_worker_error_panel_uses_show_and_focus_on_mac() -> None:
+def test_worker_error_panel_uses_show_and_focus_on_darwin(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
     calls: list[tuple[int, int, int]] = []
     dll = SimpleNamespace(
         pn_host_apply_sync=lambda *a: 0,
