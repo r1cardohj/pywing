@@ -4,9 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from pywing.frontend import frontend_url
 from pywing.protocol import (
-    PYWING_INDEX_URL,
     guess_mime,
     map_pywing_uri,
     resolve_asset_root,
@@ -22,12 +20,6 @@ def _frontend_tree(root: Path) -> Path:
     assets.mkdir()
     (assets / "app.js").write_text("console.log(1)", encoding="utf-8")
     return dist
-
-
-def test_frontend_url_default_is_pywing(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.delenv("PYWING_DEV_URL", raising=False)
-    monkeypatch.delenv("PYWING_PROJECT_ROOT", raising=False)
-    assert frontend_url(base_dir=tmp_path) == PYWING_INDEX_URL
 
 
 def test_resolve_asset_root_uses_default_dist(tmp_path: Path) -> None:

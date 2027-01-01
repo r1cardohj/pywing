@@ -440,7 +440,7 @@ def test_app_loads_plugins_from_config(tmp_path: Path) -> None:
         "\n[plugins]\nclipboard = true\nnotifications = false\n",
         encoding="utf-8",
     )
-    app = App(base_dir=tmp_path, title="Explicit", width=400, height=300, url="about:blank")
+    app = App(base_dir=tmp_path, title="Explicit", width=400, height=300)
     assert [plugin.name for plugin in app.plugins.plugins] == ["clipboard"]
 
     # Explicit plugins are combined with configured ones.
@@ -449,7 +449,6 @@ def test_app_loads_plugins_from_config(tmp_path: Path) -> None:
         title="Explicit",
         width=400,
         height=300,
-        url="about:blank",
         plugins=[dialogs()],
     )
     assert [plugin.name for plugin in combined.plugins.plugins] == [

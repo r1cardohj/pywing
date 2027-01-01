@@ -202,7 +202,6 @@ def test_dev_missing_project_is_clean(tmp_path: Path) -> None:
 def test_dev_uses_native_cpp_host_on_macos_and_windows(
     tmp_path: Path, monkeypatch, platform_name: str
 ) -> None:
-    import pywing.devserver as devserver
     import pywing.host.launcher as host_launcher
 
     project_dir = _demo_project(tmp_path)
@@ -213,11 +212,6 @@ def test_dev_uses_native_cpp_host_on_macos_and_windows(
 
     monkeypatch.setattr("sys.platform", platform_name)
     monkeypatch.setattr(host_launcher, "run_native_dev", fake_run_native_dev)
-    monkeypatch.setattr(
-        devserver,
-        "run_with_reload",
-        lambda *a, **kw: pytest.fail("native host mode must not use run_with_reload"),
-    )
     result = CliRunner().invoke(main, ["dev", "--path", str(project_dir), "--no-types"])
     assert result.exit_code == 0, result.output
     assert calls == [{"root": project_dir.resolve(), "reload": True}]
@@ -330,37 +324,17 @@ def test_removed_nuitka_flags(tmp_path: Path) -> None:
         assert "No such option" in result.output or "Got unexpected" in result.output
 
 
-def test_build_fails_when_frontend_dist_missing(
-    monkeypatch, tmp_path: Path
-) -> None:
-    app_dir = tmp_path / "missing-ui"
-    (app_dir / "src-pywing").mkdir(parents=True)
-    (app_dir / "src-pywing" / "main.py").write_text("", encoding="utf-8")
-    (app_dir / "pywing.toml").write_text(
-        '[app]\nname = "missing-ui"\nui = "web"\nentry = "src-pywing/main.py"\n\n'
-        '[build]\nfrontend_dist = "web"\n',
-        encoding="utf-8",
-    )
-    monkeypatch.setattr("pywing.cli.sys.platform", "linux")
-    result = CliRunner().invoke(
-        main, ["build", "--path", str(app_dir), "--skip-frontend"]
-    )
-    assert result.exit_code != 0
-    assert "frontend assets not found" in result.output
-    assert "frontend_dist" in result.output
-
-
 def test_build_skips_frontend_command_when_not_configured(
     monkeypatch, tmp_path: Path
 ) -> None:
     app_dir = _demo_project(tmp_path)
     toml_path = app_dir / "pywing.toml"
     text = toml_path.read_text(encoding="utf-8")
-    toml_path.write_text(text.replace("[app]", '[app]\nui = "web"', 1), encoding="utf-8")
+    toml_path.write_text(text, encoding="utf-8")
     calls = _stub_build_fast(monkeypatch, platform="linux")
     result = CliRunner().invoke(main, ["build", "--path", str(app_dir)])
     assert result.exit_code == 0, result.output
-    assert "no before_build_command configured" in result.output
+    assert "skipping frontend build" in result.output
     assert len(calls) == 1
 
 

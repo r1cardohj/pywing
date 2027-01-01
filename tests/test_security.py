@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from pywing import App
 from pywing.commands import CommandRegistry
 from pywing.ipc import IpcRouter
 from pywing.project import ConfigError, load_project
@@ -152,13 +151,12 @@ def test_trusted_origin_still_dispatches() -> None:
     assert reply == {"id": "1", "ok": True, "result": "pong"}
 
 
-def test_load_project_rejects_remote_app_url(tmp_path: Path) -> None:
+def test_load_project_rejects_web_ui(tmp_path: Path) -> None:
     _write_project(
         tmp_path,
-        '[app]\nname = "remote"\nui = "web"\nentry = "src-pywing/main.py"\n'
-        'url = "https://example.com"\n',
+        '[app]\nname = "remote"\nui = "web"\nentry = "src-pywing/main.py"\n',
     )
-    with pytest.raises(ConfigError, match=r"\[app\]\.url"):
+    with pytest.raises(ConfigError, match="app.ui"):
         load_project(tmp_path)
 
 
@@ -192,22 +190,6 @@ def test_windows_drive_paths_are_not_url_schemes() -> None:
     assert has_url_scheme("https://example.com")
 
 
-def test_app_accepts_windows_drive_path(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.delenv("PYWING_DEV_URL", raising=False)
-    monkeypatch.delenv("PYWING_DEV", raising=False)
-    app = App(base_dir=tmp_path, url=r"D:\a\pywing\pywing\.smoke-ui.html")
-    assert app.options.url.endswith(".smoke-ui.html")
-
-
-def test_app_rejects_file_url_by_default(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.delenv("PYWING_DEV_URL", raising=False)
-    monkeypatch.delenv("PYWING_DEV", raising=False)
-    html = tmp_path / "index.html"
-    html.write_text("<h1>hi</h1>", encoding="utf-8")
-    with pytest.raises(UntrustedUrlError, match="not trusted"):
-        App(base_dir=tmp_path, url=html.as_uri())
-
-
 def test_resolve_trusted_url_maps_local_html_under_asset_root(tmp_path: Path) -> None:
     dist = tmp_path / "ui"
     dist.mkdir()
@@ -221,21 +203,3 @@ def test_resolve_trusted_url_maps_local_html_under_asset_root(tmp_path: Path) ->
         resolve_trusted_url(str(html), tmp_path)
 
 
-def test_app_rejects_remote_url_by_default(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.delenv("PYWING_DEV_URL", raising=False)
-    monkeypatch.delenv("PYWING_DEV", raising=False)
-    with pytest.raises(UntrustedUrlError, match="not trusted"):
-        App(base_dir=tmp_path, url="https://example.com")
-
-
-def test_app_accepts_loopback_dev_url(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("PYWING_DEV", "1")
-    monkeypatch.setenv("PYWING_DEV_URL", "http://127.0.0.1:5173")
-    app = App(base_dir=tmp_path, url="pywing://localhost/")
-    assert app.options.url == "http://127.0.0.1:5173"
-
-
-def test_app_rejects_remote_pywing_dev_url(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("PYWING_DEV_URL", "https://example.com")
-    with pytest.raises(UntrustedUrlError, match="loopback"):
-        App(base_dir=tmp_path, url="pywing://localhost/")

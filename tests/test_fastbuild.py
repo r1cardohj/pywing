@@ -632,16 +632,15 @@ def test_copy_pywing_runtime_prunes_build_and_other_platforms(
         "devserver.py",
         "fastbuild/__init__.py",
         "fastbuild/deps.py",
-        "templates/app/index.html",
         "plugins/__init__.py",
         "plugins/config.py",
         "plugins/package_template.py",
         "platforms/__init__.py",
         "platforms/base.py",
-        "platforms/mac/host.py",
         "platforms/win/host.py",
+        "platforms/mac/host.py",
         "platforms/linux/host.py",
-        "assets/bridge.js",
+        "assets/icon.ico",
     ]
     for relative in source_files:
         path = source / relative
@@ -663,9 +662,8 @@ def test_copy_pywing_runtime_prunes_build_and_other_platforms(
         assert (destination / "__init__.py").is_file()
         assert (destination / "app.py").is_file()
         assert (destination / "plugins" / "config.py").is_file()
-        assert (destination / "assets" / "bridge.js").is_file()
+        assert (destination / "assets" / "icon.ico").is_file()
         assert not (destination / "cli.py").exists()
-        assert not (destination / "devserver.py").exists()
         assert not (destination / "fastbuild").exists()
         assert not (destination / "templates").exists()
         assert not (destination / "plugins" / "package_template.py").exists()
@@ -1648,19 +1646,6 @@ def test_precompile_rejects_runtime_python_mismatch(tmp_path: Path) -> None:
     runtime_dir = _fake_runtime(tmp_path, python_series=mismatch)
     with pytest.raises(RuntimeError, match="does not match"):
         builder._precompile(app_dir, runtime_dir, log=None)
-
-
-def test_fast_build_requires_frontend_assets(tmp_path: Path, monkeypatch) -> None:
-    project_dir = _demo_project(tmp_path, frontend_dist="missing")
-    toml_path = project_dir / "pywing.toml"
-    text = toml_path.read_text(encoding="utf-8")
-    toml_path.write_text(text.replace("[app]", '[app]\nui = "web"', 1), encoding="utf-8")
-    project = load_project(project_dir)
-    monkeypatch.setattr(
-        builder, "resolve_dependencies", lambda *args, **kwargs: pytest.fail("should not run")
-    )
-    with pytest.raises(RuntimeError, match="frontend assets not found"):
-        builder.build_fast(project)
 
 
 def test_cli_fast_calls_fast_builder(tmp_path: Path, monkeypatch) -> None:

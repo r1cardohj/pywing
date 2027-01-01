@@ -121,9 +121,8 @@ def test_mac_host_import_has_no_pyobjc_dependency() -> None:
 
     code = (
         "import sys; "
-        "from pywing.host.mac_host import MacHost; "
-        "from pywing.host import webview_runner, mac_services; "
-        "assert MacHost is not None; "
+        "from pywing.host import app_runner, mac_services; "
+        "assert app_runner is not None and mac_services is not None; "
         "bad = [m for m in sys.modules if m in {'objc', 'AppKit', 'Foundation', 'WebKit'} "
         "or m.startswith('pyobjc')]; "
         "assert not bad, bad"
