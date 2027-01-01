@@ -1660,6 +1660,7 @@ def test_cli_fast_calls_fast_builder(tmp_path: Path, monkeypatch) -> None:
         return bundle
 
     monkeypatch.setattr(fastbuild, "build_fast", fake_build)
+    monkeypatch.setattr("pywing.cli.sys.platform", "win32")
     result = CliRunner().invoke(main, ["build", "--path", str(project_dir)])
     assert result.exit_code == 0, result.output
     assert calls == ["demo"]
