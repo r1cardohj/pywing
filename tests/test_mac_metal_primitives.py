@@ -153,13 +153,30 @@ def test_indeterminate_progress_moves_between_frames(tmp_path: Path) -> None:
         startup_timeout=40,
     ) as app:
         app.click("ProgressBar 进度条")
-        centers: list[float] = []
+        centers: list[int] = []
         for index in range(8):
+            raw = app._call("snapshot", {"full": True, "interactive": False})
+            bars = [
+                entry for entry in raw["entries"]
+                if entry.get("role") == "progressbar"
+                and entry.get("numeric_value") == -1
+            ]
+            assert bars
+            bounds = bars[0]["bounds"]
             path = app.screenshot(tmp_path / f"progress-{index}.png")
-            width, height, pixels = _rgb(path)
-            positions = _color_positions(width, height, pixels, (0x00, 0x7A, 0xFF))
-            xs = [x for x, y in positions if height * 0.44 < y < height * 0.53]
-            assert xs
-            centers.append((min(xs) + max(xs)) / 2)
+            width, _height, pixels = _rgb(path)
+            window_width = float(app.windows()[0]["bounds"]["width"])
+            scale = width / window_width
+            y0 = max(0, math.floor((float(bounds["y"]) - 2.0) * scale))
+            y1 = min(len(pixels) // (width * 3), math.ceil((float(bounds["y"]) + float(bounds["height"]) + 2.0) * scale))
+            xs: list[int] = []
+            for y in range(y0, y1):
+                row = pixels[y * width * 3 : (y + 1) * width * 3]
+                for x in range(width):
+                    r, g, b = row[x * 3 : x * 3 + 3]
+                    if b > 170 and g > 70 and r < 120 and b > g + 40:
+                        xs.append(x)
+            assert xs, f"no blue progressbar pixels in y band {y0}..{y1}"
+            centers.append(round((min(xs) + max(xs)) / 2))
             time.sleep(0.08)
         assert len(set(centers)) >= 3, centers
