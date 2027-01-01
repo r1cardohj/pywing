@@ -301,6 +301,60 @@ stack = Stack(page_home, page_settings, mode="single", index=0)
 Button("Next", on_click=lambda: stack.next())
 ```
 
+### 数据表格（`Table`、`TableColumn`、`TableModel`）
+
+仅从 `pywing.ui` 导出（`from pywing.ui import Table, TableColumn, TableModel`）。`Table` 继承 `Column`，由表头与原生 `VirtualList` 表体组成：只物化可见行（加 `overscan`），10,000+ 行数据也能保持轻量。表头轨道包装与行单元格轨道包装共享同一 `weights_signal` 的 `flex_grow` 绑定及 `min_width` 约束，拖动调整列宽时表头与数据列始终保持像素级对齐。
+
+- `TableColumn(key, label=None, width=1.0, min_width=48.0, sortable=True, editable=False, align="start", formatter=None, parser=None, cell=None, resizable=True)`：
+  - `key` 为非空字段名。`width` 是按表格可用宽度比例分配的 flex 权重（不是固定点数）；`min_width` 为点数最小宽度（`>= 16`）。
+  - `align` 取 `"start"`、`"center"`、`"end"`。`formatter(value) -> str` 自定义显示文本（默认 `None` 显示为 `""`，其余 `str(value)`）。`parser(text) -> value` 将编辑器文本解析回字段值（默认原样字符串，数值列可传 `int`/`float`）。
+  - `cell(row) -> Element` 可自定义单元格内容，轨道宽度仍由 `Table` 管理。`resizable` 控制右侧 6px 拖拽手柄（`role="separator"`）。
+- `TableModel(rows=(), *, key=None, search_fields=None)`：
+  - `key` 为字段名、`row -> key` 可调用对象或 `None`（默认映射取 `row["id"]`、可哈希对象用自身、否则回退原始索引）。跨排序/筛选保持选择稳定时建议显式传入 `key=`。
+  - `set_sort(key, ascending=None)` 设置排序（`key=None` 恢复原始顺序）；`toggle_sort(key)` 循环 升序 -> 降序 -> 取消排序。`visible_items() -> list[(row_key, row)]` 在两个方向都把 `None` 排在最后，混合类型安全排序且相等键保持原始顺序。
+  - `set_filter(query)` 支持不区分大小写子串（在 `search_fields`、映射所有值或 `str(row)` 中匹配）或 `row -> bool` 谓词；空串 `""` 清除筛选。`set_filter_predicate(fn)` 设置谓词（`None` 清除）。`set_rows(rows)` 替换底层行并保留排序/筛选条件。
+  - 其他接口：`subscribe(listener) -> unsubscribe`、`notify()`、`refresh()`、`row_by_key(key)`、`update_cell(row_key, col_key, value) -> bool`（写入映射键或对象属性并通知）、`.rows`（副本）、`.total_count`、`.visible_count`、`.filter_query`、`.sort_key`、`.sort_ascending`；静态方法 `field_value(row, key)` 读取映射键或对象属性。
+- `Table(model_or_rows, columns, *, row_height=36.0, header_height=38.0, height=320.0, width="fill", on_select=None, on_edit=None, zebra=True, sortable=True, overscan=4, enabled=True, visible=True, padding=0, border_color=None, border_width=1.0, radius=8.0)`：
+  - `model` 参数可传 `TableModel` 或可迭代行（自动创建内部 `TableModel` 并挂到 `.model`）。`columns` 元素支持 `TableColumn` 或 dict。
+  - 选择：`.selected_keys`（`Signal[list]`）、`.selected_rows`（按选择顺序返回行对象）、`.select_key(key, toggle=False, extend=False)`（Ctrl/Cmd 点击切换、Shift 点击按可见顺序从锚点范围选择）、`.clear_selection()`、`.select_all(visible_only=True)`。选择变化时调用 `on_select(keys: list)`。行指针回调返回 `False` 以保留原生焦点行为。
+  - 编辑：`start_edit(row_key, column_key) -> bool`（也可双击可编辑单元格触发）、`commit_edit(value=None) -> bool`、`cancel_edit()`、`.editing_cell`。编辑器为原生 `TextInput`（`placeholder="Cell editor"`），Enter 或失焦提交、Escape 取消；解析失败保持编辑状态且不修改行数据。未传 `on_edit` 时提交调用 `model.update_cell`，否则调用 `on_edit(row_key, col_key, new_value)`。
+  - 其他成员：`.weights_signal`（表头与单元格共享的实时列权重列表）、`.set_sort(key, ascending=None)`、`.set_filter(query)`、`.refresh()`、`.visible_rows`、`.visible_count`、`.columns`。
+
+```python
+from pywing import NativeView, TextInput
+from pywing.ui import Column, Table, TableColumn
+
+columns = [
+    TableColumn("name", label="名称", width=2.0, editable=True),
+    TableColumn("size", label="大小", width=1.0, parser=int, align="end"),
+]
+table = Table(rows, columns, height=420)  # rows: 含 "id"、"name"、"size" 的 list[dict]
+search = TextInput("", placeholder="筛选", on_change=table.set_filter)
+view = NativeView(lambda: Column(search, table, width="fill", height="fill"))
+```
+
+### 树形视图（`TreeView`、`TreeNode`）
+
+仅从 `pywing.ui` 导出（`from pywing.ui import TreeNode, TreeView`）。`TreeView(Column)` 将展开的 `TreeNode` 扁平化后交给原生 `VirtualList`，在 `role="treeitem"` 行内渲染缩进、折叠箭头单元格（`role="tree-toggle"`，使用 `chevron-down`/`chevron-right` 图标）和文本标签。
+
+- `TreeNode(label, *, key=None, children=(), data=None, expanded=False)` — `children` 可混合传入 `TreeNode` 或 dict（键 `label`、`children`，可选 `key`/`data`/`expanded`）。dict 节点的 `data` 默认保存原始 dict；可用 `TreeNode.from_dict(d)`、`TreeNode.from_value(v)` 转换。`TreeView` 会为 `key=None` 的节点分配层级路径键（`"0"`、`"0/0"` 等）。
+- `TreeView(nodes, *, row_height=32.0, indent=20.0, height=300.0, width="fill", expand_all=True, on_select=None, on_activate=None, selected_key=None, overscan=4, enabled=True, visible=True, padding=0, background=None)`：
+  - `expand_all=True` 默认展开所有含子节点的项；`False` 使用各 `TreeNode.expanded` 标志。`expanded_keys` 为展开键集合的 `Signal[set]`。
+  - 方法：`toggle(key)`、`expand(key)`、`collapse(key)`、`expand_all()`、`collapse_all()`、`set_selected(key)`、`activate(key)`（切换子节点展开并调用 `on_activate(node)`）。属性：`.selected_node`（`TreeNode | None`）、`.visible_count`、`.visible_nodes`、`.nodes`。
+  - 选择变化时 `on_select(node: TreeNode)` 收到选中的 `TreeNode`（同时更新 `selected_key` Signal 与 `selected_node` 属性）。单击标签选中；双击标签切换展开并激活。方向键 Up/Down 移动选择（边界处夹取不越界），Left 折叠或移到父节点，Right 展开或移到第一个子节点。
+
+```python
+from pywing import NativeView
+from pywing.ui import TreeView
+
+tree = TreeView(
+    [{"label": "src", "children": [{"label": "main.py"}, {"label": "ui.py"}]}],
+    expand_all=True,
+    on_select=lambda node: print(node.label, node.data),
+)
+view = NativeView(lambda: tree)
+```
+
 ### 结构与滚动组件
 
 - `Scroll(*children, orientation="vertical", width="fill", height="fill", padding=0, background=None, show_scrollbar=True, scroll_x=0.0, scroll_y=0.0, on_scroll=None, ...)` —— `orientation` 可选 `"vertical"`、`"horizontal"`、`"both"`（非法值抛 `ValueError`）；`scroll_x`/`scroll_y` 接受 `float` 或 `Signal[float]`；`on_scroll` 接收 `ScrollEvent`。传入多个子节点时内部会自动包一层 `Column`（横向时为 `Row`）。

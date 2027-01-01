@@ -31,11 +31,13 @@ from pywing.ui.splitter import Splitter
 from pywing.ui.stack import Stack
 from pywing.ui.structure import For, Show, VirtualList
 from pywing.ui.switch import Switch
+from pywing.ui.table import Table, TableColumn, TableModel
 from pywing.ui.tabs import Tabs
 from pywing.ui.textarea import CodeEditor, TextArea
 from pywing.ui.theme import Theme
 from pywing.ui.timer import Timer
 from pywing.ui.toast import Toast
+from pywing.ui.tree import TreeNode, TreeView
 from pywing.ui.view import NativeView
 
 __all__ = [
@@ -75,6 +77,9 @@ __all__ = [
     "Splitter",
     "Stack",
     "Switch",
+    "Table",
+    "TableColumn",
+    "TableModel",
     "Tabs",
     "Text",
     "TextArea",
@@ -83,6 +88,8 @@ __all__ = [
     "Timer",
     "Toast",
     "Theme",
+    "TreeNode",
+    "TreeView",
     "VirtualList",
     "run_on_ui",
 ]
