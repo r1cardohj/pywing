@@ -2,6 +2,11 @@
 
 The concrete controller is supplied by the active backend; this module holds
 the process-wide controller reference and ``get_window`` accessor.
+
+After ``get_window().set_close_interception(True)``, native close requests emit
+``"close-requested"`` on ``pywing.on`` with ``{"window": int, "request_id": str}``.
+Subscribe and call ``get_window().resolve_close(payload["request_id"], allow,
+window=payload["window"])`` to close (``allow=True``) or keep the window open.
 """
 
 from __future__ import annotations

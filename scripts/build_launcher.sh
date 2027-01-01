@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the small pywing fast-bundle launcher for Unix (Linux / macOS).
+# Build the small pywing fast-bundle launcher for macOS.
 # Usage: scripts/build_launcher.sh [output_path]
 set -euo pipefail
 
@@ -14,14 +14,11 @@ case "$MACHINE" in
   *) ARCH="$MACHINE" ;;
 esac
 
-if [[ "$OS" == "darwin" ]]; then
-  OUT_DIR="$ROOT/src/pywing/platforms/mac/bin"
-elif [[ "$OS" == "linux" ]]; then
-  OUT_DIR="$ROOT/src/pywing/platforms/linux/bin"
-else
-  echo "unsupported OS: $OS" >&2
+if [[ "$OS" != "darwin" ]]; then
+  echo "pywing launcher packaging supports macOS only: $OS" >&2
   exit 1
 fi
+OUT_DIR="$ROOT/src/pywing/platforms/mac/bin"
 
 OUT="${1:-$OUT_DIR/pywing-launcher-$ARCH}"
 mkdir -p "$(dirname "$OUT")"

@@ -134,16 +134,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            artifact: pywing-launcher-linux-x86_64
-            output: src/pywing/platforms/linux/bin/pywing-launcher-x86_64
           - os: macos-latest
             artifact: pywing-launcher-darwin-arm64
             output: src/pywing/platforms/mac/bin/pywing-launcher-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build Unix launcher
+      - name: Build macOS launcher
         run: |
           chmod +x scripts/build_launcher.sh
           scripts/build_launcher.sh "${{ matrix.output }}"
@@ -196,7 +193,7 @@ jobs:
   macos-checks:
     needs: build-changes
     if: github.event_name != 'pull_request'
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

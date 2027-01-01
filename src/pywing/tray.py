@@ -10,7 +10,11 @@ from pywing.menu import Menu
 
 @dataclass(frozen=True)
 class TrayOptions:
-    """Tray icon shown in the Windows notification area."""
+    """Tray icon in the Windows notification area or macOS menu bar status item.
+
+    Left-click toggles primary window visibility; right-click opens ``menu``
+    (default Show / Hide / Quit), which runs item actions.
+    """
 
     tooltip: str = ""
     icon: str | Path | None = None

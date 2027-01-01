@@ -76,8 +76,8 @@ def App(  # App.__init__ signature
 | `debug` | Debug mode flag stored on `WindowOptions.debug` (scaffolds set `debug=os.environ.get("PYWING_DEV") == "1"`). |
 | `base_dir` | Project base directory (default `Path.cwd()`). Used to locate `pywing.toml` for default title/size/material/plugins. Exposed as `app.base_dir`. |
 | `close_to_tray` | If `True`, closing the primary window hides it to tray; creates a default `TrayOptions` if `tray` is `None`. |
-| `tray` | `True` creates `TrayOptions(tooltip=resolved_title)`; `False`/`None` means no tray unless `close_to_tray=True`; or pass `TrayOptions(...)`. Stored as `app.tray`. |
-| `menu` | Optional window `Menu` (`app.menu`). |
+| `tray` | `True` creates `TrayOptions(tooltip=resolved_title)`; `False`/`None` means no tray unless `close_to_tray=True`; or pass `TrayOptions(...)`. Stored as `app.tray` and added to the system tray / status bar. |
+| `menu` | Optional window `Menu` (`app.menu`), installed on the native menu bar at startup. |
 | `splash` | `True` (default) creates `SplashOptions()`; `False` or `None` disables splash; or pass `SplashOptions(...)`. Stored as `app.splash`. |
 | `background` | Hex window background color (`"#rrggbb"` or `"#rgb"`), parsed to RGB (`app.background_rgb`). |
 | `material` | `"glass"`, `"glass-clear"`, `"vibrancy"`, or `None` (falls back to `pywing.toml` `[app].material`). |
@@ -372,7 +372,7 @@ Most methods accept keyword-only `window: int | str | None = None` (`WindowRef`)
 - Theme & icon: `set_theme(theme: str, *, window=None)` (`"system"`, `"light"`, `"dark"`), `get_theme(*, window=None) -> str`, `set_icon(icon: str | Path | None, *, window=None)`.
 - Focus/visibility & monitors: `is_focused(*, window=None)`, `is_visible(*, window=None)`, `current_monitor(*, window=None) -> dict | None`, `primary_monitor() -> dict | None`, `available_monitors() -> list[dict]`.
 - Native PNG screenshot: `screenshot(path: str | Path, *, window=None) -> str` — captures native window UI to PNG via the UI context and returns `str(path)`.
-- Close interception: `set_close_interception(enabled: bool, *, window=None)` and `resolve_close(request_id: str, allow: bool, *, window=None)`. `close_to_tray=True` also uses close interception internally.
+- Close interception: after `set_close_interception(True, window=...)`, closing emits `"close-requested"` on `pywing.on` with `{"window": int, "request_id": str}`; call `resolve_close(request_id, allow, window=...)` to close (`allow=True`) or keep it open (`allow=False`, clears only the pending request). `close_to_tray=True` hides the primary window to tray automatically without emitting the event.
 - Material: on native host controllers (`HostWindowController` on Windows and `MacHostWindowController` on macOS), `set_material(material: str | None, *, window=None)` accepts `"glass"`, `"glass-clear"`, `"vibrancy"`, or `None`/`"none"` (`ValueError` on unsupported strings). (This concrete-host method is not an abstract method on the base ABC.)
 
 Neither `execute_js` nor `url=` on `open` exists.
@@ -389,8 +389,9 @@ from pywing.events import EventBus, emit, off, on
 - `off(event: str, callback: Handler) -> None` (in `pywing.events`, not top-level `pywing`) — removes matching callback registrations.
 - `EventBus()` — independent bus instance with `.on(event, callback)`, `.off(event, callback)`, `.emit(event, payload=None)`, `.clear()` (removes all listeners). Thread-safe via `RLock`.
 
-Built-in bus event names published by built-in plugins:
+Built-in bus event names published by the host and built-in plugins:
 
+- `"close-requested"` — emitted when close interception is enabled for a window (`{"window": int, "request_id": str}`); resolve with `get_window().resolve_close(...)`
 - `"global-shortcut"` — emitted by `GlobalShortcutPlugin` on shortcut press/release
 - `"second-instance"` — emitted by `SingleInstancePlugin` when a second launch is detected
 - `"updater-event"` — emitted by `UpdaterPlugin` on state snapshot changes (`UPDATER_EVENT` constant in `pywing.plugins.updater`)

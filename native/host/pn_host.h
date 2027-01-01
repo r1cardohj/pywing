@@ -22,6 +22,12 @@
 
 typedef struct PnHost PnHost;
 
+typedef struct PnHostEvent {
+    int32_t type;
+    void* window;
+    const char* text;
+} PnHostEvent;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -48,6 +54,14 @@ PN_EXPORT int PN_CALL pn_host_set_close_interception(PnHost* window_host,
                                                      int enabled);
 PN_EXPORT void PN_CALL pn_host_destroy(PnHost* host);
 PN_EXPORT void PN_CALL pn_host_free(PnHost* host);
+
+/* Drain desktop host window events (PN_HOST_TRAY_ICON..PN_HOST_WINDOW_CLOSED).
+ * Returned text pointers stay valid until the next take or release on the
+ * queue; callers must call pn_host_release_host_events after reading. */
+PN_EXPORT size_t PN_CALL pn_host_take_host_events(PnHost* host,
+                                                  const PnHostEvent** out_events);
+PN_EXPORT void PN_CALL pn_host_release_host_events(PnHost* host,
+                                                   const PnHostEvent* events);
 
 /* All helpers below touch PnUiContext only on the UI thread. Synchronous
  * helpers drain pending apply/theme/input queues first, execute inline when

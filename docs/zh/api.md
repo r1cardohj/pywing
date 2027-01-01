@@ -76,8 +76,8 @@ def App(  # App.__init__ signature
 | `debug` | 调试标志（写入 `WindowOptions.debug`；脚手架里为 `debug=os.environ.get("PYWING_DEV") == "1"`）。 |
 | `base_dir` | 项目基础目录（默认 `Path.cwd()`），用于查找 `pywing.toml` 获取默认标题、尺寸、材质与插件。保存在 `app.base_dir`。 |
 | `close_to_tray` | 为 `True` 时关闭主窗口改为隐藏到托盘；若 `tray` 为 `None` 会自动创建默认 `TrayOptions`。 |
-| `tray` | `True` 创建 `TrayOptions(tooltip=resolved_title)`；`False`/`None` 表示不启用托盘（除非 `close_to_tray=True`）；也可传 `TrayOptions(...)`。保存在 `app.tray`。 |
-| `menu` | 可选窗口菜单 `Menu`（`app.menu`）。 |
+| `tray` | `True` 创建 `TrayOptions(tooltip=resolved_title)`；`False`/`None` 表示不启用托盘（除非 `close_to_tray=True`）；也可传 `TrayOptions(...)`。保存在 `app.tray` 并添加到系统托盘 / 菜单栏状态项。 |
+| `menu` | 可选窗口菜单 `Menu`（`app.menu`），启动时安装到原生菜单栏。 |
 | `splash` | `True`（默认）创建 `SplashOptions()`；`False` 或 `None` 关闭启动屏；也可传 `SplashOptions(...)`。保存在 `app.splash`。 |
 | `background` | 十六进制背景色（`"#rrggbb"` 或 `"#rgb"`），解析为 RGB 元组（`app.background_rgb`）。 |
 | `material` | `"glass"`、`"glass-clear"`、`"vibrancy"` 或 `None`（回退到 `pywing.toml` 的 `[app].material`）。 |
@@ -369,7 +369,7 @@ splash = SplashOptions(
 - 主题与图标：`set_theme(theme: str, *, window=None)`（`"system"`、`"light"`、`"dark"`）、`get_theme(*, window=None) -> str`、`set_icon(icon: str | Path | None, *, window=None)`。
 - 焦点/可见性与显示器：`is_focused(*, window=None)`、`is_visible(*, window=None)`、`current_monitor(*, window=None) -> dict | None`、`primary_monitor() -> dict | None`、`available_monitors() -> list[dict]`。
 - 原生 PNG 截图：`screenshot(path: str | Path, *, window=None) -> str` —— 通过 UI 上下文把原生窗口渲染为 PNG 保存，并返回 `str(path)`。
-- 关闭拦截：`set_close_interception(enabled: bool, *, window=None)` 和 `resolve_close(request_id: str, allow: bool, *, window=None)`（`close_to_tray=True` 内部也使用关闭拦截）。
+- 关闭拦截：调用 `set_close_interception(True, window=...)` 后，关闭窗口会通过 `pywing.on` 发出 `"close-requested"` 事件（`{"window": int, "request_id": str}`）；调用 `resolve_close(request_id, allow, window=...)` 决定关闭（`allow=True`）或保留窗口（`allow=False`）。`close_to_tray=True` 会自动隐藏主窗口到托盘且不发出该事件。
 - 窗口材质：在原生宿主控制器上（Windows 的 `HostWindowController` 与 macOS 的 `MacHostWindowController`），`set_material(material: str | None, *, window=None)` 接受 `"glass"`、`"glass-clear"`、`"vibrancy"` 或 `None`/`"none"`（不支持的字符串抛 `ValueError`）。该方法定义在具体宿主控制器上，不在基类 ABC 抽象方法列表里。
 
 不存在 `execute_js` 方法，`open` 也没有 `url=` 参数。
@@ -386,8 +386,9 @@ from pywing.events import EventBus, emit, off, on
 - `off(event: str, callback: Handler) -> None`（位于 `pywing.events`，顶层 `pywing` 未导出）—— 移除匹配的回调注册。
 - `EventBus()` —— 独立事件总线实例，方法 `.on(event, callback)`、`.off(event, callback)`、`.emit(event, payload=None)`、`.clear()`（清空全部监听器），内部使用 `RLock` 保证线程安全。
 
-内置插件发布的总线事件名：
+宿主与内置插件发布的总线事件名：
 
+- `"close-requested"` —— 窗口启用关闭拦截时发出（`{"window": int, "request_id": str}`），用 `get_window().resolve_close(...)` 处理
 - `"global-shortcut"` —— `GlobalShortcutPlugin` 在快捷键按下/松开时发出
 - `"second-instance"` —— `SingleInstancePlugin` 检测到二次启动时发出
 - `"updater-event"` —— `UpdaterPlugin` 状态快照变化时发出（常量 `pywing.plugins.updater.UPDATER_EVENT`）
