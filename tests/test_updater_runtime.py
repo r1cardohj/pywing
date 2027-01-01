@@ -442,6 +442,7 @@ def test_open_update_window_creates_focuses_reopens(keypair, monkeypatch):
     fake_native_ctrl.native_view.return_value = MagicMock()
     native_cls = MagicMock(return_value=fake_native_ctrl)
     monkeypatch.setattr("pywing.plugins.updater_native.UpdaterNativeController", native_cls)
+    monkeypatch.setattr("pywing.plugins.updater.UpdaterPlugin._use_native_window", lambda self: True)
     try:
         plugin = _make_plugin(keypair, "https://example.com/feed")
         wid = plugin.open_window(auto_check=True)
