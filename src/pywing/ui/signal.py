@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import itertools
+import logging
 import threading
 from collections.abc import Callable
 from typing import Any, Generic, TypeVar
+
+from pywing.ui.dispatch import get_ui_dispatcher, is_ui_thread
+
+logger = logging.getLogger("pywing.ui.signal")
 
 T = TypeVar("T")
 U = TypeVar("U")
@@ -33,6 +38,7 @@ class Signal(Generic[T]):
         self._lock = threading.RLock()
         self._ids = itertools.count(1)
         self._listeners: dict[int, Callable[[T], None]] = {}
+        self._notify_pending = False
 
     @property
     def value(self) -> T:
@@ -46,14 +52,46 @@ class Signal(Generic[T]):
     def get(self) -> T:
         return self.value
 
+    def _deliver(self, value: T, listeners: list[Callable[[T], None]]) -> None:
+        for listener in listeners:
+            listener(value)
+
+    def _notify(self, value: T) -> None:
+        dispatcher = get_ui_dispatcher()
+        if dispatcher is None or is_ui_thread():
+            with self._lock:
+                listeners = list(self._listeners.values())
+            self._deliver(value, listeners)
+            return
+        with self._lock:
+            if self._notify_pending:
+                return
+            self._notify_pending = True
+
+        def flush() -> None:
+            with self._lock:
+                self._notify_pending = False
+                latest = self._value
+                listeners = list(self._listeners.values())
+            for listener in listeners:
+                try:
+                    listener(latest)
+                except Exception:  # noqa: BLE001 — isolate listeners on UI loop
+                    logger.exception("Signal listener failed during UI flush")
+
+        try:
+            dispatcher(flush)
+        except Exception:  # noqa: BLE001 — avoid losing notification if queue rejects
+            with self._lock:
+                self._notify_pending = False
+            logger.debug("UI dispatcher rejected Signal flush", exc_info=True)
+
     def set(self, value: T) -> None:
         with self._lock:
             if value == self._value:
                 return
             self._value = value
-            listeners = list(self._listeners.values())
-        for listener in listeners:
-            listener(value)
+        self._notify(value)
 
     def update(self, updater: Callable[[T], T]) -> T:
         with self._lock:
@@ -61,9 +99,7 @@ class Signal(Generic[T]):
             if value == self._value:
                 return self._value
             self._value = value
-            listeners = list(self._listeners.values())
-        for listener in listeners:
-            listener(value)
+        self._notify(value)
         return value
 
     def map(self, transform: Callable[[T], U]) -> Binding[U]:

@@ -94,6 +94,10 @@ Methods and attributes:
 - `app.prepare() -> None` — lifecycle hook before host startup (no-op by default).
 - `app.register_plugin(plugin: Plugin) -> None` — add a plugin before `run()` starts; raises `RuntimeError` after startup has begun, `ValueError` on duplicate/invalid name.
 - `app.plugins: PluginManager` — `.plugins` property returns a tuple of all registered plugins (config-loaded plus passed ones, plus automation if enabled). `app.options` is a `WindowOptions`.
+- `app.post(fn, *args, **kwargs) -> None` — non-blocking enqueue of `fn(*args, **kwargs)` onto the native UI worker loop (callback exceptions are logged). With no active native session (headless/tests), runs `fn` inline on the calling thread and propagates exceptions.
+- `app.invoke(fn, *args, **kwargs) -> Any` — runs `fn` on the native UI worker loop and blocks until it returns (or raises). Runs inline when already on the worker thread or when headless.
+- `app.run_async(coro, *, on_error=None) -> concurrent.futures.Future` — schedules a coroutine object or zero-arg coroutine factory on the process-wide daemon asyncio loop thread (`pywing-asyncio`); `.result(timeout=...)` blocks sync callers. Exceptions are logged (and passed to `on_error` if given).
+- `app.call_later(delay: float, callback: Callable[[], Any], *, repeat: bool = False) -> Timer` — creates, starts, and returns a `pywing.ui.Timer` whose callbacks are dispatched via `app.post` onto this app's UI thread.
 
 ## `NativeView`
 
@@ -130,7 +134,7 @@ signal: Signal = Signal(0)  # Signal(value: T)
 - `.update(updater: Callable[[T], T]) -> T` — applies function under lock, notifies if changed, returns the current value.
 - `.map(transform: Callable[[T], U]) -> Binding[U]` — creates a derived `Binding`.
 
-`Signal` itself exposes no public `subscribe` method (its internal listener hook is `_subscribe`); subscribe via `.map(...).subscribe(...)` on the resulting `Binding`, or pass the `Signal` directly to a widget property. `Signal` is thread-safe for reads/writes; listeners run synchronously in the caller thread of `set`/`update`.
+`Signal` itself exposes no public `subscribe` method (its internal listener hook is `_subscribe`); subscribe via `.map(...).subscribe(...)` on the resulting `Binding`, or pass the `Signal` directly to a widget property. `Signal` is thread-safe for reads/writes. While a native host loop is running, `.value` updates immediately under lock, and listeners from a background thread's `set`/`update` are marshalled (coalesced per Signal to the latest value) onto the native UI worker thread — so background threads and asyncio coroutines can safely call `Signal.set(...)` to drive UI updates. Listeners run inline synchronously when `set`/`update` is called on the UI worker thread or when no native loop dispatcher is registered.
 
 ### `Binding`
 
@@ -358,6 +362,33 @@ Ways to use `Action` / `Shortcut`:
 - `Menu(items=[Action(...), ...])` — an `Action` works directly as a leaf `MenuItem` (label, shortcut hint via `accelerator`, enabled/checked state, click handling). `MenuItem(action=action, accelerator=...)` is also supported and merges `item.enabled` with `action.enabled`. Reactive `enabled_signal` / `checked_signal` changes sync to native menu items.
 - `Button(action=action)` — defaults button text to `action.label` (pass `text` positionally or by keyword to override), `on_click` to `action.trigger`, and `enabled` to `action.enabled_signal` unless `enabled` is passed explicitly. Action shortcuts bound via `App(actions=...)` or `Menu` also work while a button or other widget has focus.
 
+Async callbacks: an `async def` `Action`/`Shortcut` `on_trigger` (and callable `MenuItem(action=...)`) is scheduled on the shared asyncio loop and `trigger()` returns `True` (handled). Similarly, `async def` widget handlers are scheduled automatically: `on_click` counts as handled (`True`), `on_change`/`on_submit`/`on_focus`/`on_blur`/`on_scroll` run without altering return semantics, and `async on_key`/`on_pointer` are scheduled while returning `False` so the key/pointer is not falsely consumed by coroutine truthiness.
+
+### `Timer` and `run_on_ui` (`pywing.ui` only)
+
+Exported **only** from `pywing.ui` (never top-level `pywing`):
+
+```python
+from pywing.ui import Timer, run_on_ui
+
+Timer(
+    interval: float,  # seconds, finite, >= 0 (> 0 required when repeat=True)
+    callback: Callable[[], Any] | None = None,  # positional or keyword
+    *,
+    repeat: bool = True,
+    on_timeout: Callable[[], Any] | None = None,  # alternative to callback (not both)
+    post: Callable[[Callable[[], None]], None] | None = None,  # custom UI enqueue fn
+)
+run_on_ui(fn: Callable[[], Any]) -> None
+```
+
+- `timer.start() -> Timer` (restarts if already active, invalidating stale ticks by generation), `timer.stop()` (idempotent), `timer.is_active -> bool` (`False` once a one-shot fires or after `stop()`), `timer.callback` / `timer.on_timeout` (settable aliases). Supports `with Timer(...) as t:` (`start` on enter, `stop` on exit).
+- `Timer.single_shot(delay: float, callback: Callable[[], Any]) -> Timer` creates, starts, and returns a non-repeating timer.
+- Tick behavior: with `post` given (e.g. `app.post` from `app.call_later`) callbacks route through it; else with a native loop active they enqueue via `run_on_ui` onto the UI thread; with neither (headless tests) callbacks run on the timer thread. Callback coroutine results are scheduled on the shared asyncio loop.
+- `run_on_ui(fn)` runs `fn` inline when already on the UI worker thread (or with no native loop registered), otherwise enqueues `fn` non-blockingly on the native UI loop. Prefer `app.post`/`app.invoke` when you hold an `App` instance.
+
+Widget `async def` handlers and asyncio code run their coroutine bodies on a shared daemon loop thread, **not** the native UI thread: never touch native UI APIs directly from them — update `Signal`s (auto-marshalled) or call `app.post` / `run_on_ui`.
+
 Shortcut chord syntax (parsed by `pywing.ui.shortcuts.parse_shortcut`): modifiers `Ctrl`/`Control`/`Cmd`/`Command`/`Meta` (all map to the engine `MOD_CTRL` bit, so `Ctrl` and `Cmd` unify on macOS), `Shift`, `Alt`/`Option`, separated by `+` (case-insensitive, e.g. `"Ctrl+Shift+K"`, `"Cmd+S"`, `"Alt+F4"`). Named keys: `Escape`/`Esc`, `Enter`/`Return`, `Space`, `Tab`, `Backspace`, `Delete`/`Del`, `Left`/`Up`/`Right`/`Down`, `Home`, `End`, `PageUp`/`PageDown`, `F1`–`F24` (F1–F12 native VK codes 112–123 on both platforms), plus ASCII letters/digits/punctuation.
 
 Safety rule: a chord must include `Ctrl` or `Alt` unless its key is a function key (`F1`–`F24`). Bare letters/digits/`Space`/arrows/`Escape` are rejected with `ValueError` so shortcuts never hijack text input or widget navigation (internal `allow_unmodified=True` opt-out exists on `parse_shortcut` and `ShortcutRouter.bind`). `ShortcutRouter` (`pywing.ui.shortcuts`) matches exact effective modifiers, ignores key repeats unless bound with `allow_repeat=True`, resolves duplicate chords most-recent-binding-first (LIFO), skips disabled actions without consuming the key, and treats `False` returned from `trigger()`/`on_trigger()` as "not handled" so the key keeps bubbling (any other return value, including `None`, consumes the key; callback exceptions are logged and consumed). Window shortcuts work while the app window is active and route through the native engine even with no focused widget; for OS-global hotkeys use the `global_shortcut` plugin.
@@ -465,7 +496,7 @@ from pywing.events import EventBus, emit, off, on
 ```
 
 - `pywing.on(event: str, callback: Callable[[Any], None]) -> Callable[[], None]` — subscribes and returns `unsubscribe()`. Raises `ValueError` on empty/blank event name and `TypeError` on non-callable callback.
-- `pywing.emit(event: str, payload: Any = None) -> int` — synchronously calls listeners with `payload` and returns count of successfully notified listeners. Exceptions inside a handler are logged with `logger.exception` and skipped.
+- `pywing.emit(event: str, payload: Any = None) -> int` — synchronously calls listeners with `payload` and returns count of successfully notified listeners. Exceptions inside a handler are logged with `logger.exception` and skipped. Coroutine return values from `async` listeners are scheduled on the shared asyncio loop and still count toward `delivered`.
 - `off(event: str, callback: Handler) -> None` (in `pywing.events`, not top-level `pywing`) — removes matching callback registrations.
 - `EventBus()` — independent bus instance with `.on(event, callback)`, `.off(event, callback)`, `.emit(event, payload=None)`, `.clear()` (removes all listeners). Thread-safe via `RLock`.
 

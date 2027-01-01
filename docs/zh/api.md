@@ -94,6 +94,10 @@ def App(  # App.__init__ signature
 - `app.prepare() -> None` —— 宿主启动前的生命周期钩子（默认空实现）。
 - `app.register_plugin(plugin: Plugin) -> None` —— 在 `run()` 启动前注册插件；启动开始后抛 `RuntimeError`，名称重复或非法抛 `ValueError`。
 - `app.plugins: PluginManager` —— `.plugins` 属性返回全部已注册插件的元组（含 TOML 配置加载的和显式传入的，以及自动启用的 automation）。`app.options` 是 `WindowOptions` 实例。
+- `app.post(fn, *args, **kwargs) -> None` —— 非阻塞地把 `fn(*args, **kwargs)` 投递到原生 UI 工作线程（回调异常记日志而不打断循环）。无活动原生会话（headless/测试）时在当前线程内联执行并正常抛出异常。
+- `app.invoke(fn, *args, **kwargs) -> Any` —— 在原生 UI 工作线程执行 `fn` 并阻塞等待返回（或异常）。已在工作线程或 headless 时内联执行。
+- `app.run_async(coro, *, on_error=None) -> concurrent.futures.Future` —— 把协程对象或无参协程工厂调度到进程级共享守护 asyncio 循环线程（`pywing-asyncio`）；同步调用方可用 `.result(timeout=...)` 等待结果。异常会被记录日志（如提供 `on_error` 也会回调它）。
+- `app.call_later(delay: float, callback: Callable[[], Any], *, repeat: bool = False) -> Timer` —— 创建并启动一个通过 `app.post` 投递到本 `App` UI 线程的 `pywing.ui.Timer`。
 
 ## `NativeView`
 
@@ -130,7 +134,7 @@ signal: Signal = Signal(0)  # Signal(value: T)
 - `.update(updater: Callable[[T], T]) -> T` —— 在锁内计算新值，变化时通知监听器并返回当前值
 - `.map(transform: Callable[[T], U]) -> Binding[U]` —— 创建派生 `Binding`
 
-注意：`Signal` 本身**没有公开的 `subscribe` 方法**（内部监听方法为 `_subscribe`）。请通过 `sig.map(...).subscribe(cb)` 订阅 `Binding`，或直接把 `Signal` 传给组件属性。`Signal` 读写本身加锁线程安全，回调在调用 `set`/`update` 的线程中同步执行。
+注意：`Signal` 本身**没有公开的 `subscribe` 方法**（内部监听方法为 `_subscribe`）。请通过 `sig.map(...).subscribe(cb)` 订阅 `Binding`，或直接把 `Signal` 传给组件属性。`Signal` 读写加锁线程安全。原生宿主循环运行期间，`.value` 立即在锁内更新，而后台线程调用 `set`/`update` 的监听器通知会合并（同一 Signal 合并为最新值）并投递到原生 UI 工作线程执行——因此后台线程和 asyncio 协程可直接安全地调用 `Signal.set(...)` 驱动界面刷新。在 UI 工作线程调用或未注册原生循环 dispatcher 时，监听器保持内联同步执行。
 
 ### `Binding`
 
@@ -358,6 +362,33 @@ Shortcut(
 - `Menu(items=[Action(...), ...])` —— `Action` 可直接作为叶子菜单项（自动显示快捷键提示、同步 enabled/checked 并处理点击）。也支持 `MenuItem(action=action, accelerator=...)`（合并 `item.enabled` 与 `action.enabled`）。菜单中 `Action` 的信号变化会同步到原生菜单项状态。
 - `Button(action=action)` —— 默认文本取 `action.label`（显式传 `text` 可覆盖），`on_click` 默认绑定 `action.trigger`，`enabled` 默认跟随 `action.enabled_signal`（显式传 `enabled` 时尊重调用方）。通过 `App(actions=...)` 或菜单绑定的快捷键在按钮等控件获得焦点时同样生效。
 
+异步回调：`async def` 的 `Action`/`Shortcut` `on_trigger`（以及可调用 `MenuItem(action=...)`）会自动调度到共享 asyncio 循环且 `trigger()` 返回 `True`（已处理）。同理 `async def` 组件回调也会自动调度：`on_click` 视为已处理（返回 `True`）；`on_change`/`on_submit`/`on_focus`/`on_blur`/`on_scroll` 保持原有返回值语义；`async on_key`/`on_pointer` 会被调度但返回 `False`，避免协程对象恒为真导致误吞按键/指针事件。
+
+### `Timer` 和 `run_on_ui`（仅 `pywing.ui`）
+
+只从 `pywing.ui` 导出（顶层 `pywing` 不导出）：
+
+```python
+from pywing.ui import Timer, run_on_ui
+
+Timer(
+    interval: float,  # 秒，有限且 >= 0（repeat=True 时必须 > 0）
+    callback: Callable[[], Any] | None = None,  # 位置参数或关键字
+    *,
+    repeat: bool = True,
+    on_timeout: Callable[[], Any] | None = None,  # callback 的替代写法（不可同时传）
+    post: Callable[[Callable[[], None]], None] | None = None,  # 自定义 UI 投递函数
+)
+run_on_ui(fn: Callable[[], Any]) -> None
+```
+
+- `timer.start() -> Timer`（重复调用会重启，并通过代数标记使旧定时器残留 tick 失效）、`timer.stop()`（幂等）、`timer.is_active -> bool`（一次性触发后或 `stop()` 后为 `False`）、`timer.callback` / `timer.on_timeout`（可读写别名属性）。支持 `with Timer(...) as t:`（进入启动、退出停止）。
+- `Timer.single_shot(delay: float, callback: Callable[[], Any]) -> Timer` 创建、启动并返回一个非重复 Timer。
+- 触发路径：传入 `post`（如 `app.call_later` 用 `app.post`）时经 `post` 投递；否则若原生循环在运行则经 `run_on_ui` 投递到 UI 线程；两者皆无（headless 测试）时在定时器线程直接执行。回调返回的协程会自动调度到共享 asyncio 循环。
+- `run_on_ui(fn)`：已在 UI 工作线程（或未注册原生循环 dispatcher）时内联执行 `fn`，否则非阻塞投递到原生 UI 循环。持有 `app` 引用时优先使用 `app.post` / `app.invoke`。
+
+组件 `async def` 回调与 asyncio 任务的协程体运行在共享守护线程而非原生 UI 线程上：**不要**在其中直接调用原生窗口 API——请修改 `Signal`（自动封送回 UI 线程）或调用 `app.post` / `run_on_ui`。
+
 键位写法（由 `pywing.ui.shortcuts.parse_shortcut` 解析）：修饰键 `Ctrl`/`Control`/`Cmd`/`Command`/`Meta`（都映射到引擎 `MOD_CTRL` 位，macOS 上 Ctrl 与 Cmd 统一）、`Shift`、`Alt`/`Option`，用 `+` 分隔（不区分大小写，如 `"Ctrl+Shift+K"`、`"Cmd+S"`、`"Alt+F4"`）。按键支持 `Escape`/`Esc`、`Enter`/`Return`、`Space`、`Tab`、`Backspace`、`Delete`/`Del`、方向键 `Left`/`Up`/`Right`/`Down`、`Home`、`End`、`PageUp`/`PageDown`、`F1`–`F24`（F1–F12 在两个平台对应 VK 键码 112–123）以及 ASCII 字母/数字/标点。
 
 安全规则：除功能键（`F1`–`F24`）外，组合键必须包含 `Ctrl` 或 `Alt`。裸字母/数字/`Space`/方向键/`Escape` 默认抛 `ValueError`，避免劫持文本输入和控件导航（`parse_shortcut` 与 `ShortcutRouter.bind` 提供 `allow_unmodified=True` 内部开关）。`ShortcutRouter`（`pywing.ui.shortcuts`）要求修饰键精确匹配，默认忽略长按重复（`allow_repeat=True` 可开启），同一键位后注册的绑定优先（LIFO 覆盖），跳过禁用的 Action 且不消费按键；回调或 `trigger()` 返回 `False` 表示未处理并继续冒泡，其它返回值（包括 `None`）视为已消费，回调异常会记录日志并消费该按键。窗口级快捷键在应用窗口激活时生效，即使没有控件获得焦点也会经原生引擎路由；如需系统全局热键请使用 `global_shortcut` 插件。
@@ -462,7 +493,7 @@ from pywing.events import EventBus, emit, off, on
 ```
 
 - `pywing.on(event: str, callback: Callable[[Any], None]) -> Callable[[], None]` —— 订阅并返回 `unsubscribe()` 函数。事件名为空/纯空白抛 `ValueError`，回调不可调用抛 `TypeError`。
-- `pywing.emit(event: str, payload: Any = None) -> int` —— 同步以 `payload` 调用所有监听器并返回成功通知的数量。某个处理函数的异常会被 `logger.exception` 记录并跳过，不影响后续监听器。
+- `pywing.emit(event: str, payload: Any = None) -> int` —— 同步以 `payload` 调用所有监听器并返回成功通知的数量。某个处理函数的异常会被 `logger.exception` 记录并跳过，不影响后续监听器。`async` 监听器返回的协程会被调度到共享 asyncio 循环，并计入通知数量。
 - `off(event: str, callback: Handler) -> None`（位于 `pywing.events`，顶层 `pywing` 未导出）—— 移除匹配的回调注册。
 - `EventBus()` —— 独立事件总线实例，方法 `.on(event, callback)`、`.off(event, callback)`、`.emit(event, payload=None)`、`.clear()`（清空全部监听器），内部使用 `RLock` 保证线程安全。
 
