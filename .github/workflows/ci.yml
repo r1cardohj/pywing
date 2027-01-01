@@ -193,7 +193,7 @@ jobs:
   macos-checks:
     needs: build-changes
     if: github.event_name != 'pull_request'
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
