@@ -1,0 +1,10 @@
+[app]
+name = "component-showcase"
+ui = "native"
+entry = "src-pywing/main.py"
+title = "pywing 组件展览馆"
+width = 1320
+height = 880
+
+[build]
+output = "dist"
