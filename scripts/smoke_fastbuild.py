@@ -176,7 +176,7 @@ def _create_project(work_dir: Path) -> tuple[Path, Path]:
             ),
         },
         top_level=["pywing_plugin_smoke"],
-        requires=("smoke-plugin-dep>=1.0", "pywing>=0.0.6,<0.2"),
+        requires=("smoke-plugin-dep>=1.0", "pywing>=0.2.0,<0.3"),
         entry_points="[pywing.plugins]\nsmoke = pywing_plugin_smoke:create\n",
     )
 

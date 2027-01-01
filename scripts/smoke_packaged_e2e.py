@@ -165,7 +165,7 @@ def _create_project(work_dir: Path) -> tuple[Path, Path]:
         "pywing-plugin-e2e",
         files={"pywing_plugin_e2e/__init__.py": PLUGIN},
         top_level=["pywing_plugin_e2e"],
-        requires=("pywing>=0.0.6,<0.2",),
+        requires=("pywing>=0.2.0,<0.3",),
         entry_points="[pywing.plugins]\ne2e = pywing_plugin_e2e:create\n",
     )
     _write_file(

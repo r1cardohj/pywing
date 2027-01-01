@@ -4,7 +4,7 @@ from importlib import import_module
 
 from pywing.startup_trace import trace as _trace
 
-__version__ = "0.1.7"
+__version__ = "0.2.0"
 
 _EXPORTS = {
     "App": ("pywing.app", "App"),
