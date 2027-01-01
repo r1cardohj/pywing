@@ -8,7 +8,7 @@ from ctypes import wintypes
 from dataclasses import dataclass, field
 from typing import Any
 
-from pywing.menu import Menu, MenuItem, menu_display_label
+from pywing.menu import Menu, menu_display_label
 
 MF_SEPARATOR = 0x00000800
 MF_STRING = 0x00000000
@@ -50,7 +50,7 @@ if user32 is not None:
 @dataclass
 class NativeMenu:
     handle: int
-    id_map: dict[int, MenuItem] = field(default_factory=dict)
+    id_map: dict[int, Any] = field(default_factory=dict)
     item_locations: dict[str, tuple[int, int]] = field(default_factory=dict)
     _owned_handles: list[int] = field(default_factory=list)
 
@@ -151,16 +151,20 @@ def build_popup_menu(menu: Menu, start_id: int = 7000) -> NativeMenu:
 
 
 def _leaf_host_json(
-    item: MenuItem,
+    item: Any,
     cmd: int,
     overrides: dict[str, dict[str, bool]] | None,
 ) -> dict[str, Any]:
     state = (overrides or {}).get(item.id, {})
+    action = getattr(item, "action", None)
+    has_action = action is not None and hasattr(action, "trigger") and hasattr(action, "enabled_signal")
+    default_enabled = item.enabled and (bool(action.enabled) if has_action else True)
+    default_checked = item.checked or (bool(action.checked) if has_action else False)
     return {
         "id": int(cmd),
         "text": menu_display_label(item),
-        "enabled": bool(state.get("enabled", item.enabled)),
-        "checked": bool(state.get("checked", item.checked)),
+        "enabled": bool(state.get("enabled", default_enabled)),
+        "checked": bool(state.get("checked", default_checked)),
     }
 
 
@@ -168,7 +172,7 @@ def menu_entries_to_host_json(
     entries: Any,
     *,
     counter: list[int],
-    cmd_map: dict[int, MenuItem],
+    cmd_map: dict[int, Any],
     overrides: dict[str, dict[str, bool]] | None = None,
 ) -> list[Any]:
     rows: list[Any] = []
@@ -202,8 +206,8 @@ def menu_bar_to_host_json(
     *,
     start_id: int = 100,
     overrides: dict[str, dict[str, bool]] | None = None,
-) -> tuple[list[Any], dict[int, MenuItem]]:
-    cmd_map: dict[int, MenuItem] = {}
+) -> tuple[list[Any], dict[int, Any]]:
+    cmd_map: dict[int, Any] = {}
     counter = [int(start_id)]
     nested: list[Any] = []
     flat_buffer: list[Any] = []
@@ -245,8 +249,8 @@ def menu_bar_to_host_json(
 
 def popup_menu_to_host_json(
     model: Menu, *, start_id: int = 7000
-) -> tuple[list[Any], dict[int, MenuItem]]:
-    cmd_map: dict[int, MenuItem] = {}
+) -> tuple[list[Any], dict[int, Any]]:
+    cmd_map: dict[int, Any] = {}
     rows = menu_entries_to_host_json(
         model.items, counter=[int(start_id)], cmd_map=cmd_map
     )

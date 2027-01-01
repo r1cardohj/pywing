@@ -447,6 +447,18 @@ uint32_t key_for_code(unsigned short key_code) {
     case 0x77: return 35;   // end
     case 0x74: return 33;   // page up
     case 0x79: return 34;   // page down
+    case 0x7A: return 112;  // F1
+    case 0x78: return 113;  // F2
+    case 0x63: return 114;  // F3
+    case 0x76: return 115;  // F4
+    case 0x60: return 116;  // F5
+    case 0x61: return 117;  // F6
+    case 0x62: return 118;  // F7
+    case 0x64: return 119;  // F8
+    case 0x65: return 120;  // F9
+    case 0x6D: return 121;  // F10
+    case 0x67: return 122;  // F11
+    case 0x6F: return 123;  // F12
     default: break;
   }
   return 0;

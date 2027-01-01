@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from pywing.ui.action import Action
 
 from pywing.menu_api import popup_menu, set_checked, set_enabled
 
@@ -15,11 +18,13 @@ MenuAction = Literal["show", "hide", "quit"] | Callable[[], None]
 class MenuItem:
     """One menu entry.
 
-    - Leaf: set ``action`` (``show`` / ``hide`` / ``quit`` or a zero-arg callable).
+    - Leaf: set ``action`` (``show`` / ``hide`` / ``quit``, a zero-arg callable,
+      or an ``Action`` / ``Shortcut`` from ``pywing.ui``). ``Menu`` items also
+      accept ``Action`` entries directly.
     - Parent: set ``submenu`` to nest another ``Menu`` (``action`` is ignored).
-    - ``accelerator``: optional display-only hint text (e.g. ``"Ctrl+S"``) shown
-      next to leaf labels. It does not register or route keyboard shortcuts;
-      handle keys with widget ``on_key`` callbacks or the global shortcut plugin.
+    - ``accelerator``: optional hint text (e.g. ``"Ctrl+S"``) shown next to leaf
+      labels. When it parses as a window shortcut chord it also routes key
+      presses; non-chord display strings such as ``"⌘S"`` stay display-only.
     - ``checked``: optional initial checkmark shown on leaf menu items. Use
       ``pywing.menu.set_checked(id, value)`` and ``set_enabled(id, value)`` for
       runtime updates.
@@ -27,7 +32,7 @@ class MenuItem:
 
     id: str
     label: str
-    action: MenuAction | None = None
+    action: MenuAction | Action | None = None
     enabled: bool = True
     submenu: Menu | None = None
     accelerator: str | None = None
@@ -42,18 +47,24 @@ class MenuItem:
         object.__setattr__(self, "accelerator", clean or None)
 
 
-def menu_display_label(item: MenuItem, separator: str = "\t") -> str:
-    """Native label with optional display-only accelerator hint (leaves only)."""
-    if item.submenu is not None or not item.accelerator:
+def menu_display_label(item: MenuItem | Action, separator: str = "\t") -> str:
+    """Native label with optional accelerator hint (leaves only)."""
+    if item.submenu is not None:
         return item.label
-    return f"{item.label}{separator}{item.accelerator}"
+    accelerator = item.accelerator
+    item_action = getattr(item, "action", None)
+    if not accelerator and hasattr(item_action, "trigger"):
+        accelerator = getattr(item_action, "shortcut", None)
+    if not accelerator:
+        return item.label
+    return f"{item.label}{separator}{accelerator}"
 
 
 @dataclass(frozen=True)
 class Menu:
     """Ordered menu entries; use ``None`` for a separator."""
 
-    items: Sequence[MenuItem | None] = field(default_factory=tuple)
+    items: Sequence[MenuItem | Action | None] = field(default_factory=tuple)
 
     @staticmethod
     def tray_default() -> Menu:
