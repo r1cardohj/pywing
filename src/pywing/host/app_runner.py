@@ -535,9 +535,12 @@ def _render_worker_error_panel(
             user32.ShowWindow(c.c_void_p(hwnd), 9)
             user32.InvalidateRect(c.c_void_p(hwnd), None, 0)
         else:
+            from pywing.host.context import PN_HOST_WINDOW_FOCUS, PN_HOST_WINDOW_SHOW
+
             action = getattr(dll, "pn_host_window_action", None)
             if action is not None:
-                action(host_ptr, 2, 0)
+                action(host_ptr, PN_HOST_WINDOW_SHOW, 0)
+                action(host_ptr, PN_HOST_WINDOW_FOCUS, 0)
     except Exception:  # noqa: BLE001
         pass
     return True

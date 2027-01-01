@@ -382,7 +382,7 @@ def test_doctor_stamp_checks_statuses(monkeypatch, tmp_path) -> None:
     assert any(p.parent.name == "bin" and p.parent.parent.name == "win" for p in seen_paths[1:])
 
 
-@pytest.mark.skipif(sys.platform not in ("win32", "darwin"), reason="C++ host runs on Windows/macOS")
+@pytest.mark.skipif(sys.platform != "win32", reason="native_host_runtime runs PnHost on a worker thread (Windows)")
 def test_real_host_apply_unknown_node_kind_raises_and_recovers() -> None:
     from native_ui_support import native_host_runtime
 
@@ -397,3 +397,83 @@ def test_real_host_apply_unknown_node_kind_raises_and_recovers() -> None:
         good.create_node(777002, p.NodeKind.COLUMN)
         good.set_root_child(777002)
         ctx.apply(good.finish())
+
+
+def test_worker_error_panel_uses_show_and_focus_on_mac() -> None:
+    calls: list[tuple[int, int, int]] = []
+    dll = SimpleNamespace(
+        pn_host_apply_sync=lambda *a: 0,
+        pn_host_frame_sync=lambda *a: 0,
+        pn_host_request_redraw=lambda *a: None,
+        pn_host_window_action=lambda h, a, v: calls.append((h, a, v)) or 0,
+    )
+    ok = app_runner._render_worker_error_panel(dll, 123, 456, "RuntimeError: boom", "trace", "/tmp/err.log", "hint")
+    assert ok is True
+    # PN_HOST_WINDOW_SHOW=1, PN_HOST_WINDOW_FOCUS=3; 2 is PN_HOST_WINDOW_HIDE and must never be sent.
+    assert (123, 1, 0) in calls
+    assert (123, 3, 0) in calls
+    assert all(a != 2 for _h, a, _v in calls)
+
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS C++ host main-thread run loop")
+def test_mac_host_apply_unknown_node_kind_raises_and_recovers(tmp_path: Path) -> None:
+    import json as _json
+
+    app_dir = tmp_path / "app"
+    (app_dir / "src-pywing").mkdir(parents=True)
+    (app_dir / "pywing.toml").write_text(
+        '[app]\nname = "t"\nui = "native"\nentry = "src-pywing/main.py"\ntitle = "t"\nwidth = 400\nheight = 300\nurl = "about:blank"\n',
+        encoding="utf-8",
+    )
+    out_file = tmp_path / "out.json"
+    script = app_dir / "src-pywing" / "main.py"
+    script.write_text(
+        "import json, threading\n"
+        "from pywing import App, Column, NativeView\n"
+        "from pywing.host import app_runner\n"
+        "from pywing.host.context import HostUiContext, load_host_library, NativeUiError\n"
+        "import pywing.ui.protocol as p\n\n"
+        "def run_check(host_ptr):\n"
+        "    dll = load_host_library()\n"
+        "    try:\n"
+        "        ctx = HostUiContext(dll, host_ptr)\n"
+        "        tx = p.Transaction()\n"
+        "        tx.create_node(777001, 99)\n"
+        "        tx.set_root_child(777001)\n"
+        "        try:\n"
+        "            ctx.apply(tx.finish())\n"
+        "            raised, msg = False, ''\n"
+        "        except NativeUiError as e:\n"
+        "            raised, msg = True, str(e)\n"
+        "        good = p.Transaction()\n"
+        "        good.create_node(777002, p.NodeKind.COLUMN)\n"
+        "        good.set_root_child(777002)\n"
+        "        ctx.apply(good.finish())\n"
+        f"        open({str(out_file)!r}, 'w').write(json.dumps({{'raised': raised, 'msg': msg, 'recovered': True}}))\n"
+        "    except Exception as e:\n"
+        f"        open({str(out_file)!r}, 'w').write(json.dumps({{'error': repr(e)}}))\n"
+        "    finally:\n"
+        "        dll.pn_host_post_quit(int(host_ptr))\n\n"
+        "orig = app_runner.run_host_loop_for_app\n"
+        "def wrapped(app_arg, host_ptr, *a, **k):\n"
+        "    threading.Thread(target=run_check, args=(host_ptr,), daemon=True).start()\n"
+        "    return orig(app_arg, host_ptr, *a, **k)\n"
+        "app_runner.run_host_loop_for_app = wrapped\n"
+        "App(title='t', width=400, height=300, content=NativeView(lambda: Column(width='fill', height='fill')), splash=False).run()\n",
+        encoding="utf-8",
+    )
+    host_bin = ROOT / "src" / "pywing" / "platforms" / "mac" / "bin" / "pywing_host"
+    res = subprocess.run(
+        [str(host_bin), "--path", str(app_dir), "--python-home", sys.base_prefix],
+        capture_output=True,
+        text=True,
+        timeout=45,
+        cwd=str(app_dir),
+        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+    )
+    assert out_file.is_file(), f"no result file; rc={res.returncode}\n{res.stderr[-1500:]}\n{res.stdout[-1500:]}"
+    data = _json.loads(out_file.read_text(encoding="utf-8"))
+    assert data.get("raised") is True, data
+    assert "unsupported node kind" in data.get("msg", ""), data
+    assert data.get("recovered") is True
