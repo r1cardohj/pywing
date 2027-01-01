@@ -177,7 +177,7 @@ if __name__ == "__main__":
     t = threading.Thread(target=emit_early, daemon=True)
     t.start()
     try:
-        App(base_dir=ROOT, debug=False, splash=False).run()
+        App(url="pywing://localhost/", base_dir=ROOT, debug=False, splash=False).run()
     finally:
         stop.set()
 '''
