@@ -905,7 +905,7 @@ def automation_click_cmd(
     settle: bool,
     timeout: str,
 ) -> None:
-    """Click an element by @ref, key=<key>, or CSS selector."""
+    """Click a native control by @eN ref, role=..., text=..., or label."""
     from pywing.automation_client import send_request
 
     inst, params, timeout_s = _auto_action_params(pid, window, session, timeout, settle=settle)
@@ -949,7 +949,7 @@ def automation_fill_cmd(
     settle: bool,
     timeout: str,
 ) -> None:
-    """Replace the text of a field (input, textarea, select, contenteditable)."""
+    """Replace the text of a native text field."""
     from pywing.automation_client import send_request
 
     inst, params, timeout_s = _auto_action_params(pid, window, session, timeout, settle=settle)
@@ -996,7 +996,7 @@ def automation_type_cmd(
     settle: bool,
     timeout: str,
 ) -> None:
-    """Type text into the currently focused element."""
+    """Type text into the currently focused control."""
     from pywing.automation_client import send_request
 
     inst, params, timeout_s = _auto_action_params(pid, window, session, timeout, settle=settle)
@@ -1015,7 +1015,7 @@ def automation_text_cmd(
     window: str | None,
     session: str,
 ) -> None:
-    """Print the text (or input value) of an element matching SELECTOR."""
+    """Print the text or value of a native control matching SELECTOR."""
     from pywing.automation_client import send_request
 
     inst, window_ref = _auto_target(pid, window, session)
@@ -1045,7 +1045,7 @@ def automation_screenshot_cmd(
     session: str,
     timeout: str,
 ) -> None:
-    """Save a PNG screenshot of a window's webview (currently Windows only)."""
+    """Save a PNG screenshot of a native window."""
     from pywing.automation_client import send_request
 
     inst, window_ref = _auto_target(pid, window, session)
