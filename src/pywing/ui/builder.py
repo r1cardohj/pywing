@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Hashable
+import threading
+from collections.abc import Callable, Hashable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -66,10 +68,16 @@ class UiBuilder:
         self._anchor_targets: dict[int, Any] = {}
         self._anchor_ids: dict[int, int] = {}
         self._property_subscriptions: dict[tuple[int, int], Callable[[], None]] = {}
+        self._subscribed_bindings: dict[tuple[int, int], Any] = {}
         self._structure_subscriptions: dict[int, Callable[[], None]] = {}
         self._pending_subscriptions: list[Callable[[], None]] = []
         self._closed = False
         self._in_engine_value_change = False
+        self._engine_change_node: int | None = None
+        self._batch_lock = threading.RLock()
+        self._batch_depth = 0
+        self._pending_binding_updates: dict[tuple[int, int], Any] = {}
+        self._binding_flush_scheduled = False
         self._theme_subscription: Any = None
         self.shortcuts = ShortcutRouter(on_change=self._on_shortcuts_changed)
         self._key_filters: list[Callable[[KeyEvent], bool]] = []
@@ -80,18 +88,52 @@ class UiBuilder:
         self._last_key_filter_sequence: int | None = None
         self._last_key_filter_handled = False
 
+    @contextmanager
+    def batch(self) -> Iterator[None]:
+        with self._batch_lock:
+            self._batch_depth += 1
+        try:
+            yield
+        finally:
+            should_flush = False
+            with self._batch_lock:
+                self._batch_depth -= 1
+                if (
+                    self._batch_depth == 0
+                    and self._pending_binding_updates
+                    and not self._binding_flush_scheduled
+                    and not self._closed
+                ):
+                    self._binding_flush_scheduled = True
+                    should_flush = True
+            if should_flush:
+                self._schedule_binding_flush()
+
+    def _schedule_binding_flush(self) -> None:
+        try:
+            self._post(self._flush_binding_updates)
+        except Exception:
+            with self._batch_lock:
+                self._binding_flush_scheduled = False
+            raise
+
     def set_theme(self, theme: Any) -> None:
         from pywing.ui.theme import set_current_theme
 
-        set_current_theme(theme)
-        setter = getattr(self._native, "set_theme", None)
-        if callable(setter):
-            setter(theme)
-            self._changed()
+        with self.batch():
+            post_theme = getattr(self._native, "post_theme", None)
+            if callable(post_theme):
+                post_theme(theme)
+            else:
+                setter = getattr(self._native, "set_theme", None)
+                if callable(setter):
+                    setter(theme)
+            set_current_theme(theme)
 
     def attach(self, view: NativeView) -> None:
         set_theme = getattr(self._native, "set_theme", None)
-        if view.theme is not None and callable(set_theme):
+        post_theme = getattr(self._native, "post_theme", None)
+        if view.theme is not None and (callable(set_theme) or callable(post_theme)):
             binding = as_binding(view.theme)
             if binding is not None:
                 self.set_theme(binding.value)
@@ -256,19 +298,63 @@ class UiBuilder:
         self._unsubscribe_property(node, prop)
 
         def changed(_value: Any) -> None:
-            if self._in_engine_value_change and prop in (
-                p.PROP_TEXT,
-                p.PROP_SLIDER_VALUE,
-                p.PROP_NUMERIC_VALUE,
+            if (
+                self._in_engine_value_change
+                and node == self._engine_change_node
+                and prop in (
+                    p.PROP_TEXT,
+                    p.PROP_SLIDER_VALUE,
+                    p.PROP_NUMERIC_VALUE,
+                )
             ):
                 if node in self._elements:
                     self._elements[node].properties[prop] = binding.value
                 return
-            self._post(lambda: self._update_binding(node, prop, binding))
+            should_flush = False
+            with self._batch_lock:
+                if self._closed:
+                    return
+                self._pending_binding_updates[(node, prop)] = binding
+                if self._batch_depth > 0 or self._binding_flush_scheduled:
+                    return
+                self._binding_flush_scheduled = True
+                should_flush = True
+            if should_flush:
+                self._schedule_binding_flush()
 
+        self._subscribed_bindings[node, prop] = binding
         self._property_subscriptions[node, prop] = binding.subscribe(changed)
 
+    def _flush_binding_updates(self) -> None:
+        with self._batch_lock:
+            self._binding_flush_scheduled = False
+            pending = self._pending_binding_updates
+            self._pending_binding_updates = {}
+        if self._closed or not pending:
+            return
+        sentinel = object()
+        transaction = Transaction()
+        count = 0
+        for (node, prop), binding in pending.items():
+            if self._closed:
+                break
+            element = self._elements.get(node)
+            if element is None:
+                continue
+            if self._subscribed_bindings.get((node, prop)) is not binding:
+                continue
+            value = binding.value
+            current = element.properties.get(prop, sentinel)
+            if current is not sentinel and current == value:
+                continue
+            transaction.set_property(node, prop, value)
+            element.properties[prop] = value
+            count += 1
+        if count:
+            self._commit(transaction)
+
     def _unsubscribe_property(self, node: int, prop: int) -> None:
+        self._subscribed_bindings.pop((node, prop), None)
         unsubscribe = self._property_subscriptions.pop((node, prop), None)
         if unsubscribe is not None:
             unsubscribe()
@@ -597,11 +683,15 @@ class UiBuilder:
                 value = str(event.value or "")
             value_signal = getattr(element, "value_signal", None)
             if value_signal is not None:
+                prev_flag = self._in_engine_value_change
+                prev_node = self._engine_change_node
                 self._in_engine_value_change = True
+                self._engine_change_node = event.node
                 try:
                     value_signal.set(value)
                 finally:
-                    self._in_engine_value_change = False
+                    self._in_engine_value_change = prev_flag
+                    self._engine_change_node = prev_node
             handler = element.handlers.get("change")
             if handler is not None:
                 schedule_awaitable(handler(value))
@@ -670,6 +760,9 @@ class UiBuilder:
 
     def close(self) -> None:
         self._closed = True
+        with self._batch_lock:
+            self._pending_binding_updates.clear()
+            self._binding_flush_scheduled = False
         self.shortcuts.clear()
         self._key_filters.clear()
         self._root_node = None
@@ -682,6 +775,7 @@ class UiBuilder:
         for unsubscribe in self._structure_subscriptions.values():
             unsubscribe()
         self._property_subscriptions.clear()
+        self._subscribed_bindings.clear()
         self._structure_subscriptions.clear()
         self._pending_subscriptions.clear()
         self._structures.clear()

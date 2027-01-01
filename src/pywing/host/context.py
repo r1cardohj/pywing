@@ -634,19 +634,15 @@ class HostUiContext:
         data = json.loads(self.snapshot_json(full=True))
         return data if isinstance(data, list) else []
 
-    def set_theme(self, theme: Any) -> bool:
-        self._ensure_open()
-        from pywing.ui.theme import set_current_theme
-
-        set_current_theme(theme)
-
+    @staticmethod
+    def _to_native_theme(theme: Any) -> PnUiTheme:
         def to_color(value: Any) -> PnUiColor:
             from pywing.ui.protocol import Color
 
             resolved = value if isinstance(value, Color) else p_color(value)
             return PnUiColor(resolved.r, resolved.g, resolved.b, resolved.a)
 
-        native = PnUiTheme(
+        return PnUiTheme(
             struct_size=c.sizeof(PnUiTheme),
             window_background=to_color(theme.window_background),
             surface_background=to_color(theme.surface_background),
@@ -662,8 +658,21 @@ class HostUiContext:
             focus_ring_width=float(theme.focus_ring_width),
             border_width=float(theme.border_width),
         )
+
+    def set_theme(self, theme: Any) -> bool:
+        self._ensure_open()
+        from pywing.ui.theme import set_current_theme
+
+        set_current_theme(theme)
+        native = self._to_native_theme(theme)
         status = self._dll.pn_host_set_theme(self._host, c.byref(native))
         self._check_status(status, "UI set_theme")
+        return True
+
+    def post_theme(self, theme: Any) -> bool:
+        self._ensure_open()
+        native = self._to_native_theme(theme)
+        self._dll.pn_host_post_theme(self._host, c.byref(native))
         return True
 
     def capture_png(self, path: str | Path) -> None:
