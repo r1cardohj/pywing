@@ -509,7 +509,3 @@ Notes:
 - Build scripts write a build stamp header (`scripts/write_build_stamp.py`) embedded in the binaries; `pywing.host.native_freshness` hashes native sources (`native/include`, `native/ui`, `native/host`, `pywing_ui.cpp`, `pywing_native.cpp`, `src/pywing/ui/protocol.py`, and build scripts).
 - `pyw dev` auto-rebuilds missing or source-stale local `pywing_host` binaries in a source checkout; `pyw doctor` reports stamp freshness.
 - `.github/workflows/native-prebuilt.yml` checks stamps on native changes and can rebuild and commit fresh prebuilts on demand (`workflow_dispatch` with `commit_prebuilt=true`). `publish.yml` checks prebuilt freshness and publishes **PyPI wheels only** — `@pywing/api` and npm publishing have been removed.
-
-## Upgrading from 0.1.x
-
-If you are coming from a WebView/`@command` pywing app, read the step-by-step [0.2.0 migration guide in CHANGELOG.md](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md#020---unreleased) for before/after code snippets covering `App(url=...)`, `@command`/`invoke`, `listen`/`emit`, `MockRuntime`, `pywing://` URLs, and updater changes.
