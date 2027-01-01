@@ -1893,6 +1893,7 @@ PnStatus MetalRenderer::initialize(uint32_t width_px, uint32_t height_px, float 
   impl_->layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
   impl_->layer.framebufferOnly = NO;
   impl_->layer.opaque = YES;
+  impl_->layer.allowsNextDrawableTimeout = NO;
   impl_->queue = [impl_->device newCommandQueue];
   if (!impl_->queue) return PN_E_DEVICE_LOST;
 
@@ -1963,6 +1964,10 @@ Size MetalRenderer::measure_text_layout(const std::string& text,
                                         const TextOptions& options, float max_width) {
   auto entry = impl_->text_layout_entry(text, options, max_width);
   return entry->size;
+}
+
+bool MetalRenderer::frame_skipped() const {
+  return impl_->frame_skipped;
 }
 
 PnStatus MetalRenderer::begin_frame() {

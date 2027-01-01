@@ -179,6 +179,7 @@ class MockRenderer final : public pywing::ui::Renderer {
     ++end_calls;
     return PN_OK;
   }
+  bool frame_skipped() const override { return skip_frames; }
   PnStatus capture_png(const char*) override { return PN_OK; }
   bool supports_partial_repaint() const override { return partial; }
   std::string clipboard_text() override { return clipboard; }
@@ -190,6 +191,7 @@ class MockRenderer final : public pywing::ui::Renderer {
   int begin_calls = 0;
   int end_calls = 0;
   bool partial = false;
+  bool skip_frames = false;
   std::vector<pywing::ui::Rect> clips;
   std::string clipboard;
   pywing::ui::Color last_clear{};
@@ -2018,6 +2020,75 @@ bool test_property_transitions_interpolate_interrupt_and_idle() {
   return true;
 }
 
+bool test_skipped_frame_preserves_damage_and_retries() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(300, 100, 1.0f, &error) == PN_OK);
+  Tx tx;
+  tx.create(2, kProgress);
+  tx.float_prop(2, kPropProgress, 0.25);
+  tx.length_prop(2, kPropWidth, 200);
+  tx.length_prop(2, kPropHeight, 10);
+  tx.set_root(2);
+  CHECK(apply_ok(engine, tx));
+
+  PnUiFrameResult f{};
+  CHECK(engine.frame(&f, &error, 1000000000ULL) == PN_OK);
+  CHECK((f.flags & PN_FRAME_PRESENTED) != 0);
+  CHECK(engine.frame(&f, &error, 1016000000ULL) == PN_OK);
+  CHECK((f.flags & PN_FRAME_PRESENTED) == 0);
+
+  Tx paint_only;
+  paint_only.color_prop(2, kPropBackground, 0.2f, 0.4f, 0.8f, 1.0f);
+  CHECK(apply_ok(engine, paint_only));
+
+  renderer.skip_frames = true;
+  int begin_before = renderer.begin_calls;
+  int end_before = renderer.end_calls;
+  CHECK(engine.frame(&f, &error, 2000000000ULL) == PN_OK);
+  CHECK(renderer.begin_calls == begin_before + 1);
+  CHECK(renderer.end_calls == end_before);
+  CHECK((f.flags & PN_FRAME_PRESENTED) == 0);
+  CHECK((f.flags & PN_FRAME_NEEDS_ANOTHER) != 0);
+  CHECK(f.next_frame_ns > 0);
+
+  CHECK(engine.frame(&f, &error, 2016000000ULL) == PN_OK);
+  CHECK(renderer.begin_calls == begin_before + 2);
+  CHECK(renderer.end_calls == end_before);
+  CHECK((f.flags & PN_FRAME_PRESENTED) == 0);
+
+  renderer.skip_frames = false;
+  int fills_before = renderer.fill_calls;
+  CHECK(engine.frame(&f, &error, 2032000000ULL) == PN_OK);
+  CHECK((f.flags & PN_FRAME_PRESENTED) != 0);
+  CHECK(renderer.fill_calls > fills_before);
+
+  CHECK(engine.frame(&f, &error, 2048000000ULL) == PN_OK);
+  CHECK((f.flags & PN_FRAME_PRESENTED) == 0);
+
+  Tx indet;
+  indet.float_prop(2, kPropProgress, -1.0);
+  CHECK(apply_ok(engine, indet));
+  CHECK(engine.frame(&f, &error, 2064000000ULL) == PN_OK);
+  CHECK((f.flags & PN_FRAME_PRESENTED) != 0);
+  CHECK(f.next_frame_ns > 0);
+
+  renderer.skip_frames = true;
+  begin_before = renderer.begin_calls;
+  CHECK(engine.frame(&f, &error, 2080000000ULL) == PN_OK);
+  CHECK((f.flags & PN_FRAME_PRESENTED) == 0);
+  CHECK((f.flags & PN_FRAME_NEEDS_ANOTHER) != 0);
+  CHECK(f.next_frame_ns > 0);
+  CHECK(engine.frame(&f, &error, 2096000000ULL) == PN_OK);
+  CHECK(renderer.begin_calls == begin_before + 2);
+
+  renderer.skip_frames = false;
+  CHECK(engine.frame(&f, &error, 2112000000ULL) == PN_OK);
+  CHECK((f.flags & PN_FRAME_PRESENTED) != 0);
+  return true;
+}
+
 bool test_nested_overlays_paint_order_and_hit_test() {
   MockRenderer renderer;
   pywing::ui::Engine engine(&renderer);
@@ -2501,6 +2572,8 @@ int main() {
        test_updater_primitives_layout_spans_and_snapshot},
       {"progress_animations_synthetic_time_and_visibility",
        test_progress_animations_synthetic_time_and_visibility},
+      {"skipped_frame_preserves_damage_and_retries",
+       test_skipped_frame_preserves_damage_and_retries},
       {"property_transitions_interpolate_interrupt_and_idle",
        test_property_transitions_interpolate_interrupt_and_idle},
       {"button_factors_disabled_opacity_opacity_stack_and_focus_visible",

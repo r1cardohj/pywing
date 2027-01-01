@@ -203,6 +203,7 @@ class Renderer {
     (void)user_data;
   }
   virtual void attach_engine(Engine* engine) { (void)engine; }
+  virtual bool frame_skipped() const { return false; }
 };
 
 struct EventData {
