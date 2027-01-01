@@ -225,6 +225,15 @@ void push_host_event(PnHost* host, OwnedHostEvent event) {
   g_host_event_queue.push_back(std::move(event));
 }
 
+struct MainSyncState {
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool started = false;
+  bool abandoned = false;
+  bool done = false;
+  PnStatus status = PN_E_DEVICE_LOST;
+};
+
 PnStatus sync_on_main(const std::function<PnStatus()>& operation,
                       double timeout_seconds = 10.0) {
   if (NSThread.isMainThread) {
@@ -236,26 +245,45 @@ PnStatus sync_on_main(const std::function<PnStatus()>& operation,
       return PN_E_DEVICE_LOST;
     }
   }
+  auto state = std::make_shared<MainSyncState>();
   auto work = std::make_shared<std::function<PnStatus()>>(operation);
-  auto done = std::make_shared<std::atomic<bool>>(false);
-  auto status = std::make_shared<std::atomic<PnStatus>>(PN_E_DEVICE_LOST);
   dispatch_async(dispatch_get_main_queue(), ^{
+    {
+      std::lock_guard<std::mutex> lock(state->mutex);
+      if (state->abandoned) return;
+      state->started = true;
+    }
+    PnStatus result = PN_E_DEVICE_LOST;
     @try {
-      status->store((*work)());
+      result = (*work)();
     } @catch (NSException* exception) {
       std::fprintf(stderr, "macOS host operation failed: %s\n",
                    exception.reason.UTF8String);
-      status->store(PN_E_DEVICE_LOST);
+      result = PN_E_DEVICE_LOST;
     }
-    done->store(true);
+    {
+      std::lock_guard<std::mutex> lock(state->mutex);
+      state->status = result;
+      state->done = true;
+    }
+    state->cv.notify_all();
   });
+  std::unique_lock<std::mutex> lock(state->mutex);
+  if (timeout_seconds <= 0) {
+    state->cv.wait(lock, [&] { return state->done; });
+    return state->status;
+  }
   auto deadline = std::chrono::steady_clock::now() +
                   std::chrono::milliseconds(static_cast<int64_t>(timeout_seconds * 1000.0));
-  while (!done->load() &&
-         (timeout_seconds <= 0 || std::chrono::steady_clock::now() < deadline)) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  if (state->cv.wait_until(lock, deadline, [&] { return state->done; })) {
+    return state->status;
   }
-  return done->load() ? status->load() : PN_E_DEVICE_LOST;
+  if (!state->started) {
+    state->abandoned = true;
+    return PN_E_DEVICE_LOST;
+  }
+  state->cv.wait(lock, [&] { return state->done; });
+  return state->status;
 }
 
 void clear_host_error(PnHost* host) {
