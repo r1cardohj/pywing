@@ -1,4 +1,5 @@
 [app]
+ui = "web"
 name = "pywing-vue-demo"
 entry = "src-pywing/main.py"
 title = "pywing vue demo"

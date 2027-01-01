@@ -1,4 +1,5 @@
 [app]
+ui = "web"
 name = "pywing-plugin-demo"
 entry = "src-pywing/main.py"
 title = "pywing plugin demo"

@@ -1,4 +1,5 @@
 [app]
+ui = "web"
 name = "pywing-global-shortcut-demo"
 entry = "src-pywing/main.py"
 title = "pywing global shortcut demo"
