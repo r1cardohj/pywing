@@ -193,7 +193,7 @@ Classmethods `Theme.light()` and `Theme.dark()` return presets. Use `NativeView(
 Most visual widgets accept:
 
 - Sizing: `width`, `height` (number, `"fill"`, `"50%"`, or `None`), `min_width`, `min_height`, `max_width`, `max_height`
-- Flex item: `flex_grow` (default `None`), `flex_shrink` (`1`), `flex_basis`, `align_self` (`"auto"` or align keyword), `margin` (number, tuple, or `Insets`)
+- Flex item: `flex_grow` (default `None`; number or `Signal[float]`/`Binding[float]`), `flex_shrink` (`1`), `flex_basis`, `align_self` (`"auto"` or align keyword), `margin` (number, tuple, or `Insets`)
 - Container (`Column`/`Row`/`Card` etc.): `gap` (`0`), `padding` (`0`), `align` (`"stretch"` default; `"start"`, `"center"`, `"end"`, `"stretch"`), `justify` (`"start"` default; also `"center"`, `"end"`, `"space-between"`, `"space-around"`, `"space-evenly"`), `wrap`, `align_content`, `direction`
 - Appearance/state: `background`, `border_color`, `border_width`, `radius`, `opacity`, `enabled`, `visible`, `z_index`, `overlay` (overlay on top of siblings), `x`/`y` (overlay offsets), `cursor` (e.g. `"pointer"`), `shadow`, `transition` (duration in ms for native property animations), `role` (accessibility/automation role string)
 
@@ -253,6 +253,43 @@ All names below are in `pywing.ui.__all__` and importable via `from pywing.ui im
 | `SegmentedControl` | `SegmentedControl(value: Signal[Any] \| Any = None, items: Iterable[Any] = (), *, on_change=None, accent=None, height=28.0, font_size=13.0, track_color=None, selected_color=None, text_color=None, selected_text_color=None, equal_widths=True, gap=2.0, padding=2.0, radius=None, ...)` — `items` accepts values, `(value, label[, enabled])` tuples, or dicts; `on_change(value)` on selection change. |
 
 For `Switch` and `Checkbox`, if you pass a plain `bool` rather than a `Signal`, a fresh internal `Signal` is created on construction (so keep a `Signal` yourself if you read the state later).
+
+### Layout primitives (`Grid`, `Splitter`, `Stack`)
+
+These are exported from `pywing.ui` only (`from pywing.ui import Grid, Splitter, Stack`).
+
+- `Grid(*children, columns: int, column_weights=None, row_weights=None, column_gap=8.0, row_gap=8.0, gap=None, align_items="stretch", justify_items="start", padding=0, width="fill", height=None, enabled=True, visible=True)`:
+  arranges children row-major into `columns` (`>= 1`) columns using native flex rows and proportional `flex_grow` tracks.
+  - `None` entries are explicit empty cells that keep their track position; the last row is padded with empty cells.
+  - `column_weights` (length `columns`) and `row_weights` (length `row_count`) must be positive; omitting `row_weights` sizes rows to content height.
+  - `gap` sets both `column_gap` and `row_gap`. `align_items` and `justify_items` accept `"start"`, `"center"`, `"end"`, `"stretch"`.
+  - Exposes `.columns`, `.row_count`, `.column_count`, `.grid_rows` (`tuple` of row `Row` elements).
+
+```python
+Grid(Text("A"), Text("B"), None, Text("C"), columns=3, gap=12)  # 2 rows; row 0 col 2 is empty
+```
+
+- `Splitter(*children, orientation="horizontal", ratios=None, min_sizes=None, handle_size=6.0, handle_color="#d1d5db", handle_hover_color="#007aff", on_change=None, gap=0, padding=0, width="fill", height="fill", enabled=True, visible=True)`:
+  Qt-like `QSplitter` with `N >= 2` panes and `N - 1` draggable, focusable handles (`role="separator"`, `resize-h`/`resize-v` cursors).
+  - `orientation="horizontal"` puts panes left/right (drag horizontally); `"vertical"` stacks panes top/bottom (drag vertically).
+  - `ratios` (positive, normalized to sum to 1; defaults to equal ratios) binds pane `flex_grow` via `.ratios_signal` without rebuilding the tree.
+  - Dragging redistributes only the adjacent pane pair (their ratio sum is preserved), clamped to `min_sizes` (default `40.0` per pane). Handle arrow keys (`Left`/`Right` or `Up`/`Down`) adjust the pair by `0.02`. Handle drags use the pane extent from native bounds (or window client size fallback); drag extent is captured at press time.
+  - `on_change(ratios: list[float])` fires when ratios change. Properties/methods: `.ratios` (copy), `set_ratios(values)`, `.count`, `.handle_count`, `.save_state() -> {"version": 1, "orientation": ..., "ratios": [...]}` and `restore_state(state) -> bool` (invalid state returns `False` without changing ratios).
+
+```python
+splitter = Splitter(left_pane, right_pane, orientation="horizontal", ratios=[0.3, 0.7], min_sizes=[120, 160])
+state = splitter.save_state()  # JSON-serializable
+splitter.restore_state(state)
+```
+
+- `Stack(*children, index=0, mode="single", spacing=0, padding=0, width="fill", height=None, enabled=True, visible=True, x=0.0, y=0.0)`:
+  - `mode="single"` behaves like `QStackedLayout`/`QStackedWidget`: only the page at `index` is visible and laid out (`visible=False` wrappers reserve no space and are omitted from automation snapshots). `index` may be `int`, `Signal[int]`, or `Binding[int]`; exposes `.index_signal`, `.index`, `.count`, `set_index(i)` (clamped), `next()`, `previous()` (clamped at ends).
+  - `mode="all"` places every child in an overlay layer with increasing `z_index` (QML layer stacking). Native non-anchored overlays use window client coordinates, so pass explicit numeric `width`, `height` and `x`/`y` to position layers precisely inside a larger window.
+
+```python
+stack = Stack(page_home, page_settings, mode="single", index=0)
+Button("Next", on_click=lambda: stack.next())
+```
 
 ### Structure and scrolling
 

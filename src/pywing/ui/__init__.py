@@ -15,6 +15,7 @@ from pywing.ui.elements import (
 )
 from pywing.ui.events import KeyEvent, PointerEvent, ScrollEvent
 from pywing.ui.form import TextField
+from pywing.ui.grid import Grid
 from pywing.ui.modal import Modal
 from pywing.ui.radio import RadioGroup
 from pywing.ui.router import Router
@@ -24,6 +25,8 @@ from pywing.ui.select import Select
 from pywing.ui.sidebar import Sidebar
 from pywing.ui.signal import Binding, Signal
 from pywing.ui.slider import Slider
+from pywing.ui.splitter import Splitter
+from pywing.ui.stack import Stack
 from pywing.ui.structure import For, Show, VirtualList
 from pywing.ui.switch import Switch
 from pywing.ui.tabs import Tabs
@@ -42,6 +45,7 @@ __all__ = [
     "Icon",
     "Image",
     "For",
+    "Grid",
     "KeyEvent",
     "Modal",
     "NativeView",
@@ -61,6 +65,8 @@ __all__ = [
     "Show",
     "Signal",
     "Slider",
+    "Splitter",
+    "Stack",
     "Switch",
     "Tabs",
     "Text",

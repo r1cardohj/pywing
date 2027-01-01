@@ -192,6 +192,8 @@ class Element:
         self.bindings: dict[int, Binding[Any]] = {}
         self.handlers: dict[str, Callable[..., Any]] = {}
         self._anchor_target: Any = None
+        self._node_id: int | None = None
+        self._bounds_lookup: Callable[[int], Any] | None = None
 
     def _property(self, prop: int, value: Any) -> None:
         binding = as_binding(value)
@@ -244,7 +246,7 @@ class Column(Element):
         max_width: float | str | p.Length | None = None,
         max_height: float | str | p.Length | None = None,
         margin: float | tuple[float, ...] | p.Insets = 0,
-        flex_grow: float | None = None,
+        flex_grow: float | Signal[float] | Binding[float] | None = None,
         flex_shrink: float = 1,
         flex_basis: float | str | p.Length | None = None,
         align_self: str = "auto",
@@ -316,7 +318,7 @@ class Column(Element):
         self._property(p.PROP_ALIGN_CONTENT, align_content_values[align_content])
         self._property(p.PROP_DIRECTION, _DIRECTION[direction])
         if flex_grow is not None:
-            self._property(p.PROP_FLEX_GROW, float(flex_grow))
+            self._property(p.PROP_FLEX_GROW, _float_value(flex_grow))
         self._property(p.PROP_FLEX_SHRINK, float(flex_shrink))
         self._property(p.PROP_FLEX_BASIS, _length_value(flex_basis))
         self._property(p.PROP_WRAP, wrap_value)
@@ -357,7 +359,7 @@ def _set_item_constraints(
     min_height: float | str | p.Length | None = None,
     max_width: float | str | p.Length | None = None,
     max_height: float | str | p.Length | None = None,
-    flex_grow: float | None = None,
+    flex_grow: float | Signal[float] | Binding[float] | None = None,
     flex_shrink: float = 1,
     flex_basis: float | str | p.Length | None = None,
     align_self: str = "auto",
@@ -371,7 +373,7 @@ def _set_item_constraints(
     element._property(p.PROP_MAX_WIDTH, _length_value(max_width))
     element._property(p.PROP_MAX_HEIGHT, _length_value(max_height))
     if flex_grow is not None:
-        element._property(p.PROP_FLEX_GROW, float(flex_grow))
+        element._property(p.PROP_FLEX_GROW, _float_value(flex_grow))
     element._property(p.PROP_FLEX_SHRINK, float(flex_shrink))
     element._property(p.PROP_FLEX_BASIS, _length_value(flex_basis))
     element._property(p.PROP_ALIGN_SELF, align_values[align_self])
