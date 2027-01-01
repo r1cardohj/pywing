@@ -141,7 +141,6 @@ def build_page() -> object:
     )
 
     prog = Signal(0.42)
-    prog_text = Signal("当前进度：42%")
     dl_status = Signal("模拟下载：空闲（点击按钮体验 async 协程每 100ms 推进进度）")
     running = {"busy": False}
 
@@ -151,10 +150,8 @@ def build_page() -> object:
         running["busy"] = True
         try:
             prog.set(0.0)
-            prog_text.set("当前进度：0%")
             for step in range(1, 11):
                 prog.set(step / 10)
-                prog_text.set(f"当前进度：{step * 10}%")
                 dl_status.set(f"模拟下载：进行中 {step * 10}%（async 协程推进 Signal）")
                 await asyncio.sleep(0.1)
             dl_status.set("模拟下载：已完成 100%！已触发成功 Toast")
@@ -165,8 +162,8 @@ def build_page() -> object:
     progress_card = section_card(
         "ProgressBar 进度条（确定值与 C++ 原生 indeterminate 动画）",
         Row(
-            Slider(prog, min=0.0, max=1.0, width=340, on_change=lambda v: (prog.set(v), prog_text.set(f"当前进度：{v * 100:.0f}%"))),
-            label(prog_text),
+            Slider(prog, min=0.0, max=1.0, width=340),
+            label(prog.map(lambda v: f"当前进度：{v * 100:.0f}%")),
             btn("模拟下载任务", download_task, bg="#0891b2", height=32),
             gap=14,
             align="center",

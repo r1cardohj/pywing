@@ -199,7 +199,6 @@ def _build_stack_lab() -> Column:
         margin=(42, 42, 0, 0), width=290, height=88, padding=14, radius=12, background="#10b981",
     )
     layer_op = Signal(1.0)
-    layer_op_text = Signal("100%")
     layer_c = Column(
         Text("Layer 3 · z_index=2（顶层）", font_size=13.5, font_weight=700, color="#1f2937", wrap=False),
         Text("右侧滑块实时调节本层 opacity", font_size=11.5, color="#1f2937", wrap=False),
@@ -240,8 +239,8 @@ def _build_stack_lab() -> Column:
         hint("三个 overlay 层按窗口客户区坐标定位（下方 x/y 与左侧锚点对齐），z_index 依次递增；拖动滑块观察顶层透明度。"),
         Row(
             Text("顶层不透明度 Slider：", font_size=12, font_weight=600, color=INK, wrap=False),
-            Slider(layer_op, min=0.25, max=1.0, width=220, on_change=lambda v: (layer_op.set(v), layer_op_text.set(f"{int(v * 100)}%"))),
-            Text(layer_op_text, font_size=12, color=MUTED, width=44, wrap=False),
+            Slider(layer_op, min=0.25, max=1.0, width=220),
+            Text(layer_op.map(lambda v: f"{int(v * 100)}%"), font_size=12, color=MUTED, width=44, wrap=False),
             gap=8,
             align="center",
         ),

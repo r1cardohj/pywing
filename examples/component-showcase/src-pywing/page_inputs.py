@@ -16,7 +16,7 @@ from common import (
     section_card,
     status_text,
 )
-from state import SECTION_META
+from state import SECTION_META, show_toast
 
 from pywing import Column, Row, Signal, Text, TextInput
 from pywing.ui import CodeEditor, SearchField, TextArea, TextField
@@ -44,8 +44,7 @@ CODE_SAMPLE = '''async def load_showcase(client, sections):
 
 def build_page() -> object:
     input_text = Signal("")
-    input_echo = Signal("实时输入：尚未输入内容（在左侧输入框打字或按回车）")
-    tag_status = Signal(_tag_summary(""))
+    tag_query = Signal("")
     email_sig = Signal("")
     tf_error = Signal("")
     tf_status = Signal("TextField 校验：尚未验证")
@@ -56,12 +55,8 @@ def build_page() -> object:
         "按 Tab 可插入 4 空格缩进，Ctrl+Enter 触发提交回调。"
     )
     ta_log = Signal("最近操作：编辑器已就绪，可自由输入或点击工具栏按钮")
-    ta_stats = Signal(_ta_stats_str(ta_text.value))
     ta_sel_info = Signal("选区范围：点击「读取选区」查看光标位置与选中文本")
     code_text = Signal(CODE_SAMPLE)
-
-    def on_input_change(v: str) -> None:
-        input_echo.set(f"实时输入：{v or '（空字符串）'}")
 
     def validate_email() -> None:
         val = email_sig.value.strip()
@@ -73,7 +68,6 @@ def build_page() -> object:
             tf_status.set(f"TextField 校验通过：{val}")
 
     def update_ta_change(v: str) -> None:
-        ta_stats.set(_ta_stats_str(v))
         lines = len(v.splitlines()) if v else 0
         ta_log.set(f"最近操作：on_change 触发，当前 {lines} 行 / {len(v)} 字符")
 
@@ -92,27 +86,20 @@ def build_page() -> object:
         radius=8,
     )
 
-    def _sync_stats() -> None:
-        ta_stats.set(_ta_stats_str(area.text))
-
     def do_undo() -> None:
         ok = area.undo()
-        _sync_stats()
         ta_log.set(f"最近操作：调用 area.undo() -> {'成功撤销一步' if ok else '无可撤销内容'}")
 
     def do_redo() -> None:
         ok = area.redo()
-        _sync_stats()
         ta_log.set(f"最近操作：调用 area.redo() -> {'成功重做一步' if ok else '无可重做内容'}")
 
     def do_insert() -> None:
         area.insert_text("[pywing 插入片段] ")
-        _sync_stats()
         ta_log.set("最近操作：area.insert_text(...) 在光标处插入文本")
 
     def do_replace() -> None:
         n = area.replace_all("beta", "BETA")
-        _sync_stats()
         ta_log.set(f"最近操作：area.replace_all('beta', 'BETA') -> 替换 {n} 处（1 次撤销可还原）")
 
     def do_find() -> None:
@@ -125,14 +112,12 @@ def build_page() -> object:
         preview = selected if len(selected) <= 18 else selected[:18] + "…"
         ta_sel_info.set(f"选区范围：[{start}, {end}) · 选中 {end - start} 字 · 内容：{preview or '（无选区）'}")
 
-
     input_card = section_card(
         "单行输入与搜索过滤",
         TextInput(
             input_text,
             placeholder="TextInput 单行输入（回车提交）",
-            on_change=on_input_change,
-            on_submit=lambda: input_echo.set(f"已按回车提交：{input_text.value}"),
+            on_submit=lambda: show_toast(f"单行输入已提交：{input_text.value}", "success", duration=2.5),
             height=36,
             width="fill",
             font_size=13,
@@ -141,15 +126,14 @@ def build_page() -> object:
             background=INPUT_BG,
             border_color=CARD_BORDER,
         ),
-        status_text(input_echo, color=MUTED),
+        status_text(input_text.map(lambda v: f"实时输入：{v or '（空字符串）'}"), color=MUTED),
         SearchField(
-            "",
-            on_change=lambda q: tag_status.set(_tag_summary(q)),
+            tag_query,
             placeholder="实时过滤下方标签（试试输入 py）",
             height=32,
             width="fill",
         ),
-        label(tag_status),
+        label(tag_query.map(_tag_summary)),
         Column(
             TextField(
                 email_sig,
@@ -171,7 +155,7 @@ def build_page() -> object:
 
     stats_card = section_card(
         "TextArea 实时统计与只读预览",
-        status_text(ta_stats, color=INK),
+        status_text(ta_text.map(_ta_stats_str), color=INK),
         label(ta_sel_info),
         Row(btn("读取选区", read_selection, height=32, bg="#0ea5e9"), btn("全选文本", lambda: area.select_all(), height=32, bg="#64748b"), gap=8),
         label(ta_log),

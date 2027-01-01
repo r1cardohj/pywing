@@ -41,9 +41,7 @@ RICH_SPANS = [
 
 def build_page() -> object:
     img_opacity = Signal(1.0)
-    img_op_text = Signal("图片不透明度：100%")
     vl_scroll = Signal(0.0)
-    vl_offset = Signal("当前滚动偏移：0 px")
     vl_status = Signal("VirtualList 跳转状态：就绪（100,000 行数据，仅实例化可视区域附近行）")
 
     def render_row(i: int) -> Row:
@@ -62,12 +60,10 @@ def build_page() -> object:
 
     def jump_mid() -> None:
         vl_scroll.set(49999 * 34)
-        vl_offset.set(f"当前滚动偏移：{49999 * 34} px")
         vl_status.set(f"VirtualList 跳转状态：已跳转到第 50,000 行（scroll_y = {49999 * 34} px）")
 
     def jump_top() -> None:
         vl_scroll.set(0.0)
-        vl_offset.set("当前滚动偏移：0 px")
         vl_status.set("VirtualList 跳转状态：已回到第 1 行（顶部，scroll_y = 0 px）")
 
     rich_card = section_card(
@@ -101,8 +97,8 @@ def build_page() -> object:
             Image(ASSET_PNG, width=60, height=60, radius=14, flex_shrink=0),
             Column(
                 hint("滑块实时调整 opacity："),
-                Slider(img_opacity, min=0.2, max=1.0, width=210, on_change=lambda v: img_op_text.set(f"图片不透明度：{v * 100:.0f}%")),
-                label(img_op_text),
+                Slider(img_opacity, min=0.2, max=1.0, width=210),
+                label(img_opacity.map(lambda v: f"图片不透明度：{v * 100:.0f}%")),
                 gap=2,
                 width="fill",
             ),
@@ -120,7 +116,7 @@ def build_page() -> object:
         Row(
             btn("跳到第 50,000 行", jump_mid, height=32, font_size=12, bg="#0ea5e9"),
             neutral_btn("回到顶部", jump_top, height=32, font_size=12),
-            Text(vl_offset, font_size=12, color=MUTED, wrap=False),
+            Text(vl_scroll.map(lambda y: f"当前滚动偏移：{y:.0f} px"), font_size=12, color=MUTED, wrap=False),
             hint("也可以直接用鼠标滚轮滚动列表"),
             gap=12,
             align="center",
@@ -133,7 +129,6 @@ def build_page() -> object:
             height=248,
             width="fill",
             scroll_y=vl_scroll,
-            on_scroll=lambda ev: vl_offset.set(f"当前滚动偏移：{ev.y:.0f} px"),
             background=themed("#ffffff", "#1e293b"),
             border_color=CARD_BORDER,
             border_width=1,

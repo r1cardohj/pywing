@@ -152,7 +152,7 @@ def test_component_showcase_all_pages_and_interactions(tmp_path: Path) -> None:
 
         area_sel = "在这里输入多行文本"
         app.fill(area_sel, "alpha\nbeta\nbeta")
-        app.wait_for("TextArea 实时统计：", text="3 行", timeout=10.0)
+        app.wait_for("TextArea 实时统计：", text="15 字符 · 3 行", timeout=10.0)
         app.click("替换 beta→BETA")
         _wait_until(lambda: app.text(area_sel) == "alpha\nBETA\nBETA", desc="replace_all result")
         app.click("撤销 Undo")
@@ -187,8 +187,7 @@ def test_component_showcase_all_pages_and_interactions(tmp_path: Path) -> None:
 
         app.click("姓名（双击编辑）")
         _wait_until(lambda: any("排序 name" in x for x in _texts(app)), desc="sort applied")
-        app.key("Ctrl+A", selector="过滤表格姓名/角色/状态")
-        app.key("Backspace")
+        app.fill("过滤表格姓名/角色/状态", "")
         app.wait_for("表格状态：", text="可见 200 / 共 200", timeout=10.0)
 
         # 6. Tree page: collapse all / expand all / select leaf detail.
@@ -249,6 +248,7 @@ def test_component_showcase_all_pages_and_interactions(tmp_path: Path) -> None:
 
         app.click("模拟下载任务")
         app.wait_for("模拟下载：", text="已完成 100%", timeout=10.0)
+        app.wait_for("当前进度：", text="当前进度：100%", timeout=10.0)
 
         # 9. Media page: VirtualList jump to 50,000 then back to top.
         app.key("Ctrl+9")

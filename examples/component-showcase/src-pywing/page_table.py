@@ -13,11 +13,8 @@ from common import (
 )
 from state import SECTION_META
 
-import pywing.ui.protocol as p
 from pywing import Row, Signal, Text
 from pywing.ui import SearchField, Table, TableColumn, TableModel
-from pywing.ui.signal import combine
-from pywing.ui.theme import current_theme, is_dark_theme
 
 FIRST_NAMES = [
     "Ada Lovelace", "Grace Hopper", "Alan Turing", "Guido van Rossum",
@@ -104,24 +101,6 @@ def build_page() -> object:
         zebra=True,
     )
     model.subscribe(refresh_status)
-
-    orig_row_child = table.list.child
-
-    def themed_row_child(item):
-        row = orig_row_child(item)
-        bg = combine(
-            table.selected_keys,
-            current_theme,
-            lambda keys, theme, pos=item.position, k=item.row_key: (
-                ("#1e3a8a" if is_dark_theme(theme) else "#dbeafe")
-                if k in keys
-                else (("#162032" if pos % 2 else "#0f172a") if is_dark_theme(theme) else ("#f8fafc" if pos % 2 else "#ffffff"))
-            ),
-        )
-        row._property(p.PROP_BACKGROUND, bg)
-        return row
-
-    table.list.child = themed_row_child
 
     def apply_search(q: str) -> None:
         search_sig.set(q)

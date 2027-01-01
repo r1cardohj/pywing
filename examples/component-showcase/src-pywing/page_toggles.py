@@ -12,7 +12,6 @@ from common import (
 )
 from state import SECTION_META
 
-import pywing.ui.protocol as p
 from pywing import Column, Row, Signal, Text
 from pywing.ui import (
     Checkbox,
@@ -35,7 +34,6 @@ def build_page() -> object:
     radio_mode = Signal("auto")
     radio_cup = Signal("m")
     vol_val = Signal(50.0)
-    vol_text = Signal("50%")
     hue_val = Signal(0.64)
     sel_os = Signal("macOS")
     sel_drink = Signal(None)
@@ -116,12 +114,12 @@ def build_page() -> object:
         "Slider 滑块与 Select 下拉选择",
         Row(
             Text("亮度", font_size=12, color=MUTED, width=34, wrap=False),
-            Slider(vol_val, min=0, max=100, step=5, width=250, on_change=lambda v: (vol_text.set(f"{v:.0f}%"), refresh_summary())),
-            Text(vol_text, font_size=12.5, font_weight=600, color=INK, width=40, wrap=False),
+            Slider(vol_val, min=0, max=100, step=5, width=250, on_change=refresh_summary),
+            Text(vol_val.map(lambda v: f"{v:.0f}%"), font_size=12.5, font_weight=600, color=INK, width=40, wrap=False),
             gap=8,
             align="center",
         ),
-        Slider(hue_val, min=0, max=1, step=0.05, fill_color=p.color("#22c55e"), width="fill"),
+        Slider(hue_val, min=0, max=1, step=0.05, fill_color="#22c55e", width="fill"),
         Row(
             Select(["macOS", "Windows", "Linux", "FreeBSD"], value=sel_os, on_change=lambda v: (sel_os.set(v), refresh_summary()), height=32, width=136),
             Select(

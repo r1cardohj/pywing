@@ -14,11 +14,8 @@ from common import (
 )
 from state import SECTION_META
 
-import pywing.ui.protocol as p
 from pywing import Column, Row, Signal, Text
 from pywing.ui import TreeNode, TreeView
-from pywing.ui.signal import combine
-from pywing.ui.theme import current_theme, is_dark_theme
 
 
 def _n(label: str, key: str, size: str, children: list[TreeNode] | None = None) -> TreeNode:
@@ -105,24 +102,6 @@ def build_page() -> object:
         on_select=on_select,
         on_activate=lambda node: activate_log.set(f"双击激活（on_activate）：{node.label}（key={node.key}）"),
     )
-
-    orig_tree_child = tree.list.child
-
-    def themed_tree_child(item):
-        row = orig_tree_child(item)
-        bg = combine(
-            tree.selected_key,
-            current_theme,
-            lambda sel, theme, k=item.node.key: (
-                ("#1e3a8a" if is_dark_theme(theme) else "#dbeafe")
-                if sel == k
-                else ("#0f172a" if is_dark_theme(theme) else "#ffffff")
-            ),
-        )
-        row._property(p.PROP_BACKGROUND, bg)
-        return row
-
-    tree.list.child = themed_tree_child
 
     detail_panel = Column(
         Text(detail_title, font_size=15, font_weight=700, color=INK, wrap=True, width="fill"),
