@@ -175,6 +175,8 @@ text_color = themed("#111827", "#f9fafb")  # Binding[str] switching on luminance
 
 Classmethods `Theme.light()` and `Theme.dark()` return presets. Use `NativeView(factory, theme=...)` or `pywing.ui.theme.set_current_theme(...)`.
 
+Theme switches are batched: native theme colors and all `themed()` property overrides commit in a single native apply frame atomically. `Table` and `TreeView` rows (backgrounds, selection highlights, and text) follow the current light/dark theme automatically.
+
 ### `WindowOptions` and `WindowNotFoundError`
 
 `WindowOptions` (`pywing` or `pywing.window`) is a frozen dataclass (primarily populated by `App` and `WindowController.open`):

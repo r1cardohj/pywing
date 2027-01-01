@@ -175,6 +175,8 @@ text_color = themed("#111827", "#f9fafb")  # 按背景亮度在浅色/深色间�
 
 类方法 `Theme.light()` 与 `Theme.dark()` 返回预设主题。配合 `NativeView(factory, theme=...)` 或 `pywing.ui.theme.set_current_theme(...)` 使用。
 
+主题切换采用批量提交：原生主题颜色与所有 `themed()` 属性覆盖在同一帧内原子生效。`Table` 与 `TreeView` 的行背景、选中高亮和文字颜色会自动跟随当前浅色/深色主题。
+
 ### `WindowOptions` 与 `WindowNotFoundError`
 
 `WindowOptions`（`pywing` 或 `pywing.window`）是冻结 dataclass（主要由 `App` 和 `WindowController.open` 构造）：

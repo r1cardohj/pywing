@@ -278,7 +278,10 @@ class NativeAutomationDriver:
                 raise RuntimeError(f"cannot fill non-textbox native node {node_id}")
             self._click_node(node_id)
             self._key(ord("A"), MOD_CTRL)
-            self._context.text(str(params.get("value") or ""))
+            self._key(8, 0)
+            text_value = str(params.get("value") or "")
+            if text_value:
+                self._context.text(text_value)
             self._backend.drain_events()
         elif action == "key":
             self._click_node(node_id)
