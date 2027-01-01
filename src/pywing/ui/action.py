@@ -5,6 +5,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from pywing.ui.async_bridge import schedule_awaitable
 from pywing.ui.signal import Signal
 
 _BUILTIN_ACTIONS = ("show", "hide", "quit")
@@ -77,7 +78,10 @@ class Action:
         if not self.visible or not self.enabled_signal.value:
             return False
         if callable(self._action):
-            return self._action()
+            result = self._action()
+            if schedule_awaitable(result):
+                return True
+            return result
         if isinstance(self._action, str):
             from pywing.window_api import get_window
 

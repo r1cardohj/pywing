@@ -290,6 +290,9 @@ The UI builder attaches the tree once and keeps property bindings, `Show`,
 - Update from current state atomically with `.update(lambda current: new_value)`.
 - Derive a read-only `Binding` with `.map(transform)`. Setting an equal value is a
   no-op (listeners are not notified).
+- `Signal.set`/`update` is thread-safe: while a native app loop is active, calls
+  from background threads/asyncio update `.value` immediately and deliver
+  listeners coalesced on the UI worker thread; calls on the UI thread stay inline.
 - `Signal` subscriptions used internally by the UI use private `_subscribe`;
   public `.subscribe(callback)` is on **`Binding`**. A `Binding.subscribe`
   returns a zero-argument unsubscribe function.
@@ -374,7 +377,8 @@ def build_list() -> Column:
 ## Python callbacks and native UI events
 
 Widget callbacks are ordinary Python callables, not serialized commands.
-`ui/builder.py` dispatches them synchronously:
+`ui/builder.py` invokes them on the native UI worker thread (async results are
+scheduled on the shared asyncio loop, with sync return rules noted below):
 
 | Callback parameter | Handler call | Arguments / notes |
 | --- | --- | --- |
@@ -423,11 +427,29 @@ def save_document() -> None:
     ...
 ```
 
-Handlers are invoked directly—returning a coroutine from a normal `def` handler
-wrapper is not an async task runner. Write `def` or `lambda` callbacks. Keep slow
-file, network, or CPU work off the UI thread (for example a
-`threading.Thread(target=work, daemon=True)`), and report progress/results by
-updating Signals.
+Widget handlers may be `async def` (or return an awaitable) and are scheduled on
+a shared daemon asyncio loop thread (`pywing.ui.async_bridge`), never blocking the
+UI loop: `on_click` counts as handled (`True`), `on_change`/`on_submit`/`on_focus`/
+`on_blur`/`on_scroll` keep their normal return behavior, and `async on_key` /
+`on_pointer` run while returning `False` (propagation is not falsely consumed by
+coroutine truthiness). `async def` `Action`/`Shortcut` `on_trigger`, callable
+`MenuItem(action=async_fn)`, and `async` event-bus listeners are also scheduled.
+
+Important: coroutine bodies run on the asyncio thread, **not** the native UI
+worker thread. Do not call native window APIs directly from coroutines; update
+`Signal`s (safe from any thread—`set`/`update` values apply immediately and
+listeners are coalesced and marshalled onto the native UI worker thread) or
+schedule UI work with `app.post(fn, ...)` (non-blocking), `app.invoke(fn, ...)`
+(blocking result; inline on worker thread), or `pywing.ui.run_on_ui(fn)`.
+`app.run_async(coro)` returns a `concurrent.futures.Future` on the shared loop.
+
+For delayed/periodic work on the UI thread use `app.call_later(delay, cb, repeat=False)`
+or `pywing.ui.Timer(interval, callback, repeat=True, on_timeout=None, post=...)`
+(also `Timer.single_shot`, `.start()`, `.stop()`, `.is_active`). When no native
+dispatcher exists (`Timer` without `post` and headless), `Timer` callbacks run on
+its background thread; otherwise callbacks dispatch onto the UI thread. Always
+`stop()` timers when done, and keep heavy file/network/CPU work off both the UI
+thread and async loop (e.g. a daemon `threading.Thread` writing results to Signals).
 
 ## Widget catalog and exact parameter conventions
 
@@ -739,7 +761,8 @@ from `pywing.ui` (never top-level `pywing`). `Action(label="", *, shortcut=None,
 on_trigger=None, action=None, enabled=True, checked=None, ...)` supports
 `action="show"|"hide"|"quit"` or a zero-arg callback, reactive
 `enabled_signal`/`checked_signal`, and `.trigger(window_ref=None)` (returns
-`False` when disabled/hidden or declined). `Shortcut(shortcut, on_trigger, *,
+`False` when disabled/hidden or declined; an `async def` callback is scheduled on
+the shared asyncio loop and `trigger()` returns `True`). `Shortcut(shortcut, on_trigger, *,
 enabled=True, label="")` is a non-menu binding with a required shortcut. Bind
 them with `App(actions=[...])`, place `Action` directly in `Menu` items (or pass
 `MenuItem(action=action)`), or use `Button(action=action)` (label, click and
