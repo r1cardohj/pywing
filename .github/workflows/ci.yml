@@ -186,13 +186,11 @@ jobs:
         run: uv run python scripts/smoke_fastbuild.py
 
   # One macOS VM runs the unit suite, packaged IPC/plugin E2E, and the
-  # path-filtered fastbuild smoke sequentially. macOS is Beta: hosted macOS
-  # runner capacity repeatedly cancels queues, so macos-checks is non-blocking
-  # on regular PRs and runs on master pushes or workflow_dispatch. Job-level if
-  # skips without allocating a runner.
+  # path-filtered fastbuild smoke sequentially. Runs on PRs and master pushes;
+  # not a branch-protection required check so GitHub runner capacity cancellations
+  # never block merges, while test failures surface before merging.
   macos-checks:
     needs: build-changes
-    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -218,12 +216,23 @@ jobs:
         env:
           PYWING_E2E_WORK_DIR: ${{ runner.temp }}/pywing-packaged-e2e
         run: uv run python scripts/smoke_packaged_e2e.py
+      - name: Stage native crash reports on failure
+        if: failure()
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p ${{ runner.temp }}/native-crash-reports
+          cp -f ~/Library/Logs/DiagnosticReports/pywing_host*.ips ${{ runner.temp }}/native-crash-reports/ 2>/dev/null || true
       - name: Upload packaged E2E diagnostics on failure
         if: failure()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: packaged-e2e-${{ runner.os }}
-          path: ${{ runner.temp }}/pywing-packaged-e2e/
+          path: |
+            ${{ runner.temp }}/pywing-packaged-e2e/
+            test-results/
+            ${{ runner.temp }}/native-crash-reports/
           if-no-files-found: ignore
       - name: Skip fastbuild smoke for unrelated changes
         if: needs.build-changes.outputs.fastbuild != 'true'
@@ -232,8 +241,8 @@ jobs:
         if: needs.build-changes.outputs.fastbuild == 'true'
         run: uv run python scripts/smoke_fastbuild.py
 
-  # Windows native GUI checks are stable and blocking. macOS GUI behavior remains
-  # a documented manual release gate; packaged IPC/plugin E2E stays automated.
+  # Windows native GUI smoke checks are stable and blocking; macOS full native
+  # UI tests run in macos-checks above.
   gui-smoke:
     name: gui-smoke (windows-latest)
     runs-on: windows-latest
