@@ -29,6 +29,7 @@ from pywing.menu_api import (
     install_menu_controller,
     reset_menu_controller,
 )
+from pywing.ui.action import Action
 
 logger = logging.getLogger("pywing.host.native_events")
 
@@ -63,6 +64,24 @@ def _default_event_reader(dll: Any, host_ptr: int) -> list[tuple[int, int, str]]
     return rows
 
 
+class _MenuItemShortcutTarget:
+    """Router target adapting a plain MenuItem's action and enabled flag."""
+
+    def __init__(self, bridge: HostEventBridge, item: MenuItem) -> None:
+        self._bridge = bridge
+        self._item = item
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self._item.enabled)
+
+    def trigger(self) -> bool:
+        if not self._item.enabled or self._bridge._closed:
+            return False
+        self._bridge._run_action(self._item)
+        return True
+
+
 class HostEventBridge:
     def __init__(
         self,
@@ -76,6 +95,7 @@ class HostEventBridge:
         post: Callable[[Callable[[], Any]], Any],
         event_reader: Callable[[], list[tuple[int, int, str]]] | None = None,
         menu_popup: MenuPopupFn | None = None,
+        builder: Any = None,
     ) -> None:
         self.app = app
         self.controller = controller
@@ -94,7 +114,7 @@ class HostEventBridge:
         )
         self._menu_rows: list[Any] = []
         self._menu_overrides: dict[str, dict[str, bool]] = {}
-        self._cmd_map: dict[int, MenuItem] = {}
+        self._cmd_map: dict[int, Any] = {}
         self._menu_cmd_map = self._cmd_map
         self._cmd_by_item_id: dict[str, int] = {}
         self._tray: Any = None
@@ -102,6 +122,9 @@ class HostEventBridge:
         self._attached = False
         self._closed = False
         self._last_hotkey_poll = 0.0
+        self._builder = builder
+        self._shortcut_unsubs: list[Callable[[], None]] = []
+        self._action_signal_unsubs: list[Callable[[], None]] = []
 
     def _call_menu_popup(
         self, host_ptr: int, data: bytes, has_pos: int, x: int, y: int
@@ -123,7 +146,96 @@ class HostEventBridge:
                 apply_popup=self._apply_popup,
             )
         )
+        self._attach_shortcuts()
         self._attach_tray()
+
+    @staticmethod
+    def _iter_leaf_items(menu: Any) -> Any:
+        for item in menu.items:
+            if item is None:
+                continue
+            if item.submenu is not None:
+                yield from HostEventBridge._iter_leaf_items(item.submenu)
+            else:
+                yield item
+
+    def _attach_shortcuts(self) -> None:
+        router = getattr(self._builder, "shortcuts", None) if self._builder is not None else None
+        seen_shortcuts: set[tuple[int, str]] = set()
+
+        def bind_target(target: Any, text: Any, *, is_menu_hint: bool) -> None:
+            if router is None or not text:
+                return
+            clean = str(text).strip()
+            key = (id(target), clean)
+            if not clean or key in seen_shortcuts:
+                return
+            seen_shortcuts.add(key)
+            try:
+                unsubscribe = router.bind(target, clean)
+            except ValueError:
+                if is_menu_hint:
+                    logger.debug(
+                        "menu accelerator %r is display-only (not a shortcut chord)",
+                        clean,
+                    )
+                else:
+                    logger.warning("invalid Action shortcut %r skipped", clean)
+                return
+            self._shortcut_unsubs.append(unsubscribe)
+
+        for action in getattr(self.app, "actions", None) or ():
+            if hasattr(action, "trigger"):
+                bind_target(action, getattr(action, "shortcut", None), is_menu_hint=False)
+
+        app_menu = getattr(self.app, "menu", None)
+        signal_pairs: list[tuple[Action, Any]] = []
+        seen_signals: set[tuple[int, str]] = set()
+        if isinstance(app_menu, Menu):
+            for entry in self._iter_leaf_items(app_menu):
+                action: Action | None = None
+                if isinstance(entry, Action):
+                    action = entry
+                    bind_target(action, action.shortcut, is_menu_hint=False)
+                elif isinstance(getattr(entry, "action", None), Action):
+                    action = entry.action
+                    bind_target(
+                        action,
+                        action.shortcut or entry.accelerator,
+                        is_menu_hint=not bool(action.shortcut),
+                    )
+                else:
+                    accelerator = getattr(entry, "accelerator", None)
+                    if accelerator and entry.action is not None:
+                        bind_target(
+                            _MenuItemShortcutTarget(self, entry),
+                            accelerator,
+                            is_menu_hint=True,
+                        )
+                if action is not None:
+                    pair_key = (id(action), str(entry.id))
+                    if pair_key not in seen_signals:
+                        seen_signals.add(pair_key)
+                        signal_pairs.append((action, entry))
+
+        for action, entry in signal_pairs:
+            def refresh(_value: Any, act: Action = action, item: Any = entry) -> None:
+                self._sync_action_entry(act, item)
+
+            self._action_signal_unsubs.append(action.enabled_signal._subscribe(refresh))
+            if action.checked_signal is not None:
+                self._action_signal_unsubs.append(action.checked_signal._subscribe(refresh))
+
+    def _sync_action_entry(self, action: Action, entry: Any) -> None:
+        if self._closed:
+            return
+        item_id = entry.id
+        if item_id not in self._cmd_by_item_id:
+            return
+        enabled = bool(action.enabled and getattr(entry, "enabled", True))
+        checked = bool(action.checked or getattr(entry, "checked", False))
+        self._apply_enabled(item_id, enabled)
+        self._apply_checked(item_id, checked)
 
     def _attach_menu_bar(self) -> None:
         app_menu = getattr(self.app, "menu", None)
@@ -232,12 +344,20 @@ class HostEventBridge:
         item = cmd_map.get(cmd)
         return item.id if item is not None else None
 
-    def _run_action(self, item: MenuItem, window_ref: Any = None) -> None:
+    def _run_action(self, item: Any, window_ref: Any = None) -> None:
+        if isinstance(item, Action):
+            try:
+                item.trigger(window_ref=window_ref)
+            except Exception:  # noqa: BLE001 — user action must not kill pump
+                logger.exception("menu action %r failed", item.id)
+            return
         action = item.action
         if action is None:
             return
         try:
-            if callable(action):
+            if isinstance(action, Action):
+                action.trigger(window_ref=window_ref)
+            elif callable(action):
                 action()
             elif action == "show":
                 self.controller.show(window=window_ref)
@@ -347,6 +467,18 @@ class HostEventBridge:
         if self._closed:
             return
         self._closed = True
+        for unsubscribe in self._shortcut_unsubs:
+            try:
+                unsubscribe()
+            except Exception:  # noqa: BLE001
+                logger.debug("shortcut unsubscribe failed", exc_info=True)
+        self._shortcut_unsubs.clear()
+        for unsubscribe in self._action_signal_unsubs:
+            try:
+                unsubscribe()
+            except Exception:  # noqa: BLE001
+                logger.debug("action signal unsubscribe failed", exc_info=True)
+        self._action_signal_unsubs.clear()
         reset_menu_controller()
         if self._tray_added:
             try:

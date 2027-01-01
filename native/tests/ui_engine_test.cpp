@@ -2525,6 +2525,56 @@ bool test_nested_modal_stack_focus_restore_and_esc_isolation() {
   return true;
 }
 
+bool test_no_focus_key_routes_to_root_and_bubbles() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(400, 300, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.mask(2, kEventKey);
+  tx.create(20, kButton);
+  tx.string_prop(20, kPropText, "Action");
+  tx.mask(20, kEventKey);
+  tx.set_root(2);
+  tx.children(2, {20});
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(engine.focused_node() == 0);
+
+  pywing::ui::EventData event;
+  while (engine.next_event(&event)) {
+  }
+
+  CHECK(send_key(engine, 'K', true, nullptr, 2u));
+  std::vector<pywing::ui::EventData> keys;
+  while (engine.next_event(&event)) {
+    if (event.type == PN_EVENT_KEY) keys.push_back(event);
+  }
+  CHECK(keys.size() == 1);
+  CHECK(keys[0].node == 2);
+  CHECK(keys[0].detail == 'K');
+  CHECK(keys[0].value.int32_value == 2);
+
+  CHECK(engine.focus_node(20, &error) == PN_OK);
+  CHECK(engine.focused_node() == 20);
+  while (engine.next_event(&event)) {
+  }
+
+  CHECK(send_key(engine, 'S', true, nullptr, 2u));
+  keys.clear();
+  while (engine.next_event(&event)) {
+    if (event.type == PN_EVENT_KEY) keys.push_back(event);
+  }
+  CHECK(keys.size() == 2);
+  CHECK(keys[0].node == 20 && keys[1].node == 2);
+  CHECK(keys[0].sequence == keys[1].sequence);
+  CHECK(keys[0].detail == 'S' && keys[1].detail == 'S');
+  return true;
+}
+
 int main() {
   struct Case {
     const char* name;
@@ -2580,6 +2630,8 @@ int main() {
        test_button_factors_disabled_opacity_opacity_stack_and_focus_visible},
       {"selectable_text_mouse_drag_and_clipboard_copy",
        test_selectable_text_mouse_drag_and_clipboard_copy},
+      {"no_focus_key_routes_to_root_and_bubbles",
+       test_no_focus_key_routes_to_root_and_bubbles},
   };
   int failed = 0;
   for (const Case& item : cases) {

@@ -729,9 +729,25 @@ def open_details(item_id: int) -> None:
   nested `submenu=Menu(...)` items. `Menu.tray_default()` is Show / Hide / Quit.
 - Leaf `MenuItem(id, label, action=...)` uses `action="show"`, `"hide"`, `"quit"`,
   or a zero-argument callable. Parent items use `submenu=` (`action` is ignored).
-- `enabled`, `checked`, and display-only `accelerator` hints are supported.
-  `accelerator` text is only displayed next to a label—it does not register or
-  route a shortcut; handle shortcuts with `on_key` or the global shortcut plugin.
+- `enabled` and `checked` are supported. `accelerator` is shown next to leaf
+  labels; when it parses as a shortcut chord (e.g. `"Ctrl+S"`, `"F5"`) on an
+  actionable menu-bar leaf it also routes key presses, while strings like `"⌘S"`
+  stay display-only.
+
+Window-level actions and keyboard shortcuts use `Action` and `Shortcut` imported
+from `pywing.ui` (never top-level `pywing`). `Action(label="", *, shortcut=None,
+on_trigger=None, action=None, enabled=True, checked=None, ...)` supports
+`action="show"|"hide"|"quit"` or a zero-arg callback, reactive
+`enabled_signal`/`checked_signal`, and `.trigger(window_ref=None)` (returns
+`False` when disabled/hidden or declined). `Shortcut(shortcut, on_trigger, *,
+enabled=True, label="")` is a non-menu binding with a required shortcut. Bind
+them with `App(actions=[...])`, place `Action` directly in `Menu` items (or pass
+`MenuItem(action=action)`), or use `Button(action=action)` (label, click and
+enabled follow the action unless overridden). Chords use `Ctrl`/`Cmd` (unified on
+the engine `MOD_CTRL` bit), `Shift`, `Alt` and named keys or `F1`–`F24`; except
+function keys they must include `Ctrl` or `Alt` so typing and arrow navigation are
+not hijacked. Shortcuts run while the app window is active even when no widget
+has focus; use the `global_shortcut` plugin only for OS-global hotkeys.
 - Runtime menu helpers in `pywing.menu` (also `pywing.menu_api`):
   `set_checked(item_id, checked) -> bool`,
   `set_enabled(item_id, enabled) -> bool`, and

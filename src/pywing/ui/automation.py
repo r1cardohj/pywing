@@ -29,6 +29,7 @@ _KEY_MAP = {
     "right": 39,
     "down": 40,
     "delete": 46,
+    **{f"f{n}": 111 + n for n in range(1, 13)},
 }
 
 

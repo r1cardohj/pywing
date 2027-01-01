@@ -228,6 +228,7 @@ class _WorkerSession:
             hwnd=self.hwnd,
             services=services,
             post=self.post,
+            builder=self.backend.builder,
         )
         try:
             self._event_bridge.attach()
