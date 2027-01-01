@@ -100,6 +100,11 @@ PN_EXPORT PnStatus PN_CALL pn_host_caret_rect(PnHost* host, PnNodeId node,
                                               PnUiRect* out_rect);
 PN_EXPORT PnNodeId PN_CALL pn_host_get_focused_node(PnHost* host);
 PN_EXPORT PnStatus PN_CALL pn_host_focus_node(PnHost* host, PnNodeId node);
+/* UI-thread synchronous wrapper for pn_ui_text_command; writes result flag or
+ * codepoint index to *out_value. */
+PN_EXPORT PnStatus PN_CALL pn_host_text_command(
+    PnHost* host, uint32_t node, int32_t command, int32_t a, int32_t b,
+    const char* text_utf8, int32_t* out_value);
 PN_EXPORT PnStatus PN_CALL pn_host_set_theme(PnHost* host,
                                              const PnUiTheme* theme);
 PN_EXPORT PnStatus PN_CALL pn_host_capture_png_utf8(PnHost* host,

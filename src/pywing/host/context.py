@@ -191,6 +191,20 @@ def _bind_services_abi(d: Any) -> Any:
     d.pn_host_clipboard_text.restype = c.c_void_p
     d.pn_host_set_clipboard_text.argtypes = [h, c.c_char_p]
     d.pn_host_set_clipboard_text.restype = c.c_int32
+    _bind_fn(
+        d,
+        "pn_host_text_command",
+        [
+            h,
+            c.c_uint32,
+            c.c_int32,
+            c.c_int32,
+            c.c_int32,
+            c.c_char_p,
+            c.POINTER(c.c_int32),
+        ],
+        c.c_int32,
+    )
     return d
 
 
@@ -537,6 +551,35 @@ class HostUiContext:
         status = self._dll.pn_host_focus_node(self._host, int(node))
         self._check_status(status, "UI focus node")
         self.request_redraw()
+
+    def text_command(
+        self,
+        node_id: int,
+        command: int,
+        a: int = 0,
+        b: int = 0,
+        text: str = "",
+    ) -> int:
+        self._ensure_open()
+        fn = getattr(self._dll, "pn_host_text_command", None)
+        if fn is None:
+            raise NativeUiError("native host binary does not support text_command")
+        out = c.c_int32(0)
+        status = int(
+            fn(
+                self._host,
+                int(node_id),
+                int(command),
+                int(a),
+                int(b),
+                str(text).encode("utf-8"),
+                c.byref(out),
+            )
+        )
+        if status < 0:
+            raise NativeUiError(f"text_command({command}) failed with status {status}")
+        self.request_redraw()
+        return int(out.value)
 
     def frame(self) -> PnUiFrameResult:
         self._ensure_open()

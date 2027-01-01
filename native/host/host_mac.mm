@@ -2073,6 +2073,35 @@ PnNodeId PN_CALL pn_host_get_focused_node(PnHost* host) {
   return focused;
 }
 
+PnStatus PN_CALL pn_host_text_command(PnHost* host, uint32_t node,
+                                      int32_t command, int32_t a, int32_t b,
+                                      const char* text_utf8, int32_t* out_value) {
+  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_text_command, host, node, command, a, b, text_utf8, out_value);
+  if (out_value) *out_value = 0;
+  if (!host || !out_value) return PN_E_INVALID_ARGUMENT;
+  clear_host_error(host);
+  std::string text = text_utf8 ? text_utf8 : "";
+  std::string message;
+  PnStatus status = status_on_ui(host, [&]() -> PnStatus {
+    drain_host_queues(host);
+    if (!host->ctx) return PN_E_DEVICE_LOST;
+    PnUiError error{};
+    error.struct_size = sizeof(error);
+    PnStatus st = pn_ui_text_command(host->ctx, node, command, a, b, text.c_str(),
+                                     out_value, &error);
+    if (st < 0) {
+      message = error.message;
+    } else {
+      pn_ui_request_redraw(host->ctx);
+      drain_native_events(host);
+      do_frame(host);
+    }
+    return st;
+  });
+  record_host_error(host, status, message);
+  return status;
+}
+
 PnStatus PN_CALL pn_host_focus_node(PnHost* host, PnNodeId node) {
   PN_HOST_FORWARD_IF_EXTERNAL(pn_host_focus_node, host, node);
   if (!host) return PN_E_INVALID_ARGUMENT;

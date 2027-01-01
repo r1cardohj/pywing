@@ -2,6 +2,7 @@
 #include "ui_engine.h"
 #include <memory>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -85,6 +86,12 @@ constexpr uint32_t kPropBackground = 0x0201;
 constexpr uint32_t kPropHoverBackground = 0x0205;
 constexpr uint32_t kPropHoverColor = 0x0206;
 constexpr uint32_t kPropRadius = 0x0202;
+constexpr uint32_t kPropReadOnly = 0x0502;
+constexpr uint32_t kPropMultiline = 0x030C;
+constexpr uint32_t kPropTabIndent = 0x030D;
+constexpr uint32_t kPropTabWidth = 0x030E;
+constexpr uint32_t kModShift = 1u;
+constexpr uint32_t kModCtrl = 2u;
 
 class MockRenderer final : public pywing::ui::Renderer {
  public:
@@ -104,6 +111,32 @@ class MockRenderer final : public pywing::ui::Renderer {
   pywing::ui::Size measure_text_layout(const std::string& text,
                                        const pywing::ui::TextOptions& options,
                                        float max_width) override {
+    if (text.find('\n') != std::string::npos) {
+      ++measure_calls;
+      measured_texts.push_back(text);
+      measured_options.push_back(options);
+      float char_w = options.font_size * 0.5f;
+      float lh = options.line_height > 0 ? options.line_height : options.font_size * 1.2f;
+      size_t lines = 0;
+      float widest = 0.0f;
+      size_t start = 0;
+      while (true) {
+        size_t nl = text.find('\n', start);
+        size_t end = nl == std::string::npos ? text.size() : nl;
+        size_t seg_len = end - start;
+        size_t per_line = (options.wrap && max_width > 0 && max_width < 10000.0f)
+                              ? std::max<size_t>(1, static_cast<size_t>(max_width / char_w))
+                              : std::max<size_t>(1, seg_len);
+        size_t chunks = seg_len == 0 ? 1 : (seg_len + per_line - 1) / per_line;
+        lines += chunks;
+        widest = std::max(widest, std::min(static_cast<float>(seg_len) * char_w,
+                                           per_line * char_w));
+        if (nl == std::string::npos) break;
+        start = nl + 1;
+      }
+      float w = options.wrap ? std::min(widest, max_width) : widest;
+      return {w, static_cast<float>(lines) * lh};
+    }
     ++measure_calls;
     measured_texts.push_back(text);
     measured_options.push_back(options);
@@ -171,6 +204,55 @@ class MockRenderer final : public pywing::ui::Renderer {
     image_rects.push_back(rect);
     image_opacities.push_back(opacity);
   }
+  pywing::ui::Rect text_caret_rect(const std::string& text,
+                                   const pywing::ui::Rect& rect,
+                                   const pywing::ui::TextOptions& options,
+                                   size_t byte_offset) override {
+    if (text.find('\n') == std::string::npos) {
+      return Renderer::text_caret_rect(text, rect, options, byte_offset);
+    }
+    byte_offset = std::min(byte_offset, text.size());
+    float char_w = options.font_size * 0.5f;
+    float lh = options.line_height > 0 ? options.line_height : options.font_size * 1.2f;
+    size_t line_start = 0;
+    size_t row = 0;
+    for (size_t i = 0; i < byte_offset; ++i) {
+      if (text[i] == '\n') {
+        line_start = i + 1;
+        ++row;
+      }
+    }
+    return {rect.x + static_cast<float>(byte_offset - line_start) * char_w,
+            rect.y + static_cast<float>(row) * lh, 1.0f, lh};
+  }
+
+  size_t hit_test_text_position(const std::string& text,
+                                const pywing::ui::Rect& rect,
+                                const pywing::ui::TextOptions& options,
+                                float x, float y) override {
+    if (text.find('\n') == std::string::npos) {
+      return Renderer::hit_test_text_position(text, rect, options, x, y);
+    }
+    float char_w = options.font_size * 0.5f;
+    float lh = options.line_height > 0 ? options.line_height : options.font_size * 1.2f;
+    std::vector<std::pair<size_t, size_t>> lines;
+    size_t start = 0;
+    while (true) {
+      size_t nl = text.find('\n', start);
+      size_t end = nl == std::string::npos ? text.size() : nl;
+      lines.emplace_back(start, end);
+      if (nl == std::string::npos) break;
+      start = nl + 1;
+    }
+    float local_y = std::max(0.0f, y - rect.y);
+    int row = static_cast<int>(local_y / lh);
+    row = std::clamp(row, 0, static_cast<int>(lines.size()) - 1);
+    auto [ls, le] = lines[static_cast<size_t>(row)];
+    int col = static_cast<int>(std::floor((x - rect.x) / char_w + 0.5f));
+    col = std::clamp(col, 0, static_cast<int>(le - ls));
+    return ls + static_cast<size_t>(col);
+  }
+
   void draw_text(const std::string&, const pywing::ui::Rect&, float,
                  const pywing::ui::Color&, bool) override {
     ++draw_calls;
@@ -2575,6 +2657,411 @@ bool test_no_focus_key_routes_to_root_and_bubbles() {
   return true;
 }
 
+int text_cmd(pywing::ui::Engine& engine, uint64_t id, int32_t cmd, int32_t a = 0,
+             int32_t b = 0, const std::string& text = "") {
+  int32_t out = -999;
+  PnUiError error{};
+  PnStatus st = engine.text_command(id, cmd, a, b, text, &out, &error);
+  if (st < 0) return -10000 - st;
+  return out;
+}
+
+std::string full_input_text(pywing::ui::Engine& engine, MockRenderer& renderer,
+                            uint64_t id) {
+  PnUiError error{};
+  int caret = text_cmd(engine, id, 8);
+  int anchor = text_cmd(engine, id, 9);
+  engine.focus_node(id, &error);
+  send_key(engine, 'A', true, nullptr, kModCtrl);
+  send_key(engine, 'C', true, nullptr, kModCtrl);
+  std::string result = renderer.clipboard;
+  text_cmd(engine, id, 4, anchor, caret);
+  return result;
+}
+
+void setup_multiline_node(Tx& tx, uint64_t root, uint64_t id, float width = 300.0f,
+                          float height = 120.0f) {
+  tx.create(id, kTextInput);
+  tx.length_prop(id, kPropWidth, width);
+  tx.length_prop(id, kPropHeight, height);
+  tx.bool_prop(id, kPropMultiline, true);
+  tx.bool_prop(id, kPropTextWrap, true);
+  tx.bool_prop(id, kPropTabIndent, true);
+  tx.int_prop(id, kPropTabWidth, 4);
+  tx.string_prop(id, kPropText, "");
+  tx.children(root, {id});
+  tx.set_root(root);
+}
+
+bool test_multiline_text_input_filter_and_newlines() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(600, 400, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.create(20, kTextInput);
+  tx.length_prop(20, kPropWidth, 300);
+  tx.length_prop(20, kPropHeight, 36);
+  tx.string_prop(20, kPropText, "");
+  tx.create(21, kTextInput);
+  tx.length_prop(21, kPropWidth, 300);
+  tx.length_prop(21, kPropHeight, 120);
+  tx.bool_prop(21, kPropMultiline, true);
+  tx.bool_prop(21, kPropTextWrap, true);
+  tx.int_prop(21, kPropTabWidth, 4);
+  tx.string_prop(21, kPropText, "");
+  tx.set_root(2);
+  tx.children(2, {20, 21});
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+
+  CHECK(engine.focus_node(21, &error) == PN_OK);
+  CHECK(send_text(engine, "line1\nline2\r\nline3\tend"));
+  CHECK(full_input_text(engine, renderer, 21) == "line1\nline2\nline3    end");
+
+  CHECK(engine.focus_node(20, &error) == PN_OK);
+  CHECK(send_text(engine, "a\nb\tc"));
+  CHECK(full_input_text(engine, renderer, 20) == "abc");
+  return true;
+}
+
+bool test_multiline_enter_and_ctrl_submit() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(600, 400, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.create(20, kTextInput);
+  tx.length_prop(20, kPropWidth, 300);
+  tx.length_prop(20, kPropHeight, 100);
+  tx.bool_prop(20, kPropMultiline, true);
+  tx.string_prop(20, kPropText, "hello");
+  tx.mask(20, kEventChange | kEventSubmit);
+  tx.create(21, kTextInput);
+  tx.length_prop(21, kPropWidth, 300);
+  tx.length_prop(21, kPropHeight, 36);
+  tx.string_prop(21, kPropText, "single");
+  tx.mask(21, kEventChange | kEventSubmit);
+  tx.set_root(2);
+  tx.children(2, {20, 21});
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+
+  CHECK(engine.focus_node(20, &error) == PN_OK);
+  CHECK(text_cmd(engine, 20, 4, 5, 5) == 1);
+  pywing::ui::EventData ev{};
+  while (engine.next_event(&ev)) {
+  }
+
+  CHECK(send_key(engine, 13, true));
+  CHECK(full_input_text(engine, renderer, 20) == "hello\n");
+  bool saw_submit = false;
+  while (engine.next_event(&ev)) {
+    if (ev.type == PN_EVENT_SUBMIT) saw_submit = true;
+  }
+  CHECK(!saw_submit);
+
+  CHECK(send_key(engine, 13, true, nullptr, kModCtrl));
+  while (engine.next_event(&ev)) {
+    if (ev.type == PN_EVENT_SUBMIT && ev.node == 20) saw_submit = true;
+  }
+  CHECK(saw_submit);
+  CHECK(full_input_text(engine, renderer, 20) == "hello\n");
+
+  CHECK(engine.focus_node(21, &error) == PN_OK);
+  while (engine.next_event(&ev)) {
+  }
+  CHECK(send_key(engine, 13, true));
+  saw_submit = false;
+  while (engine.next_event(&ev)) {
+    if (ev.type == PN_EVENT_SUBMIT && ev.node == 21) saw_submit = true;
+  }
+  CHECK(saw_submit);
+  CHECK(full_input_text(engine, renderer, 21) == "single");
+  return true;
+}
+
+bool test_multiline_arrow_navigation_and_home_end() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(600, 400, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  setup_multiline_node(tx, 2, 20);
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(text_cmd(engine, 20, 6, 0, 0, "ab\nxyz\nq") == 1);
+  CHECK(engine.focus_node(20, &error) == PN_OK);
+
+  CHECK(text_cmd(engine, 20, 4, 1, 1) == 1);
+  CHECK(send_key(engine, 40, true));  // Down
+  CHECK(text_cmd(engine, 20, 8) == 4);
+  CHECK(send_key(engine, 40, true));  // Down
+  CHECK(text_cmd(engine, 20, 8) == 8);
+  CHECK(send_key(engine, 38, true));  // Up
+  CHECK(text_cmd(engine, 20, 8) == 4);
+
+  // Horizontal arrow clears goal column; Up from col 2 on "xyz" goes to col 2 on "ab" (clamped 2).
+  CHECK(send_key(engine, 39, true));  // Right -> byte 5
+  CHECK(text_cmd(engine, 20, 8) == 5);
+  CHECK(send_key(engine, 38, true));  // Up from x of byte 5 (col 2) -> line 1 end offset 2
+  CHECK(text_cmd(engine, 20, 8) == 2);
+
+  // Shift+Down extends selection while preserving anchor.
+  CHECK(text_cmd(engine, 20, 4, 1, 1) == 1);
+  CHECK(send_key(engine, 40, true, nullptr, kModShift));
+  CHECK(text_cmd(engine, 20, 8) == 4);
+  CHECK(text_cmd(engine, 20, 9) == 1);
+
+  // Logical line Home/End and document Ctrl+Home/Ctrl+End.
+  CHECK(text_cmd(engine, 20, 4, 4, 4) == 1);
+  CHECK(send_key(engine, 36, true));
+  CHECK(text_cmd(engine, 20, 8) == 3);
+  CHECK(send_key(engine, 35, true));
+  CHECK(text_cmd(engine, 20, 8) == 6);
+  CHECK(send_key(engine, 36, true, nullptr, kModShift));
+  CHECK(text_cmd(engine, 20, 8) == 3);
+  CHECK(text_cmd(engine, 20, 9) == 6);
+
+  CHECK(send_key(engine, 36, true, nullptr, kModCtrl));
+  CHECK(text_cmd(engine, 20, 8) == 0);
+  CHECK(send_key(engine, 35, true, nullptr, kModCtrl | kModShift));
+  CHECK(text_cmd(engine, 20, 8) == 8);
+  CHECK(text_cmd(engine, 20, 9) == 0);
+  return true;
+}
+
+bool test_multiline_tab_indent_outdent_undo_and_focus() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(600, 400, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  tx.create(20, kTextInput);
+  tx.length_prop(20, kPropWidth, 300);
+  tx.length_prop(20, kPropHeight, 120);
+  tx.bool_prop(20, kPropMultiline, true);
+  tx.bool_prop(20, kPropTabIndent, true);
+  tx.int_prop(20, kPropTabWidth, 2);
+  tx.string_prop(20, kPropText, "ab\ncd");
+  tx.create(30, kButton);
+  tx.string_prop(30, kPropText, "Next");
+  tx.set_root(2);
+  tx.children(2, {20, 30});
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(engine.focus_node(20, &error) == PN_OK);
+
+  CHECK(text_cmd(engine, 20, 4, 0, 0) == 1);
+  CHECK(send_key(engine, 9, true));
+  CHECK(full_input_text(engine, renderer, 20) == "  ab\ncd");
+  CHECK(engine.focused_node() == 20);
+  CHECK(text_cmd(engine, 20, 1) == 1);  // single undo reverts whole indent
+  CHECK(full_input_text(engine, renderer, 20) == "ab\ncd");
+  CHECK(text_cmd(engine, 20, 2) == 1);
+  CHECK(full_input_text(engine, renderer, 20) == "  ab\ncd");
+
+  // Multi-line selection Shift+Tab outdents up to 4 leading spaces per line.
+  CHECK(text_cmd(engine, 20, 6, 0, 0, "    one\n  two\nthree") == 1);
+  Tx tabw;
+  tabw.int_prop(20, kPropTabWidth, 4);
+  CHECK(apply_ok(engine, tabw));
+  CHECK(text_cmd(engine, 20, 4, 0, 19) == 1);
+  CHECK(send_key(engine, 9, true, nullptr, kModShift));
+  CHECK(full_input_text(engine, renderer, 20) == "one\ntwo\nthree");
+  CHECK(text_cmd(engine, 20, 1) == 1);
+  CHECK(full_input_text(engine, renderer, 20) == "    one\n  two\nthree");
+
+  // tab_indent=False keeps Tab focus traversal even on multiline.
+  Tx no_indent;
+  no_indent.bool_prop(20, kPropTabIndent, false);
+  CHECK(apply_ok(engine, no_indent));
+  CHECK(engine.focus_node(20, &error) == PN_OK);
+  CHECK(send_key(engine, 9, true));
+  CHECK(engine.focused_node() == 30);
+
+  // Read-only multiline with tab_indent=True falls back to focus traversal.
+  Tx ro_tab;
+  ro_tab.bool_prop(20, kPropTabIndent, true);
+  ro_tab.bool_prop(20, kPropReadOnly, true);
+  CHECK(apply_ok(engine, ro_tab));
+  CHECK(engine.focus_node(20, &error) == PN_OK);
+  CHECK(send_key(engine, 9, true));
+  CHECK(engine.focused_node() == 30);
+  return true;
+}
+
+bool test_text_command_unicode_selection_and_edits() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(600, 400, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  setup_multiline_node(tx, 2, 20);
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  CHECK(engine.focus_node(20, &error) == PN_OK);
+
+  CHECK(text_cmd(engine, 20, 6, 0, 0, "你好\n世界") == 1);
+  CHECK(text_cmd(engine, 20, 4, 0, 2) == 1);
+  CHECK(text_cmd(engine, 20, 8) == 2);  // caret codepoint index
+  CHECK(text_cmd(engine, 20, 9) == 0);  // anchor codepoint index
+  renderer.clipboard.clear();
+  CHECK(send_key(engine, 'C', true, nullptr, kModCtrl));
+  CHECK(renderer.clipboard == "你好");
+
+  CHECK(text_cmd(engine, 20, 4, 3, 5) == 1);
+  CHECK(send_key(engine, 'C', true, nullptr, kModCtrl));
+  CHECK(renderer.clipboard == "世界");
+
+  // Reversed selection preserves anchor/caret order.
+  CHECK(text_cmd(engine, 20, 4, 5, 3) == 1);
+  CHECK(text_cmd(engine, 20, 8) == 3);
+  CHECK(text_cmd(engine, 20, 9) == 5);
+
+  // Replace selection in a single undo step, then undo/redo via commands.
+  CHECK(text_cmd(engine, 20, 4, 0, 2) == 1);
+  CHECK(text_cmd(engine, 20, 5, 0, 0, "Hi") == 1);
+  CHECK(full_input_text(engine, renderer, 20) == "Hi\n世界");
+  CHECK(text_cmd(engine, 20, 8) == 2);
+  CHECK(text_cmd(engine, 20, 1) == 1);
+  CHECK(full_input_text(engine, renderer, 20) == "你好\n世界");
+  CHECK(text_cmd(engine, 20, 2) == 1);
+  CHECK(full_input_text(engine, renderer, 20) == "Hi\n世界");
+
+  // Replace selection with empty string deletes atomically.
+  CHECK(text_cmd(engine, 20, 4, 0, 2) == 1);
+  CHECK(text_cmd(engine, 20, 5, 0, 0, "") == 1);
+  CHECK(full_input_text(engine, renderer, 20) == "\n世界");
+  CHECK(text_cmd(engine, 20, 1) == 1);
+  CHECK(full_input_text(engine, renderer, 20) == "Hi\n世界");
+
+  // Command 7 replace_range by codepoint indices and command 3 select_all.
+  CHECK(text_cmd(engine, 20, 7, 3, 5, "世界!") == 1);
+  CHECK(full_input_text(engine, renderer, 20) == "Hi\n世界!");
+  CHECK(text_cmd(engine, 20, 3) == 1);
+  CHECK(text_cmd(engine, 20, 9) == 0);
+  CHECK(text_cmd(engine, 20, 8) == 6);
+
+  // Invalid command and non-text-input node fail cleanly.
+  int32_t out = 0;
+  CHECK(engine.text_command(20, 99, 0, 0, "", &out, &error) == PN_E_INVALID_ARGUMENT);
+  CHECK(engine.text_command(2, 3, 0, 0, "", &out, &error) == PN_E_INVALID_ARGUMENT);
+  return true;
+}
+
+bool test_multiline_wheel_scroll_caret_reveal_and_click_y() {
+  MockRenderer renderer;
+  pywing::ui::Engine engine(&renderer);
+  PnUiError error{};
+  CHECK(engine.resize(600, 400, 1.0f, &error) == PN_OK);
+
+  Tx tx;
+  tx.create(2, kColumn);
+  setup_multiline_node(tx, 2, 20, 240.0f, 64.0f);
+  tx.bool_prop(20, kPropTextWrap, false);
+  CHECK(apply_ok(engine, tx));
+  PnUiFrameResult frame{};
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+
+  std::string lines;
+  for (int i = 0; i < 12; ++i) {
+    if (i) lines.push_back('\n');
+    lines += "line" + std::to_string(i);
+  }
+  CHECK(text_cmd(engine, 20, 6, 0, 0, lines) == 1);
+  CHECK(engine.focus_node(20, &error) == PN_OK);
+  CHECK(text_cmd(engine, 20, 4, 0, 0) == 1);
+  engine.frame(&frame, &error);
+
+  pywing::ui::Rect r = bounds_of(engine, 20);
+  PnUiRect caret_before{};
+  CHECK(engine.caret_rect(20, &caret_before, &error) == PN_OK);
+
+  PnUiInputEvent wheel{};
+  wheel.struct_size = sizeof(wheel);
+  wheel.type = PN_INPUT_WHEEL;
+  wheel.x = r.x + 40.0f;
+  wheel.y = r.y + 30.0f;
+  wheel.delta_y = 60.0f;
+  PnUiFeedback feedback{};
+  CHECK(engine.input(&wheel, &feedback, &error) == PN_OK);
+  CHECK((feedback.flags & PN_FEEDBACK_HANDLED) != 0);
+  engine.frame(&frame, &error);
+
+  PnUiRect caret_after_wheel{};
+  CHECK(engine.caret_rect(20, &caret_after_wheel, &error) == PN_OK);
+  CHECK(caret_after_wheel.y < caret_before.y - 10.0f);
+
+  // Moving caret to document end auto-scrolls it back into the visible inner rect.
+  CHECK(send_key(engine, 35, true, nullptr, kModCtrl));
+  engine.frame(&frame, &error);
+  PnUiRect caret_end{};
+  CHECK(engine.caret_rect(20, &caret_end, &error) == PN_OK);
+  CHECK(caret_end.y >= r.y && caret_end.y + caret_end.height <= r.y + r.height + 4.0f);
+
+  // Clicking on the first line and third line uses pointer y, not vertical center.
+  CHECK(text_cmd(engine, 20, 6, 0, 0, "aa\nbb\ncc") == 1);
+  engine.frame(&frame, &error);
+  float inner_x = r.x + 8.0f;
+  float inner_y = r.y + 8.0f;
+  float lh = 16.0f * 1.2f;
+  CHECK(click_at(engine, inner_x + 1.0f, inner_y + lh * 2.0f + 2.0f));
+  CHECK(text_cmd(engine, 20, 8) == 6);  // start of "cc" ("aa\nbb\n" is 6 bytes)
+  CHECK(click_at(engine, inner_x + 1.0f, inner_y + 2.0f));
+  CHECK(text_cmd(engine, 20, 8) == 0);
+
+  // Drag selection across lines updates caret to pointer position.
+  PnUiInputEvent down{};
+  down.struct_size = sizeof(down);
+  down.type = PN_INPUT_POINTER_DOWN;
+  down.x = inner_x + 1.0f;
+  down.y = inner_y + 2.0f;
+  down.button = 1;
+  engine.input(&down, &feedback, &error);
+  PnUiInputEvent move = down;
+  move.type = PN_INPUT_POINTER_MOVE;
+  move.y = inner_y + lh + 4.0f;
+  engine.input(&move, &feedback, &error);
+  PnUiInputEvent up = move;
+  up.type = PN_INPUT_POINTER_UP;
+  engine.input(&up, &feedback, &error);
+  CHECK(text_cmd(engine, 20, 8) >= 3);
+  CHECK(text_cmd(engine, 20, 9) == 0);
+
+  // Frame paints multiline selection and IME composition safely.
+  Tx sel;
+  sel.bool_prop(20, kPropTextWrap, true);
+  CHECK(apply_ok(engine, sel));
+  CHECK(text_cmd(engine, 20, 4, 1, 7) == 1);
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  PnUiInputEvent comp{};
+  comp.struct_size = sizeof(comp);
+  comp.type = PN_INPUT_COMPOSITION;
+  std::string comp_text = "拼\n音";
+  comp.text.data = comp_text.data();
+  comp.text.size = comp_text.size();
+  comp.key = 1;
+  engine.input(&comp, &feedback, &error);
+  CHECK(engine.frame(&frame, &error) == PN_OK);
+  return true;
+}
+
 int main() {
   struct Case {
     const char* name;
@@ -2632,6 +3119,17 @@ int main() {
        test_selectable_text_mouse_drag_and_clipboard_copy},
       {"no_focus_key_routes_to_root_and_bubbles",
        test_no_focus_key_routes_to_root_and_bubbles},
+      {"multiline_text_input_filter_and_newlines",
+       test_multiline_text_input_filter_and_newlines},
+      {"multiline_enter_and_ctrl_submit", test_multiline_enter_and_ctrl_submit},
+      {"multiline_arrow_navigation_and_home_end",
+       test_multiline_arrow_navigation_and_home_end},
+      {"multiline_tab_indent_outdent_undo_and_focus",
+       test_multiline_tab_indent_outdent_undo_and_focus},
+      {"text_command_unicode_selection_and_edits",
+       test_text_command_unicode_selection_and_edits},
+      {"multiline_wheel_scroll_caret_reveal_and_click_y",
+       test_multiline_wheel_scroll_caret_reveal_and_click_y},
   };
   int failed = 0;
   for (const Case& item : cases) {

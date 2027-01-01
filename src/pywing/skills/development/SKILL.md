@@ -462,6 +462,7 @@ from pywing import Button, Column, Icon, Row, Scroll, Text, TextInput
 from pywing.ui import (
     Card,
     Checkbox,
+    CodeEditor,
     Divider,
     Image,
     Modal,
@@ -477,6 +478,7 @@ from pywing.ui import (
     Slider,
     Switch,
     Tabs,
+    TextArea,
     TextField,
     Toast,
 )
@@ -491,7 +493,14 @@ in `src/pywing/ui/`:
   `valign`, `wrap`, `ellipsis`, `line_height`, `selectable`.
 - `TextInput(value, *, on_change=None, on_submit=None, placeholder="", ...)`
   takes a `str` or `Signal[str]` as `value` (not `checked`). Use a `Signal` for
-  two-way state. `read_only=True` allows selection/focus without edits.
+  two-way state. `read_only=True` allows selection/focus without edits. For
+  multiline text use `TextArea` (import from `pywing.ui`, never top-level
+  `pywing`; `word_wrap=True`, `tab_indent=True`, `tab_width=4`, `on_submit` fires
+  on Ctrl+Enter) or `CodeEditor` (monospace preset with `indent_width`,
+  `word_wrap=False` default; no syntax highlighting). Pass a persistent
+  `Signal[str]` for `value` when `ui()` rebuilds. Text commands (`undo`, `redo`,
+  `select_all`, `set_selection`, `selection`, `insert_text`, `replace_all`,
+  `find`, `.text` setter) require a running native view.
 - `Switch(value=False, *, label="", on_change=None, ...)` and
   `Checkbox(checked, *, label="", on_change=None, ...)` differ in their first
   parameter name (`value` vs `checked`). Pass their backing `Signal` and retain

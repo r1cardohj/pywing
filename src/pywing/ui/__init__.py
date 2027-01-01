@@ -32,6 +32,7 @@ from pywing.ui.stack import Stack
 from pywing.ui.structure import For, Show, VirtualList
 from pywing.ui.switch import Switch
 from pywing.ui.tabs import Tabs
+from pywing.ui.textarea import CodeEditor, TextArea
 from pywing.ui.theme import Theme
 from pywing.ui.timer import Timer
 from pywing.ui.toast import Toast
@@ -43,6 +44,7 @@ __all__ = [
     "Button",
     "Card",
     "Checkbox",
+    "CodeEditor",
     "Column",
     "Divider",
     "Element",
@@ -75,6 +77,7 @@ __all__ = [
     "Switch",
     "Tabs",
     "Text",
+    "TextArea",
     "TextField",
     "TextInput",
     "Timer",
