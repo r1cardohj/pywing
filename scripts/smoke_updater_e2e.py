@@ -76,8 +76,8 @@ def main() -> None:
     app = App(base_dir=ROOT, title=f"UpdSmoke {ver}", width=720, height=500, splash=False)
     u = next(p for p in app.plugins.plugins if p.name == "updater")
 
-    # Spy on the updater plugin methods while keeping standard [plugins.updater]
-    # TOML config so fastbuild bundles crypto dependencies normally.
+    # Wrap instance attributes before app.run() starts the native host so the
+    # plugin stays enabled via standard [plugins.updater] TOML.
     orig_info = u.info
     orig_check = u.check
 
