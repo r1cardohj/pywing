@@ -619,10 +619,19 @@ Core `Column` and `Row` conventions (`ui/elements.py`):
   `align` values: `"start"`, `"center"`, `"end"`, `"stretch"`; `justify` values:
   `"start"`, `"center"`, `"end"`, `"space-between"`, `"space-around"`,
   `"space-evenly"`.
-- Flex and layout controls: `gap`, `flex_grow`, `flex_shrink`, `flex_basis`,
-  `align_self` (`"auto"` plus align values), `wrap` (`False`/`True` or
-  `"nowrap"|"wrap"|"wrap-reverse"`), `direction` (`"column"`, `"row"`, and reverse
-  variants on Column).
+- Flex and layout controls: `gap`, `flex_grow` (float or `Signal`/`Binding[float]`),
+  `flex_shrink`, `flex_basis`, `align_self` (`"auto"` plus align values),
+  `wrap` (`False`/`True` or `"nowrap"|"wrap"|"wrap-reverse"`), `direction`
+  (`"column"`, `"row"`, and reverse variants on Column).
+- Layout primitives from `pywing.ui` (not top-level `pywing`):
+  - `Splitter(*panes, orientation="horizontal", ratios=None, min_sizes=None, handle_size=6, on_change=None, ...)`:
+    Qt-like `QSplitter`; `.ratios_signal` / `.set_ratios(...)`, `.save_state()` / `.restore_state(state)`.
+  - `Grid(*items, columns=N, column_weights=None, row_weights=None, gap=8, ...)`:
+    row-major proportional flex grid; `None` items are explicit empty cells.
+  - `Stack(*pages, index=0, mode="single")`:
+    `QStackedLayout`-style exclusive pages (`.set_index`, `.next`, `.previous`, hidden pages
+    take no space); `mode="all"` overlaps layers via window-coord overlays (pass explicit numeric
+    `width`, `height`, `x`, `y`).
 - Visuals: `background`, `color`, `border_color`, `border_width`, `radius`,
   `opacity`, `shadow`, `hover_background`, `cursor` (`"pointer"`, `"text"`,
   `"default"`, `"arrow"`, `"hand"`, resize cursors), `z_index`, `overlay`,

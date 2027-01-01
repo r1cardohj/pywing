@@ -199,7 +199,7 @@ text_color = themed("#111827", "#f9fafb")  # 按背景亮度在浅色/深色间�
 多数视觉组件都支持：
 
 - 尺寸：`width`、`height`（数字、`"fill"`、`"50%"` 或 `None`）、`min_width`、`min_height`、`max_width`、`max_height`
-- 弹性项：`flex_grow`（默认 `None`）、`flex_shrink`（默认 `1`）、`flex_basis`、`align_self`（默认 `"auto"`，或对齐关键字）、`margin`（数字、元组或 `Insets`）
+- 弹性项：`flex_grow`（默认 `None`，支持数字或 `Signal[float]`/`Binding[float]`）、`flex_shrink`（默认 `1`）、`flex_basis`、`align_self`（默认 `"auto"`，或对齐关键字）、`margin`（数字、元组或 `Insets`）
 - 容器（`Column`/`Row`/`Card` 等）：`gap`（`0`）、`padding`（`0`）、`align`（默认 `"stretch"`，可选 `"start"`、`"center"`、`"end"`、`"stretch"`）、`justify`（默认 `"start"`，还可为 `"center"`、`"end"`、`"space-between"`、`"space-around"`、`"space-evenly"` 等）、`wrap`、`align_content`、`direction`
 - 外观与状态：`background`、`border_color`、`border_width`、`radius`、`opacity`、`enabled`、`visible`、`z_index`、`overlay`（作为兄弟节点之上的悬浮层）、`x`/`y`（悬浮偏移）、`cursor`（如 `"pointer"`）、`shadow`、`transition`（原生属性动画时长，毫秒）、`role`（无障碍/自动化角色字符串）
 
@@ -259,6 +259,43 @@ row = Row(Text("Child"))  # Column with direction="row"; accepts same kwargs
 | `SegmentedControl` | `SegmentedControl(value: Signal[Any] \| Any = None, items: Iterable[Any] = (), *, on_change=None, accent=None, height=28.0, font_size=13.0, track_color=None, selected_color=None, text_color=None, selected_text_color=None, equal_widths=True, gap=2.0, padding=2.0, radius=None, ...)` —— `items` 格式同 `Select`；选中变化调用 `on_change(value)`。 |
 
 `Switch` 和 `Checkbox` 若传入普通 `bool` 而不是 `Signal`，会在内部新建一个 `Signal`——如果外部需要读取状态，请自行传入 `Signal` 实例。
+
+### 布局原语（`Grid`、`Splitter`、`Stack`）
+
+这三个组件仅从 `pywing.ui` 导出（`from pywing.ui import Grid, Splitter, Stack`）。
+
+- `Grid(*children, columns: int, column_weights=None, row_weights=None, column_gap=8.0, row_gap=8.0, gap=None, align_items="stretch", justify_items="start", padding=0, width="fill", height=None, enabled=True, visible=True)`：
+  将子组件按行优先顺序排入 `columns`（`>= 1`）列，底层使用原生 flex 行与按比例分配的 `flex_grow` 轨道。
+  - `None` 表示显式占位空单元格，保留所在轨道位置；最后一行会自动补齐空单元格。
+  - `column_weights`（长度等于 `columns`）与 `row_weights`（长度等于 `row_count`）必须为正数；不传 `row_weights` 时行高由内容决定。
+  - `gap` 同时设置 `column_gap` 与 `row_gap`；`align_items`、`justify_items` 可选 `"start"`、`"center"`、`"end"`、`"stretch"`。
+  - 暴露 `.columns`、`.row_count`、`.column_count`、`.grid_rows`（行 `Row` 元组）。
+
+```python
+Grid(Text("A"), Text("B"), None, Text("C"), columns=3, gap=12)  # 共 2 行；第 0 行第 2 列为空
+```
+
+- `Splitter(*children, orientation="horizontal", ratios=None, min_sizes=None, handle_size=6.0, handle_color="#d1d5db", handle_hover_color="#007aff", on_change=None, gap=0, padding=0, width="fill", height="fill", enabled=True, visible=True)`：
+  类似 Qt `QSplitter` 的可拖拽分栏容器，支持 `N >= 2` 个窗格和 `N - 1` 个可聚焦分隔条（`role="separator"`，光标为 `resize-h`/`resize-v`）。
+  - `orientation="horizontal"` 左右分栏（水平拖动）；`"vertical"` 上下分栏（垂直拖动）。
+  - `ratios`（正数，自动归一化为总和 1；默认等分）通过 `.ratios_signal` 绑定各窗格的 `flex_grow`，无需重建组件树。
+  - 拖动只重新分配相邻两个窗格的比例（两者之和不变），并按 `min_sizes`（默认每格 `40.0`）限制最小尺寸。分隔条上的方向键（`Left`/`Right` 或 `Up`/`Down`）每次调整 `0.02` 比例。拖动范围在按下时根据原生窗格 bounds 获取（回退为窗口客户区尺寸）。
+  - 比例变化时调用 `on_change(ratios: list[float])`。属性与方法：`.ratios`（副本）、`set_ratios(values)`、`.count`、`.handle_count`、`.save_state() -> {"version": 1, "orientation": ..., "ratios": [...]}` 与 `restore_state(state) -> bool`（非法状态返回 `False` 且不修改当前比例）。
+
+```python
+splitter = Splitter(left_pane, right_pane, orientation="horizontal", ratios=[0.3, 0.7], min_sizes=[120, 160])
+state = splitter.save_state()  # 可直接 JSON 序列化
+splitter.restore_state(state)
+```
+
+- `Stack(*children, index=0, mode="single", spacing=0, padding=0, width="fill", height=None, enabled=True, visible=True, x=0.0, y=0.0)`：
+  - `mode="single"` 类似 `QStackedLayout`/`QStackedWidget`：只有 `index` 对应的页面可见并参与布局（`visible=False` 包装层不占用布局空间，也不出现在自动化快照中）。`index` 支持 `int`、`Signal[int]`、`Binding[int]`；提供 `.index_signal`、`.index`、`.count`、`.set_index(i)`（自动夹取范围）、`.next()`、`.previous()`（到头不循环）。
+  - `mode="all"` 将所有子组件放入叠加层并递增 `z_index`（类似 QML 图层堆叠）。原生非锚定 overlay 使用窗口客户区坐标，因此在大窗口内部精确摆放图层时请显式传入数值 `width`、`height` 以及 `x`/`y`。
+
+```python
+stack = Stack(page_home, page_settings, mode="single", index=0)
+Button("Next", on_click=lambda: stack.next())
+```
 
 ### 结构与滚动组件
 

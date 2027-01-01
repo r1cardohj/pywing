@@ -155,6 +155,10 @@ class UiBuilder:
 
     def _build(self, element: Element, transaction: Transaction) -> int:
         node = next(self._ids)
+        element._node_id = node
+        bounds_lookup = getattr(self._native, "node_bounds", None)
+        if callable(bounds_lookup):
+            element._bounds_lookup = bounds_lookup
         self._elements[node] = element
         self._child_nodes[node] = []
         if getattr(element, "_anchor_target", None) is not None:
@@ -457,6 +461,8 @@ class UiBuilder:
         self, node: int, element: Element, transaction: Transaction
     ) -> list[int]:
         old = self._elements[node]
+        element._node_id = node
+        element._bounds_lookup = old._bounds_lookup
         for prop in old.properties.keys() - element.properties.keys():
             transaction.clear_property(node, prop)
         for prop, value in element.properties.items():

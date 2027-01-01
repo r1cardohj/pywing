@@ -141,7 +141,7 @@ def test_new_setting_components_live_only_in_pywing_ui() -> None:
     new_components = {
         "Action", "Shortcut", "Timer", "run_on_ui",
         "Card", "Divider", "SettingRow", "SegmentedControl",
-        "SearchField", "Sidebar", "Slider",
+        "SearchField", "Sidebar", "Slider", "Grid", "Stack", "Splitter",
     }
     assert new_components <= set(ui.__all__)
     assert new_components.isdisjoint(set(pywing.__all__))
