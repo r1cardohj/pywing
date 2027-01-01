@@ -4124,8 +4124,9 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
     if (!composing && event->key == 9) {
       focus_next((event->modifiers & kModShift) ? -1 : 1);
       feedback->flags |= PN_FEEDBACK_HANDLED;
-    } else if (!composing && focused && is_enabled(focused)) {
-      queue_key(*focused, event->key, event->modifiers, feedback);
+    } else if (!composing) {
+      Node* target = (focused && is_enabled(focused)) ? focused : find(root_child_);
+      if (target) queue_key(*target, event->key, event->modifiers, feedback);
     }
   } else if (event->type == PN_INPUT_KEY_UP) {
     // KEY events are emitted once per keydown; repeat is flagged via kModRepeat.

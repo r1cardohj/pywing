@@ -65,6 +65,7 @@ def App(  # App.__init__ signature
     material=None,       # str | None: glass / glass-clear / vibrancy
     background_destroy_after=None,  # float | None
     plugins=None,        # Sequence[Plugin] | None
+    actions=None,        # Sequence[Action | Shortcut] | None
 ) -> None:
     ...
 ```
@@ -83,6 +84,7 @@ def App(  # App.__init__ signature
 | `material` | `"glass"`, `"glass-clear"`, `"vibrancy"`, or `None` (falls back to `pywing.toml` `[app].material`). |
 | `background_destroy_after` | Non-negative finite seconds or `None`. Retained from 0.1.x (`ValueError` if negative or non-finite); native windows have no WebView to tear down. |
 | `plugins` | Sequence of `Plugin` instances, appended after plugins loaded from `pywing.toml` `[plugins]`. Combined into `app.plugins` (`PluginManager`). |
+| `actions` | Optional sequence of `pywing.ui.Action` / `Shortcut` commands (`app.actions`). Their `shortcut` chords are bound at window level when the native host bridge attaches. Entries without a `trigger`/`shortcut` raise `TypeError`. |
 
 Automation integration in `App.__init__`: if `PYWING_AUTOMATION` is set and not in `{"0", "false", "off", "no"}` (case-insensitive), or `PYWING_AUTOMATION` is unset and `PYWING_DEV == "1"`, an `AutomationPlugin` is added automatically unless one is already registered.
 
@@ -231,7 +233,7 @@ All names below are in `pywing.ui.__all__` and importable via `from pywing.ui im
 | Widget | Constructor signature (abbreviated) & key arguments |
 | --- | --- |
 | `Text` | `Text(text: str \| Signal[str] \| Binding[str], *, font_size=16, color=None, width=None, height=None, align="left", valign="top", wrap=False, ellipsis=False, line_height=None, font_weight=None, font_family=None, selectable=False, on_pointer=None, cursor=None, ...)` — `align`: `"left"`, `"center"`, `"right"`; `valign`: `"top"`, `"center"`; `font_weight` numeric or keyword weight. |
-| `Button` | `Button(text: str \| Signal[str] \| Binding[str], *, on_click: Callable[[], Any] \| None = None, font_size=14, color="#ffffff", background="#2563eb", radius=6, width=None, height=None, enabled=True, visible=True, hover_factor=None, pressed_factor=None, disabled_opacity=None, on_focus=None, on_blur=None, on_key=None, on_pointer=None, ...)` — `on_click` receives no arguments (returning `True` marks handled). |
+| `Button` | `Button(text: str \| Signal[str] \| Binding[str] \| None = None, *, on_click: Callable[[], Any] \| None = None, action=None, font_size=14, color="#ffffff", background="#2563eb", radius=6, width=None, height=None, enabled=None, visible=True, hover_factor=None, pressed_factor=None, disabled_opacity=None, on_focus=None, on_blur=None, on_key=None, on_pointer=None, ...)` — `on_click` receives no arguments (returning `True` marks handled). Pass `action=Action(...)` (or `Shortcut`) to default text to `action.label`, click to `action.trigger`, and `enabled` to `action.enabled_signal`; explicit `text`/`on_click`/`enabled` win. `Button()` without text or action raises `TypeError`. |
 | `Icon` | `Icon(name: str, *, size=16, color=None, on_pointer=None, cursor=None, ...)` — `name` is a non-empty icon name (e.g. `"gear"`, `"wifi"`, `"check"`, `"person"`, `"sun"`, `"globe"`). |
 | `Image` | `Image(source: str \| Signal[str] \| Binding[str], *, width=64.0, height=64.0, radius=0.0, ...)` — local image **file path** string (loaded from disk by the renderer, not a network URL). Use `resources_path()` to locate images bundled with the app. |
 | `RichText` | `RichText(spans: list[dict[str, Any]] \| Signal \| Binding, *, font_size=12.0, line_height=None, wrap=True, color=None, selectable=False, width="fill", height=None, ...)` — span dicts encoded via `pywing.ui.protocol.encode_spans` (`{"text": ..., "color": ..., "font_weight": ...}` etc.). |
@@ -319,6 +321,47 @@ Button("Next", on_click=lambda: stack.next())
 | `PointerEvent` | `x: float`, `y: float`, `button: int`, `modifiers: int`, `phase: str` | `on_pointer` callbacks |
 | `ScrollEvent` | `x: float`, `y: float` | `on_scroll` callbacks |
 
+### `Action` and `Shortcut` (`pywing.ui` only)
+
+Exported **only** from `pywing.ui` (never top-level `pywing`):
+
+```python
+from pywing.ui import Action, Shortcut
+
+Action(
+    label: str = "",
+    *,
+    shortcut: str | None = None,
+    on_trigger: Callable[[], Any] | None = None,
+    action: str | Callable[[], Any] | None = None,  # "show" | "hide" | "quit" or callable
+    icon: str | None = None,
+    id: str | None = None,
+    enabled: bool | Signal[bool] = True,
+    checked: bool | Signal[bool] | None = None,
+    visible: bool = True,
+)
+
+Shortcut(
+    shortcut: str,
+    on_trigger: Callable[[], Any],
+    *,
+    enabled: bool | Signal[bool] = True,
+    label: str = "",
+)  # non-empty shortcut required
+```
+
+An `Action` is a plain Python command object, not an `Element`. It exposes `id`, `label`, `submenu` (`None`), `accelerator` (`shortcut`), `enabled`, `checked`, `visible`, `icon`, `shortcut`, plus `enabled_signal: Signal[bool]` and `checked_signal: Signal[bool] | None`. `trigger(window_ref=None)` returns `False` when hidden or disabled; a callable `on_trigger`/`action` runs and its return value is passed through; builtin `action="show" | "hide" | "quit"` calls `pywing.window_api.get_window()` (`show`/`hide` pass `window=window_ref` when given); with no callback and a `checked_signal` it toggles checked and returns `True`. `set_enabled(value)` and `set_checked(value)` update the signals.
+
+Ways to use `Action` / `Shortcut`:
+
+- `App(actions=[...])` — binds their `shortcut` chords for the window without needing a menu entry. Use `Shortcut("Ctrl+Shift+P", callback)` here.
+- `Menu(items=[Action(...), ...])` — an `Action` works directly as a leaf `MenuItem` (label, shortcut hint via `accelerator`, enabled/checked state, click handling). `MenuItem(action=action, accelerator=...)` is also supported and merges `item.enabled` with `action.enabled`. Reactive `enabled_signal` / `checked_signal` changes sync to native menu items.
+- `Button(action=action)` — defaults button text to `action.label` (pass `text` positionally or by keyword to override), `on_click` to `action.trigger`, and `enabled` to `action.enabled_signal` unless `enabled` is passed explicitly. Action shortcuts bound via `App(actions=...)` or `Menu` also work while a button or other widget has focus.
+
+Shortcut chord syntax (parsed by `pywing.ui.shortcuts.parse_shortcut`): modifiers `Ctrl`/`Control`/`Cmd`/`Command`/`Meta` (all map to the engine `MOD_CTRL` bit, so `Ctrl` and `Cmd` unify on macOS), `Shift`, `Alt`/`Option`, separated by `+` (case-insensitive, e.g. `"Ctrl+Shift+K"`, `"Cmd+S"`, `"Alt+F4"`). Named keys: `Escape`/`Esc`, `Enter`/`Return`, `Space`, `Tab`, `Backspace`, `Delete`/`Del`, `Left`/`Up`/`Right`/`Down`, `Home`, `End`, `PageUp`/`PageDown`, `F1`–`F24` (F1–F12 native VK codes 112–123 on both platforms), plus ASCII letters/digits/punctuation.
+
+Safety rule: a chord must include `Ctrl` or `Alt` unless its key is a function key (`F1`–`F24`). Bare letters/digits/`Space`/arrows/`Escape` are rejected with `ValueError` so shortcuts never hijack text input or widget navigation (internal `allow_unmodified=True` opt-out exists on `parse_shortcut` and `ShortcutRouter.bind`). `ShortcutRouter` (`pywing.ui.shortcuts`) matches exact effective modifiers, ignores key repeats unless bound with `allow_repeat=True`, resolves duplicate chords most-recent-binding-first (LIFO), skips disabled actions without consuming the key, and treats `False` returned from `trigger()`/`on_trigger()` as "not handled" so the key keeps bubbling (any other return value, including `None`, consumes the key; callback exceptions are logged and consumed). Window shortcuts work while the app window is active and route through the native engine even with no focused widget; for OS-global hotkeys use the `global_shortcut` plugin.
+
 ## Menus and tray
 
 ### `Menu` and `MenuItem` (`pywing` top-level or `pywing.menu`)
@@ -340,7 +383,7 @@ item = MenuItem(
 )
 ```
 
-Frozen dataclasses. `MenuItem` with `submenu` set ignores `action`. `accelerator` is trimmed and must not contain control characters (`ValueError` otherwise); it is **display-only** label text and does not register key bindings. `menu_display_label(item)` returns label with `\t` + accelerator on non-submenu items.
+Frozen dataclasses. `MenuItem` with `submenu` set ignores `action`. `accelerator` is trimmed and must not contain control characters (`ValueError` otherwise); when it parses as a shortcut chord (e.g. `"Ctrl+S"`, `"F5"`) on an actionable item attached to the native menu bar, it also routes key presses through the window shortcut router — non-chord strings such as `"⌘S"` stay display-only. `Menu.items` also accepts `pywing.ui.Action` entries directly (their `shortcut` becomes the displayed accelerator and routed chord), and `MenuItem(action=...)` accepts an `Action` (merging enabled/checked state). `menu_display_label(item)` returns label with `\t` + accelerator on non-submenu items.
 
 ### Runtime menu functions
 

@@ -474,9 +474,10 @@ class Button(Element):
 
     def __init__(
         self,
-        text: str | Signal[str] | Binding[str],
+        text: str | Signal[str] | Binding[str] | None = None,
         *,
         on_click: Callable[[], Any] | None = None,
+        action: Any = None,
         on_focus: Callable[[], Any] | None = None,
         on_blur: Callable[[], Any] | None = None,
         on_key: Callable[[Any], Any] | None = None,
@@ -503,7 +504,7 @@ class Button(Element):
         flex_shrink: float = 1,
         flex_basis: float | str | p.Length | None = None,
         align_self: str = "auto",
-        enabled: _BoolProp = True,
+        enabled: _BoolProp | None = None,
         visible: _BoolProp = True,
         z_index: int = 0,
         overlay: bool = False,
@@ -520,6 +521,18 @@ class Button(Element):
         focus_outline_offset: float | None = None,
         transition: float | None = None,
     ) -> None:
+        if action is not None and not hasattr(action, "trigger"):
+            raise TypeError("Button action must provide a trigger() method")
+        if text is None and action is None:
+            raise TypeError("Button requires text or action")
+        if text is None:
+            text = str(getattr(action, "label", "") or "")
+        if on_click is None and action is not None:
+            on_click = action.trigger
+        if enabled is None:
+            enabled = getattr(action, "enabled_signal", None) if action is not None else None
+            if enabled is None:
+                enabled = True
         super().__init__()
         self.children: tuple[Element, ...] = ()
         _set_common_props(

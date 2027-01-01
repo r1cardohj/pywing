@@ -6,6 +6,7 @@ import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from pywing.menu import Menu
 from pywing.plugins.base import Plugin, PluginManager
@@ -38,6 +39,7 @@ class App:
         material: str | None = None,
         background_destroy_after: float | None = None,
         plugins: Sequence[Plugin] | None = None,
+        actions: Sequence[Any] | None = None,
     ) -> None:
         _trace("app-init-begin")
         self.base_dir = Path(base_dir) if base_dir else Path.cwd()
@@ -73,6 +75,11 @@ class App:
 
 
         self.content = content
+        action_list = list(actions or ())
+        for item in action_list:
+            if not (hasattr(item, "trigger") and hasattr(item, "shortcut")):
+                raise TypeError("App.actions entries must be Action or Shortcut objects")
+        self.actions = action_list
         self.options = WindowOptions(
             title=resolved_title,
             width=resolved_width,

@@ -65,6 +65,7 @@ def App(  # App.__init__ signature
     material=None,       # str | None: glass / glass-clear / vibrancy
     background_destroy_after=None,  # float | None
     plugins=None,        # Sequence[Plugin] | None
+    actions=None,        # Sequence[Action | Shortcut] | None
 ) -> None:
     ...
 ```
@@ -83,6 +84,7 @@ def App(  # App.__init__ signature
 | `material` | `"glass"`、`"glass-clear"`、`"vibrancy"` 或 `None`（回退到 `pywing.toml` 的 `[app].material`）。 |
 | `background_destroy_after` | 非负有限秒数或 `None`（负数或非有限值抛 `ValueError`）。为兼容 0.1.x 签名保留；原生窗口没有 WebView 需要销毁。 |
 | `plugins` | `Plugin` 实例序列，追加在从 `pywing.toml` `[plugins]` 加载的插件之后，统一放进 `app.plugins`（`PluginManager`）。 |
+| `actions` | 可选的 `pywing.ui.Action` / `Shortcut` 序列（保存为 `app.actions`），原生宿主桥接挂载时会绑定其 `shortcut` 键位。不含 `trigger`/`shortcut` 的项抛 `TypeError`。 |
 
 `App.__init__` 中的自动化集成：若设置了 `PYWING_AUTOMATION` 且值不在 `{"0", "false", "off", "no"}`（不区分大小写）内，或未设置 `PYWING_AUTOMATION` 但 `PYWING_DEV == "1"`，会自动添加一个 `AutomationPlugin`（若尚未注册过）。
 
@@ -231,7 +233,7 @@ row = Row(Text("Child"))  # Column with direction="row"; accepts same kwargs
 | 组件 | 构造签名（节选）与关键参数 |
 | --- | --- |
 | `Text` | `Text(text: str \| Signal[str] \| Binding[str], *, font_size=16, color=None, width=None, height=None, align="left", valign="top", wrap=False, ellipsis=False, line_height=None, font_weight=None, font_family=None, selectable=False, on_pointer=None, cursor=None, ...)` —— `align`：`"left"`、`"center"`、`"right"`；`valign`：`"top"`、`"center"`；`font_weight` 数字或字重字符串。 |
-| `Button` | `Button(text: str \| Signal[str] \| Binding[str], *, on_click: Callable[[], Any] \| None = None, font_size=14, color="#ffffff", background="#2563eb", radius=6, width=None, height=None, enabled=True, visible=True, hover_factor=None, pressed_factor=None, disabled_opacity=None, on_focus=None, on_blur=None, on_key=None, on_pointer=None, ...)` —— `on_click` 不接收参数。 |
+| `Button` | `Button(text: str \| Signal[str] \| Binding[str] \| None = None, *, on_click: Callable[[], Any] \| None = None, action=None, font_size=14, color="#ffffff", background="#2563eb", radius=6, width=None, height=None, enabled=None, visible=True, hover_factor=None, pressed_factor=None, disabled_opacity=None, on_focus=None, on_blur=None, on_key=None, on_pointer=None, ...)` —— `on_click` 不接收参数。传入 `action=Action(...)`（或 `Shortcut`）时默认文本取 `action.label`、点击执行 `action.trigger`、`enabled` 跟随 `action.enabled_signal`；显式传 `text`/`on_click`/`enabled` 时优先。两者都不传抛 `TypeError`。 |
 | `Icon` | `Icon(name: str, *, size=16, color=None, on_pointer=None, cursor=None, ...)` —— `name` 为图标名称字符串（如 `"gear"`、`"wifi"`、`"check"`、`"person"`、`"sun"`、`"globe"`）。 |
 | `Image` | `Image(source: str \| Signal[str] \| Binding[str], *, width=64.0, height=64.0, radius=0.0, ...)` —— `source` 是本地图片**文件路径**（渲染器从磁盘读取，非网络 URL）。打包资源可用 `resources_path()` 定位。 |
 | `RichText` | `RichText(spans: list[dict[str, Any]] \| Signal \| Binding, *, font_size=12.0, line_height=None, wrap=True, color=None, selectable=False, width="fill", height=None, ...)` —— span 字典通过 `pywing.ui.protocol.encode_spans` 编码。 |
@@ -319,6 +321,47 @@ Button("Next", on_click=lambda: stack.next())
 | `PointerEvent` | `x: float`、`y: float`、`button: int`、`modifiers: int`、`phase: str` | `on_pointer` 回调 |
 | `ScrollEvent` | `x: float`、`y: float` | `on_scroll` 回调 |
 
+### `Action` 和 `Shortcut`（仅 `pywing.ui`）
+
+只从 `pywing.ui` 导出（顶层 `pywing` 不导出）：
+
+```python
+from pywing.ui import Action, Shortcut
+
+Action(
+    label: str = "",
+    *,
+    shortcut: str | None = None,
+    on_trigger: Callable[[], Any] | None = None,
+    action: str | Callable[[], Any] | None = None,  # "show" | "hide" | "quit" 或回调
+    icon: str | None = None,
+    id: str | None = None,
+    enabled: bool | Signal[bool] = True,
+    checked: bool | Signal[bool] | None = None,
+    visible: bool = True,
+)
+
+Shortcut(
+    shortcut: str,
+    on_trigger: Callable[[], Any],
+    *,
+    enabled: bool | Signal[bool] = True,
+    label: str = "",
+)  # shortcut 必填非空
+```
+
+`Action` 是普通 Python 命令对象，不是 `Element`。它提供 `id`、`label`、`submenu`（恒为 `None`）、`accelerator`（等于 `shortcut`）、`enabled`、`checked`、`visible`、`icon`、`shortcut`，以及响应式信号 `enabled_signal: Signal[bool]` 和 `checked_signal: Signal[bool] | None`。`trigger(window_ref=None)` 在隐藏或禁用时返回 `False`；传入 `on_trigger`/`action` 回调时执行并返回其原始返回值；内置 `action="show" | "hide" | "quit"` 调用 `pywing.window_api.get_window()`（`show`/`hide` 在给出 `window_ref` 时传入 `window=window_ref`）；无回调但设置了 `checked` 时切换勾选状态并返回 `True`。`set_enabled(value)` / `set_checked(value)` 用于更新信号。
+
+使用方式：
+
+- `App(actions=[...])` —— 无需放进菜单即可绑定窗口级快捷键，适合用 `Shortcut("Ctrl+Shift+P", callback)`。
+- `Menu(items=[Action(...), ...])` —— `Action` 可直接作为叶子菜单项（自动显示快捷键提示、同步 enabled/checked 并处理点击）。也支持 `MenuItem(action=action, accelerator=...)`（合并 `item.enabled` 与 `action.enabled`）。菜单中 `Action` 的信号变化会同步到原生菜单项状态。
+- `Button(action=action)` —— 默认文本取 `action.label`（显式传 `text` 可覆盖），`on_click` 默认绑定 `action.trigger`，`enabled` 默认跟随 `action.enabled_signal`（显式传 `enabled` 时尊重调用方）。通过 `App(actions=...)` 或菜单绑定的快捷键在按钮等控件获得焦点时同样生效。
+
+键位写法（由 `pywing.ui.shortcuts.parse_shortcut` 解析）：修饰键 `Ctrl`/`Control`/`Cmd`/`Command`/`Meta`（都映射到引擎 `MOD_CTRL` 位，macOS 上 Ctrl 与 Cmd 统一）、`Shift`、`Alt`/`Option`，用 `+` 分隔（不区分大小写，如 `"Ctrl+Shift+K"`、`"Cmd+S"`、`"Alt+F4"`）。按键支持 `Escape`/`Esc`、`Enter`/`Return`、`Space`、`Tab`、`Backspace`、`Delete`/`Del`、方向键 `Left`/`Up`/`Right`/`Down`、`Home`、`End`、`PageUp`/`PageDown`、`F1`–`F24`（F1–F12 在两个平台对应 VK 键码 112–123）以及 ASCII 字母/数字/标点。
+
+安全规则：除功能键（`F1`–`F24`）外，组合键必须包含 `Ctrl` 或 `Alt`。裸字母/数字/`Space`/方向键/`Escape` 默认抛 `ValueError`，避免劫持文本输入和控件导航（`parse_shortcut` 与 `ShortcutRouter.bind` 提供 `allow_unmodified=True` 内部开关）。`ShortcutRouter`（`pywing.ui.shortcuts`）要求修饰键精确匹配，默认忽略长按重复（`allow_repeat=True` 可开启），同一键位后注册的绑定优先（LIFO 覆盖），跳过禁用的 Action 且不消费按键；回调或 `trigger()` 返回 `False` 表示未处理并继续冒泡，其它返回值（包括 `None`）视为已消费，回调异常会记录日志并消费该按键。窗口级快捷键在应用窗口激活时生效，即使没有控件获得焦点也会经原生引擎路由；如需系统全局热键请使用 `global_shortcut` 插件。
+
 ## 菜单与托盘
 
 ### `Menu` 和 `MenuItem`（顶层 `pywing` 或 `pywing.menu`）
@@ -340,7 +383,7 @@ item = MenuItem(
 )
 ```
 
-均为冻结 dataclass。`MenuItem` 设置了 `submenu` 时忽略 `action`。`accelerator` 会去除首尾空白且不能含控制字符（否则抛 `ValueError`）；它只是**展示用**文本，不会注册键盘快捷键。`menu_display_label(item)` 对非子菜单项返回 `label + "\t" + accelerator`。
+均为冻结 dataclass。`MenuItem` 设置了 `submenu` 时忽略 `action`。`accelerator` 会去除首尾空白且不能含控制字符（否则抛 `ValueError`）；当它可解析为快捷键组合（如 `"Ctrl+S"`、`"F5"`）且所在可执行项挂到原生菜单栏时，也会通过窗口快捷键路由器触发动作；像 `"⌘S"` 这类非组合键字符串仍仅作展示。`Menu.items` 也可直接放 `pywing.ui.Action` 项（其 `shortcut` 作为提示与快捷键），`MenuItem(action=...)` 也可传 `Action`（合并 enabled/checked 状态）。`menu_display_label(item)` 对非子菜单项返回 `label + "\t" + accelerator`。
 
 ### 运行时菜单函数
 

@@ -10,6 +10,7 @@ from pywing.ui.elements import Element
 from pywing.ui.events import KeyEvent, PointerEvent, ScrollEvent, UiEvent
 from pywing.ui.native import FEEDBACK_NEEDS_FRAME
 from pywing.ui.protocol import Transaction
+from pywing.ui.shortcuts import ShortcutRouter
 from pywing.ui.signal import as_binding
 from pywing.ui.structure import Branch, For, Show, VirtualList
 from pywing.ui.view import NativeView
@@ -39,6 +40,10 @@ class _VirtualState:
     end: int = 0
 
 
+def _pass_through_key_handler(_event: Any) -> bool:
+    return False
+
+
 class UiBuilder:
     """Connects declarative elements and signals to a native UI context."""
 
@@ -65,6 +70,14 @@ class UiBuilder:
         self._closed = False
         self._in_engine_value_change = False
         self._theme_subscription: Any = None
+        self.shortcuts = ShortcutRouter(on_change=self._on_shortcuts_changed)
+        self._key_filters: list[Callable[[KeyEvent], bool]] = []
+        self._needs_root_key_mask = False
+        self._root_node: int | None = None
+        self._root_element: Element | None = None
+        self._root_injected_key_handler = False
+        self._last_key_filter_sequence: int | None = None
+        self._last_key_filter_handled = False
 
     def set_theme(self, theme: Any) -> None:
         from pywing.ui.theme import set_current_theme
@@ -89,9 +102,55 @@ class UiBuilder:
             else:
                 self.set_theme(view.theme)
         transaction = Transaction()
-        root = self._build(view.build(), transaction)
+        self._root_element = view.build()
+        self._root_node = None
+        self._sync_root_key_mask()
+        root = self._build(self._root_element, transaction)
+        self._root_node = root
         transaction.set_root_child(root)
         self._commit(transaction)
+
+    def add_key_filter(self, callback: Callable[[KeyEvent], bool]) -> Callable[[], None]:
+        if not callable(callback):
+            raise TypeError("key filter must be callable")
+        self._key_filters.append(callback)
+        self._sync_root_key_mask()
+
+        def unsubscribe() -> None:
+            for index, item in enumerate(self._key_filters):
+                if item is callback:
+                    del self._key_filters[index]
+                    self._sync_root_key_mask()
+                    break
+
+        return unsubscribe
+
+    def _root_key_mask_required(self) -> bool:
+        return len(self.shortcuts) > 0 or bool(self._key_filters)
+
+    def _on_shortcuts_changed(self) -> None:
+        if not self._closed:
+            self._sync_root_key_mask()
+
+    def _sync_root_key_mask(self) -> None:
+        self._needs_root_key_mask = self._root_key_mask_required()
+        element = self._root_element
+        if element is None:
+            return
+        if self._needs_root_key_mask and "key" not in element.handlers:
+            element.handlers["key"] = _pass_through_key_handler
+            self._root_injected_key_handler = True
+        elif (
+            not self._needs_root_key_mask
+            and self._root_injected_key_handler
+            and element.handlers.get("key") is _pass_through_key_handler
+        ):
+            del element.handlers["key"]
+            self._root_injected_key_handler = False
+        if self._root_node is not None and not self._closed:
+            transaction = Transaction()
+            transaction.set_event_mask(self._root_node, element.event_mask)
+            self._commit(transaction)
 
     def _build(self, element: Element, transaction: Transaction) -> int:
         node = next(self._ids)
@@ -551,18 +610,28 @@ class UiBuilder:
             if handler is not None:
                 handler()
         elif event.type == p.EventType.KEY:
+            raw = int(event.value or 0)
+            key_event = KeyEvent(
+                key=event.detail,
+                modifiers=raw & ~p.MOD_REPEAT,
+                repeat=bool(raw & p.MOD_REPEAT),
+            )
+            # Bubbling delivers one UiEvent per chain node with a shared sequence;
+            # evaluate global filters once per physical key press.
+            if event.sequence != self._last_key_filter_sequence:
+                self._last_key_filter_sequence = event.sequence
+                handled = self.shortcuts.handle_key(key_event)
+                if not handled:
+                    for key_filter in list(self._key_filters):
+                        if key_filter(key_event):
+                            handled = True
+                            break
+                self._last_key_filter_handled = handled
+            if self._last_key_filter_handled:
+                return True
             handler = element.handlers.get("key")
             if handler is not None:
-                raw = int(event.value or 0)
-                return bool(
-                    handler(
-                        KeyEvent(
-                            key=event.detail,
-                            modifiers=raw & ~p.MOD_REPEAT,
-                            repeat=bool(raw & p.MOD_REPEAT),
-                        )
-                    )
-                )
+                return bool(handler(key_event))
         elif event.type == p.EventType.POINTER:
             handler = element.handlers.get("pointer")
             if handler is not None:
@@ -591,6 +660,10 @@ class UiBuilder:
 
     def close(self) -> None:
         self._closed = True
+        self.shortcuts.clear()
+        self._key_filters.clear()
+        self._root_node = None
+        self._root_element = None
         if self._theme_subscription is not None:
             self._theme_subscription()
             self._theme_subscription = None
