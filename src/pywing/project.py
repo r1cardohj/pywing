@@ -106,7 +106,7 @@ class PywingProject:
     fast_options: FastBuildOptions = field(default_factory=FastBuildOptions)
     bundle_id: str | None = None
     remote_origins: tuple[str, ...] = ()
-    ui: str = "web"
+    ui: str = "native"
     material: str | None = None
 
     @property
@@ -127,23 +127,13 @@ DEFAULT_TOML = """\
 [app]
 name = "{name}"
 entry = "src-pywing/main.py"
+ui = "native"
 title = "{title}"
 width = 960
 height = 640
-url = "pywing://localhost/"
-
-# Remote pages are denied unless listed. A listed origin is trusted like the
-# app frontend and can call every registered Python command.
-# [security]
-# remote_origins = ["https://app.example.com"]
 
 [build]
 output = "dist"
-frontend_dir = "src"
-frontend_dist = "dist-frontend"
-dev_url = "http://127.0.0.1:5173"
-before_dev_command = "npm run dev"
-before_build_command = "npm run build"
 
 # Bundle format: "dir", "app", "dmg", "zip", or "installer".
 # "app" and "dmg" are macOS only; "zip" is macOS/Windows; "installer" is
@@ -841,13 +831,13 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
     name = _require_str(
         app.get("name"), toml_path, "app.name", default=project_root.name
     )
-    ui = _require_str(app.get("ui"), toml_path, "app.ui", default="web").strip().lower()
+    ui = _require_str(app.get("ui"), toml_path, "app.ui", default="native").strip().lower()
     if ui not in ("web", "native"):
         raise ConfigError(
             toml_path,
             "app.ui",
             f"must be 'web' or 'native', got {ui!r}",
-            hint='Set ui = "web" or ui = "native".',
+            hint='Set ui = "native".',
         )
     entry_rel = _require_str(
         app.get("entry"),

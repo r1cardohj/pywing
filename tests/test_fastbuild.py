@@ -1652,6 +1652,9 @@ def test_precompile_rejects_runtime_python_mismatch(tmp_path: Path) -> None:
 
 def test_fast_build_requires_frontend_assets(tmp_path: Path, monkeypatch) -> None:
     project_dir = _demo_project(tmp_path, frontend_dist="missing")
+    toml_path = project_dir / "pywing.toml"
+    text = toml_path.read_text(encoding="utf-8")
+    toml_path.write_text(text.replace("[app]", '[app]\nui = "web"', 1), encoding="utf-8")
     project = load_project(project_dir)
     monkeypatch.setattr(
         builder, "resolve_dependencies", lambda *args, **kwargs: pytest.fail("should not run")

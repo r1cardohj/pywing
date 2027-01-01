@@ -162,7 +162,7 @@ def test_start_vite_dev_external_url_without_command(
     (tmp_path / "src-pywing").mkdir()
     (tmp_path / "src-pywing" / "main.py").write_text("", encoding="utf-8")
     (tmp_path / "pywing.toml").write_text(
-        '[app]\nname = "demo"\nentry = "src-pywing/main.py"\n\n'
+        '[app]\nname = "demo"\nui = "web"\nentry = "src-pywing/main.py"\n\n'
         '[build]\ndev_url = "http://127.0.0.1:5173"\n',
         encoding="utf-8",
     )

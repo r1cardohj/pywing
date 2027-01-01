@@ -1,79 +1,64 @@
-"""pywing backend entry (src-pywing)."""
+"""pywing native Python entry (src-pywing)."""
 
 from __future__ import annotations
 
-import asyncio
 import os
-import platform
-from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import TypedDict
 
-from pywing import App, __version__ as pywing_version, command, typed_event
+from pywing import App, Button, Column, NativeView, Row, Signal, Text
 from pywing.project import resolve_app_root
+from pywing.ui import Slider, Switch
 
 HERE = Path(__file__).resolve()
 ROOT = resolve_app_root(HERE)
 
-
-class AppInfo(TypedDict):
-    pywing: str
-    python: str
-    os: str
+count = Signal(0)
+enabled = Signal(True)
+volume = Signal(40.0)
 
 
-class GreetProgressPayload(TypedDict):
-    step: int
-    total: int
-    name: str
+def increment() -> bool:
+    count.update(lambda n: n + 1)
+    return True
 
 
-GreetProgress = typed_event("greet-progress", GreetProgressPayload)
+def reset_count() -> bool:
+    count.set(0)
+    return True
 
 
-@command
-def app_info() -> AppInfo:
-    """Runtime facts shown on the welcome screen."""
-    return {
-        "pywing": pywing_version,
-        "python": platform.python_version(),
-        "os": platform.system(),
-    }
-
-
-@command
-def greet(name: str = "world") -> str:
-    return f"Hello, {name}! (from Python)"
-
-
-@command
-async def slow_greet(name: str = "world") -> str:
-    await asyncio.sleep(0.3)
-    return f"Hello, {name}! (async)"
-
-
-@command
-async def stream_greet(name: str = "world", steps: int = 5) -> str:
-    """Push progress events while the command is still running."""
-    steps = max(1, int(steps))
-    for i in range(1, steps + 1):
-        await asyncio.sleep(0.2)
-        GreetProgress.emit({"step": i, "total": steps, "name": name})
-    return f"Hello, {name}! (streamed {steps} events)"
-
-
-@command
-async def stream_tokens(name: str = "world", steps: int = 8) -> AsyncIterator[str]:
-    """An async-generator command whose stream can be cancelled from TS."""
-    words = ("Hello", "from", "typed", "Python", "to", name, "—", "streaming!")
-    for i in range(max(1, int(steps))):
-        await asyncio.sleep(0.2)
-        yield words[i % len(words)] + " "
+def build_view() -> Column:
+    return Column(
+        Text("__PYWING_TITLE__", font_size=24, font_weight=700),
+        Row(
+            Text(count.map(lambda value: f"Count: {value}"), font_size=15, flex_grow=1),
+            Button("Increment", on_click=increment),
+            Button("Reset", on_click=reset_count, background="#475569"),
+            gap=10,
+            align="center",
+            width="fill",
+        ),
+        Row(
+            Switch(enabled, label="启用功能", accent="#007aff"),
+            Text(volume.map(lambda v: f"音量: {int(v)}"), font_size=13, width=110),
+            Slider(volume, min=0, max=100, width=220),
+            gap=14,
+            align="center",
+            width="fill",
+        ),
+        gap=18,
+        padding=28,
+        width="fill",
+        height="fill",
+        align="stretch",
+        justify="center",
+    )
 
 
 if __name__ == "__main__":
-    app = App(
+    App(
         base_dir=ROOT,
+        content=NativeView(build_view),
+        splash=False,
         debug=os.environ.get("PYWING_DEV") == "1",
-    )
-    app.run()
+    ).run()

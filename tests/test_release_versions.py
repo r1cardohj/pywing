@@ -41,10 +41,6 @@ def _write_version_tree(root: Path, python: str, npm: str) -> None:
     (root / "packages/api/src/version.ts").write_text(
         f'export const PYWING_API_VERSION = "{npm}";\n', encoding="utf-8"
     )
-    _write_json(
-        root / "src/pywing/templates/app/package.json",
-        {"dependencies": {"@pywing/api": npm}},
-    )
 
 
 def test_repository_release_versions_match() -> None:
@@ -69,13 +65,12 @@ def test_normalize_release_versions(value: str, normalized: str) -> None:
     assert release_versions.normalize_version(value) == normalized
 
 
-def test_version_checker_rejects_scaffold_mismatch(tmp_path: Path) -> None:
+def test_version_checker_rejects_npm_source_mismatch(tmp_path: Path) -> None:
     _write_version_tree(tmp_path, "0.1.0rc1", "0.1.0-rc.1")
-    _write_json(
-        tmp_path / "src/pywing/templates/app/package.json",
-        {"dependencies": {"@pywing/api": "^0.0.6"}},
+    (tmp_path / "packages/api/src/version.ts").write_text(
+        'export const PYWING_API_VERSION = "0.0.6";\n', encoding="utf-8"
     )
-    with pytest.raises(ValueError, match="app template"):
+    with pytest.raises(ValueError, match="version.ts"):
         release_versions.check_versions(tmp_path)
 
 

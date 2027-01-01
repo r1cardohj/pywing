@@ -13,27 +13,13 @@ import click
 from pywing.project import DEFAULT_TOML, load_project
 
 TEMPLATES = Path(__file__).resolve().parent / "templates" / "app"
-TEMPLATE_FRONTENDS = Path(__file__).resolve().parent / "templates" / "frontend"
 
-# Top-level files/dirs written by scaffolding (excluding .gitignore, which is merged).
-_SCAFFOLD_ROOT_FILES = (
-    "package.json",
-    "vite.config.js",
-    "index.html",
+# Paths that would be overwritten by native Python scaffolding.
+_SCAFFOLD_CONFLICTS = (
     "pywing.toml",
-    "tsconfig.json",
+    "src-pywing/main.py",
+    "src_pywing/main.py.tmpl",
 )
-_SCAFFOLD_ROOT_DIRS = (
-    "src-pywing",
-    "src_pywing",
-)
-_SCAFFOLD_SRC_SHARED_FILES = (
-    "style.css",
-    "assets/mascot.png",
-    "assets/logo.svg",
-)
-_SCAFFOLD_SRC_TS_FILES = ("main.ts", "vite-env.d.ts")
-_SCAFFOLD_SRC_JS_FILES = ("main.js",)
 
 
 def _echo_safe(message: str = "", *, err: bool = False) -> None:
@@ -73,27 +59,9 @@ def _normalize_app_name(name: str) -> str:
     return slug
 
 
-def _find_scaffold_conflicts(target: Path, *, use_ts: bool = True) -> list[str]:
+def _find_scaffold_conflicts(target: Path) -> list[str]:
     """Return relative paths that would be overwritten by scaffolding."""
-    conflicts: list[str] = []
-    root_files = list(_SCAFFOLD_ROOT_FILES)
-    if not use_ts:
-        root_files.remove("tsconfig.json")
-    for name in root_files:
-        if (target / name).exists():
-            conflicts.append(name)
-    for name in _SCAFFOLD_ROOT_DIRS:
-        if (target / name).exists():
-            conflicts.append(name)
-    src_files = (
-        list(_SCAFFOLD_SRC_SHARED_FILES)
-        + (list(_SCAFFOLD_SRC_TS_FILES) if use_ts else list(_SCAFFOLD_SRC_JS_FILES))
-    )
-    for name in src_files:
-        rel = f"src/{name}"
-        if (target / rel).exists():
-            conflicts.append(rel)
-    return conflicts
+    return [rel for rel in _SCAFFOLD_CONFLICTS if (target / rel).exists()]
 
 
 def _merge_gitignore(target: Path) -> None:
@@ -135,10 +103,8 @@ def _copy_template_tree(src: Path, dest: Path) -> None:
             shutil.copy2(item, child)
 
 
-def _scaffold_into(
-    target: Path, *, name: str, title: str, use_ts: bool = True
-) -> None:
-    """Copy the Vite + src-pywing template into an existing directory."""
+def _scaffold_into(target: Path, *, name: str, title: str) -> None:
+    """Copy the pure native Python template into an existing directory."""
     if not TEMPLATES.is_dir():
         raise click.ClickException(
             f"templates missing at {TEMPLATES}. Reinstall pywing (uv sync)."
@@ -159,7 +125,6 @@ def _scaffold_into(
 
     _merge_gitignore(target)
 
-    # Template stores backend as src_pywing/*.tmpl; expose src-pywing/.
     stored_backend = target / "src_pywing"
     if stored_backend.is_dir():
         stored_backend.rename(target / "src-pywing")
@@ -170,90 +135,36 @@ def _scaffold_into(
     (target / "pywing.toml").write_text(
         DEFAULT_TOML.format(name=name, title=title),
         encoding="utf-8",
+        newline="\n",
     )
 
-    (target / "src").mkdir(parents=True, exist_ok=True)
-    if use_ts:
-        shutil.copy2(
-            TEMPLATE_FRONTENDS / "ts" / "main.ts", target / "src" / "main.ts"
-        )
-        shutil.copy2(
-            TEMPLATE_FRONTENDS / "ts" / "vite-env.d.ts",
-            target / "src" / "vite-env.d.ts",
-        )
-        shutil.copy2(
-            TEMPLATE_FRONTENDS / "ts" / "tsconfig.json",
-            target / "tsconfig.json",
-        )
-    else:
-        shutil.copy2(
-            TEMPLATE_FRONTENDS / "js" / "main.js", target / "src" / "main.js"
-        )
-        pkg_path = target / "package.json"
-        pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
-        if isinstance(pkg.get("scripts"), dict):
-            pkg["scripts"].pop("typecheck", None)
-        if isinstance(pkg.get("devDependencies"), dict):
-            pkg["devDependencies"].pop("typescript", None)
-        pkg_path.write_text(
-            json.dumps(pkg, indent=2) + "\n", encoding="utf-8", newline="\n"
-        )
-
-    entry = "/src/main.ts" if use_ts else "/src/main.js"
-    replacements = {
-        "__PYWING_TITLE__": title,
-        "__PYWING_NAME__": name,
-        "__PYWING_ENTRY__": entry,
-    }
-    for rel in (
-        "src-pywing/main.py",
-        "index.html",
-        "src/main.ts" if use_ts else "src/main.js",
-        "package.json",
-    ):
-        path = target / rel
-        text = path.read_text(encoding="utf-8")
-        for old, new in replacements.items():
-            text = text.replace(old, new)
-        path.write_text(text, encoding="utf-8", newline="\n")
-
-    if use_ts:
-        from pywing.ipc_codegen import run_codegen_subprocess, write_types_file
-
-        payload = run_codegen_subprocess(
-            target, target / "src-pywing" / "main.py"
-        )
-        write_types_file(target / "src" / "generated" / "pywing.ts", payload["code"])
+    main_py = target / "src-pywing" / "main.py"
+    text = main_py.read_text(encoding="utf-8")
+    text = text.replace("__PYWING_TITLE__", title).replace("__PYWING_NAME__", name)
+    main_py.write_text(text, encoding="utf-8", newline="\n")
 
     from pywing.skills import install_skills
 
     install_skills(target)
 
 
-def _echo_scaffold_next_steps(
-    target: Path, *, cd_into: str | None = None, use_ts: bool = True
-) -> None:
+def _echo_scaffold_next_steps(target: Path, *, cd_into: str | None = None) -> None:
     click.echo(f"Created {target}")
-    kind = "TypeScript" if use_ts else "JavaScript"
-    click.echo(f"  frontend: package.json + Vite ({kind}, index.html, src/)")
-    click.echo("  backend:  src-pywing/")
+    click.echo("  ui:       pure Python native UI (pywing.ui + NativeView)")
+    click.echo("  backend:  src-pywing/main.py")
     click.echo("  agent skills: .agents/skills/pywing-skills + .claude/skills/pywing-skills")
     click.echo("Next:")
     if cd_into:
         click.echo(f"  cd {cd_into}")
-    click.echo("  pyw dev          # first run will npm install")
-    if use_ts:
-        click.echo("  npm run typecheck  # strict TypeScript check")
-    click.echo("  pyw build        # vite build + fastbuild bundle")
-    click.echo(
-        "Needs: Node.js and a supported desktop OS (Windows, macOS, or Linux)."
-    )
+    click.echo("  pyw dev          # run native UI directly (no npm / Vite needed)")
+    click.echo("  pyw build        # fastbuild native bundle")
+    click.echo("Needs: Python 3.12+ on Windows or macOS.")
 
 
 @click.group()
 @click.version_option(package_name="pywing")
 def main() -> None:
-    """pywing — native desktop apps with Python and a web frontend."""
+    """pywing — native desktop apps in pure Python."""
 
 
 @main.command("new")
@@ -266,28 +177,22 @@ def main() -> None:
     show_default=True,
     help="Directory in which to create the app folder.",
 )
-@click.option(
-    "--ts/--js",
-    "use_ts",
-    default=True,
-    show_default=True,
-    help="Frontend template language: TypeScript with typed IPC (default) or JavaScript.",
-)
-def new_cmd(name: str, parent: Path, use_ts: bool) -> None:
-    """Scaffold a new pywing app into a subdirectory (Vite + src-pywing)."""
+def new_cmd(name: str, parent: Path) -> None:
+    """Scaffold a pure native Python app into a subdirectory."""
     slug = _normalize_app_name(name)
     target = (parent / slug).resolve()
     if target.exists():
         raise click.ClickException(f"already exists: {target}")
 
-    target.mkdir(parents=False)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.mkdir()
     try:
-        _scaffold_into(target, name=slug, title=name.strip() or slug, use_ts=use_ts)
+        _scaffold_into(target, name=slug, title=name.strip() or slug)
     except Exception:
         shutil.rmtree(target, ignore_errors=True)
         raise
 
-    _echo_scaffold_next_steps(target, cd_into=slug, use_ts=use_ts)
+    _echo_scaffold_next_steps(target, cd_into=slug)
 
 
 @main.command("dev")
@@ -852,28 +757,20 @@ def doctor_cmd(project_path: Path | None, as_json: bool) -> None:
     "--name",
     "app_name",
     default=None,
-    help="App name for pywing.toml / package.json (default: current directory name).",
+    help="App name for pywing.toml (default: current directory name).",
 )
-@click.option(
-    "--ts/--js",
-    "use_ts",
-    default=True,
-    show_default=True,
-    help="Frontend template language: TypeScript with typed IPC (default) or JavaScript.",
-)
-def init_cmd(app_name: str | None, use_ts: bool) -> None:
-    """Scaffold a pywing app into the current directory (Vite + src-pywing).
+def init_cmd(app_name: str | None) -> None:
+    """Scaffold a pure native Python app into the current directory.
 
-    Drops package.json, Vite config, src/, src-pywing/, and pywing.toml into
-    cwd (Django-style). Frontend defaults to strict TypeScript (`--ts`); pass
-    `--js` for plain JavaScript. Refuses if conflicting files already exist;
-    .gitignore is merged. Use `pyw new <name>` to create a subdirectory instead.
+    Writes src-pywing/main.py and pywing.toml into cwd. Refuses if conflicting
+    files already exist; .gitignore is merged. Use `pyw new <name>` to create a
+    subdirectory instead.
     """
     root = Path.cwd().resolve()
     slug = _normalize_app_name(app_name if app_name is not None else root.name)
     title = (app_name.strip() if app_name else None) or root.name
 
-    conflicts = _find_scaffold_conflicts(root, use_ts=use_ts)
+    conflicts = _find_scaffold_conflicts(root)
     if conflicts:
         listed = ", ".join(conflicts)
         raise click.ClickException(
@@ -882,8 +779,8 @@ def init_cmd(app_name: str | None, use_ts: bool) -> None:
             "a subdirectory."
         )
 
-    _scaffold_into(root, name=slug, title=title, use_ts=use_ts)
-    _echo_scaffold_next_steps(root, use_ts=use_ts)
+    _scaffold_into(root, name=slug, title=title)
+    _echo_scaffold_next_steps(root)
 
 
 def _echo_skills_list() -> None:

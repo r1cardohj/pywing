@@ -40,6 +40,7 @@ WebView 并重新加载页面，需要保留的前端状态应由应用自行持
 - `app.register_plugin(plugin)`：在 `run()` 前注册插件。
 
 `app.options` 是 `WindowOptions` 实例（experimental，frozen dataclass）。
+`App()` 在未传 `content=` 和 `url=` 时默认创建空 `NativeView`（`Column(width="fill", height="fill")`）；`pyw new` 默认生成 `ui = "native"` 的纯 Python 项目（无 Vite/npm）。新增设置类组件只在 `pywing.ui` 导出，顶层 `pywing` 不导出。
 在 macOS 上，`WindowOptions.material` / `App(material=...)` / `pywing.toml` 的
 `[app].material` 可开启整窗背景材质：`"glass"` 使用 `NSGlassEffectView`（macOS 26+
 为 Regular Liquid Glass，更低版本自动降级为 `NSVisualEffectView`），`"glass-clear"`

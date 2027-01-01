@@ -123,14 +123,11 @@ def test_skills_install_errors(tmp_path: Path) -> None:
     assert "Traceback" not in blocked.output
 
 
-@pytest.mark.parametrize("use_ts", [True, False])
 def test_scaffold_installs_skill_stubs_without_agents_md(
-    tmp_path: Path, use_ts: bool
+    tmp_path: Path,
 ) -> None:
     runner = CliRunner()
     args = ["new", "my-app", "--path", str(tmp_path)]
-    if not use_ts:
-        args.append("--js")
     result = runner.invoke(main, args)
     assert result.exit_code == 0, result.output
     app = tmp_path / "my-app"

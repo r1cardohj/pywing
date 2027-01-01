@@ -67,7 +67,6 @@ def check_versions(root: Path = ROOT) -> tuple[str, str]:
     package = _read_json(root / "packages/api/package.json")
     npm_version = package["version"]
     package_lock = _read_json(root / "packages/api/package-lock.json")
-    template = _read_json(root / "src/pywing/templates/app/package.json")
     npm_files = {
         "packages/api/package-lock.json": package_lock["version"],
         'packages/api/package-lock.json packages[""]': package_lock["packages"][""][
@@ -77,7 +76,6 @@ def check_versions(root: Path = ROOT) -> tuple[str, str]:
             r'export const PYWING_API_VERSION = "([^"]+)";',
             root / "packages/api/src/version.ts",
         ),
-        "app template @pywing/api dependency": template["dependencies"]["@pywing/api"],
     }
     for name, version in npm_files.items():
         if version != npm_version:

@@ -8,22 +8,23 @@ from pywing import App
 from pywing.project import DEFAULT_TOML, ConfigError, load_project
 
 
-def _write_project(root: Path, *, title: str = "From Toml", width: int = 720, height: int = 480, url: str = "pywing://localhost/") -> None:
+def _write_project(root: Path, *, title: str = "From Toml", width: int = 720, height: int = 480, url: str | None = None) -> None:
     (root / "src-pywing").mkdir(parents=True)
     (root / "src-pywing" / "main.py").write_text("# entry\n", encoding="utf-8")
-    (root / "pywing.toml").write_text(
+    text = (
         DEFAULT_TOML.format(name=root.name, title=title)
         .replace("width = 960", f"width = {width}")
         .replace("height = 640", f"height = {height}")
-        .replace('url = "pywing://localhost/"', f'url = "{url}"'),
-        encoding="utf-8",
     )
+    if url is not None:
+        text = text.replace('ui = "native"', f'ui = "web"\nurl = "{url}"')
+    (root / "pywing.toml").write_text(text, encoding="utf-8")
 
 
 def test_app_reads_window_fields_from_toml(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("PYWING_DEV_URL", raising=False)
     _write_project(tmp_path, title="Config App", width=800, height=500, url="pywing://localhost/app/")
-    app = App(base_dir=tmp_path)
+    app = App(base_dir=tmp_path, url="pywing://localhost/app/")
     assert app.options.title == "Config App"
     assert app.options.width == 800
     assert app.options.height == 500
@@ -49,11 +50,16 @@ def test_app_kwargs_override_toml(tmp_path: Path, monkeypatch) -> None:
 def test_app_defaults_without_toml(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("PYWING_DEV_URL", raising=False)
     monkeypatch.delenv("PYWING_PROJECT_ROOT", raising=False)
+    from pywing.ui import Element
+    from pywing.ui.view import NativeView
+
     app = App(base_dir=tmp_path)
+    assert isinstance(app.content, NativeView)
+    assert isinstance(app.content.build(), Element)
     assert app.options.title == "pywing"
     assert app.options.width == 960
     assert app.options.height == 640
-    assert app.options.url == "pywing://localhost/"
+    assert app.options.url == "about:blank"
 
 
 def test_app_dev_url_env_beats_explicit_url(tmp_path: Path, monkeypatch) -> None:
@@ -233,7 +239,7 @@ def test_app_reads_material_from_toml(tmp_path: Path, monkeypatch) -> None:
     toml_path = tmp_path / "pywing.toml"
     toml_path.write_text(
         toml_path.read_text(encoding="utf-8").replace(
-            'url = "pywing://localhost/"', 'url = "pywing://localhost/"\nmaterial = "glass"'
+            'ui = "native"', 'ui = "native"\nmaterial = "glass"'
         ),
         encoding="utf-8",
     )
