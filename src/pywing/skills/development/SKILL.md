@@ -694,9 +694,14 @@ Core `WindowController` methods (`platforms/base.py`):
   `get_label(window=...)`, `is_visible`, `is_focused`, `current_monitor()`,
   `primary_monitor()`, `available_monitors()`, `set_theme`/`get_theme`,
   and `screenshot(path, window=...) -> str` (PNG path or `NotSupportedError`).
-- Close handling: `set_close_interception(enabled, window=...)` and
-  `resolve_close(request_id, allow, window=...)` (stale request ids are ignored).
-  For tray-background apps prefer `close_to_tray=True` with a `TrayOptions`.
+- Close handling: after `set_close_interception(enabled, window=...)`, native
+  close attempts emit `"close-requested"` on `pywing.on` with payload
+  `{"window": int, "request_id": str}`; call
+  `resolve_close(request_id, allow, window=...)` to close (`allow=True`) or keep
+  the window open (`allow=False`; stale request ids are ignored).
+  For tray-background apps prefer `close_to_tray=True` with a `TrayOptions`:
+  closing the primary window hides it to tray without emitting the event, and
+  left-clicking the tray icon toggles primary window visibility.
 
 ```python
 from pywing import Column, NativeView, Text, get_window

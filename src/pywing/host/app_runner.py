@@ -28,11 +28,13 @@ from pywing.host.context import (
     load_host_library,
 )
 from pywing.host.native_children import NativeChildManager
+from pywing.host.native_events import HostEventBridge
 from pywing.host.window_ops import (
     HostWindowController,
     set_client_size,
     set_window_title,
 )
+from pywing.menu_api import reset_menu_controller
 from pywing.platforms.capabilities import NotSupportedError
 from pywing.project import load_project
 from pywing.ui.automation import NativeAutomationDriver
@@ -89,6 +91,7 @@ class _WorkerSession:
         self.driver: NativeAutomationDriver | None = None
         self.controller: HostWindowController | None = None
         self._native_children: NativeChildManager | None = None
+        self._event_bridge: Any = None
 
     def post(self, fn: Callable[[], Any]) -> Any:
         if self.thread_id is not None and threading.get_ident() == self.thread_id:
@@ -214,7 +217,22 @@ class _WorkerSession:
             services = create_host_services(
                 call_on_ui=self.post,
                 resolve_window=self.controller.resolve_window,
+                host_ptr=self.host_ptr,
+                dll=self.dll,
             )
+        self._event_bridge = HostEventBridge(
+            app=self.app,
+            controller=self.controller,
+            dll=self.dll,
+            host_ptr=self.host_ptr,
+            hwnd=self.hwnd,
+            services=services,
+            post=self.post,
+        )
+        try:
+            self._event_bridge.attach()
+        except Exception:  # noqa: BLE001 — bridge must not block window startup
+            logger.exception("native host event bridge attach failed")
         if not self.app.plugins.startup(
             app=self.app,
             base_dir=self.app.base_dir,
@@ -323,7 +341,13 @@ class _WorkerSession:
                         break
                     if not self._native_children or not self._native_children.has_live():
                         raise
-            worked = native_worked > 0 or dispatched > 0
+            bridge_count = 0
+            if self._event_bridge is not None:
+                try:
+                    bridge_count = self._event_bridge.drain()
+                except Exception:  # noqa: BLE001
+                    logger.debug("host event bridge drain failed", exc_info=True)
+            worked = native_worked > 0 or dispatched > 0 or bridge_count > 0
             if self._drain_posted(max_items=200) > 0:
                 worked = True
             if not worked:
@@ -376,6 +400,9 @@ class _WorkerSession:
         attempt(lambda: unregister_automation_driver(self.hwnd))
         if self._native_children is not None:
             attempt(self._native_children.close_all)
+        if self._event_bridge is not None:
+            attempt(self._event_bridge.close)
+        attempt(reset_menu_controller)
         if self.backend is not None:
             attempt(self.backend.destroy)
         if self._plugins_started:

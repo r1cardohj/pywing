@@ -46,14 +46,6 @@ class GlobalShortcutPlugin(Plugin):
         self._service: GlobalShortcutService | None = None
         self._registered: dict[str, int] = {}
 
-    def commands(self) -> dict[str, Any]:
-        return {
-            "register": self.register,
-            "unregister": self.unregister,
-            "unregister_all": self.unregister_all,
-            "is_registered": self.is_registered,
-        }
-
     def on_startup(self, ctx: PluginContext) -> bool | None:
         super().on_startup(ctx)
         service = ctx.services.global_shortcut

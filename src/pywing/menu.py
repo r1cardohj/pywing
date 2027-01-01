@@ -18,11 +18,11 @@ class MenuItem:
     - Leaf: set ``action`` (``show`` / ``hide`` / ``quit`` or a zero-arg callable).
     - Parent: set ``submenu`` to nest another ``Menu`` (``action`` is ignored).
     - ``accelerator``: optional display-only hint text (e.g. ``"Ctrl+S"``) shown
-      next to leaf labels on Windows and Linux. It does not register or route
-      keyboard shortcuts; handle key events in your frontend.
+      next to leaf labels. It does not register or route keyboard shortcuts;
+      handle keys with widget ``on_key`` callbacks or the global shortcut plugin.
     - ``checked``: optional initial checkmark shown on leaf menu items. Use
-      ``set_checked(id, value)`` / ``set_enabled(id, value)`` (or frontend
-      ``menu.setChecked`` / ``menu.setEnabled``) for runtime updates.
+      ``pywing.menu.set_checked(id, value)`` and ``set_enabled(id, value)`` for
+      runtime updates.
     """
 
     id: str
@@ -57,6 +57,7 @@ class Menu:
 
     @staticmethod
     def tray_default() -> Menu:
+        """Default right-click tray menu: Show, Hide, separator, and Quit."""
         return Menu(
             (
                 MenuItem("show", "Show", action="show"),

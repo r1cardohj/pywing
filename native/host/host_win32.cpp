@@ -364,12 +364,15 @@ struct QueuedInput {
   std::string text;
 };
 
-struct OwnedWebEvent {
+struct OwnedHostEvent {
   int32_t type = 0;
   void* window = nullptr;
   std::string text;
-  std::string source;
-  uint64_t request_id = 0;
+};
+
+struct HostEventBatch {
+  std::vector<PnHostEvent> events;
+  std::vector<std::string> strings;
 };
 
 void drain_apply_and_theme(PnHost* host);
@@ -869,18 +872,19 @@ bool run_sync_request(PnHost* host, const std::shared_ptr<SyncRequest>& req) {
 // Window services (UI thread unless noted).
 // ---------------------------------------------------------------------------
 
-std::mutex g_web_event_mutex;
-std::deque<OwnedWebEvent> g_web_event_queue;
+std::mutex g_host_event_mutex;
+std::deque<OwnedHostEvent> g_host_event_queue;
+std::unique_ptr<HostEventBatch> g_host_out_batch;
 std::mutex g_live_mutex;
 std::vector<PnHost*> g_live_hosts;
 std::atomic<bool> g_app_quit{false};
 std::atomic<int> g_live_window_count{0};
 
-void push_web_event(PnHost* host, OwnedWebEvent ev) {
+void push_host_event(PnHost* host, OwnedHostEvent ev) {
   (void)host;
   {
-    std::lock_guard<std::mutex> lock(g_web_event_mutex);
-    g_web_event_queue.push_back(std::move(ev));
+    std::lock_guard<std::mutex> lock(g_host_event_mutex);
+    g_host_event_queue.push_back(std::move(ev));
   }
 }
 
@@ -1711,32 +1715,32 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
     }
     case WM_PN_TRAYICON: {
       if (host) {
-        OwnedWebEvent ev;
+        OwnedHostEvent ev;
         ev.type = PN_HOST_TRAY_ICON;
         ev.window = hwnd;
         ev.text = std::to_string(static_cast<unsigned long long>(
             static_cast<unsigned int>(lParam)));
-        push_web_event(host, std::move(ev));
+        push_host_event(host, std::move(ev));
       }
       return 0;
     }
     case WM_HOTKEY: {
       if (host) {
-        OwnedWebEvent ev;
+        OwnedHostEvent ev;
         ev.type = PN_HOST_HOTKEY;
         ev.window = hwnd;
         ev.text = std::to_string(static_cast<long long>(wParam));
-        push_web_event(host, std::move(ev));
+        push_host_event(host, std::move(ev));
       }
       return 0;
     }
     case WM_COMMAND: {
       if (host && HIWORD(wParam) == 0 && LOWORD(wParam) != 0) {
-        OwnedWebEvent ev;
+        OwnedHostEvent ev;
         ev.type = PN_HOST_MENU_COMMAND;
         ev.window = hwnd;
         ev.text = std::to_string(static_cast<unsigned int>(LOWORD(wParam)));
-        push_web_event(host, std::move(ev));
+        push_host_event(host, std::move(ev));
         return 0;
       }
       break;
@@ -1987,10 +1991,10 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
       const bool force_close =
           (wParam == 1) || g_app_quit.load() || (host && host->quitting.load());
       if (!force_close && host && host->close_interception.load()) {
-        OwnedWebEvent ev;
+        OwnedHostEvent ev;
         ev.type = PN_HOST_CLOSE_REQUESTED;
         ev.window = hwnd;
-        push_web_event(host, std::move(ev));
+        push_host_event(host, std::move(ev));
         return 0;
       }
       if (host) {
@@ -2006,10 +2010,10 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
         host->quitting.store(true);
         cancel_pending_sync(host, "window destroyed");
         cleanup_host_services(host);
-        OwnedWebEvent ev;
+        OwnedHostEvent ev;
         ev.type = PN_HOST_WINDOW_CLOSED;
         ev.window = hwnd;
-        push_web_event(host, std::move(ev));
+        push_host_event(host, std::move(ev));
         host->next_frame_at_ns = 0;
         if (host->ctx) {
           pn_ui_destroy(host->ctx);
@@ -2340,6 +2344,41 @@ void PN_CALL pn_host_release_events(PnHost* host, const PnUiEvent* events) {
   host->out_batch.reset();
 }
 
+size_t PN_CALL pn_host_take_host_events(PnHost* host,
+                                        const PnHostEvent** out_events) {
+  (void)host;
+  if (!out_events) return 0;
+  *out_events = nullptr;
+  std::lock_guard<std::mutex> lock(g_host_event_mutex);
+  g_host_out_batch.reset();
+  if (g_host_event_queue.empty()) return 0;
+  size_t count = g_host_event_queue.size();
+  std::unique_ptr<HostEventBatch> batch(new HostEventBatch());
+  batch->events.resize(count);
+  batch->strings.resize(count);
+  for (size_t i = 0; i < count; ++i) {
+    const OwnedHostEvent& front = g_host_event_queue.front();
+    batch->events[i].type = front.type;
+    batch->events[i].window = front.window;
+    batch->strings[i] = front.text;
+    g_host_event_queue.pop_front();
+  }
+  for (size_t i = 0; i < count; ++i) {
+    batch->events[i].text = batch->strings[i].c_str();
+  }
+  *out_events = batch->events.data();
+  g_host_out_batch = std::move(batch);
+  return count;
+}
+
+void PN_CALL pn_host_release_host_events(PnHost* host,
+                                         const PnHostEvent* events) {
+  (void)host;
+  (void)events;
+  std::lock_guard<std::mutex> lock(g_host_event_mutex);
+  g_host_out_batch.reset();
+}
+
 void PN_CALL pn_host_post_theme(PnHost* host, const PnUiTheme* theme) {
   if (!host || !theme || host->quitting.load()) return;
   {
@@ -2410,6 +2449,10 @@ void PN_CALL pn_host_destroy(PnHost* host) {
   {
     std::lock_guard<std::mutex> lock(host->event_mutex);
     host->event_queue.clear();
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_host_event_mutex);
+    g_host_out_batch.reset();
   }
   std::vector<std::shared_ptr<SyncRequest>> pending_sync;
   {

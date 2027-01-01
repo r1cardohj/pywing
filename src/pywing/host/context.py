@@ -47,6 +47,14 @@ PN_HOST_MENU_COMMAND = 8
 PN_HOST_CLOSE_REQUESTED = 9
 PN_HOST_WINDOW_CLOSED = 10
 
+
+class PnHostEvent(c.Structure):
+    _fields_ = [
+        ("type", c.c_int32),
+        ("window", c.c_void_p),
+        ("text", c.c_char_p),
+    ]
+
 PN_HOST_WINDOW_SHOW = 1
 PN_HOST_WINDOW_HIDE = 2
 PN_HOST_WINDOW_FOCUS = 3
@@ -139,6 +147,22 @@ def _bind_window_abi(dll: Any) -> Any:
     return d
 
 
+def _bind_host_event_abi(d: Any) -> Any:
+    _bind_fn(
+        d,
+        "pn_host_take_host_events",
+        [c.c_void_p, c.POINTER(c.POINTER(PnHostEvent))],
+        c.c_size_t,
+    )
+    _bind_fn(
+        d,
+        "pn_host_release_host_events",
+        [c.c_void_p, c.POINTER(PnHostEvent)],
+        None,
+    )
+    return d
+
+
 def _bind_services_abi(d: Any) -> Any:
     h = c.c_void_p
     d.pn_host_menu_popup_at_cursor.argtypes = [h, c.c_char_p]
@@ -173,6 +197,7 @@ def _bind_services_abi(d: Any) -> Any:
 def bind_host_abi(dll: Any) -> Any:
     if getattr(dll, "_pywing_host_abi_bound", False):
         _bind_window_abi(dll)
+        _bind_host_event_abi(dll)
         return _bind_services_abi(dll)
     d = dll
 
@@ -257,6 +282,7 @@ def bind_host_abi(dll: Any) -> Any:
 
     _bind_window_abi(d)
     _bind_services_abi(d)
+    _bind_host_event_abi(d)
     d._pywing_host_abi_bound = True
     return d
 
@@ -620,6 +646,7 @@ class HostUiContext:
 __all__ = [
     "HostUiContext",
     "MAC_DYLIB_PATH",
+    "PnHostEvent",
     "PN_HOST_WINDOW_ALWAYS_ON_TOP",
     "PN_HOST_WINDOW_CENTER",
     "PN_HOST_WINDOW_CLOSE",

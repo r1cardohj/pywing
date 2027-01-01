@@ -128,12 +128,15 @@ struct EventBatch {
   std::vector<std::string> strings;
 };
 
-struct OwnedWebEvent {
+struct OwnedHostEvent {
   int32_t type = 0;
   void* window = nullptr;
   std::string text;
-  std::string source;
-  uint64_t request_id = 0;
+};
+
+struct HostEventBatch {
+  std::vector<PnHostEvent> events;
+  std::vector<std::string> strings;
 };
 
 }  // namespace
@@ -200,13 +203,14 @@ std::mutex g_hosts_mutex;
 std::vector<PnHost*> g_hosts;
 std::atomic<bool> g_app_quitting{false};
 std::atomic<int> g_live_windows{0};
-std::mutex g_web_event_mutex;
-std::deque<OwnedWebEvent> g_web_event_queue;
+std::mutex g_host_event_mutex;
+std::deque<OwnedHostEvent> g_host_event_queue;
+std::unique_ptr<HostEventBatch> g_host_out_batch;
 
-void push_web_event(PnHost* host, OwnedWebEvent event) {
+void push_host_event(PnHost* host, OwnedHostEvent event) {
   if (!event.window && host) event.window = host->window_handle;
-  std::lock_guard<std::mutex> lock(g_web_event_mutex);
-  g_web_event_queue.push_back(std::move(event));
+  std::lock_guard<std::mutex> lock(g_host_event_mutex);
+  g_host_event_queue.push_back(std::move(event));
 }
 
 PnStatus sync_on_main(const std::function<PnStatus()>& operation,
@@ -573,10 +577,10 @@ void close_window_teardown(PnHost* host, bool close_window);
   PnHost* host = self.host;
   if (!host || host->quitting.load() || g_app_quitting.load()) return YES;
   if (host->close_interception.load()) {
-    OwnedWebEvent event;
+    OwnedHostEvent event;
     event.type = PN_HOST_CLOSE_REQUESTED;
     event.window = host->window_handle;
-    push_web_event(host, std::move(event));
+    push_host_event(host, std::move(event));
     return NO;
   }
   return YES;
@@ -611,11 +615,11 @@ void close_window_teardown(PnHost* host, bool close_window);
 }
 - (void)run:(id)sender {
   if (!self.host) return;
-  OwnedWebEvent event;
+  OwnedHostEvent event;
   event.type = PN_HOST_MENU_COMMAND;
   event.window = self.host->window_handle;
   event.text = std::to_string([sender tag]);
-  push_web_event(self.host, std::move(event));
+  push_host_event(self.host, std::move(event));
 }
 - (void)quit:(id)sender {
   (void)sender;
@@ -625,13 +629,13 @@ void close_window_teardown(PnHost* host, bool close_window);
   (void)sender;
   if (!self.host) return;
   NSEventType type = NSApp.currentEvent ? NSApp.currentEvent.type : NSEventTypeLeftMouseUp;
-  OwnedWebEvent event;
+  OwnedHostEvent event;
   event.type = PN_HOST_TRAY_ICON;
   event.window = self.host->window_handle;
   event.text = (type == NSEventTypeRightMouseUp || type == NSEventTypeRightMouseDown)
                    ? "517"
                    : "514";
-  push_web_event(self.host, std::move(event));
+  push_host_event(self.host, std::move(event));
 }
 @end
 
@@ -1043,10 +1047,10 @@ void close_window_teardown(PnHost* host, bool close_window) {
   }
   if (!host->closed_event_sent) {
     host->closed_event_sent = true;
-    OwnedWebEvent event;
+    OwnedHostEvent event;
     event.type = PN_HOST_WINDOW_CLOSED;
     event.window = win_handle;
-    push_web_event(host, std::move(event));
+    push_host_event(host, std::move(event));
   }
   if (g_live_windows.load() <= 0 || g_app_quitting.load()) {
     stop_running_app();
@@ -1063,7 +1067,7 @@ OSStatus hotkey_handler(EventHandlerCallRef, EventRef event, void* user) {
   if (hotkey.signature != 'PYWG') return noErr;
   bool pressed = GetEventKind(event) == kEventHotKeyPressed;
   if (!pressed && GetEventKind(event) != kEventHotKeyReleased) return noErr;
-  OwnedWebEvent out;
+  OwnedHostEvent out;
   out.type = PN_HOST_HOTKEY;
   {
     std::lock_guard<std::mutex> lock(g_hosts_mutex);
@@ -1076,7 +1080,7 @@ OSStatus hotkey_handler(EventHandlerCallRef, EventRef event, void* user) {
   }
   int id = static_cast<int>(hotkey.id);
   out.text = std::to_string(pressed ? id : -id);
-  push_web_event(nullptr, std::move(out));
+  push_host_event(nullptr, std::move(out));
   return noErr;
 }
 
@@ -1459,10 +1463,10 @@ PnStatus window_action_impl(PnHost* host, int action, int value) {
       return PN_OK;
     case PN_HOST_WINDOW_CLOSE:
       if (host->close_interception.load() && !host->quitting.load() && !g_app_quitting.load()) {
-        OwnedWebEvent event;
+        OwnedHostEvent event;
         event.type = PN_HOST_CLOSE_REQUESTED;
         event.window = host->window_handle;
-        push_web_event(host, std::move(event));
+        push_host_event(host, std::move(event));
       } else {
         close_window_teardown(host, true);
       }
@@ -1677,6 +1681,42 @@ void PN_CALL pn_host_release_events(PnHost* host, const PnUiEvent* events) {
   host->out_batch.reset();
 }
 
+size_t PN_CALL pn_host_take_host_events(PnHost* host,
+                                        const PnHostEvent** out_events) {
+  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_take_host_events, host, out_events);
+  if (!out_events) return 0;
+  *out_events = nullptr;
+  std::lock_guard<std::mutex> lock(g_host_event_mutex);
+  g_host_out_batch.reset();
+  if (g_host_event_queue.empty()) return 0;
+  size_t count = g_host_event_queue.size();
+  std::unique_ptr<HostEventBatch> batch(new HostEventBatch());
+  batch->events.resize(count);
+  batch->strings.resize(count);
+  for (size_t i = 0; i < count; ++i) {
+    const OwnedHostEvent& front = g_host_event_queue.front();
+    batch->events[i].type = front.type;
+    batch->events[i].window = front.window;
+    batch->strings[i] = front.text;
+    g_host_event_queue.pop_front();
+  }
+  for (size_t i = 0; i < count; ++i) {
+    batch->events[i].text = batch->strings[i].c_str();
+  }
+  *out_events = batch->events.data();
+  g_host_out_batch = std::move(batch);
+  return count;
+}
+
+void PN_CALL pn_host_release_host_events(PnHost* host,
+                                         const PnHostEvent* events) {
+  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_release_host_events, host, events);
+  (void)host;
+  (void)events;
+  std::lock_guard<std::mutex> lock(g_host_event_mutex);
+  g_host_out_batch.reset();
+}
+
 void PN_CALL pn_host_post_theme(PnHost* host, const PnUiTheme* theme) {
   PN_HOST_FORWARD_IF_EXTERNAL(pn_host_post_theme, host, theme);
   if (!host || !theme || host->quitting.load()) return;
@@ -1737,6 +1777,10 @@ void PN_CALL pn_host_destroy(PnHost* host) {
     std::lock_guard<std::mutex> lock(host->event_mutex);
     host->event_queue.clear();
     host->out_batch.reset();
+    {
+      std::lock_guard<std::mutex> lock(g_host_event_mutex);
+      g_host_out_batch.reset();
+    }
     return PN_OK;
   });
 }
@@ -2064,6 +2108,7 @@ PnStatus PN_CALL pn_host_tray_add(PnHost* host, const char* tooltip_utf8, const 
     PnMenuHandler* handler = [[PnMenuHandler alloc] initWithHost:host];
     button.target = handler;
     button.action = @selector(tray:);
+    [button sendActionOn:(NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp)];
     objc_setAssociatedObject(item, "pywing.tray.handler", handler, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     host->status_item = item;
     return PN_OK;
