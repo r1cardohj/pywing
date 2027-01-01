@@ -64,6 +64,19 @@ def test_isolated_event_bus():
 `.subscribe(callback)` returning an unsubscribe function belongs to the derived
 `Binding` (and `combine(...)` results).
 
+### Testing async callbacks, thread-marshalled Signals, and Timer
+
+- `Signal.set` from background threads delivers listeners synchronously inline
+  only when no UI dispatcher is registered (or on the UI thread). Unit tests that
+  install `set_ui_dispatcher(fake_enqueue, thread_id)` MUST clear it in a fixture
+  (`clear_ui_dispatcher()` in teardown) so global state never leaks into other tests.
+- Async widget/`Action` callbacks run on a shared process asyncio thread: assert
+  completion with `threading.Event.wait(timeout)` or `Future.result(timeout=...)`,
+  and run with `-W error::RuntimeWarning` to catch unawaited coroutine leaks.
+- For `Timer` unit tests prefer `repeat=False` with short intervals or pass an
+  explicit `post=queue.put` scheduler and run queued functions manually. Always
+  `stop()` timers in `finally` so background timers never outlive a test.
+
 ### Test built-in `fs` and `sqlite` plugins directly
 
 `fs` and `sqlite` methods do not depend on `self.services` and work without
@@ -532,7 +545,8 @@ lookup checks `text`, `value`, and `placeholder`.
   It polls `text(selector)` and returns the full string once `text` is a
   substring (`text=None` returns as soon as the selector resolves). Raises
   `E2ETimeoutError` (from `pywing.testing`) on timeout. Prefer `wait_for` over
-  `time.sleep` for asynchronous updates.
+  `time.sleep` for asynchronous updates (including `async def` widget/Action
+  handlers and `Timer`/`app.call_later` ticks, which deliver on the UI thread).
 - Window targeting: pass `window=<id or label>` to `launch` to set a session
   default; override any method call with `window=...`. Native child windows
   created with `get_window().open(..., content=NativeView(...))` are native

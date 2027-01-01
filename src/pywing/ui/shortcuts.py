@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from pywing.ui import protocol as p
+from pywing.ui.async_bridge import schedule_awaitable
 from pywing.ui.events import KeyEvent
 
 logger = logging.getLogger(__name__)
@@ -231,6 +232,8 @@ class ShortcutRouter:
                     result = trigger() if callable(trigger) else target()
                 except Exception:  # noqa: BLE001 — consume broken shortcut without leaking key
                     logger.exception("shortcut handler failed for key %s", candidate)
+                    return True
+                if schedule_awaitable(result):
                     return True
                 if result is False:
                     continue

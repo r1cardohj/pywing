@@ -18,7 +18,7 @@ Handler = Callable[[Any], None]
 
 
 class EventBus:
-    """Thread-safe synchronous publish/subscribe bus."""
+    """Thread-safe pub/sub bus: sync handlers inline, async handlers scheduled."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -47,13 +47,19 @@ class EventBus:
                 self._listeners.pop(event, None)
 
     def emit(self, event: str, payload: Any = None) -> int:
-        """Publish ``payload`` to current subscribers; return notified count."""
+        """Publish ``payload`` to current subscribers; return notified count.
+
+        Coroutine return values from handlers are scheduled on the shared
+        asyncio loop without changing the returned delivery count.
+        """
+        from pywing.ui.async_bridge import schedule_awaitable
+
         with self._lock:
             listeners = list(self._listeners.get(event, ()))
         delivered = 0
         for cb in listeners:
             try:
-                cb(payload)
+                schedule_awaitable(cb(payload))
                 delivered += 1
             except Exception:  # noqa: BLE001 — isolate subscriber failures
                 logger.exception("event handler for %r failed", event)

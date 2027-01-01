@@ -139,7 +139,7 @@ def test_new_setting_components_live_only_in_pywing_ui() -> None:
     from pywing import ui
 
     new_components = {
-        "Action", "Shortcut",
+        "Action", "Shortcut", "Timer", "run_on_ui",
         "Card", "Divider", "SettingRow", "SegmentedControl",
         "SearchField", "Sidebar", "Slider",
     }

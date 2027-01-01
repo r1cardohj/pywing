@@ -38,6 +38,7 @@ from pywing.menu_api import reset_menu_controller
 from pywing.platforms.capabilities import NotSupportedError
 from pywing.project import load_project
 from pywing.ui.automation import NativeAutomationDriver
+from pywing.ui.dispatch import clear_ui_dispatcher, set_ui_dispatcher
 from pywing.ui.native import NativeUiError, PnUiRect
 from pywing.ui.view import NativeView
 from pywing.window_api import install_window_controller, reset_window_controller
@@ -84,7 +85,11 @@ class _WorkerSession:
         self._cleaned = False
         self._plugins_started = False
         self._call_queue: queue.Queue[
-            tuple[Callable[[], Any] | None, list[tuple[bool, Any]], threading.Event]
+            tuple[
+                Callable[[], Any] | None,
+                list[tuple[bool, Any]] | None,
+                threading.Event | None,
+            ]
         ] = queue.Queue()
         self.context: HostUiContext | None = None
         self.backend: HostNativeBackend | None = None
@@ -92,6 +97,9 @@ class _WorkerSession:
         self.controller: HostWindowController | None = None
         self._native_children: NativeChildManager | None = None
         self._event_bridge: Any = None
+        attach = getattr(self.app, "_attach_native_session", None)
+        if callable(attach):
+            attach(self)
 
     def post(self, fn: Callable[[], Any]) -> Any:
         if self.thread_id is not None and threading.get_ident() == self.thread_id:
@@ -108,8 +116,15 @@ class _WorkerSession:
             return value
         raise value
 
+    def post_async(self, fn: Callable[[], Any]) -> None:
+        """Enqueue ``fn`` onto the worker loop without waiting for it."""
+        if self._stopping.is_set():
+            raise RuntimeError("native host worker loop is stopping")
+        self._call_queue.put((fn, None, None))
+
     def run(self) -> None:
         self.thread_id = threading.get_ident()
+        set_ui_dispatcher(self.post_async, self.thread_id, owner=self)
         try:
             self._run_inner()
         except Exception as exc:  # noqa: BLE001 — surface worker errors in-window
@@ -374,15 +389,25 @@ class _WorkerSession:
         self,
         item: tuple[
             Callable[[], Any] | None,
-            list[tuple[bool, Any]],
-            threading.Event,
+            list[tuple[bool, Any]] | None,
+            threading.Event | None,
         ],
     ) -> None:
         fn, box, done = item
+        if done is None:
+            try:
+                if fn is not None:
+                    fn()
+            except Exception:  # noqa: BLE001 — keep UI worker loop alive
+                logger.exception("async posted UI callback failed")
+            return
         try:
-            box.append((True, fn() if fn is not None else None))
+            result = fn() if fn is not None else None
+            if box is not None:
+                box.append((True, result))
         except BaseException as exc:  # noqa: BLE001 — propagate to poster thread
-            box.append((False, exc))
+            if box is not None:
+                box.append((False, exc))
         finally:
             done.set()
 
@@ -391,6 +416,13 @@ class _WorkerSession:
             return
         self._cleaned = True
         self._stopping.set()
+        clear_ui_dispatcher(owner=self)
+        detach = getattr(self.app, "_detach_native_session", None)
+        if callable(detach):
+            try:
+                detach(self)
+            except Exception:  # noqa: BLE001 — teardown must continue
+                logger.debug("app session detach failed", exc_info=True)
 
         def attempt(action: Callable[[], Any]) -> None:
             try:

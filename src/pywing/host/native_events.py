@@ -30,6 +30,7 @@ from pywing.menu_api import (
     reset_menu_controller,
 )
 from pywing.ui.action import Action
+from pywing.ui.async_bridge import schedule_awaitable
 
 logger = logging.getLogger("pywing.host.native_events")
 
@@ -358,7 +359,7 @@ class HostEventBridge:
             if isinstance(action, Action):
                 action.trigger(window_ref=window_ref)
             elif callable(action):
-                action()
+                schedule_awaitable(action())
             elif action == "show":
                 self.controller.show(window=window_ref)
             elif action == "hide":

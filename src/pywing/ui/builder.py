@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from pywing.ui import protocol as p
+from pywing.ui.async_bridge import schedule_awaitable
 from pywing.ui.elements import Element
 from pywing.ui.events import KeyEvent, PointerEvent, ScrollEvent, UiEvent
 from pywing.ui.native import FEEDBACK_NEEDS_FRAME
@@ -574,7 +575,10 @@ class UiBuilder:
         if event.type == p.EventType.CLICK:
             handler = element.handlers.get("click")
             if handler is not None:
-                return bool(handler())
+                result = handler()
+                if schedule_awaitable(result):
+                    return True
+                return bool(result)
             return False
         if event.type == p.EventType.CHANGE:
             is_slider = getattr(element, "kind", None) == p.NodeKind.SLIDER
@@ -594,15 +598,15 @@ class UiBuilder:
                     value_signal.set(value)
             handler = element.handlers.get("change")
             if handler is not None:
-                handler(value)
+                schedule_awaitable(handler(value))
         elif event.type == p.EventType.SUBMIT:
             handler = element.handlers.get("submit")
             if handler is not None:
-                handler()
+                schedule_awaitable(handler())
         elif event.type == p.EventType.FOCUS_CHANGED:
             handler = element.handlers.get("focus" if event.detail else "blur")
             if handler is not None:
-                handler()
+                schedule_awaitable(handler())
         elif event.type == p.EventType.KEY:
             raw = int(event.value or 0)
             key_event = KeyEvent(
@@ -625,7 +629,10 @@ class UiBuilder:
                 return True
             handler = element.handlers.get("key")
             if handler is not None:
-                return bool(handler(key_event))
+                result = handler(key_event)
+                if schedule_awaitable(result):
+                    return False
+                return bool(result)
         elif event.type == p.EventType.POINTER:
             handler = element.handlers.get("pointer")
             if handler is not None:
@@ -636,7 +643,10 @@ class UiBuilder:
                 y = float(getattr(pos, "y", 0.0))
                 button = (raw >> 8) & 0xFF
                 modifiers = (raw >> 16) & 0xFFFF
-                return bool(handler(PointerEvent(x, y, button, modifiers, phase)))
+                result = handler(PointerEvent(x, y, button, modifiers, phase))
+                if schedule_awaitable(result):
+                    return False
+                return bool(result)
         elif event.type == p.EventType.SCROLL:
             raw = event.value
             x = float(getattr(raw, "x", 0.0))
@@ -649,7 +659,7 @@ class UiBuilder:
                 scroll_y_signal.set(y)
             handler = element.handlers.get("scroll")
             if handler is not None:
-                handler(ScrollEvent(x, y))
+                schedule_awaitable(handler(ScrollEvent(x, y)))
         return False
 
     def close(self) -> None:

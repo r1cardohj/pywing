@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import concurrent.futures
 import logging
 import math
 import os
 import sys
-from collections.abc import Sequence
+import threading
+from collections.abc import Callable, Coroutine, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -80,6 +82,8 @@ class App:
             if not (hasattr(item, "trigger") and hasattr(item, "shortcut")):
                 raise TypeError("App.actions entries must be Action or Shortcut objects")
         self.actions = action_list
+        self._native_session: Any = None
+        self._native_session_lock = threading.RLock()
         self.options = WindowOptions(
             title=resolved_title,
             width=resolved_width,
@@ -141,6 +145,78 @@ class App:
             ):
                 self.plugins.add(AutomationPlugin())
         _trace("app-init-complete")
+
+    def _attach_native_session(self, session: Any) -> None:
+        with self._native_session_lock:
+            self._native_session = session
+
+    def _detach_native_session(self, session: Any) -> None:
+        with self._native_session_lock:
+            if self._native_session is session:
+                self._native_session = None
+
+    def _active_native_session(self) -> Any:
+        with self._native_session_lock:
+            session = self._native_session
+        if session is None:
+            return None
+        stopping = getattr(session, "_stopping", None)
+        if stopping is not None and stopping.is_set():
+            return None
+        return session
+
+    def post(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
+        """Run ``fn(*args, **kwargs)`` on the native UI worker loop without blocking.
+
+        Headless apps (no active native session) run ``fn`` inline on the calling
+        thread and propagate exceptions. When queued on a running native loop,
+        callback exceptions are logged rather than raised into the loop.
+        """
+        session = self._active_native_session()
+        if session is not None:
+            session.post_async(lambda: fn(*args, **kwargs))
+            return
+        fn(*args, **kwargs)
+
+    def invoke(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        """Run ``fn`` on the native UI worker loop and block until its result.
+
+        Inline execution is used when called on the worker thread itself or when
+        no native session is active. Remote exceptions propagate to the caller.
+        """
+        session = self._active_native_session()
+        if session is not None:
+            return session.post(lambda: fn(*args, **kwargs))
+        return fn(*args, **kwargs)
+
+    def run_async(
+        self,
+        coro: Coroutine[Any, Any, Any] | Callable[[], Coroutine[Any, Any, Any]],
+        *,
+        on_error: Callable[[BaseException], None] | None = None,
+    ) -> concurrent.futures.Future[Any]:
+        """Schedule a coroutine (or zero-arg coroutine factory) on shared asyncio.
+
+        Returns a ``concurrent.futures.Future`` supporting ``.result(timeout=...)``
+        for blocking callers. Exceptions are logged unless retrieved via result.
+        """
+        from pywing.ui.async_bridge import run_coroutine
+
+        return run_coroutine(coro, on_error=on_error)
+
+    def call_later(
+        self,
+        delay: float,
+        callback: Callable[[], Any],
+        *,
+        repeat: bool = False,
+    ) -> Any:
+        """Create and start a ``pywing.ui.Timer`` firing on this App's UI thread."""
+        from pywing.ui.timer import Timer
+
+        timer = Timer(delay, callback, repeat=repeat, post=self.post)
+        timer.start()
+        return timer
 
     def prepare(self) -> None:
         """Lifecycle hook run before host startup; native apps need no setup."""
