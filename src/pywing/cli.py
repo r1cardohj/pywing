@@ -8,6 +8,7 @@ from typing import Any, Callable, TextIO, cast
 
 import click
 
+from pywing import __version__
 from pywing.project import DEFAULT_TOML, load_project
 
 TEMPLATES = Path(__file__).resolve().parent / "templates" / "app"
@@ -160,7 +161,7 @@ def _echo_scaffold_next_steps(target: Path, *, cd_into: str | None = None) -> No
 
 
 @click.group()
-@click.version_option(package_name="pywing")
+@click.version_option(version=__version__)
 def main() -> None:
     """pywing — native desktop apps in pure Python."""
 
