@@ -3,7 +3,7 @@
 A plugin repository contains two artifacts:
 
 - a Python backend package (entry point group ``pywing.plugins``)
-- an optional ``js/`` TypeScript frontend package depending on ``@pywing/api``
+- a plain Python ``Plugin`` subclass with public methods called from app code
 """
 
 from __future__ import annotations
@@ -39,112 +39,29 @@ def normalize_package_input(raw: str) -> tuple[str, str, str]:
     return plugin_name, dist_name, module_name
 
 
-def _readme(
-    *, plugin_name: str, dist_name: str, module_name: str
-) -> str:
+def _readme(plugin_name: str, dist_name: str, module_name: str) -> str:
     return f"""# {dist_name}
 
-A distributable [pywing](https://github.com/r1cardohj/pywing) plugin package
-exposing the `{plugin_name}` plugin.
+Pure Python plugin package for pywing.
 
-Plugin development guide:
-https://github.com/r1cardohj/pywing/blob/master/docs/api.md
-
-## Layout
-
-```text
-pyproject.toml                  # Python backend package
-src/{module_name}/
-  __init__.py
-js/                             # optional npm frontend package
-  package.json
-  tsconfig.json
-  src/index.ts
-```
-
-## Backend
-
-Install the package in editable mode into the Python environment used by your
-pywing app:
+## Install and register
 
 ```powershell
 uv pip install -e .
-# or: python -m pip install -e .
 ```
 
-Register it in the app's `pywing.toml` by name (or with options):
+In `pywing.toml`:
 
 ```toml
 [plugins]
 {plugin_name} = true
 ```
 
-```toml
-[plugins.{plugin_name}]
-example_option = "value"
-```
+## Use from Python
 
-pywing resolves the installed package through the `pywing.plugins` entry point
-declared in `pyproject.toml` (with `{module_name}:create` as the convention
-fallback in frozen builds). `pyw build` automatically collects `{module_name}`
-into the fastbuild bundle.
-
-The `pywing>=0.1.0,<0.2` dependency in `pyproject.toml` is also the plugin's
-compatibility declaration. Development, `pyw plugin list`, and fastbuild enforce
-it when package metadata is available. A missing declaration means compatibility
-is unverified, not that the plugin is incompatible.
-
-## Frontend package
-
-`js/` is a standard TypeScript npm package that calls the plugin through
-`@pywing/api`:
-
-```powershell
-cd js
-npm install
-npm run build
-```
-
-The generated package name is `{dist_name}`; rename it (for example to your own
-npm scope) before publishing if needed. In a pywing app:
-
-```powershell
-npm install {dist_name}
-```
-
-```ts
-import {{ ping }} from "{dist_name}";
-
-await ping("hi");
-```
-
-The app also needs `@pywing/api` (new `pyw new` apps already depend on it).
-
-## Build and publish
-
-Python package:
-
-```powershell
-uv build
-uv publish
-```
-
-Or with twine:
-
-```powershell
-python -m build
-twine upload dist/*
-```
-
-Frontend package:
-
-```powershell
-cd js
-npm publish --access public
-```
-
-Keep the `pywing.plugins` entry point in `pyproject.toml`; it declares the
-plugin name and backend factory for pywing tooling.
+Import the plugin class from `{module_name}` and pass an instance to
+`App(plugins=[...])` (or load it via `[plugins]` config), then call its Python
+methods directly on the plugin instance, e.g. `plugin.ping("hi")`.
 """
 
 
@@ -183,94 +100,24 @@ packages = ["src/{module_name}"]
 
 from __future__ import annotations
 
-from typing import Any
-
 from pywing.plugins.base import Plugin, PluginContext
 
 
 class {class_name}(Plugin):
     name = "{plugin_name}"
 
-    def commands(self) -> dict[str, Any]:
-        return {{"ping": self.ping}}
-
     def on_startup(self, ctx: PluginContext) -> bool | None:
         super().on_startup(ctx)
         return True
 
     def ping(self, value: str = "") -> str:
-        """Example command; call from JS via plugin:{plugin_name}|ping."""
+        """Example method; call directly from Python app code."""
         return f"pong:{{value}}" if value else "pong"
 
 
 def create() -> Plugin:
     """Factory registered by the pywing.plugins entry point."""
     return {class_name}()
-'''
-
-    js_package_json = f"""\
-{{
-  "name": "{dist_name}",
-  "version": "0.1.0",
-  "description": "Frontend bindings for the {plugin_name} pywing plugin.",
-  "license": "MIT",
-  "type": "module",
-  "sideEffects": false,
-  "main": "./dist/index.js",
-  "module": "./dist/index.js",
-  "types": "./dist/index.d.ts",
-  "exports": {{
-    ".": {{
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    }}
-  }},
-  "files": [
-    "dist"
-  ],
-  "scripts": {{
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "prepack": "npm run build"
-  }},
-  "peerDependencies": {{
-    "@pywing/api": ">=0.1.0"
-  }},
-  "devDependencies": {{
-    "@pywing/api": "0.1.1",
-    "typescript": "^5.7.2"
-  }}
-}}
-"""
-
-    js_tsconfig = """\
-{
-  "compilerOptions": {
-    "target": "ES2020",
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "lib": ["ES2020", "DOM"],
-    "strict": true,
-    "declaration": true,
-    "outDir": "dist",
-    "rootDir": "src",
-    "isolatedModules": true,
-    "skipLibCheck": true
-  },
-  "include": ["src/**/*.ts"]
-}
-"""
-
-    frontend_index_ts = f'''// Frontend bindings for the "{plugin_name}" pywing plugin.
-import {{ invoke }} from "@pywing/api";
-
-/**
- * Example command exposed by the {plugin_name} plugin.
- * Equivalent to window.pywing.plugin("{plugin_name}").ping({{ value }}).
- */
-export function ping(value: string = ""): Promise<string> {{
-  return invoke<string>("plugin:{plugin_name}|ping", {{ value }});
-}}
 '''
 
     return {
@@ -291,9 +138,6 @@ export function ping(value: string = ""): Promise<string> {{
         ),
         "pyproject.toml": pyproject,
         f"src/{module_name}/__init__.py": init_py,
-        "js/package.json": js_package_json,
-        "js/tsconfig.json": js_tsconfig,
-        "js/src/index.ts": frontend_index_ts,
     }
 
 

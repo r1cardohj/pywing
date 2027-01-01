@@ -6,11 +6,8 @@ import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from pywing.commands import CommandRegistry, get_global_registry
 from pywing.menu import Menu
-from pywing.menu_api import install_menu_commands
 from pywing.plugins.base import Plugin, PluginManager
 from pywing.security import SecurityPolicy
 from pywing.splash import SplashOptions
@@ -18,10 +15,6 @@ from pywing.startup_trace import trace as _trace
 from pywing.tray import TrayOptions
 from pywing.ui.view import NativeView
 from pywing.window import WindowOptions, parse_hex_color
-from pywing.window_api import install_window_commands
-
-if TYPE_CHECKING:
-    from pywing.ipc import IpcRouter
 
 logger = logging.getLogger("pywing")
 
@@ -38,7 +31,6 @@ class App:
         content: NativeView | None = None,
         debug: bool = False,
         base_dir: str | Path | None = None,
-        registry: CommandRegistry | None = None,
         close_to_tray: bool = False,
         tray: TrayOptions | bool | None = None,
         menu: Menu | None = None,
@@ -105,9 +97,6 @@ class App:
             ),
             content=content,
         )
-        self.registry = registry or get_global_registry()
-        self._router: IpcRouter | None = None
-        self._debug = debug
         if tray is True:
             self.tray: TrayOptions | None = TrayOptions(tooltip=resolved_title)
         elif tray is False:
@@ -158,37 +147,18 @@ class App:
                 self.plugins.add(AutomationPlugin())
         _trace("app-init-complete")
 
-    @property
-    def router(self) -> IpcRouter:
-        if self._router is None:
-            from pywing.ipc import IpcRouter
-
-            self._router = IpcRouter(self.registry, debug=self._debug)
-        return self._router
+    def prepare(self) -> None:
+        """Lifecycle hook run before host startup; native apps need no setup."""
 
     def register_plugin(self, plugin: Plugin) -> None:
-        """Add a plugin before ``run()`` (commands are namespaced per plugin)."""
+        """Add a plugin before ``run()`` starts the application."""
         self.plugins.add(plugin)
-
-    def middleware(self, fn=None):
-        """Register a command middleware on this app's registry."""
-        return self.registry.middleware(fn)
-
-    def use(self, mw) -> None:
-        self.registry.use(mw)
-
-    def prepare(self) -> None:
-        """Register built-in and plugin commands (shared by real and mock hosts)."""
-        install_window_commands(self.registry)
-        install_menu_commands(self.registry)
-        self.plugins.install_commands(self.registry)
 
     def run(self, *, host_factory=None) -> None:
         """Create the platform host and block until the app exits.
 
-        ``host_factory`` is an optional ``(App) -> Host`` override used by
-        headless tests (see :class:`pywing.testing.MockRuntime`); the default
-        selects the OS backend via :func:`pywing.platforms.create_host`.
+        ``host_factory`` is an optional ``(App) -> Host`` override; the default
+        selects the OS native host.
         """
         _trace("app-run-begin")
         if host_factory is None and sys.platform in {"win32", "darwin"}:

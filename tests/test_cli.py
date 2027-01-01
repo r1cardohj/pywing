@@ -212,9 +212,10 @@ def test_dev_uses_native_cpp_host_on_macos_and_windows(
 
     monkeypatch.setattr("sys.platform", platform_name)
     monkeypatch.setattr(host_launcher, "run_native_dev", fake_run_native_dev)
-    result = CliRunner().invoke(main, ["dev", "--path", str(project_dir), "--no-types"])
+    result = CliRunner().invoke(main, ["dev", "--path", str(project_dir)])
     assert result.exit_code == 0, result.output
     assert calls == [{"root": project_dir.resolve(), "reload": True}]
+    assert "UI          native Python UI (NativeView)" in result.output
 
 
 def _demo_project(tmp_path: Path) -> Path:
@@ -255,7 +256,7 @@ def _stub_build_fast(monkeypatch, *, platform: str = "darwin"):
 
 def test_build_defaults_to_fastbuild(monkeypatch, tmp_path: Path) -> None:
     app_dir = _demo_project(tmp_path)
-    calls = _stub_build_fast(monkeypatch, platform="linux")
+    calls = _stub_build_fast(monkeypatch, platform="darwin")
     result = CliRunner().invoke(
         main, ["build", "--path", str(app_dir), "--skip-frontend"]
     )
@@ -285,7 +286,7 @@ def test_configured_macos_bundle_rejected_off_macos(
 ) -> None:
     app_dir = _demo_project(tmp_path)
     _append_build_options(app_dir, 'bundle = "app"\n')
-    _stub_build_fast(monkeypatch, platform="linux")
+    _stub_build_fast(monkeypatch, platform="win32")
     result = CliRunner().invoke(
         main, ["build", "--path", str(app_dir), "--skip-frontend"]
     )
@@ -293,12 +294,12 @@ def test_configured_macos_bundle_rejected_off_macos(
     assert '[build].bundle = "app" is only supported on macOS' in result.output
 
 
-@pytest.mark.parametrize("bundle_format", ["app", "dmg", "zip"])
+@pytest.mark.parametrize("bundle_format", ["app", "dmg"])
 def test_bundle_rejected_off_macos(
     monkeypatch, tmp_path: Path, bundle_format: str
 ) -> None:
     app_dir = _demo_project(tmp_path)
-    _stub_build_fast(monkeypatch, platform="linux")
+    _stub_build_fast(monkeypatch, platform="win32")
     result = CliRunner().invoke(
         main,
         [
@@ -312,6 +313,19 @@ def test_bundle_rejected_off_macos(
     )
     assert result.exit_code != 0
     assert f"--bundle {bundle_format}" in result.output
+    assert "is only supported on macOS" in result.output
+
+
+def test_installer_bundle_rejected_off_windows(monkeypatch, tmp_path: Path) -> None:
+    app_dir = _demo_project(tmp_path)
+    _stub_build_fast(monkeypatch, platform="darwin")
+    result = CliRunner().invoke(
+        main,
+        ["build", "--path", str(app_dir), "--skip-frontend", "--bundle", "installer"],
+    )
+    assert result.exit_code != 0
+    assert "--bundle installer" in result.output
+    assert "is only supported on Windows" in result.output
 
 
 def test_removed_nuitka_flags(tmp_path: Path) -> None:
@@ -331,7 +345,7 @@ def test_build_skips_frontend_command_when_not_configured(
     toml_path = app_dir / "pywing.toml"
     text = toml_path.read_text(encoding="utf-8")
     toml_path.write_text(text, encoding="utf-8")
-    calls = _stub_build_fast(monkeypatch, platform="linux")
+    calls = _stub_build_fast(monkeypatch, platform="darwin")
     result = CliRunner().invoke(main, ["build", "--path", str(app_dir)])
     assert result.exit_code == 0, result.output
     assert "skipping frontend build" in result.output
@@ -406,6 +420,16 @@ def test_plugin_list_project_status(tmp_path: Path) -> None:
     assert "factory=my_app.plugins:create" in text.output
 
 
+def _load_module_from_path(name: str, path: Path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_plugin_new_scaffolds_and_registers(tmp_path: Path) -> None:
     app_dir = _demo_project(tmp_path)
     runner = CliRunner()
@@ -413,10 +437,11 @@ def test_plugin_new_scaffolds_and_registers(tmp_path: Path) -> None:
         main, ["plugin", "new", "my-tool", "--path", str(app_dir)]
     )
     assert result.exit_code == 0, result.output
-    module_path = app_dir / "src-pywing" / "plugins" / "my_tool.py"
+    plugins_dir = app_dir / "src-pywing" / "plugins"
+    module_path = plugins_dir / "my_tool.py"
     assert module_path.is_file()
-    assert (app_dir / "src-pywing" / "plugins" / "__init__.py").is_file()
-    plugins_readme = app_dir / "src-pywing" / "plugins" / "README.md"
+    assert (plugins_dir / "__init__.py").is_file()
+    plugins_readme = plugins_dir / "README.md"
     assert plugins_readme.is_file()
     readme_text = plugins_readme.read_text(encoding="utf-8")
     assert "docs/api.md" in readme_text
@@ -424,18 +449,28 @@ def test_plugin_new_scaffolds_and_registers(tmp_path: Path) -> None:
     text = module_path.read_text(encoding="utf-8")
     assert 'name = "my_tool"' in text
     assert "def create() -> Plugin" in text
+    assert "def ping(" in text
+    assert "def commands(" not in text
     assert "docs/api.md" in text
-    js_path = app_dir / "src" / "plugins" / "my_tool.js"
-    assert js_path.is_file()
-    js_text = js_path.read_text(encoding="utf-8")
-    assert 'plugin:my_tool|ping' in js_text
-    assert "export async function ping" in js_text
-    assert "docs/api.md" in js_text
 
+    # Python-only: no JS/TS frontend wrapper or plugins frontend directory.
+    assert not (app_dir / "src" / "plugins").exists()
+    assert list(app_dir.rglob("*.js")) == []
+    assert list(app_dir.rglob("*.ts")) == []
+
+    data = tomllib.loads((app_dir / "pywing.toml").read_text(encoding="utf-8"))
+    assert data["plugins"]["my_tool"] == {"factory": "plugins.my_tool:create"}
     project = load_project(app_dir)
     assert project.plugins == {
         "my_tool": {"factory": "plugins.my_tool:create"}
     }
+
+    module = _load_module_from_path("plugins.my_tool", module_path)
+    instance = module.create()
+    assert instance.name == "my_tool"
+    assert instance.ping("hi") == "pong:hi"
+    assert instance.ping() == "pong"
+
     listed = runner.invoke(
         main, ["plugin", "list", "--path", str(app_dir), "--json"]
     )
@@ -444,7 +479,6 @@ def test_plugin_new_scaffolds_and_registers(tmp_path: Path) -> None:
     assert rows["my_tool"]["kind"] == "custom"
     assert rows["my_tool"]["factory"] == "plugins.my_tool:create"
 
-    # Duplicate names / built-in names are rejected.
     dup = runner.invoke(main, ["plugin", "new", "my-tool", "--path", str(app_dir)])
     assert dup.exit_code != 0
     builtin = runner.invoke(main, ["plugin", "new", "dialogs", "--path", str(app_dir)])
@@ -454,42 +488,15 @@ def test_plugin_new_scaffolds_and_registers(tmp_path: Path) -> None:
     assert bad.exit_code != 0
 
 
-def test_plugin_new_typescript_wrapper(tmp_path: Path) -> None:
-    app_dir = _demo_project(tmp_path)
-    (app_dir / "tsconfig.json").write_text("{}", encoding="utf-8")
-    runner = CliRunner()
-    result = runner.invoke(
-        main, ["plugin", "new", "my-tool", "--path", str(app_dir)]
-    )
-    assert result.exit_code == 0, result.output
-    ts_path = app_dir / "src" / "plugins" / "my_tool.ts"
-    assert ts_path.is_file()
-    assert not (app_dir / "src" / "plugins" / "my_tool.js").exists()
-    text = ts_path.read_text(encoding="utf-8")
-    assert "pywing.d.ts" not in text
-    assert 'from "@pywing/api"' in text
-    assert "Promise<string>" in text
-    assert 'invoke<string>("plugin:my_tool|ping"' in text
-    assert "docs/api.md" in text
-    assert not (app_dir / "src" / "pywing.d.ts").exists()
-
-    # --js overrides the tsconfig auto-detection.
-    js_result = runner.invoke(
-        main, ["plugin", "new", "js-tool", "--path", str(app_dir), "--js"]
-    )
-    assert js_result.exit_code == 0, js_result.output
-    assert (app_dir / "src" / "plugins" / "js_tool.js").is_file()
-    assert not (app_dir / "src" / "plugins" / "js_tool.ts").exists()
-
-    # --ts works even without tsconfig.json (e.g. a Vue/React TS project).
-    other = _demo_project(tmp_path / "other")
-    forced = runner.invoke(
-        main, ["plugin", "new", "typed", "--path", str(other), "--ts"]
-    )
-    assert forced.exit_code == 0, forced.output
-    typed = (other / "src" / "plugins" / "typed.ts").read_text(encoding="utf-8")
-    assert 'from "@pywing/api"' in typed
-    assert not (other / "src" / "pywing.d.ts").exists()
+def test_plugin_new_rejects_ts_and_js_flags(tmp_path: Path) -> None:
+    for flag in ("--ts", "--js"):
+        other = _demo_project(tmp_path / flag.lstrip("-"))
+        res = CliRunner().invoke(
+            main, ["plugin", "new", "typed", "--path", str(other), flag]
+        )
+        assert res.exit_code != 0
+        assert "No such option" in res.output
+        assert not (other / "src-pywing" / "plugins" / "typed.py").exists()
 
 
 def test_plugin_new_keeps_existing_plugins_readme(tmp_path: Path) -> None:
@@ -514,18 +521,16 @@ def test_plugin_new_package_scaffolds_distributable(tmp_path: Path) -> None:
 
     package = tmp_path / "pywing-plugin-my-tool"
     assert package.is_dir()
-    assert (package / "README.md").is_file()
-    assert (package / ".gitignore").is_file()
-    assert (package / "pyproject.toml").is_file()
-    module = package / "src" / "pywing_plugin_my_tool"
-    init_py = module / "__init__.py"
-    assert init_py.is_file()
-    assert not (module / "frontend").exists()
-    js_package = package / "js"
-    assert (js_package / "package.json").is_file()
-    assert (js_package / "tsconfig.json").is_file()
-    frontend_ts = js_package / "src" / "index.ts"
-    assert frontend_ts.is_file()
+    assert not (package / "js").exists()
+    created = sorted(
+        path.relative_to(package).as_posix() for path in package.rglob("*") if path.is_file()
+    )
+    assert created == [
+        ".gitignore",
+        "README.md",
+        "pyproject.toml",
+        "src/pywing_plugin_my_tool/__init__.py",
+    ]
 
     metadata = tomllib.loads((package / "pyproject.toml").read_text(encoding="utf-8"))
     assert metadata["project"]["name"] == "pywing-plugin-my-tool"
@@ -535,36 +540,28 @@ def test_plugin_new_package_scaffolds_distributable(tmp_path: Path) -> None:
     }
     assert metadata["build-system"]["build-backend"] == "hatchling.build"
 
+    init_py = package / "src" / "pywing_plugin_my_tool" / "__init__.py"
     init_text = init_py.read_text(encoding="utf-8")
     assert 'name = "my_tool"' in init_text
     assert "class MyToolPlugin(Plugin):" in init_text
     assert "def create() -> Plugin:" in init_text
+    assert "def commands(" not in init_text
 
-    js_meta = json.loads((js_package / "package.json").read_text(encoding="utf-8"))
-    assert js_meta["name"] == "pywing-plugin-my-tool"
-    assert js_meta["types"] == "./dist/index.d.ts"
-    assert js_meta["peerDependencies"]["@pywing/api"] == ">=0.1.0"
-    assert js_meta["devDependencies"]["typescript"]
-    assert js_meta["scripts"]["build"] == "tsc -p tsconfig.json"
-
-    frontend_text = frontend_ts.read_text(encoding="utf-8")
-    assert 'from "@pywing/api"' in frontend_text
-    assert "plugin:my_tool|ping" in frontend_text
-    assert "export function ping" in frontend_text
-    assert "Promise<string>" in frontend_text
+    module = _load_module_from_path("pywing_plugin_my_tool_test_pkg", init_py)
+    plugin = module.create()
+    assert plugin.ping("hi") == "pong:hi"
+    assert plugin.ping() == "pong"
 
     readme = (package / "README.md").read_text(encoding="utf-8")
     assert "pip install -e ." in readme
     assert "my_tool = true" in readme
-    assert "npm install pywing-plugin-my-tool" in readme
-    assert "npm publish" in readme
-    assert "@pywing/api" in readme
+    assert "npm install pywing-plugin" not in readme
 
     assert "Created plugin package pywing-plugin-my-tool" in result.output
     assert "uv pip install -e ." in result.output
-    assert "cd js && npm install && npm run build" in result.output
-    assert "[plugins]" in result.output
     assert "my_tool = true" in result.output
+    assert "npm install" not in result.output
+    assert "cd js" not in result.output
 
 
 def test_plugin_new_package_name_normalization(tmp_path: Path) -> None:
@@ -582,11 +579,14 @@ def test_plugin_new_package_name_normalization(tmp_path: Path) -> None:
     )
     assert result.exit_code == 0, result.output
     package = tmp_path / "pywing-plugin-my-tool"
-    frontend = package / "js" / "src" / "index.ts"
-    assert frontend.is_file()
-    text = frontend.read_text(encoding="utf-8")
-    assert 'from "@pywing/api"' in text
-    assert "plugin:my_tool|ping" in text
+    init_py = package / "src" / "pywing_plugin_my_tool" / "__init__.py"
+    assert init_py.is_file()
+    assert not (package / "js").exists()
+    text = init_py.read_text(encoding="utf-8")
+    assert 'name = "my_tool"' in text
+    assert "pywing.plugins" in (package / "pyproject.toml").read_text(encoding="utf-8")
+    module = _load_module_from_path("pywing_plugin_my_tool_norm_test", init_py)
+    assert module.create().ping("ok") == "pong:ok"
 
 
 def test_plugin_new_package_rejects_conflicts(tmp_path: Path) -> None:
@@ -659,7 +659,7 @@ def test_package_plugin_config_resolves_for_list_and_build(
     assert rows["external"]["factory"] is None
     assert rows["external"]["module"] == "pywing_plugin_external"
 
-    calls = _stub_build_fast(monkeypatch, platform="linux")
+    calls = _stub_build_fast(monkeypatch, platform="darwin")
     result = CliRunner().invoke(
         main, ["build", "--path", str(app_dir), "--skip-frontend"]
     )
@@ -668,12 +668,30 @@ def test_package_plugin_config_resolves_for_list_and_build(
     assert calls[0]["project"].plugins.get("external") is True
 
 
-def test_linux_bundle_app_rejected(monkeypatch, tmp_path: Path) -> None:
+def test_linux_dev_and_build_rejected(monkeypatch, tmp_path: Path) -> None:
     app_dir = _demo_project(tmp_path)
     _stub_build_fast(monkeypatch, platform="linux")
-    result = CliRunner().invoke(
-        main,
+    for args in (
+        ["dev", "--path", str(app_dir)],
+        ["build", "--path", str(app_dir), "--skip-frontend"],
         ["build", "--path", str(app_dir), "--skip-frontend", "--bundle", "app"],
-    )
-    assert result.exit_code != 0
-    assert "--bundle app" in result.output
+    ):
+        result = CliRunner().invoke(main, args)
+        assert result.exit_code != 0
+        assert (
+            "pywing native UI currently supports Windows and macOS (Linux is unsupported)"
+            in result.output
+        )
+
+
+def test_removed_types_cli_surface(tmp_path: Path) -> None:
+    app_dir = _demo_project(tmp_path)
+    types_res = CliRunner().invoke(main, ["types"])
+    assert types_res.exit_code != 0
+    assert "No such command" in types_res.output
+    for cmd in ("dev", "build"):
+        flag_res = CliRunner().invoke(
+            main, [cmd, "--path", str(app_dir), "--no-types"]
+        )
+        assert flag_res.exit_code != 0
+        assert "No such option" in flag_res.output

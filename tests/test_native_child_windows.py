@@ -170,95 +170,6 @@ def test_controller_set_icon_loads_and_sends(monkeypatch, tmp_path: Path) -> Non
     assert len(sent) == 2
 
 
-WEBVIEW_MAIN_PY = '''
-from __future__ import annotations
-
-from pathlib import Path
-
-from pywing import App, Button, Column, NativeView, Signal, Text, command
-from pywing.window_api import get_window
-
-ROOT = Path(__file__).resolve().parents[1]
-ICON = r"{icon_path}"
-
-
-@command
-def open_native_child(label: str = "native-child", title: str = "Native Child Title", icon: str = "") -> int:
-    count = Signal(0)
-
-    def tree():
-        return Column(
-            Text("Native Child Title"),
-            Text(count.map(lambda v: f"Child Count {{v}}")),
-            Button("Child Add", on_click=lambda: count.update(lambda v: v + 1)),
-            Button("Quit All", on_click=lambda: get_window().quit()),
-            padding=24,
-            gap=14,
-            width="fill",
-            height="fill",
-        )
-
-    return int(get_window().open(
-        label=label or None,
-        title=title,
-        width=560,
-        height=440,
-        icon=icon or ICON or None,
-        content=NativeView(tree),
-    ))
-
-
-@command
-def close_native_window(target: int) -> str:
-    get_window().close(window=int(target), force=True)
-    return "ok"
-
-
-@command
-def native_exec_js(target: int) -> str:
-    try:
-        get_window().execute_js("1+1", window=int(target))
-    except Exception as exc:
-        return type(exc).__name__
-    return "unexpected-ok"
-
-
-app = App(
-    base_dir=ROOT,
-    title="WV Main",
-    width=820,
-    height=600,
-    url="pywing://localhost/",
-    splash=False,
-)
-
-if __name__ == "__main__":
-    app.run()
-'''
-
-
-WEBVIEW_INDEX_HTML = """<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8" /><title>WV Main</title></head>
-<body>
-  <h1>Web Main Ready</h1>
-  <button id="open-native" type="button">Open Native</button>
-  <div id="child-id"></div>
-  <script>
-    window.__lastChild = null;
-    document.getElementById('open-native').addEventListener('click', async () => {
-      const hwnd = await window.pywing.invoke('open_native_child', {
-        label: 'native-child', title: 'Native Child Title'
-      });
-      window.__lastChild = hwnd;
-      document.getElementById('child-id').textContent = String(hwnd);
-    });
-  </script>
-</body>
-</html>
-"""
-
-
 NATIVE_MAIN_PY = '''
 from __future__ import annotations
 
@@ -319,24 +230,6 @@ if __name__ == "__main__":
         splash=False,
     ).run()
 '''
-
-
-def _write_webview_project(root: Path) -> Path:
-    proj = root / "wv-app"
-    (proj / "src-pywing").mkdir(parents=True)
-    (proj / "src").mkdir(parents=True)
-    (proj / "pywing.toml").write_text(
-        '[app]\nname = "wv-native-child"\nentry = "src-pywing/main.py"\n'
-        'title = "WV Main"\nwidth = 820\nheight = 600\nurl = "pywing://localhost/"\n'
-        '[build]\nfrontend_dir = "src"\nfrontend_dist = "src"\n',
-        encoding="utf-8",
-    )
-    (proj / "src-pywing" / "main.py").write_text(
-        WEBVIEW_MAIN_PY.format(icon_path=str(ICON_PATH).replace("\\", "/")),
-        encoding="utf-8",
-    )
-    (proj / "src" / "index.html").write_text(WEBVIEW_INDEX_HTML, encoding="utf-8")
-    return proj
 
 
 def _write_native_project(root: Path) -> Path:

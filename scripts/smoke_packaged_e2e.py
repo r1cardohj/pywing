@@ -136,9 +136,6 @@ from pywing.plugins.base import Plugin
 class E2EPlugin(Plugin):
     name = "e2e"
 
-    def commands(self):
-        return {"ping": self.ping}
-
     def ping(self, value: str = "") -> str:
         if os.environ.get("PYWING_E2E_SIMULATE_FAILURE") == "1":
             return "unexpected-plugin-result"

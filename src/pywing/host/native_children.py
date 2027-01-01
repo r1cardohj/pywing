@@ -19,7 +19,6 @@ from pywing.host.window_ops import (
     _IsWindow,
     _PostMessageW,
 )
-from pywing.ipc import cancel_window_for_app
 from pywing.platforms.capabilities import NotSupportedError
 from pywing.ui.automation import NativeAutomationDriver
 from pywing.ui.native import NativeUiError
@@ -284,12 +283,6 @@ class NativeChildManager:
             from pywing.host.mac_window_ops import unregister_window_handle
 
             unregister_window_handle(hwnd)
-        if self.app is not None:
-            try:
-                cancel_window_for_app(self.app, hwnd)
-            except Exception:  # noqa: BLE001
-                pass
-
     def close_all(self) -> None:
         hwnds = list(dict.fromkeys([*self.backends, *self.child_hosts]))
         for hwnd in hwnds:

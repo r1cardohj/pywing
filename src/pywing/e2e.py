@@ -450,48 +450,6 @@ class E2ESession:
         )
         return str(result.get("value") or "")
 
-    def eval(
-        self, expr: str, *, window: int | str | None = None, timeout: float | None = None
-    ) -> Any:
-        result = self._call(
-            "eval",
-            {"expr": str(expr), "window": _window_arg(window), "settle": False},
-            timeout=timeout,
-        )
-        return result.get("result")
-
-    def wait_until(
-        self,
-        expr: str,
-        *,
-        timeout: float = 10.0,
-        poll: float = 0.2,
-        window: int | str | None = None,
-    ) -> Any:
-        deadline = time.monotonic() + float(timeout)
-        last_value: Any = None
-        while True:
-            remaining = deadline - time.monotonic()
-            attempt_timeout = max(1.0, min(4.0, remaining))
-            try:
-                last_value = self.eval(expr, window=window, timeout=attempt_timeout)
-            except AutomationClientError as exc:
-                # A script can land in a pre-navigation context and get wiped;
-                # treat transport/script timeouts as retryable until deadline.
-                if time.monotonic() >= deadline:
-                    raise E2ETimeoutError(
-                        f"wait_until({expr!r}) timed out after {timeout}s ({exc})"
-                    ) from exc
-                time.sleep(min(float(poll), 0.5))
-                continue
-            if last_value:
-                return last_value
-            if time.monotonic() >= deadline:
-                raise E2ETimeoutError(
-                    f"wait_until({expr!r}) timed out after {timeout}s (last value: {last_value!r})"
-                )
-            time.sleep(min(float(poll), 0.5))
-
     def wait_for(
         self,
         selector: str,

@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Lightweight PR path: JS checks and Ubuntu/Windows pytest. All macOS
+  # Lightweight PR path: lint and Ubuntu/Windows pytest. All macOS
   # validation is consolidated into macos-checks below.
   python-lint:
     runs-on: ubuntu-latest
@@ -43,9 +43,6 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
       - run: uv sync --group dev --python 3.12
       - name: Run headless native UI engine tests
         run: uv run python scripts/test_native_engine.py
@@ -60,7 +57,6 @@ jobs:
           call scripts\build_native.bat || exit /b 1
           call scripts\build_host.bat || exit /b 1
           if not exist native\build\host\pywing_host.exe exit /b 1
-      # bridge.js behavior tests need Node; the rest are pure Python.
       - run: uv run pytest -q
 
   # Detect build inputs once. The fastbuild matrix always reports check results,
@@ -171,7 +167,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Skip fastbuild smoke for unrelated changes
@@ -215,9 +211,6 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
       - run: uv sync --group dev --python 3.12
       - name: Build macOS C++ host and Metal native UI shim
         run: |

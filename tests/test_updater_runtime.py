@@ -438,15 +438,22 @@ def test_open_update_window_creates_focuses_reopens(keypair, monkeypatch):
     ctrl.open.side_effect = [55, 66]
     ctrl.get_info.return_value = {"id": 55}
     install_window_controller(ctrl)
+    fake_native_ctrl = MagicMock()
+    fake_native_ctrl.native_view.return_value = MagicMock()
+    native_cls = MagicMock(return_value=fake_native_ctrl)
+    monkeypatch.setattr("pywing.plugins.updater_native.UpdaterNativeController", native_cls)
+    monkeypatch.setattr("pywing.plugins.updater.UpdaterPlugin._use_native_window", lambda self: True)
     try:
         plugin = _make_plugin(keypair, "https://example.com/feed")
-        monkeypatch.setattr(plugin, "_use_native_window", lambda: False)
         wid = plugin.open_window(auto_check=True)
         assert wid == 55
-        url = ctrl.open.call_args.kwargs["url"]
-        assert url.startswith(UPDATER_WINDOW_URL) and "autocheck=1" in url
-        assert ctrl.open.call_args.kwargs["width"] == 496
-        assert ctrl.open.call_args.kwargs["height"] == 187
+        kwargs = ctrl.open.call_args.kwargs
+        assert kwargs["label"] == "pywing-updater"
+        assert kwargs.get("url") is None
+        assert kwargs["width"] == 496
+        assert kwargs["height"] == 187
+        assert kwargs["content"] is fake_native_ctrl.native_view.return_value
+        fake_native_ctrl.start_boot.assert_called_with(auto_check=True)
 
         # Already open -> focus existing.
         assert plugin.open_window(auto_check=False) == 55

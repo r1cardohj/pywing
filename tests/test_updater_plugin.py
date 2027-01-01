@@ -9,8 +9,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from pywing.app import App
-from pywing.commands import CommandRegistry
 from pywing.plugins.config import (
     BUILTIN_PLUGINS,
     load_configured_plugins,
@@ -25,7 +23,6 @@ from pywing.plugins.updater import (
     updater,
     updater_options_from_config,
 )
-from pywing.testing import MockRuntime
 from pywing.update_manifest import generate_keypair, verify_manifest
 
 
@@ -53,7 +50,7 @@ def test_builtin_updater_registration_and_plugin_config(keypair) -> None:
     loaded = load_configured_plugins(config)
     assert len(loaded) == 1 and isinstance(loaded[0], UpdaterPlugin)
     assert loaded[0].name == "updater"
-    assert set(loaded[0].commands()) == {
+    for method in (
         "info",
         "check",
         "download",
@@ -63,7 +60,8 @@ def test_builtin_updater_registration_and_plugin_config(keypair) -> None:
         "set_automatic_checks",
         "set_automatic_downloads",
         "open_window",
-    }
+    ):
+        assert callable(getattr(loaded[0], method))
 
     assert updater_options_from_config({"updater": False}) is None
     assert updater_options_from_config({"updater": {"enabled": False}}) is None
@@ -125,19 +123,22 @@ def test_updater_plugin_dependency_included_only_when_enabled(keypair, tmp_path:
     assert "packaging" in names
 
 
-def test_updater_plugin_over_ipc_with_mock_runtime(keypair, tmp_path: Path) -> None:
+def test_updater_plugin_info_via_direct_python_call(keypair, tmp_path: Path) -> None:
     plugin = updater(**_options(keypair))
-    app = App(
-        base_dir=tmp_path,
-        registry=CommandRegistry(),
-        plugins=[plugin],
-    )
-    with MockRuntime(app=app) as runtime:
-        info = runtime.invoke("plugin:updater|info", {})
+    plugin.on_startup(SimpleNamespace(base_dir=tmp_path, services=None))
+    info = plugin.info()
     assert info["plugin"] == "updater"
     assert info["version"] == "1.2.3"
     assert info["channel"] == "stable"
     assert info["public_key"] == keypair[1]
+
+
+def test_updater_open_window_unsupported_platform(keypair, tmp_path: Path, monkeypatch) -> None:
+    plugin = updater(**_options(keypair))
+    plugin.on_startup(SimpleNamespace(base_dir=tmp_path, services=None))
+    monkeypatch.setattr(sys, "platform", "linux")
+    with pytest.raises(RuntimeError, match="updater window is only supported on Windows and macOS"):
+        plugin.open_window()
 
 
 def test_updater_version_from_pyproject_or_bundle_info(keypair, tmp_path: Path) -> None:

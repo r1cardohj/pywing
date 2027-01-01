@@ -8,8 +8,7 @@ from pathlib import Path
 import pytest
 
 from pywing import App
-from pywing.commands import CommandRegistry, call_command
-from pywing.events import EMITTER
+from pywing import events as pywing_events
 from pywing.platforms.capabilities import NotSupportedError, PlatformServices
 from pywing.plugins.base import Plugin, PluginContext, PluginManager
 from pywing.plugins.clipboard import clipboard
@@ -26,8 +25,8 @@ class _RecorderPlugin(Plugin):
         self.startup_result = startup
         self.events: list[tuple] = []
 
-    def commands(self):
-        return {f"cmd_{self.name}": lambda value="": f"{self.name}:{value}"}
+    def ping(self, value: str = "") -> str:
+        return f"{self.name}:{value}"
 
     def on_startup(self, ctx: PluginContext):
         self.events.append(("startup", ctx.base_dir))
@@ -45,7 +44,14 @@ def _ctx(tmp_path: Path, services: PlatformServices | None = None) -> PluginCont
     app = App(base_dir=tmp_path)
     return PluginContext(
         app=app,
-        registry=app.registry,
+        base_dir=tmp_path,
+        services=services or PlatformServices(),
+    )
+
+
+def _startup(manager: PluginManager, tmp_path: Path, services: PlatformServices | None = None) -> bool:
+    return manager.startup(
+        app=App(base_dir=tmp_path),
         base_dir=tmp_path,
         services=services or PlatformServices(),
     )
@@ -78,29 +84,33 @@ def test_plugins_package_only_imports_requested_plugins() -> None:
         )
         return set(filter(None, result.stdout.strip().split(",")))
 
-    # Merely using App should pull in no built-in plugin modules.
     assert builtins.isdisjoint(loaded_after("import pywing.app"))
-    # Importing one plugin includes only that plugin (plus the contract base).
     loaded = loaded_after("import pywing.plugins.clipboard")
     assert loaded == {"pywing.plugins.base", "pywing.plugins.clipboard"}
 
-    # Explicit submodule imports from the package namespace still work.
     assert loaded_after("from pywing.plugins.dialogs import dialogs").issuperset(
         {"pywing.plugins.dialogs"}
     )
 
 
-def test_plugin_manager_registers_namespaced_commands() -> None:
-    manager = PluginManager([_RecorderPlugin("alpha"), _RecorderPlugin("beta")])
-    registry = CommandRegistry()
-    manager.install_commands(registry)
-    assert set(registry.names()) == {
-        "plugin:alpha|cmd_alpha",
-        "plugin:beta|cmd_beta",
-        "__pywing_plugins",
-    }
-    assert call_command(registry, "plugin:alpha|cmd_alpha", {"value": "x"}) == "alpha:x"
-    assert call_command(registry, "__pywing_plugins", {}) == ["alpha", "beta"]
+def test_plugin_manager_startup_and_lifecycle(tmp_path: Path) -> None:
+    alpha = _RecorderPlugin("alpha")
+    beta = _RecorderPlugin("beta")
+    manager = PluginManager([alpha, beta])
+    services = PlatformServices()
+    app = App(base_dir=tmp_path)
+
+    assert manager.startup(app=app, base_dir=tmp_path, services=services) is True
+    assert alpha.events == [("startup", tmp_path)]
+    assert beta.events == [("startup", tmp_path)]
+    assert alpha.services is services
+    assert alpha.ping("x") == "alpha:x"
+
+    manager.window_ready(3)
+    assert alpha.events[-1] == ("window_ready", 3)
+    manager.shutdown()
+    manager.shutdown()  # idempotent
+    assert alpha.events[-1] == ("shutdown",)
 
     with pytest.raises(RuntimeError, match="after App.run"):
         manager.add(_RecorderPlugin("gamma"))
@@ -112,14 +122,27 @@ def test_plugin_manager_rejects_bad_or_duplicate_names() -> None:
         manager.add(_RecorderPlugin(""))
     with pytest.raises(ValueError, match="must not contain"):
         manager.add(_RecorderPlugin("bad|name"))
+    with pytest.raises(ValueError, match="must not contain"):
+        manager.add(_RecorderPlugin("bad:name"))
     manager.add(_RecorderPlugin("dup"))
     with pytest.raises(ValueError, match="already registered"):
         manager.add(_RecorderPlugin("dup"))
 
-    registry = CommandRegistry()
-    registry.register("plugin:alpha|cmd_alpha", lambda: None)
-    with pytest.raises(ValueError, match="already registered"):
-        PluginManager([_RecorderPlugin("alpha")]).install_commands(registry)
+
+def test_plugin_context_fields_and_base_contract(tmp_path: Path) -> None:
+    app = App(base_dir=tmp_path)
+    services = PlatformServices()
+    ctx = PluginContext(app=app, base_dir=tmp_path, services=services)
+    assert ctx.app is app
+    assert ctx.base_dir == tmp_path
+    assert ctx.services is services
+
+    plugin = _RecorderPlugin("ctx")
+    with pytest.raises(RuntimeError, match="not started"):
+        _ = plugin.services
+    assert plugin.on_startup(ctx) is True
+    assert plugin.services is services
+    assert not hasattr(PluginManager, "install_commands")
 
 
 def test_load_configured_plugins_builtins_and_options() -> None:
@@ -145,7 +168,6 @@ def test_load_configured_plugins_builtins_and_options() -> None:
         "pywing.plugins.clipboard",
         "pywing.plugins.single_instance",
     ]
-    # enabled = false disables a plugin just like false.
     assert load_configured_plugins({"dialogs": {"enabled": False}}) == []
 
 
@@ -228,7 +250,6 @@ def test_load_configured_plugins_resolves_installed_package_entry_point(
     assert row["options"] == {"label": "hi"}
     assert row["factory"] is None
 
-    # Disabled plugin packages are not resolved or imported.
     assert load_configured_plugins({"external": False}) == []
     assert plugin_import_targets({"external": False}) == []
 
@@ -443,7 +464,6 @@ def test_app_loads_plugins_from_config(tmp_path: Path) -> None:
     app = App(base_dir=tmp_path, title="Explicit", width=400, height=300)
     assert [plugin.name for plugin in app.plugins.plugins] == ["clipboard"]
 
-    # Explicit plugins are combined with configured ones.
     combined = App(
         base_dir=tmp_path,
         title="Explicit",
@@ -457,22 +477,6 @@ def test_app_loads_plugins_from_config(tmp_path: Path) -> None:
     ]
 
 
-def test_unregistered_plugin_command_has_helpful_error() -> None:
-    from pywing.ipc import IpcRouter
-
-    router = IpcRouter(CommandRegistry())
-    response = router.handle_message(
-        {"id": "1", "cmd": "plugin:dialogs|open_file", "args": {}}
-    )
-    assert response["ok"] is False
-    assert response["error"] == 'plugin "dialogs" is not installed'
-
-    # Unrelated unknown commands keep the generic message.
-    other = router.handle_message({"id": "2", "cmd": "nope", "args": {}})
-    assert other["ok"] is False
-    assert "unknown command: nope" in other["error"]
-
-
 def test_plugin_startup_abort_and_shutdown_order(tmp_path: Path) -> None:
     first = _RecorderPlugin("first")
     aborting = _RecorderPlugin("second", startup=False)
@@ -481,9 +485,9 @@ def test_plugin_startup_abort_and_shutdown_order(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path)
 
     assert manager.startup(
-        app=ctx.app, registry=ctx.registry, base_dir=ctx.base_dir, services=ctx.services
+        app=ctx.app, base_dir=ctx.base_dir, services=ctx.services
     ) is False
-    assert third.events == []  # not started after abort
+    assert third.events == []
     manager.shutdown()
     manager.shutdown()  # idempotent
     assert [event[0] for event in first.events] == ["startup", "shutdown"]
@@ -505,7 +509,7 @@ def test_window_ready_and_shutdown_errors_are_isolated(tmp_path: Path) -> None:
     manager = PluginManager([Bad(), good])
     ctx = _ctx(tmp_path)
     manager.startup(
-        app=ctx.app, registry=ctx.registry, base_dir=ctx.base_dir, services=ctx.services
+        app=ctx.app, base_dir=ctx.base_dir, services=ctx.services
     )
     manager.window_ready(7)
     assert good.events[-1] == ("window_ready", 7)
@@ -517,17 +521,28 @@ def test_app_plugins_registration_and_run(monkeypatch, tmp_path: Path) -> None:
     plugin = _RecorderPlugin("demo")
     app = App(base_dir=tmp_path, plugins=[plugin])
     app.register_plugin(_RecorderPlugin("extra"))
+    ran: list[bool] = []
 
     class FakeHost:
         def __init__(self, app) -> None:
             self.app = app
 
         def run(self) -> None:
-            assert self.app.registry.get("plugin:demo|cmd_demo") is not None
-            assert self.app.registry.get("plugin:extra|cmd_extra") is not None
-            assert self.app.registry.get("window_get_info") is not None
+            assert [p.name for p in self.app.plugins.plugins] == ["demo", "extra"]
+            assert self.app.plugins.startup(
+                app=self.app,
+                base_dir=self.app.base_dir,
+                services=PlatformServices(),
+            )
+            self.app.plugins.window_ready(1)
+            self.app.plugins.shutdown()
+            ran.append(True)
 
+    monkeypatch.setattr("sys.platform", "linux")
     app.run(host_factory=lambda app: FakeHost(app))
+    assert ran == [True]
+    assert plugin.events == [("startup", tmp_path), ("window_ready", 1), ("shutdown",)]
+    assert app._pywing_host_prepared is True
 
 
 # ---------------------------------------------------------------------------
@@ -626,9 +641,7 @@ def test_builtin_plugins_raise_when_unavailable(tmp_path: Path) -> None:
             if plugin.name == "single_instance":
                 plugin.on_startup(ctx)
             else:
-                if hasattr(plugin, "on_startup"):
-                    plugin.on_startup(ctx)
-                # calling before/without service must fail cleanly
+                plugin.on_startup(ctx)
                 if plugin.name == "dialogs":
                     plugin.open_file()
                 elif plugin.name == "clipboard":
@@ -657,14 +670,14 @@ def test_clipboard_and_notification_plugins(tmp_path: Path) -> None:
 def test_single_instance_plugin_forwarding_and_activation(monkeypatch, tmp_path: Path) -> None:
     service = FakeSingleInstance(primary=True)
     calls: list[object] = []
-    events: list[tuple] = []
+    events: list[object] = []
 
     class FakeWindow:
         def show(self) -> None:
             calls.append("show")
 
     monkeypatch.setattr("pywing.window_api.get_window", lambda: FakeWindow())
-    EMITTER.set_transport(lambda target, message: events.append((target, message)))
+    unsub = pywing_events.on("second-instance", events.append)
     try:
         received: list[tuple[list[str], str]] = []
         plugin = single_instance(
@@ -677,14 +690,13 @@ def test_single_instance_plugin_forwarding_and_activation(monkeypatch, tmp_path:
         callback = service.acquired[0][1]
         callback({"args": ["--open", "x"], "cwd": "/work"})
         assert received == [(["--open", "x"], "/work")]
-        assert events[-1][1]["event"] == "second-instance"
-        assert events[-1][1]["payload"] == {"args": ["--open", "x"], "cwd": "/work"}
+        assert events == [{"args": ["--open", "x"], "cwd": "/work"}]
         assert calls == ["show"]
 
         plugin.on_shutdown()
         assert service.released == 1
     finally:
-        EMITTER.set_transport(None)
+        unsub()
         reset_window_controller()
 
 
@@ -694,7 +706,7 @@ def test_single_instance_secondary_aborts_startup(tmp_path: Path) -> None:
     manager = PluginManager([plugin])
     ctx = _ctx(tmp_path, PlatformServices(single_instance=service))
     assert manager.startup(
-        app=ctx.app, registry=ctx.registry, base_dir=ctx.base_dir, services=ctx.services
+        app=ctx.app, base_dir=ctx.base_dir, services=ctx.services
     ) is False
     manager.shutdown()
     assert service.released == 1
@@ -714,8 +726,7 @@ def test_single_instance_derives_app_id(tmp_path: Path) -> None:
     assert plugin.app_id == "My-App"
 
 
-def test_global_shortcut_plugin_registers_commands_and_emits_events(tmp_path: Path):
-    from pywing.events import EMITTER
+def test_global_shortcut_plugin_registers_and_emits_events(tmp_path: Path):
     from pywing.platforms.capabilities import PlatformServices
     from pywing.plugins.global_shortcut import global_shortcut
 
@@ -735,75 +746,44 @@ def test_global_shortcut_plugin_registers_commands_and_emits_events(tmp_path: Pa
     service = FakeShortcutService()
     plugin = global_shortcut(["Ctrl+Shift+Space"])
     manager = PluginManager([plugin])
-    registry = CommandRegistry()
-    manager.install_commands(registry)
     app = App(base_dir=tmp_path)
-    events: list[tuple] = []
-    EMITTER.set_transport(lambda target, message: events.append((target, message)))
+    events: list[object] = []
+    unsub = pywing_events.on("global-shortcut", events.append)
     try:
         assert manager.startup(
             app=app,
-            registry=registry,
             base_dir=tmp_path,
             services=PlatformServices(global_shortcut=service),
         )
-        # Configured shortcuts are registered once a window is ready.
         assert service.registered == {}
         manager.window_ready(1)
         assert set(service.registered) == {"Ctrl+Shift+Space"}
 
-        result = call_command(
-            registry,
-            "plugin:global_shortcut|register",
-            {"accelerator": "Ctrl+Alt+K"},
-        )
+        result = plugin.register("Ctrl+Alt+K")
         assert result["shortcut"] == "Ctrl+Alt+K"
         assert isinstance(result["id"], int)
-        assert call_command(
-            registry,
-            "plugin:global_shortcut|is_registered",
-            {"accelerator": "Ctrl+Alt+K"},
-        ) is True
-        assert call_command(
-            registry,
-            "plugin:global_shortcut|is_registered",
-            {"accelerator": "ctrl+shift+space"},
-        ) is True
+        assert plugin.is_registered("Ctrl+Alt+K") is True
+        assert plugin.is_registered("ctrl+shift+space") is True
 
-        # Triggering the platform callback pushes Pressed/Released events.
         toggle_callback = service.registered["Ctrl+Shift+Space"]
         toggle_callback("Pressed")
         toggle_callback("Released")
-        assert [message["event"] for _, message in events] == [
-            "global-shortcut",
-            "global-shortcut",
-        ]
-        assert [message["payload"]["state"] for _, message in events] == [
-            "Pressed",
-            "Released",
-        ]
-        assert events[0][1]["payload"]["shortcut"] == "Ctrl+Shift+Space"
-        assert isinstance(events[0][1]["payload"]["id"], int)
+        assert [e["state"] for e in events] == ["Pressed", "Released"]
+        assert events[0]["shortcut"] == "Ctrl+Shift+Space"
+        assert isinstance(events[0]["id"], int)
 
         with pytest.raises(ValueError, match="already registered"):
-            call_command(
-                registry,
-                "plugin:global_shortcut|register",
-                {"accelerator": "ctrl+shift+space"},
-            )
+            plugin.register("ctrl+shift+space")
 
-        assert call_command(
-            registry,
-            "plugin:global_shortcut|unregister",
-            {"accelerator": "Ctrl+Alt+K"},
-        ) is True
+        assert plugin.unregister("Ctrl+Alt+K") is True
+        assert plugin.unregister("Ctrl+Alt+K") is False
         assert "Ctrl+Alt+K" not in service.registered
-        call_command(registry, "plugin:global_shortcut|unregister_all", {})
+        plugin.unregister_all()
         assert service.registered == {}
         manager.shutdown()
         assert plugin._service is None
     finally:
-        EMITTER.set_transport(None)
+        unsub()
 
 
 def test_global_shortcut_plugin_requires_platform_service(tmp_path: Path) -> None:
@@ -813,7 +793,6 @@ def test_global_shortcut_plugin_requires_platform_service(tmp_path: Path) -> Non
     plugin = global_shortcut()
     ctx = PluginContext(
         app=App(base_dir=tmp_path),
-        registry=CommandRegistry(),
         base_dir=tmp_path,
         services=PlatformServices(),
     )

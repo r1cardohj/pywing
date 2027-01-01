@@ -6,7 +6,6 @@ import sys
 
 import pywing
 from pywing.app import App
-from pywing.commands import CommandRegistry
 from pywing.platforms.base import WindowController
 from pywing.plugins.base import Plugin, PluginContext
 from pywing.plugins.config import (
@@ -15,15 +14,15 @@ from pywing.plugins.config import (
     PluginNotFoundError,
 )
 from pywing.project import resolve_app_root
-from pywing.testing import InvokeError, MockRuntime
+from pywing.testing import E2ETimeoutError, launch
 
 STABLE_TOP_LEVEL = {
     "App",
     "Menu",
     "MenuItem",
     "WindowNotFoundError",
-    "command",
     "emit",
+    "on",
     "get_window",
     "resources_path",
     "__version__",
@@ -31,10 +30,7 @@ STABLE_TOP_LEVEL = {
 EXPERIMENTAL_TOP_LEVEL = {
     "Binding",
     "Button",
-    "CancellationToken",
     "Column",
-    "CommandCancelledError",
-    "CommandContext",
     "Element",
     "For",
     "Icon",
@@ -49,17 +45,13 @@ EXPERIMENTAL_TOP_LEVEL = {
     "TextInput",
     "Theme",
     "TrayOptions",
-    "TypedEvent",
     "VirtualList",
     "WindowOptions",
-    "current_command_ctx",
-    "middleware",
-    "schema",
-    "typed_event",
 }
 
 
 def test_top_level_exports_match_stability_contract() -> None:
+    assert STABLE_TOP_LEVEL | EXPERIMENTAL_TOP_LEVEL == set(pywing._EXPORTS) | {"__version__"}
     assert set(pywing.__all__) == STABLE_TOP_LEVEL | EXPERIMENTAL_TOP_LEVEL
     assert STABLE_TOP_LEVEL <= set(dir(pywing))
     # Importing a submodule can still place its module object on the package.
@@ -95,13 +87,6 @@ def test_stable_app_surface_is_available() -> None:
     assert callable(resolve_app_root)
 
 
-def test_stable_command_registry_surface() -> None:
-    registry = CommandRegistry()
-    registry.register("ping", lambda: "pong")
-    assert registry.names() == ["ping"]
-    assert registry.get("ping") is not None
-
-
 def test_stable_current_window_methods_exist() -> None:
     stable_methods = {
         "show",
@@ -131,26 +116,23 @@ def test_stable_current_window_methods_exist() -> None:
 
 
 def test_stable_plugin_and_testing_surfaces_exist() -> None:
+    import pywing.testing as testing_mod
+
     assert {
-        "commands",
         "on_startup",
         "on_window_ready",
         "on_shutdown",
     } <= set(dir(Plugin))
-    assert {"base_dir", "services"} <= set(PluginContext.__dataclass_fields__)
-    assert {
-        "invoke",
-        "events",
-        "take_events",
-        "clear_events",
-        "listen",
-        "__enter__",
-        "__exit__",
-    } <= set(dir(MockRuntime))
+    assert "commands" not in dir(Plugin)
+    assert {"app", "base_dir", "services"} == set(PluginContext.__dataclass_fields__)
+    assert set(testing_mod.__all__) == {"E2ESession", "E2ETimeoutError", "launch"}
+    assert not hasattr(testing_mod, "MockRuntime")
+    assert not hasattr(testing_mod, "InvokeError")
+    assert issubclass(E2ETimeoutError, TimeoutError)
+    assert callable(launch)
     assert issubclass(PluginNotFoundError, ValueError)
     assert issubclass(PluginCompatibilityError, ValueError)
     assert issubclass(PluginFactoryError, RuntimeError)
-    assert issubclass(InvokeError, RuntimeError)
 
 
 def test_new_setting_components_live_only_in_pywing_ui() -> None:

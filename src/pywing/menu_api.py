@@ -1,7 +1,7 @@
 """Platform-neutral runtime menu update surface (set_checked / set_enabled).
 
-Backends install a controller whose callbacks run on the UI thread; Python
-callers and frontend ``invoke`` commands share the same functions here.
+Backends install a controller whose callbacks run on the UI thread; native
+Python callers use the functions below directly.
 """
 
 from __future__ import annotations
@@ -9,7 +9,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from pywing.commands import CommandRegistry, get_global_registry
 from pywing.platforms.capabilities import NotSupportedError
 
 if TYPE_CHECKING:
@@ -90,25 +89,6 @@ def set_checked(item_id: str, checked: bool) -> bool:
 def set_enabled(item_id: str, enabled: bool) -> bool:
     """Set enabled/disabled state on a menu item by its ``MenuItem.id``."""
     return _require_controller().set_enabled(item_id, enabled)
-
-
-def install_menu_commands(registry: CommandRegistry | None = None) -> None:
-    """Register built-in IPC commands for frontend runtime menu updates."""
-    reg = registry or get_global_registry()
-    existing = set(reg.names())
-
-    def _menu_popup_command(
-        items: Any = None, x: float | None = None, y: float | None = None
-    ) -> str | None:
-        return popup_menu(items, x=x, y=y)
-
-    for name, handler in (
-        ("menu_set_checked", set_checked),
-        ("menu_set_enabled", set_enabled),
-        ("menu_popup", _menu_popup_command),
-    ):
-        if name not in existing:
-            reg.register(name, handler)
 
 
 def _popup_entries_to_dicts(entries: Any) -> list[Any]:

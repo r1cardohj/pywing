@@ -205,57 +205,20 @@ def new_cmd(name: str, parent: Path) -> None:
     "--reload/--no-reload",
     default=True,
     show_default=True,
-    help="Restart Python when backend files change (Vite HMR for frontend).",
+    help="Restart Python when backend files change.",
 )
-@click.option(
-    "--no-types",
-    "no_types",
-    is_flag=True,
-    help="Disable automatic pyw types generation (default: on when output file exists or [ipc].auto_generate=true).",
-)
-def dev_cmd(project_path: Path | None, reload: bool, no_types: bool) -> None:
-    """Run Vite + the app in development mode."""
-    if sys.platform not in {"win32", "darwin"} and not sys.platform.startswith(
-        "linux"
-    ):
-        raise click.ClickException(
-            "pywing currently supports Windows, macOS, and Linux"
-        )
-
+def dev_cmd(project_path: Path | None, reload: bool) -> None:
+    """Run the native pywing app in development mode."""
     project = _load_project_or_die(project_path)
+    if sys.platform not in {"win32", "darwin"}:
+        raise click.ClickException(
+            "pywing native UI currently supports Windows and macOS (Linux is unsupported)"
+        )
     click.echo("")
     click.echo(f"  pywing dev  /  {project.title}")
-    if project.is_native_ui:
-        click.echo("  frontend    native UI (no Vite)")
-    else:
-        click.echo(f"  frontend    {project.dev_url}  (Vite HMR)")
+    click.echo("  UI          native Python UI (NativeView)")
     click.echo(f"  backend     {project.entry}  (auto-restart on save)")
     click.echo("")
-
-    from pywing.ipc_codegen import (
-        _project_types_out,
-        run_codegen_subprocess,
-        should_auto_generate,
-        write_types_file,
-    )
-
-    types_target = _project_types_out(project.root)
-    try:
-        auto_types = (not no_types) and should_auto_generate(project.root, types_target)
-    except ValueError as exc:
-        raise click.ClickException(str(exc)) from exc
-
-    def _refresh_dev_types() -> None:
-        payload = run_codegen_subprocess(project.root, project.entry)
-        changed = write_types_file(types_target, payload["code"])
-        if changed:
-            _echo_safe(f"[pywing dev] typed IPC types updated: {types_target}")
-
-    if auto_types:
-        try:
-            _refresh_dev_types()
-        except Exception as exc:  # noqa: BLE001 — keep dev running on intermediate bad annotations
-            _echo_safe(f"[pywing dev] typed IPC types generation skipped: {exc}")
 
     if sys.platform in {"win32", "darwin"}:
         from pywing.host.launcher import run_native_dev
@@ -265,7 +228,6 @@ def dev_cmd(project_path: Path | None, reload: bool, no_types: bool) -> None:
                 project,
                 reload=reload,
                 log=_echo_safe,
-                on_python_change=_refresh_dev_types if auto_types else None,
             )
         except RuntimeError as exc:
             raise click.ClickException(str(exc)) from exc
@@ -311,29 +273,19 @@ def dev_cmd(project_path: Path | None, reload: bool, no_types: bool) -> None:
     is_flag=True,
     help="Skip macOS code signing and notarization for .app/.dmg/.zip builds.",
 )
-@click.option(
-    "--no-types",
-    "no_types",
-    is_flag=True,
-    help="Skip automatic typed IPC code generation before building.",
-)
 def build_cmd(
     project_path: Path | None,
     console: bool,
     bundle_format: str | None,
     skip_frontend: bool,
     no_sign: bool,
-    no_types: bool,
 ) -> None:
-    """Build frontend (Vite) then package the app with fastbuild."""
-    if sys.platform not in {"win32", "darwin"} and not sys.platform.startswith(
-        "linux"
-    ):
-        raise click.ClickException(
-            "pywing currently supports Windows, macOS, and Linux"
-        )
-
+    """Package the native Python app with fastbuild."""
     project = _load_project_or_die(project_path)
+    if sys.platform not in {"win32", "darwin"}:
+        raise click.ClickException(
+            "pywing native UI currently supports Windows and macOS (Linux is unsupported)"
+        )
     if bundle_format is not None:
         selected_bundle = bundle_format
         bundle_source = f"--bundle {selected_bundle}"
@@ -353,18 +305,6 @@ def build_cmd(
             f"{bundle_source} is only supported on Windows"
         )
     project.output_dir.mkdir(parents=True, exist_ok=True)
-
-    if not no_types:
-        from pywing.ipc_codegen import auto_generate_types
-
-        try:
-            ran, _ = auto_generate_types(project)
-        except Exception as exc:  # noqa: BLE001
-            raise click.ClickException(
-                f"typed IPC generation failed (pass --no-types to skip): {exc}"
-            ) from exc
-        if ran:
-            click.echo("[pywing] typed IPC types checked and updated")
 
     click.echo("[pywing] native UI app; skipping frontend build")
 
@@ -579,91 +519,6 @@ def update_publish_cmd(
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(str(exc)) from exc
     _echo_safe(json.dumps(summary, ensure_ascii=False))
-
-
-@main.command("types")
-@click.option(
-    "--path",
-    "project_path",
-    type=click.Path(file_okay=False, path_type=Path),
-    default=None,
-    help="App directory containing pywing.toml.",
-)
-@click.option(
-    "--out",
-    "out_path",
-    type=click.Path(file_okay=True, dir_okay=False, path_type=Path),
-    default=None,
-    help="Output .ts path (default: [ipc].types_out or src/generated/pywing.ts, relative to project root).",
-)
-@click.option(
-    "--module",
-    "extra_modules",
-    multiple=True,
-    help="Extra importable Python module containing @command handlers (repeatable).",
-)
-@click.option(
-    "--check",
-    "check_only",
-    is_flag=True,
-    help="Check that the generated file is up to date without writing it (for CI).",
-)
-@click.option(
-    "--stdout",
-    "print_stdout",
-    is_flag=True,
-    help="Print generated TypeScript to stdout instead of writing a file.",
-)
-def types_cmd(
-    project_path: Path | None,
-    out_path: Path | None,
-    extra_modules: tuple[str, ...],
-    check_only: bool,
-    print_stdout: bool,
-) -> None:
-    """Generate typed TS clients and types from Python @command functions."""
-
-    from pywing.ipc_codegen import (
-        _project_types_out,
-        run_codegen_subprocess,
-        write_types_file,
-    )
-    from pywing.typed_ipc import TypedIpcError
-
-    project = _load_project_or_die(project_path)
-    target = (
-        (out_path if out_path.is_absolute() else (project.root / out_path))
-        if out_path is not None
-        else _project_types_out(project.root)
-    )
-    try:
-        payload = run_codegen_subprocess(project.root, project.entry, extra_modules)
-    except TypedIpcError as exc:
-        raise click.ClickException(str(exc)) from exc
-    code = payload["code"]
-
-    if print_stdout:
-        click.echo(code, nl=False)
-        return
-
-    if check_only:
-        existing = (
-            target.read_text(encoding="utf-8").replace("\r\n", "\n")
-            if target.is_file()
-            else None
-        )
-        if existing != code:
-            raise click.ClickException(
-                f"{target} is out of date; run `pyw types` to regenerate"
-            )
-        _echo_safe(f"Types up to date: {target} ({payload['commands']} commands)")
-        return
-
-    write_types_file(target, code)
-    event_note = f", {payload['events']} events" if payload.get("events") else ""
-    _echo_safe(
-        f"Generated {target} ({payload['commands']} commands, {payload['types']} model types{event_note})"
-    )
 
 
 @main.command("doctor")
@@ -1171,27 +1026,6 @@ def automation_text_cmd(
     click.echo(str(result.get("value") or ""))
 
 
-@automation_group.command("eval")
-@click.argument("expr", nargs=-1, required=True)
-@_auto_options(settle=True)
-@_auto_handle_errors
-def automation_eval_cmd(
-    expr: tuple[str, ...],
-    pid: int | None,
-    window: str | None,
-    session: str,
-    settle: bool,
-    timeout: str,
-) -> None:
-    """Evaluate a JavaScript expression in the window and print its JSON result."""
-    from pywing.automation_client import send_request
-
-    inst, params, timeout_s = _auto_action_params(pid, window, session, timeout, settle=settle)
-    params["expr"] = expr[0] if len(expr) == 1 else " ".join(expr)
-    result = send_request(inst, "eval", params, timeout=timeout_s + 5.0)
-    _echo_auto_action_result(result, settle=settle, show_value=True)
-
-
 @automation_group.command("screenshot")
 @click.argument("out", type=click.Path(dir_okay=False, path_type=Path))
 @click.option(
@@ -1273,23 +1107,18 @@ Guide: __GUIDE__
 
 from __future__ import annotations
 
-from typing import Any
-
 from pywing.plugins.base import Plugin, PluginContext
 
 
 class __CLASS__(Plugin):
     name = "__NAME__"
 
-    def commands(self) -> dict[str, Any]:
-        return {"ping": self.ping}
-
     def on_startup(self, ctx: PluginContext) -> bool | None:
         super().on_startup(ctx)
         return True
 
     def ping(self, value: str = "") -> str:
-        """Example command; call from JS via pywing.invoke()."""
+        """Example Python method; call directly from app code."""
         return f"pong:{value}" if value else "pong"
 
 
@@ -1298,50 +1127,26 @@ def create() -> Plugin:
     return __CLASS__()
 '''
 
-_PLUGIN_JS_TEMPLATE = '''// Frontend wrapper for the "__NAME__" pywing plugin.
-// Guide: __GUIDE__
-// Import from your frontend, for example:
-//   import { ping } from "./plugins/__NAME__.js";
 
-/**
- * Example command exposed by the __NAME__ plugin.
- * Equivalent to window.pywing.plugin("__NAME__").ping({ value }).
- * @param {string} [value]
- * @returns {Promise<string>}
- */
-export async function ping(value = "") {
-  return window.pywing.invoke("plugin:__NAME__|ping", { value });
-}
-'''
-
-_PLUGIN_TS_TEMPLATE = '''// Frontend wrapper for the "__NAME__" pywing plugin.
-// Guide: __GUIDE__
-// Import from your frontend, for example:
-//   import { ping } from "./plugins/__NAME__";
-import { invoke } from "@pywing/api";
-
-/**
- * Example command exposed by the __NAME__ plugin.
- * Equivalent to window.pywing.plugin("__NAME__").ping({ value }).
- */
-export function ping(value: string = ""): Promise<string> {
-  return invoke<string>("plugin:__NAME__|ping", { value });
-}
-'''
 
 _PLUGINS_README_TEMPLATE = """# Local pywing plugins
 
+
 This directory contains app-local Python plugins created with `pyw plugin new`.
+
 Each module has a `create()` factory and is registered in `pywing.toml`:
+
 
 ```toml
 [plugins.my_tool]
 factory = "plugins.my_tool:create"
 ```
 
-Frontend wrappers live in the app's frontend `plugins/` directory (for example
-`src/plugins/`). Publishable plugin packages are generated with
-`pyw plugin new <name> --package`.
+
+Call the plugin methods directly from Python app code via `app.plugins.plugins`.
+
+Publishable packages are generated with `pyw plugin new <name> --package`.
+
 
 Full guide: __GUIDE__
 """
@@ -1349,13 +1154,6 @@ Full guide: __GUIDE__
 
 @plugin.command("new")
 @click.argument("name")
-@click.option(
-    "--ts/--js",
-    "use_ts",
-    default=None,
-    help="Generate a TypeScript or JavaScript wrapper for app-local plugins "
-    "(default: TypeScript when tsconfig.json exists).",
-)
 @click.option(
     "--package",
     "as_package",
@@ -1373,7 +1171,6 @@ Full guide: __GUIDE__
 def plugin_new_cmd(
     name: str,
     project_path: Path | None,
-    use_ts: bool | None,
     as_package: bool,
 ) -> None:
     """Scaffold a local app plugin or a distributable plugin package."""
@@ -1406,16 +1203,13 @@ def plugin_new_cmd(
         click.echo(f"Created plugin package {dist_name}")
         click.echo(f"  directory: {target}")
         click.echo(f"  backend:   {target / 'src' / module_name / '__init__.py'}")
-        click.echo(f"  frontend:  {target / 'js'} (npm package)")
         click.echo(f"  readme:    {target / 'README.md'}")
         click.echo("Next:")
         click.echo(f"  cd {target.name}")
         click.echo("  uv pip install -e .    # or: python -m pip install -e .")
-        click.echo("  cd js && npm install && npm run build")
         click.echo("  # add to your app's pywing.toml:")
         click.echo("  [plugins]")
         click.echo(f"  {plugin_name} = true")
-        click.echo(f"  # in your app frontend: npm install {dist_name}")
         return
 
     project = _load_project_or_die(project_path)
@@ -1441,16 +1235,6 @@ def plugin_new_cmd(
 
     plugins_dir = project.entry.parent / "plugins"
     module_path = plugins_dir / f"{canonical}.py"
-    if use_ts is None:
-        use_ts = (project.root / "tsconfig.json").is_file()
-    wrapper_ext = ".ts" if use_ts else ".js"
-    wrapper_path = project.frontend_dir / "plugins" / f"{canonical}{wrapper_ext}"
-    for existing in (
-        project.frontend_dir / "plugins" / f"{canonical}.js",
-        project.frontend_dir / "plugins" / f"{canonical}.ts",
-    ):
-        if existing.exists():
-            raise click.ClickException(f"plugin frontend module already exists: {existing}")
     if module_path.exists():
         raise click.ClickException(f"plugin module already exists: {module_path}")
 
@@ -1471,22 +1255,6 @@ def plugin_new_cmd(
         .replace("__GUIDE__", _PLUGIN_GUIDE_URL),
         encoding="utf-8",
     )
-    wrapper_path.parent.mkdir(parents=True, exist_ok=True)
-    if use_ts:
-        wrapper_path.write_text(
-            _PLUGIN_TS_TEMPLATE.replace("__NAME__", canonical).replace(
-                "__GUIDE__", _PLUGIN_GUIDE_URL
-            ),
-            encoding="utf-8",
-        )
-    else:
-        wrapper_path.write_text(
-            _PLUGIN_JS_TEMPLATE.replace("__NAME__", canonical).replace(
-                "__GUIDE__", _PLUGIN_GUIDE_URL
-            ),
-            encoding="utf-8",
-        )
-
     toml_path = project.root / "pywing.toml"
     existing = toml_path.read_text(encoding="utf-8")
     separator = "" if existing.endswith("\n") else "\n"
@@ -1498,17 +1266,10 @@ def plugin_new_cmd(
 
     click.echo(f"Created plugin {canonical}")
     click.echo(f"  backend:  {module_path}")
-    click.echo(f"  frontend: {wrapper_path}")
     click.echo(f"  config:   {toml_path} [plugins.{canonical}]")
     click.echo("Next:")
     click.echo("  pyw plugin list")
-    import_spec = (
-        f"./plugins/{canonical}" if use_ts else f"./plugins/{canonical}.js"
-    )
-    click.echo(f'  import {{ ping }} from "{import_spec}"; await ping("hi")')
-    click.echo(
-        f'  or: await pywing.plugin("{canonical}").ping({{ value: "hi" }})'
-    )
+    click.echo("Call its Python methods directly from your app code.")
 
 
 @plugin.command("list")

@@ -38,7 +38,6 @@ from typing import Any
 
 from pywing.events import emit
 from pywing.plugins.base import Plugin
-from pywing.protocol import UPDATER_WINDOW_URL
 from pywing.security import is_dev_session
 from pywing.update_manifest import (
     UpdateManifestError,
@@ -1133,23 +1132,7 @@ class UpdaterPlugin(Plugin):
                 pass
             return new_id
 
-        url = f"{UPDATER_WINDOW_URL}?autocheck={'1' if check_flag else '0'}"
-        new_id = int(
-            get_window().open(
-                title=self._strings["title"],
-                # Start near the compact status size and auto-fit once
-                # info/check returns so a large release-notes window does
-                # not flash and immediately shrink.
-                width=496,
-                height=187,
-                url=url,
-                resizable=False,
-                icon=self.icon,
-            )
-        )
-        with self._ui_lock:
-            self._ui_window_id = new_id
-        return new_id
+        raise RuntimeError("updater window is only supported on Windows and macOS")
 
 
 def _ps_quote(value: str) -> str:
