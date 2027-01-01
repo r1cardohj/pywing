@@ -77,12 +77,12 @@ jobs:
       - name: Build Windows native UI shim
         shell: cmd
         run: |
-          scripts\build_native.bat
+          call scripts\build_native.bat || exit /b 1
           if not exist src\pywing\platforms\win\bin\pywing_native.dll exit /b 1
       - name: Build Windows C++ host executable
         shell: cmd
         run: |
-          scripts\build_host.bat src\pywing\platforms\win\bin\pywing_host.exe
+          call scripts\build_host.bat src\pywing\platforms\win\bin\pywing_host.exe || exit /b 1
           if not exist src\pywing\platforms\win\bin\pywing_host.exe exit /b 1
       - uses: actions/upload-artifact@v4
         with:
@@ -146,6 +146,8 @@ jobs:
           ls -la src/pywing/platforms/linux/bin/
           ls -la src/pywing/platforms/mac/bin/
           ls -la src/pywing/platforms/win/bin/
+      - name: Reject stale prebuilt native binaries from VCS fallback
+        run: python3 scripts/native_prebuilt_check.py verify
       - uses: astral-sh/setup-uv@v5
       - name: Check lockstep release versions
         run: python3 scripts/check_release_versions.py

@@ -25,6 +25,7 @@ constexpr uint32_t kIcon = 7;
 constexpr uint32_t kImage = 8;
 constexpr uint32_t kRichText = 9;
 constexpr uint32_t kProgress = 10;
+constexpr uint32_t kSlider = 11;
 constexpr uint32_t kEventClick = 1 << 0;
 constexpr uint32_t kEventChange = 1 << 1;
 constexpr uint32_t kEventSubmit = 1 << 2;
@@ -117,6 +118,10 @@ constexpr uint32_t kPropItemGap = 0x0608;
 constexpr uint32_t kPropProgress = 0x0700;
 constexpr uint32_t kPropProgressTrack = 0x0701;
 constexpr uint32_t kPropProgressFill = 0x0702;
+constexpr uint32_t kPropSliderValue = 0x0703;
+constexpr uint32_t kPropSliderMin = 0x0704;
+constexpr uint32_t kPropSliderMax = 0x0705;
+constexpr uint32_t kPropSliderStep = 0x0706;
 
 constexpr uint32_t kAlignStart = 0;
 constexpr uint32_t kAlignCenter = 1;
@@ -1041,8 +1046,8 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
           (op.kind != kColumn && op.kind != kText && op.kind != kButton &&
            op.kind != kTextInput && op.kind != kScroll && op.kind != kFragment &&
            op.kind != kIcon && op.kind != kImage && op.kind != kRichText &&
-           op.kind != kProgress)) {
-        return fail_tx(PN_E_INVALID_TRANSACTION, "invalid node creation");
+           op.kind != kProgress && op.kind != kSlider)) {
+        return fail_tx(PN_E_INVALID_TRANSACTION, "invalid node creation (unsupported node kind; host and Python protocol versions may differ)");
       }
       alive.insert(op.node);
       parent_of[op.node] = 0;
@@ -1159,6 +1164,7 @@ PnStatus Engine::apply(const uint8_t* data, size_t size, PnUiUpdateResult* resul
         if (selecting_ == id) selecting_ = 0;
         if (bar_drag_node_ == id) bar_drag_node_ = 0;
         if (bar_hover_node_ == id) bar_hover_node_ = 0;
+        if (slider_drag_node_ == id) slider_drag_node_ = 0;
         if (pointer_capture_node_ == id) pointer_capture_node_ = 0;
       }
       if (root_child_ == op.node) root_child_ = 0;
@@ -1414,17 +1420,19 @@ Size Engine::measure(Node& node, float available_width, float available_height) 
       std::abs(node.measured_ah - available_height) < 0.01f) {
     return node.measured;
   }
-  float font_size = static_cast<float>(number(node, kPropFontSize, 16));
   Size desired;
   if (node.kind == kText || node.kind == kRichText) {
     TextOptions options = text_options_for(node);
+    Insets pad = insets(node, kPropPadding);
     Length wl = length(node, kPropWidth);
     float text_max_width = available_width;
     if (wl.kind == 1 || wl.kind == 2) {
       text_max_width = resolve_length(wl, available_width, available_width);
     }
-    desired = renderer_->measure_text_layout(
-        text(node), options, std::max(1.0f, text_max_width));
+    text_max_width = std::max(1.0f, text_max_width - pad.left - pad.right);
+    desired = renderer_->measure_text_layout(text(node), options, text_max_width);
+    desired.width += pad.left + pad.right;
+    desired.height += pad.top + pad.bottom;
   } else if (node.kind == kIcon) {
     float icon_size = static_cast<float>(number(node, kPropIconSize, 16));
     desired = Size{icon_size, icon_size};
@@ -1681,6 +1689,67 @@ void Engine::arrange(Node& node, const Rect& bounds) {
     }
   }
 
+  if (!horizontal && !lines.empty()) {
+    auto subtree_has_wrap_text = [&](auto&& self, const Node& n) -> bool {
+      if ((n.kind == kText || n.kind == kRichText) &&
+          boolean(n, kPropTextWrap, false)) return true;
+      for (PnNodeId child_id : n.children) {
+        if (Node* child = find(child_id)) {
+          if (self(self, *child)) return true;
+        }
+      }
+      return false;
+    };
+    bool adjusted_main = false;
+    for (size_t line_index = 0; line_index < lines.size(); ++line_index) {
+      auto& line = lines[line_index];
+      float line_cross = line_crosses[line_index];
+      for (FlexItem& item : line) {
+        if (length(*item.node, kPropHeight).kind != 0 ||
+            !subtree_has_wrap_text(subtree_has_wrap_text, *item.node)) continue;
+        Length cross_length = length(*item.node, kPropWidth);
+        uint32_t self_align = enumeration(*item.node, kPropAlignSelf, kAlignAuto);
+        uint32_t eff_align = self_align == kAlignAuto ? align : self_align;
+        float cross_w = item.cross;
+        if (eff_align == kAlignStretch && (cross_length.kind == 0 || cross_length.kind == 3)) {
+          cross_w = constrain_size(*item.node,
+                                   line_cross - item.cross_margin_start - item.cross_margin_end,
+                                   inner_cross, kPropMinWidth, kPropMaxWidth);
+        } else if (cross_length.kind == 3) {
+          cross_w = constrain_size(*item.node,
+                                   inner_cross - item.cross_margin_start - item.cross_margin_end,
+                                   inner_cross, kPropMinWidth, kPropMaxWidth);
+        }
+        Size remeasured = measure(*item.node, std::max(1.0f, cross_w), inner_main);
+        float new_main = constrain_size(*item.node, remeasured.height, inner_main,
+                                        kPropMinHeight, kPropMaxHeight);
+        if (std::abs(new_main - item.main) > 0.01f) {
+          item.main = new_main;
+          adjusted_main = true;
+        }
+      }
+    }
+    if (adjusted_main && length(node, kPropHeight).kind == 0) {
+      float total_main = 0;
+      for (size_t line_index = 0; line_index < lines.size(); ++line_index) {
+        const auto& line = lines[line_index];
+        float line_main = line.size() > 1 ? gap * (line.size() - 1) : 0;
+        for (const FlexItem& item : line) {
+          line_main += item.main + item.margin_start + item.margin_end;
+        }
+        total_main += line_main;
+      }
+      if (lines.size() > 1) total_main += (lines.size() - 1) * gap;
+      float corrected_h = total_main + padding.top + padding.bottom;
+      if (std::abs(corrected_h - node.bounds.height) > 0.01f) {
+        add_damage(node.bounds);
+        node.bounds.height = std::max(0.0f, corrected_h);
+        add_damage(node.bounds);
+        node.measured.height = node.bounds.height;
+      }
+    }
+  }
+
   for (size_t line_index = 0; line_index < lines.size(); ++line_index) {
     auto& line = lines[line_index];
     float outer_total = 0;
@@ -1712,6 +1781,12 @@ void Engine::arrange(Node& node, const Rect& bounds) {
                                     horizontal ? kPropMinHeight : kPropMinWidth,
                                     horizontal ? kPropMaxHeight : kPropMaxWidth);
         cross_pos = item.cross_margin_start;
+      } else if (cross_length.kind == 3) {
+        cross_size = constrain_size(*item.node,
+                                    inner_cross - item.cross_margin_start - item.cross_margin_end,
+                                    inner_cross,
+                                    horizontal ? kPropMinHeight : kPropMinWidth,
+                                    horizontal ? kPropMaxHeight : kPropMaxWidth);
       } else if (effective_align == kAlignCenter) {
         cross_pos = (line_cross - cross_size) / 2.0f;
       } else if (effective_align == kAlignEnd) {
@@ -2341,6 +2416,21 @@ void Engine::paint_icon(const Node& node) {
   auto emit_line = [&](std::initializer_list<float> coords) {
     renderer_->draw_polyline(std::vector<float>(coords), icon_color, stroke);
   };
+  const float cx = r.x + r.width * 0.5f;
+  const float cy = r.y + r.height * 0.5f;
+  const float kPi = 3.14159265358979323846f;
+  auto emit_arc = [&](float center_x, float center_y, float radius,
+                      float deg_start, float deg_end) {
+    std::vector<float> pts;
+    int steps = 16;
+    for (int i = 0; i <= steps; ++i) {
+      float t = deg_start + (deg_end - deg_start) * (static_cast<float>(i) / steps);
+      float rad = t * kPi / 180.0f;
+      pts.push_back(center_x + std::cos(rad) * radius);
+      pts.push_back(center_y + std::sin(rad) * radius);
+    }
+    if (pts.size() >= 4) renderer_->draw_polyline(pts, icon_color, stroke);
+  };
   if (name == "check") {
     emit_line({r.x + r.width * 0.20f, r.y + r.height * 0.54f,
                r.x + r.width * 0.43f, r.y + r.height * 0.76f,
@@ -2349,6 +2439,10 @@ void Engine::paint_icon(const Node& node) {
     emit_line({r.x + r.width * 0.24f, r.y + r.height * 0.36f,
                r.x + r.width * 0.50f, r.y + r.height * 0.64f,
                r.x + r.width * 0.76f, r.y + r.height * 0.36f});
+  } else if (name == "chevron-left") {
+    emit_line({r.x + r.width * 0.64f, r.y + r.height * 0.24f,
+               r.x + r.width * 0.36f, r.y + r.height * 0.50f,
+               r.x + r.width * 0.64f, r.y + r.height * 0.76f});
   } else if (name == "chevron-up") {
     emit_line({r.x + r.width * 0.24f, r.y + r.height * 0.64f,
                r.x + r.width * 0.50f, r.y + r.height * 0.36f,
@@ -2370,6 +2464,129 @@ void Engine::paint_icon(const Node& node) {
     float inset = size * 0.12f;
     renderer_->stroke_ellipse(Rect{r.x + inset, r.y + inset, r.width - 2 * inset,
                                   r.height - 2 * inset}, icon_color, stroke);
+  } else if (name == "search") {
+    float rad = size * 0.28f;
+    renderer_->stroke_ellipse(Rect{cx - rad - size * 0.05f, cy - rad - size * 0.05f,
+                                   rad * 2, rad * 2}, icon_color, stroke);
+    emit_line({cx + size * 0.12f, cy + size * 0.12f,
+               r.x + r.width * 0.84f, r.y + r.height * 0.84f});
+  } else if (name == "wifi") {
+    emit_arc(cx, cy + size * 0.24f, size * 0.40f, 222.0f, 318.0f);
+    emit_arc(cx, cy + size * 0.24f, size * 0.27f, 224.0f, 316.0f);
+    renderer_->fill_ellipse(Rect{cx - size * 0.075f, cy + size * 0.17f,
+                                 size * 0.15f, size * 0.15f}, icon_color);
+  } else if (name == "bluetooth") {
+    emit_line({cx, r.y + r.height * 0.12f, cx, r.y + r.height * 0.88f});
+    emit_line({cx, r.y + r.height * 0.12f, r.x + r.width * 0.72f, r.y + r.height * 0.32f,
+               r.x + r.width * 0.26f, r.y + r.height * 0.68f, cx, r.y + r.height * 0.88f});
+    emit_line({cx, r.y + r.height * 0.88f, r.x + r.width * 0.72f, r.y + r.height * 0.68f,
+               r.x + r.width * 0.26f, r.y + r.height * 0.32f, cx, r.y + r.height * 0.12f});
+  } else if (name == "globe" || name == "network") {
+    float inset = size * 0.1f;
+    renderer_->stroke_ellipse(Rect{r.x + inset, r.y + inset, r.width - 2 * inset,
+                                  r.height - 2 * inset}, icon_color, stroke * 0.85f);
+    renderer_->stroke_ellipse(Rect{cx - size * 0.2f, r.y + inset, size * 0.4f,
+                                  r.height - 2 * inset}, icon_color, stroke * 0.8f);
+    emit_line({r.x + inset, cy, r.x + r.width - inset, cy});
+  } else if (name == "battery") {
+    renderer_->stroke_rect(Rect{r.x + size * 0.08f, r.y + size * 0.26f,
+                                size * 0.72f, size * 0.48f}, icon_color, 2.5f, stroke * 0.85f);
+    renderer_->fill_rect(Rect{r.x + size * 0.18f, r.y + size * 0.36f,
+                              size * 0.48f, size * 0.28f}, icon_color, 1.0f);
+    renderer_->fill_rect(Rect{r.x + size * 0.83f, r.y + size * 0.4f,
+                              size * 0.08f, size * 0.2f}, icon_color, 1.0f);
+  } else if (name == "gear" || name == "general" || name == "settings") {
+    renderer_->stroke_ellipse(Rect{cx - size * 0.29f, cy - size * 0.29f,
+                                   size * 0.58f, size * 0.58f}, icon_color, stroke * 1.8f);
+    for (int i = 0; i < 12; ++i) {
+      float a = i * 30.0f * kPi / 180.0f;
+      renderer_->draw_polyline(
+          std::vector<float>{cx + std::cos(a) * size * 0.32f, cy + std::sin(a) * size * 0.32f,
+                             cx + std::cos(a) * size * 0.44f, cy + std::sin(a) * size * 0.44f},
+          icon_color, stroke * 1.15f);
+    }
+    renderer_->stroke_ellipse(Rect{cx - size * 0.15f, cy - size * 0.15f,
+                                   size * 0.30f, size * 0.30f}, icon_color, stroke * 1.2f);
+    for (int i = 0; i < 3; ++i) {
+      float a = (270.0f + i * 120.0f) * kPi / 180.0f;
+      renderer_->draw_polyline(
+          std::vector<float>{cx + std::cos(a) * size * 0.15f, cy + std::sin(a) * size * 0.15f,
+                             cx + std::cos(a) * size * 0.24f, cy + std::sin(a) * size * 0.24f},
+          icon_color, stroke * 1.2f);
+    }
+  } else if (name == "sun" || name == "brightness") {
+    renderer_->stroke_ellipse(Rect{cx - size * 0.2f, cy - size * 0.2f,
+                                   size * 0.4f, size * 0.4f}, icon_color, stroke * 0.85f);
+    for (int i = 0; i < 8; ++i) {
+      float a = i * 45.0f * kPi / 180.0f;
+      emit_line({cx + std::cos(a) * size * 0.32f, cy + std::sin(a) * size * 0.32f,
+                 cx + std::cos(a) * size * 0.44f, cy + std::sin(a) * size * 0.44f});
+    }
+  } else if (name == "moon" || name == "focus") {
+    emit_arc(cx + size * 0.04f, cy - size * 0.02f, size * 0.36f, 65.0f, 295.0f);
+    emit_arc(cx + size * 0.22f, cy - size * 0.08f, size * 0.32f, 115.0f, 252.0f);
+  } else if (name == "display") {
+    renderer_->stroke_rect(Rect{r.x + size * 0.08f, r.y + size * 0.18f,
+                                size * 0.84f, size * 0.58f}, icon_color, 2.5f, stroke * 0.85f);
+    emit_line({cx, r.y + size * 0.76f, cx, r.y + size * 0.88f});
+    emit_line({r.x + size * 0.3f, r.y + size * 0.88f, r.x + size * 0.7f, r.y + size * 0.88f});
+  } else if (name == "sound" || name == "speaker") {
+    emit_line({r.x + size * 0.12f, r.y + size * 0.38f, r.x + size * 0.3f, r.y + size * 0.38f,
+               r.x + size * 0.52f, r.y + size * 0.18f, r.x + size * 0.52f, r.y + size * 0.82f,
+               r.x + size * 0.3f, r.y + size * 0.62f, r.x + size * 0.12f, r.y + size * 0.62f,
+               r.x + size * 0.12f, r.y + size * 0.38f});
+    emit_arc(r.x + size * 0.52f, cy, size * 0.2f, -50.0f, 50.0f);
+    emit_arc(r.x + size * 0.52f, cy, size * 0.34f, -50.0f, 50.0f);
+  } else if (name == "bell" || name == "notifications") {
+    emit_arc(cx, cy - size * 0.02f, size * 0.28f, 180.0f, 360.0f);
+    emit_line({r.x + size * 0.22f, cy - size * 0.02f, r.x + size * 0.22f, r.y + size * 0.62f,
+               r.x + size * 0.78f, r.y + size * 0.62f, r.x + size * 0.78f, cy - size * 0.02f});
+    emit_line({r.x + size * 0.18f, r.y + size * 0.64f, r.x + size * 0.82f, r.y + size * 0.64f});
+    renderer_->fill_ellipse(Rect{cx - size * 0.07f, r.y + size * 0.7f,
+                                 size * 0.14f, size * 0.14f}, icon_color);
+  } else if (name == "lock") {
+    renderer_->stroke_rect(Rect{r.x + size * 0.22f, r.y + size * 0.44f,
+                                size * 0.56f, size * 0.42f}, icon_color, 2.0f, stroke * 0.85f);
+    emit_arc(cx, r.y + size * 0.42f, size * 0.18f, 180.0f, 360.0f);
+  } else if (name == "person" || name == "user") {
+    renderer_->stroke_ellipse(Rect{cx - size * 0.17f, r.y + size * 0.12f,
+                                   size * 0.34f, size * 0.34f}, icon_color, stroke * 0.85f);
+    emit_arc(cx, r.y + size * 0.84f, size * 0.32f, 200.0f, 340.0f);
+  } else if (name == "menu" || name == "list") {
+    emit_line({r.x + size * 0.18f, r.y + size * 0.28f, r.x + size * 0.82f, r.y + size * 0.28f});
+    emit_line({r.x + size * 0.18f, cy, r.x + size * 0.82f, cy});
+    emit_line({r.x + size * 0.18f, r.y + size * 0.72f, r.x + size * 0.82f, r.y + size * 0.72f});
+  } else if (name == "wallpaper" || name == "image") {
+    renderer_->stroke_rect(Rect{r.x + size * 0.1f, r.y + size * 0.18f,
+                                size * 0.8f, size * 0.64f}, icon_color, 2.0f, stroke * 0.85f);
+    emit_line({r.x + size * 0.16f, r.y + size * 0.78f, r.x + size * 0.38f, r.y + size * 0.48f,
+               r.x + size * 0.54f, r.y + size * 0.66f, r.x + size * 0.68f, r.y + size * 0.5f,
+               r.x + size * 0.84f, r.y + size * 0.78f});
+  } else if (name == "accessibility") {
+    renderer_->stroke_ellipse(Rect{r.x + size * 0.08f, r.y + size * 0.08f,
+                                   size * 0.84f, size * 0.84f}, icon_color, stroke * 0.75f);
+    renderer_->fill_ellipse(Rect{cx - size * 0.08f, r.y + size * 0.22f,
+                                 size * 0.16f, size * 0.16f}, icon_color);
+    emit_line({r.x + size * 0.26f, r.y + size * 0.44f, cx, r.y + size * 0.48f,
+               r.x + size * 0.74f, r.y + size * 0.44f});
+    emit_line({cx, r.y + size * 0.48f, r.x + size * 0.34f, r.y + size * 0.74f});
+    emit_line({cx, r.y + size * 0.48f, r.x + size * 0.66f, r.y + size * 0.74f});
+  } else if (name == "hourglass" || name == "time") {
+    emit_line({r.x + size * 0.24f, r.y + size * 0.14f, r.x + size * 0.76f, r.y + size * 0.14f,
+               r.x + size * 0.24f, r.y + size * 0.86f, r.x + size * 0.76f, r.y + size * 0.86f,
+               r.x + size * 0.24f, r.y + size * 0.14f});
+  } else if (name == "drive" || name == "storage") {
+    emit_line({r.x + size * 0.2f, r.y + size * 0.2f, r.x + size * 0.8f, r.y + size * 0.2f});
+    emit_line({r.x + size * 0.2f, r.y + size * 0.2f, r.x + size * 0.12f, r.y + size * 0.64f});
+    emit_line({r.x + size * 0.8f, r.y + size * 0.2f, r.x + size * 0.88f, r.y + size * 0.64f});
+    renderer_->stroke_rect(Rect{r.x + size * 0.12f, r.y + size * 0.62f,
+                                size * 0.76f, size * 0.22f}, icon_color, 2.0f, stroke * 0.85f);
+  } else if (name == "info") {
+    renderer_->stroke_ellipse(Rect{r.x + size * 0.1f, r.y + size * 0.1f,
+                                   size * 0.8f, size * 0.8f}, icon_color, stroke * 0.8f);
+    emit_line({cx, r.y + size * 0.44f, cx, r.y + size * 0.7f});
+    renderer_->fill_ellipse(Rect{cx - size * 0.06f, r.y + size * 0.26f,
+                                 size * 0.12f, size * 0.12f}, icon_color);
   }
 }
 
@@ -2554,6 +2771,10 @@ void Engine::paint(Node& node, const Rect& clip, bool overlay_pass) {
     if (property(node, kPropBackground)) {
       renderer_->fill_rect(node.bounds, alpha_color(background), radius);
     }
+    Insets pad = insets(node, kPropPadding);
+    Rect text_rect{node.bounds.x + pad.left, node.bounds.y + pad.top,
+                   std::max(0.0f, node.bounds.width - pad.left - pad.right),
+                   std::max(0.0f, node.bounds.height - pad.top - pad.bottom)};
     std::string content = text(node);
     TextOptions options = text_options_for(node);
     if (boolean(node, kPropSelectable, false) && has_selection(node) &&
@@ -2561,16 +2782,16 @@ void Engine::paint(Node& node, const Rect& clip, bool overlay_pass) {
       size_t start = std::min({node.caret, node.anchor, content.size()});
       size_t end = std::min(std::max(node.caret, node.anchor), content.size());
       if (end > start) {
-        for (const Rect& sel : renderer_->text_selection_rects(content, node.bounds,
+        for (const Rect& sel : renderer_->text_selection_rects(content, text_rect,
                                                                options, start, end)) {
           renderer_->fill_rect(sel, alpha_color(theme_.selection_background), 0);
         }
       }
     }
     bool use_hover_color = paint_hover_ && property(node, kPropHoverColor) != nullptr;
-    renderer_->push_clip(node.bounds);
+    renderer_->push_clip(text_rect);
     renderer_->draw_text_layout(
-        content, node.bounds, options,
+        content, text_rect, options,
         alpha_color(color(node, use_hover_color ? kPropHoverColor : kPropColor, theme_.text_primary)));
     renderer_->pop_clip();
     draw_border();
@@ -2618,6 +2839,42 @@ void Engine::paint(Node& node, const Rect& clip, bool overlay_pass) {
       }
     }
     draw_border();
+  } else if (node.kind == kSlider) {
+    const float thumb_w = 20.0f;
+    const float thumb_h = 16.0f;
+    const float track_h = 6.0f;
+    const float inset = thumb_w * 0.5f;
+    float minv = static_cast<float>(number(node, kPropSliderMin, 0.0));
+    float maxv = static_cast<float>(number(node, kPropSliderMax, 1.0));
+    float val = static_cast<float>(number(node, kPropSliderValue, minv));
+    float ratio = maxv > minv ? std::clamp((val - minv) / (maxv - minv), 0.0f, 1.0f) : 0.0f;
+    float x0 = node.bounds.x + inset;
+    float span = std::max(0.0f, node.bounds.width - 2.0f * inset);
+    float cy = node.bounds.y + node.bounds.height * 0.5f;
+    float thumb_cx = x0 + ratio * span;
+
+    Color track_color = property(node, kPropProgressTrack)
+                            ? color(node, kPropProgressTrack, theme_.border)
+                            : Color{0.87f, 0.87f, 0.87f, 1.0f};
+    Color fill_color = property(node, kPropProgressFill)
+                           ? color(node, kPropProgressFill, theme_.accent)
+                           : Color{0.0f, 0.478f, 1.0f, 1.0f};
+    renderer_->fill_rect(Rect{node.bounds.x, cy - track_h * 0.5f, node.bounds.width, track_h},
+                         alpha_color(track_color), track_h * 0.5f);
+    float fill_w = std::max(track_h, (thumb_cx - node.bounds.x));
+    if (node.bounds.width > 0.0f) {
+      fill_w = std::min(fill_w, node.bounds.width);
+      renderer_->fill_rect(Rect{node.bounds.x, cy - track_h * 0.5f, fill_w, track_h},
+                           alpha_color(fill_color), track_h * 0.5f);
+    }
+    float rw = thumb_w * 0.5f;
+    float rh = thumb_h * 0.5f;
+    renderer_->fill_ellipse(Rect{thumb_cx - rw, cy - rh + 2.0f, thumb_w, thumb_h},
+                            Color{0.0f, 0.0f, 0.0f, 0.15f * local_alpha});
+    renderer_->fill_ellipse(Rect{thumb_cx - rw - 0.4f, cy - rh - 0.4f, thumb_w + 0.8f, thumb_h + 0.8f},
+                            Color{0.0f, 0.0f, 0.0f, 0.07f * local_alpha});
+    renderer_->fill_ellipse(Rect{thumb_cx - rw, cy - rh, thumb_w, thumb_h},
+                            Color{1.0f, 1.0f, 1.0f, 1.0f * local_alpha});
   } else {
     bool use_hover_bg = paint_hover_ && property(node, kPropHoverBackground) != nullptr;
     if (use_hover_bg || property(node, kPropBackground)) {
@@ -3537,6 +3794,36 @@ Node* Engine::hit_test(float x, float y) {
   return root ? hit_test(*root, x, y, bounds, false) : nullptr;
 }
 
+bool Engine::set_slider_from_x(Node& node, float x, PnUiFeedback* feedback) {
+  double minv = number(node, kPropSliderMin, 0.0);
+  double maxv = number(node, kPropSliderMax, 1.0);
+  if (maxv <= minv) return false;
+  float inset = 10.0f;
+  float x0 = node.bounds.x + inset;
+  float span = std::max(1.0f, node.bounds.width - 2.0f * inset);
+  float ratio = std::clamp((x - x0) / span, 0.0f, 1.0f);
+  double v = minv + static_cast<double>(ratio) * (maxv - minv);
+  double step = number(node, kPropSliderStep, 0.0);
+  if (step > 0.0) {
+    v = minv + std::round((v - minv) / step) * step;
+    v = std::clamp(v, minv, maxv);
+  }
+  v = std::round(v * 1e6) / 1e6;
+  double old = number(node, kPropSliderValue, minv);
+  damage_node(node);
+  if (std::abs(v - old) > 1e-9) {
+    Value& prop = node.properties[kPropSliderValue];
+    prop.type = PN_VALUE_FLOAT64;
+    prop.number = v;
+    EventData ev = simple_event(PN_EVENT_CHANGE, node.id, ++event_sequence_);
+    ev.value.type = PN_VALUE_FLOAT64;
+    ev.value.number = v;
+    events_.push_back(ev);
+  }
+  if (feedback) feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_NEEDS_FRAME;
+  return true;
+}
+
 PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
                        PnUiError* error) {
   if (!event || !feedback) return fail(error, PN_E_INVALID_ARGUMENT, 0, "missing input");
@@ -3558,7 +3845,7 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
   if (event->type == PN_INPUT_POINTER_DOWN) {
     emit_pointer_event(PN_INPUT_POINTER_DOWN, event->x, event->y, event->button,
                        event->modifiers);
-    if (hit && bar_drag_node_ == 0) {
+    if (hit && bar_drag_node_ == 0 && hit->kind != kSlider) {
       std::vector<PnNodeId> chain;
       collect_event_chain(hit->id, kEventPointer, &chain);
       if (!chain.empty()) {
@@ -3600,6 +3887,10 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       }
     }
     if (scrolled) feedback->flags |= PN_FEEDBACK_HANDLED;
+  } else if (event->type == PN_INPUT_POINTER_MOVE && slider_drag_node_ != 0) {
+    if (Node* snode = find(slider_drag_node_)) {
+      if (is_enabled(snode)) set_slider_from_x(*snode, event->x, feedback);
+    }
   } else if (event->type == PN_INPUT_POINTER_MOVE && bar_drag_node_ != 0) {
     if (Node* bar_node = find(bar_drag_node_)) {
       Insets padding = insets(*bar_node, kPropPadding);
@@ -3653,6 +3944,17 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       }
     }
     update_bar_hover(event->x, event->y);
+  } else if (event->type == PN_INPUT_POINTER_DOWN && event->button == 1 &&
+             hit && hit->kind == kSlider && is_enabled(hit)) {
+    focus_visible_ = false;
+    pressed_ = 0;
+    selecting_ = 0;
+    bar_drag_node_ = 0;
+    slider_drag_node_ = hit->id;
+    set_focus(hit->id);
+    hovered_ = hit->id;
+    set_slider_from_x(*hit, event->x, feedback);
+    feedback->flags |= PN_FEEDBACK_CAPTURE_POINTER | PN_FEEDBACK_HANDLED;
   } else if (event->type == PN_INPUT_POINTER_DOWN && event->button == 1) {
     focus_visible_ = false;
     if (focused_) {
@@ -3735,6 +4037,9 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
       }
       feedback->flags |= PN_FEEDBACK_HANDLED;
     }
+  } else if (event->type == PN_INPUT_POINTER_UP && slider_drag_node_ != 0) {
+    slider_drag_node_ = 0;
+    feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_RELEASE_POINTER;
   } else if (event->type == PN_INPUT_POINTER_UP && bar_drag_node_ != 0) {
     if (Node* bar_node = find(bar_drag_node_)) {
       bar_node->drag_vbar = false;
@@ -3757,6 +4062,10 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
     selecting_ = 0;
     feedback->flags |= PN_FEEDBACK_HANDLED | PN_FEEDBACK_RELEASE_POINTER;
   } else if (event->type == PN_INPUT_POINTER_CANCEL) {
+    if (slider_drag_node_) {
+      slider_drag_node_ = 0;
+      feedback->flags |= PN_FEEDBACK_RELEASE_POINTER;
+    }
     if (bar_drag_node_) {
       if (Node* bar_node = find(bar_drag_node_)) {
         bar_node->drag_vbar = false;
@@ -3774,10 +4083,11 @@ PnStatus Engine::input(const PnUiInputEvent* event, PnUiFeedback* feedback,
     mark_full_damage();
   } else if (event->type == PN_INPUT_FOCUS_OUT) {
     window_focused_ = false;
-    bool had_capture = pressed_ != 0 || selecting_ != 0 || bar_drag_node_ != 0;
+    bool had_capture = pressed_ != 0 || selecting_ != 0 || bar_drag_node_ != 0 || slider_drag_node_ != 0;
     pressed_ = 0;
     selecting_ = 0;
     bar_drag_node_ = 0;
+    slider_drag_node_ = 0;
     bar_hover_node_ = 0;
     hovered_ = 0;
     if (Node* focused = find(focused_)) {
@@ -3956,7 +4266,7 @@ std::string Engine::snapshot_json(bool full) {
       out.append(",\"selected\":");
       out.append(boolean(*node, kPropSelected, false) ? "true" : "false");
     }
-    if (property(*node, kPropNumericValue) || node->kind == kProgress) {
+    if (property(*node, kPropNumericValue) || node->kind == kProgress || node->kind == kSlider) {
       out.append(",\"numeric_value\":");
       out.append(std::to_string(number(*node,
                                       node->kind == kProgress &&

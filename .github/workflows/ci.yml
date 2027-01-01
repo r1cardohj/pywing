@@ -80,8 +80,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: cmd
         run: |
-          scripts\build_native.bat
-          scripts\build_host.bat
+          call scripts\build_native.bat || exit /b 1
+          call scripts\build_host.bat || exit /b 1
           if not exist native\build\host\pywing_host.exe exit /b 1
       # bridge.js behavior tests need Node; the rest are pure Python.
       - run: uv run pytest -q
@@ -151,8 +151,8 @@ jobs:
       - name: Compile pywing_native.dll and pywing_host.exe
         shell: cmd
         run: |
-          scripts\build_native.bat
-          scripts\build_host.bat src\pywing\platforms\win\bin\pywing_host.exe
+          call scripts\build_native.bat || exit /b 1
+          call scripts\build_host.bat src\pywing\platforms\win\bin\pywing_host.exe || exit /b 1
       - name: Check binaries were produced
         shell: cmd
         run: |
@@ -291,8 +291,8 @@ jobs:
       - name: Compile pywing_native.dll and pywing_host.exe
         shell: cmd
         run: |
-          scripts\build_native.bat
-          scripts\build_host.bat
+          call scripts\build_native.bat || exit /b 1
+          call scripts\build_host.bat || exit /b 1
       - name: Run real-window IPC, multi-window, and event E2E via launch API
         run: uv run pytest e2e/ -v
       - run: uv run python scripts/smoke_browser_accelerators.py
@@ -379,8 +379,8 @@ jobs:
       - name: Compile pywing_native.dll and pywing_host.exe
         shell: cmd
         run: |
-          scripts\build_native.bat
-          scripts\build_host.bat
+          call scripts\build_native.bat || exit /b 1
+          call scripts\build_host.bat || exit /b 1
       - name: Cache fastbuild runtime
         uses: actions/cache@v4
         with:

@@ -15,6 +15,7 @@ fi
 
 BUILD_DIR="$ROOT/native/build"
 mkdir -p "$(dirname "$OUT")" "$BUILD_DIR"
+python3 "$ROOT/scripts/write_build_stamp.py" >/dev/null
 
 ARCHS="${ARCHS:-arm64 x86_64}"
 BUILT=()
@@ -23,7 +24,7 @@ for ARCH in $ARCHS; do
   clang++ \
     -std=c++17 -arch "$ARCH" -mmacosx-version-min=11.0 -O2 -Wall -Wextra \
     -fobjc-arc -fPIC -shared \
-    -I"$ROOT/native/include" -I"$ROOT/native/ui" -I"$ROOT/native/host" \
+    -I"$ROOT/native/build" -I"$ROOT/native/include" -I"$ROOT/native/ui" -I"$ROOT/native/host" \
     "$ROOT/native/pywing_ui.cpp" \
     "$ROOT/native/ui/ui_engine.cpp" \
     "$ROOT/native/ui/metal_renderer.mm" \

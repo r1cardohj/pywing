@@ -56,6 +56,7 @@ class MetalRenderer final : public Renderer {
   void request_redraw() override;
   void set_event_callback(PnUiViewCallback callback, void* user_data) override;
   void attach_engine(Engine* engine) override;
+  void set_transparent_background(bool enabled);
 
  private:
   struct Impl;

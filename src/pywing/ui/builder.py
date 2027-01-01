@@ -63,9 +63,13 @@ class UiBuilder:
         self._structure_subscriptions: dict[int, Callable[[], None]] = {}
         self._pending_subscriptions: list[Callable[[], None]] = []
         self._closed = False
+        self._in_engine_value_change = False
         self._theme_subscription: Any = None
 
     def set_theme(self, theme: Any) -> None:
+        from pywing.ui.theme import set_current_theme
+
+        set_current_theme(theme)
         setter = getattr(self._native, "set_theme", None)
         if callable(setter):
             setter(theme)
@@ -76,14 +80,14 @@ class UiBuilder:
         if view.theme is not None and callable(set_theme):
             binding = as_binding(view.theme)
             if binding is not None:
-                set_theme(binding.value)
+                self.set_theme(binding.value)
                 self._theme_subscription = binding.subscribe(
                     lambda _value: self._post(
                         lambda: self.set_theme(binding.value)
                     )
                 )
             else:
-                set_theme(view.theme)
+                self.set_theme(view.theme)
         transaction = Transaction()
         root = self._build(view.build(), transaction)
         transaction.set_root_child(root)
@@ -187,6 +191,13 @@ class UiBuilder:
         self._unsubscribe_property(node, prop)
 
         def changed(_value: Any) -> None:
+            if self._in_engine_value_change and prop in (
+                p.PROP_SLIDER_VALUE,
+                p.PROP_NUMERIC_VALUE,
+            ):
+                if node in self._elements:
+                    self._elements[node].properties[prop] = binding.value
+                return
             self._post(lambda: self._update_binding(node, prop, binding))
 
         self._property_subscriptions[node, prop] = binding.subscribe(changed)
@@ -507,10 +518,21 @@ class UiBuilder:
                 return bool(handler())
             return False
         if event.type == p.EventType.CHANGE:
-            value = str(event.value or "")
+            is_slider = getattr(element, "kind", None) == p.NodeKind.SLIDER
+            if is_slider:
+                value: Any = float(event.value or 0.0)
+            else:
+                value = str(event.value or "")
             value_signal = getattr(element, "value_signal", None)
             if value_signal is not None:
-                value_signal.set(value)
+                if is_slider:
+                    self._in_engine_value_change = True
+                    try:
+                        value_signal.set(value)
+                    finally:
+                        self._in_engine_value_change = False
+                else:
+                    value_signal.set(value)
             handler = element.handlers.get("change")
             if handler is not None:
                 handler(value)

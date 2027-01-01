@@ -428,6 +428,9 @@ class NativeUiContext:
         fn = getattr(self._dll, "pn_ui_set_theme", None)
         if fn is None:
             return False
+        from pywing.ui.theme import set_current_theme
+
+        set_current_theme(theme)
 
         def to_color(value: Any) -> PnUiColor:
             resolved = value if isinstance(value, Color) else p_color(value)

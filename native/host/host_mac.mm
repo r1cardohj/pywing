@@ -26,6 +26,9 @@
 
 #include "pn_host.h"
 
+extern "C" void pn_ui_internal_set_transparent_background(PnUiContext* context,
+                                                         int enabled);
+
 namespace {
 
 NSString* ns_string(const char* text) {
@@ -171,6 +174,9 @@ struct PnHost {
   PnWindowDelegate* window_delegate = nil;
   PnWebDelegate* web_delegate = nil;
   NSView* native_content = nil;
+  NSView* glass_view = nil;
+  NSView* content_container = nil;
+  std::string window_material;
   PnSplashView* splash = nil;
   NSStatusItem* status_item = nil;
   float scale = 1.0f;
@@ -191,6 +197,9 @@ struct PnHost {
 
   std::mutex apply_mutex;
   std::vector<std::vector<uint8_t>> apply_queue;
+  std::mutex last_error_mutex;
+  PnStatus last_error_status = PN_OK;
+  std::string last_error_message;
   std::mutex theme_mutex;
   std::vector<PnUiTheme> theme_queue;
   std::mutex event_mutex;
@@ -257,6 +266,27 @@ PnStatus sync_on_main(const std::function<PnStatus()>& operation,
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
   return done->load() ? status->load() : PN_E_DEVICE_LOST;
+}
+
+void clear_host_error(PnHost* host) {
+  if (!host) return;
+  std::lock_guard<std::mutex> lock(host->last_error_mutex);
+  host->last_error_status = PN_OK;
+  host->last_error_message.clear();
+}
+
+void record_host_error(PnHost* host, PnStatus status, const std::string& message) {
+  if (!host) return;
+  std::lock_guard<std::mutex> lock(host->last_error_mutex);
+  if (status < 0) {
+    host->last_error_status = status;
+    host->last_error_message = message.empty()
+                                   ? "native UI operation failed"
+                                   : message;
+  } else {
+    host->last_error_status = PN_OK;
+    host->last_error_message.clear();
+  }
 }
 
 PnStatus status_on_ui(PnHost* host, const std::function<PnStatus()>& operation,
@@ -858,6 +888,126 @@ void stop_splash(PnHost* host) {
   host->splash = nil;
 }
 
+void apply_webview_glass_background(PnHost* host) {
+  if (!host || !host->webview || !host->glass_view) return;
+  @try { [host->webview setValue:@NO forKey:@"drawsBackground"]; } @catch (NSException*) {}
+  @try { [host->webview setValue:[NSColor clearColor] forKey:@"backgroundColor"]; } @catch (NSException*) {}
+  if (@available(macOS 12.0, *)) {
+    host->webview.underPageBackgroundColor = [NSColor clearColor];
+  }
+}
+
+PnStatus apply_window_material_impl(PnHost* host, std::string material) {
+  if (!host || !host->window) return PN_E_DEVICE_LOST;
+  NSWindow* window = host->window;
+  for (char& ch : material) {
+    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+  }
+  if (material.empty() || material == "none" || material == "off") {
+    if (host->glass_view) {
+      [host->glass_view removeFromSuperview];
+      host->glass_view = nil;
+    }
+    host->window_material.clear();
+    pn_ui_internal_set_transparent_background(host->ctx, 0);
+    if (host->content_container) {
+      NSView* target = host->webview ?: host->native_content;
+      NSRect frame = window.contentView.bounds;
+      if (target && target.superview == host->content_container) {
+        [target removeFromSuperview];
+        window.contentView = target;
+        target.frame = frame;
+        target.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+      }
+      host->content_container = nil;
+    }
+    window.opaque = YES;
+    window.backgroundColor = [NSColor windowBackgroundColor];
+    if (window.styleMask & NSWindowStyleMaskTitled) {
+      window.titlebarAppearsTransparent = NO;
+      window.titleVisibility = NSWindowTitleVisible;
+      if (@available(macOS 11.0, *)) window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleAutomatic;
+      window.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
+    }
+    if (host->webview) {
+      @try { [host->webview setValue:@YES forKey:@"drawsBackground"]; } @catch (NSException*) {}
+    }
+    pn_ui_request_redraw(host->ctx);
+    do_frame(host);
+    return PN_OK;
+  }
+
+  if (material != "glass" && material != "glass-clear" && material != "vibrancy") {
+    return PN_E_INVALID_ARGUMENT;
+  }
+
+  if (!host->content_container) {
+    NSView* current = window.contentView;
+    if (!current) return PN_E_DEVICE_LOST;
+    NSView* container = [[NSView alloc] initWithFrame:current.bounds];
+    container.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    window.contentView = container;
+    current.frame = container.bounds;
+    current.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [container addSubview:current];
+    host->content_container = container;
+  }
+
+  if (host->glass_view) {
+    [host->glass_view removeFromSuperview];
+    host->glass_view = nil;
+  }
+  NSView* container = host->content_container;
+  NSView* glass = nil;
+  Class glass_cls = NSClassFromString(@"NSGlassEffectView");
+  if (material != "vibrancy" && glass_cls) {
+    if (@available(macOS 26.0, *)) {
+      NSView* g = [[glass_cls alloc] initWithFrame:container.bounds];
+      [g setValue:@(material == "glass-clear" ? 1 : 0) forKey:@"style"];
+      [g setValue:@0.0 forKey:@"cornerRadius"];
+      glass = g;
+    }
+  }
+  if (!glass) {
+    NSVisualEffectView* ve = [[NSVisualEffectView alloc] initWithFrame:container.bounds];
+    ve.material = material == "vibrancy"
+                      ? NSVisualEffectMaterialSidebar
+                      : NSVisualEffectMaterialUnderWindowBackground;
+    ve.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    ve.state = NSVisualEffectStateActive;
+    glass = ve;
+  }
+  glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  NSView* anchor = nil;
+  for (NSView* subview in container.subviews) {
+    if (subview != glass) {
+      anchor = subview;
+      break;
+    }
+  }
+  if (anchor) {
+    [container addSubview:glass positioned:NSWindowBelow relativeTo:anchor];
+  } else {
+    [container addSubview:glass];
+  }
+  host->glass_view = glass;
+  host->window_material = material;
+
+  pn_ui_internal_set_transparent_background(host->ctx, 1);
+  window.opaque = NO;
+  window.backgroundColor = [NSColor clearColor];
+  if (window.styleMask & NSWindowStyleMaskTitled) {
+    window.titlebarAppearsTransparent = YES;
+    window.titleVisibility = NSWindowTitleHidden;
+    window.styleMask |= NSWindowStyleMaskFullSizeContentView;
+    if (@available(macOS 11.0, *)) window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+  }
+  apply_webview_glass_background(host);
+  pn_ui_request_redraw(host->ctx);
+  do_frame(host);
+  return PN_OK;
+}
+
 void close_webview_impl(PnHost* host) {
   if (!host || !host->webview) return;
   WKWebView* view = host->webview;
@@ -870,7 +1020,14 @@ void close_webview_impl(PnHost* host) {
   host->web_delegate = nil;
   host->webview_background = false;
   if (host->window && host->native_content && !host->closed) {
-    [host->window setContentView:host->native_content];
+    if (host->content_container) {
+      if (host->native_content.superview != host->content_container) {
+        [host->content_container addSubview:host->native_content];
+      }
+      host->native_content.hidden = NO;
+    } else {
+      [host->window setContentView:host->native_content];
+    }
     pn_ui_request_redraw(host->ctx);
     do_frame(host);
   }
@@ -1320,7 +1477,12 @@ PnStatus create_webview_impl(PnHost* host, const char* url, int devtools,
     view.inspectable = devtools != 0;
   }
   host->webview_background = background != 0;
-  [host->window setContentView:view];
+  if (host->glass_view && host->content_container) {
+    [host->content_container addSubview:view];
+    apply_webview_glass_background(host);
+  } else {
+    [host->window setContentView:view];
+  }
   view.hidden = background != 0;
   NSString* target = ns_string(url);
   if (target.length == 0 || [target isEqualToString:@"about:blank"]) {
@@ -1950,17 +2112,23 @@ void PN_CALL pn_host_destroy(PnHost* host) {
 PnUiUpdateResult PN_CALL pn_host_apply_sync(PnHost* host, const uint8_t* data,
                                             size_t size) {
   PN_HOST_FORWARD_IF_EXTERNAL(pn_host_apply_sync, host, data, size);
+  clear_host_error(host);
   PnUiUpdateResult out{};
   out.struct_size = sizeof(out);
-  if (!host || !data || size == 0) return out;
+  if (!host || !data || size == 0) {
+    record_host_error(host, PN_E_INVALID_ARGUMENT, "invalid transaction buffer");
+    return out;
+  }
   std::vector<uint8_t> copy(data, data + size);
-  status_on_ui(host, [&]() -> PnStatus {
+  std::string message;
+  PnStatus status = status_on_ui(host, [&]() -> PnStatus {
     drain_host_queues(host);
     if (!host->ctx) return PN_E_DEVICE_LOST;
     PnUiError error{};
     error.struct_size = sizeof(error);
     PnStatus st = pn_ui_apply(host->ctx, copy.data(), copy.size(), &out, &error);
     if (st < 0) {
+      message = error.message;
       std::fprintf(stderr, "pn_host_apply_sync failed: %s\n", error.message);
       out.change_flags = 0;
       return st;
@@ -1976,14 +2144,16 @@ PnUiUpdateResult PN_CALL pn_host_apply_sync(PnHost* host, const uint8_t* data,
     }
     return st;
   });
+  record_host_error(host, status, message);
   return out;
 }
 
 PnUiFrameResult PN_CALL pn_host_frame_sync(PnHost* host) {
   PN_HOST_FORWARD_IF_EXTERNAL(pn_host_frame_sync, host);
+  clear_host_error(host);
   PnUiFrameResult out{};
   out.struct_size = sizeof(out);
-  status_on_ui(host, [&]() -> PnStatus {
+  PnStatus status = status_on_ui(host, [&]() -> PnStatus {
     drain_host_queues(host);
     if (!host->ctx) return PN_E_DEVICE_LOST;
     PnStatus st = render_frame(host, &out);
@@ -1994,7 +2164,24 @@ PnUiFrameResult PN_CALL pn_host_frame_sync(PnHost* host) {
     }
     return st;
   });
+  record_host_error(host, status,
+                    status < 0 ? "native frame render failed" : "");
   return out;
+}
+
+int32_t PN_CALL pn_host_take_last_error(PnHost* host, char* out_message,
+                                       uint32_t capacity) {
+  if (out_message && capacity > 0) out_message[0] = '\0';
+  if (!host) return PN_E_INVALID_ARGUMENT;
+  std::lock_guard<std::mutex> lock(host->last_error_mutex);
+  PnStatus status = host->last_error_status;
+  if (out_message && capacity > 0 && !host->last_error_message.empty()) {
+    std::strncpy(out_message, host->last_error_message.c_str(), capacity - 1);
+    out_message[capacity - 1] = '\0';
+  }
+  host->last_error_status = PN_OK;
+  host->last_error_message.clear();
+  return static_cast<int32_t>(status);
 }
 
 PnUiFeedback PN_CALL pn_host_input_sync(PnHost* host, const PnUiInputEvent* event) {
@@ -2300,6 +2487,10 @@ PnStatus PN_CALL pn_host_webview_set_visible(PnHost* host, int visible) {
 PnStatus PN_CALL pn_host_webview_set_background(PnHost* host, int r, int g, int b) {
   PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_set_background, host, r, g, b);
   return status_on_ui(host, [&]() -> PnStatus {
+    if (host && host->glass_view) {
+      apply_webview_glass_background(host);
+      return PN_OK;
+    }
     NSColor* color = [NSColor colorWithCalibratedRed:std::min(255, std::max(0, r)) / 255.0
                                                 green:std::min(255, std::max(0, g)) / 255.0
                                                  blue:std::min(255, std::max(0, b)) / 255.0
@@ -2706,6 +2897,15 @@ PnStatus PN_CALL pn_host_window_set_appearance(PnHost* host, const char* theme_u
       host->window.appearance = nil;
     }
     return PN_OK;
+  });
+}
+
+PnStatus PN_CALL pn_host_window_set_material(PnHost* host, const char* material_utf8) {
+  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_window_set_material, host, material_utf8);
+  if (!host) return PN_E_INVALID_ARGUMENT;
+  std::string material = material_utf8 ?: "";
+  return status_on_ui(host, [&]() -> PnStatus {
+    return apply_window_material_impl(host, material);
   });
 }
 

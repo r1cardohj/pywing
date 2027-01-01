@@ -53,12 +53,19 @@ PN_EXPORT void PN_CALL pn_host_free(PnHost* host);
  * helpers drain pending apply/theme/input queues first, execute inline when
  * called from the UI thread, and otherwise wait up to ~5 seconds. On timeout
  * or UI failure, PnStatus-returning helpers return a PN_E_* code and
- * value-returning helpers return zeroed result flags and log to stderr. */
+ * value-returning helpers return zeroed result flags; callers can retrieve
+ * the last apply/frame error with pn_host_take_last_error. */
 
 PN_EXPORT PnUiUpdateResult PN_CALL pn_host_apply_sync(PnHost* host,
                                                        const uint8_t* data,
                                                        size_t size);
 PN_EXPORT PnUiFrameResult PN_CALL pn_host_frame_sync(PnHost* host);
+/* Returns and clears the last sync apply/frame error status (<0) or PN_OK,
+ * copying its UTF-8 message into out_message when capacity > 0. Optional
+ * symbol on older host binaries. */
+PN_EXPORT int32_t PN_CALL pn_host_take_last_error(PnHost* host,
+                                                  char* out_message,
+                                                  uint32_t capacity);
 PN_EXPORT PnUiFeedback PN_CALL pn_host_input_sync(PnHost* host,
                                                    const PnUiInputEvent* event);
 
@@ -281,7 +288,8 @@ PN_EXPORT PnStatus PN_CALL pn_host_set_clipboard_text(PnHost* host,
                                                       const char* text_utf8);
 
 /* Cross-platform top-level window operations. These are implemented directly
- * by the macOS host; Windows keeps its existing pure-ctypes fast path. */
+ * by the macOS host; on Windows pn_host_window_set_material is provided while
+ * the remaining window operations keep their pure-ctypes fast path. */
 PN_EXPORT int PN_CALL pn_host_window_is_alive(void* native_window);
 PN_EXPORT PnStatus PN_CALL pn_host_window_info_json(PnHost* host,
                                                     const char** out_json);
@@ -313,6 +321,12 @@ PN_EXPORT PnStatus PN_CALL pn_host_window_set_appearance(PnHost* host,
                                                          const char* theme_utf8);
 PN_EXPORT PnStatus PN_CALL pn_host_window_set_icon(PnHost* host,
                                                    const char* path_utf8);
+/* Window background material: "glass", "glass-clear", "vibrancy", or
+ * NULL/""/"none" to disable. On macOS this maps to NSGlassEffectView /
+ * NSVisualEffectView; on Windows to Acrylic / low-tint Acrylic / Mica. Optional
+ * symbol: callers must tolerate its absence on binaries that predate it. */
+PN_EXPORT PnStatus PN_CALL pn_host_window_set_material(PnHost* host,
+                                                       const char* material_utf8);
 PN_EXPORT PnStatus PN_CALL pn_host_window_client_to_screen(PnHost* host, double x,
                                                            double y, int* out_x,
                                                            int* out_y);

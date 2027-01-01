@@ -1,5 +1,14 @@
 #include "pn_ui.h"
 
+#if defined(__has_include)
+#if __has_include("pywing_build_stamp.h")
+#include "pywing_build_stamp.h"
+#endif
+#endif
+#ifndef PYWING_NATIVE_BUILD_STAMP
+#define PYWING_NATIVE_BUILD_STAMP "pywing-build:unstamped"
+#endif
+
 #include "ui/ui_engine.h"
 #if defined(_WIN32)
 #include "ui/win32_renderer.h"
@@ -60,6 +69,10 @@ PnStatus guarded(PnUiError* error, Fn&& fn) {
 extern "C" {
 
 uint32_t pn_ui_get_abi_major(void) { return PN_UI_ABI_MAJOR; }
+
+uint32_t pn_ui_get_protocol_version(void) { return PN_UI_PROTOCOL_VERSION; }
+
+const char* pn_ui_get_build_stamp(void) { return PYWING_NATIVE_BUILD_STAMP; }
 
 uint32_t pn_ui_get_features(void) {
   return PN_UI_FEATURE_CLIPBOARD | PN_UI_FEATURE_UNDO | PN_UI_FEATURE_SCROLL |
@@ -311,6 +324,29 @@ PnStatus pn_ui_request_redraw(PnUiContext* context) {
   if (!context) return PN_E_INVALID_ARGUMENT;
   context->renderer.request_redraw();
   return PN_OK;
+}
+
+extern "C" void pn_ui_internal_set_transparent_background(PnUiContext* context,
+                                                         int enabled) {
+  if (context) {
+    context->renderer.set_transparent_background(enabled != 0);
+    context->engine.mark_full_damage();
+    context->renderer.request_redraw();
+  }
+}
+
+extern "C" void pn_ui_internal_mark_full_damage(PnUiContext* context) {
+  if (context) context->engine.mark_full_damage();
+}
+
+extern "C" void pn_ui_internal_set_composition_attached(PnUiContext* context,
+                                                       int attached) {
+#if defined(_WIN32)
+  if (context) context->renderer.set_composition_attached(attached != 0);
+#else
+  (void)context;
+  (void)attached;
+#endif
 }
 
 }  // extern "C"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes as c
+import logging
 import sys
 from ctypes import wintypes
 from pathlib import Path
@@ -48,6 +49,8 @@ SM_CXSMICON = 49
 SM_CYSMICON = 50
 MONITOR_DEFAULTTONEAREST = 0x00000002
 SPI_GETWORKAREA = 0x0030
+
+_logger = logging.getLogger("pywing.host.window_ops")
 
 user32 = c.WinDLL("user32", use_last_error=True) if sys.platform == "win32" else None
 kernel32 = c.WinDLL("kernel32", use_last_error=True) if sys.platform == "win32" else None
@@ -812,6 +815,39 @@ class HostWindowController(WindowController):
             _SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
         if hicon_big:
             _SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
+
+    def set_material(
+        self, material: str | None, *, window: WindowRef = None
+    ) -> None:
+        hwnd = self.resolve_window(window)
+        normalized = "none" if material is None else str(material).strip().lower()
+        if normalized in ("", "off"):
+            normalized = "none"
+        if normalized not in ("none", "glass", "glass-clear", "vibrancy"):
+            raise ValueError(f"unsupported window material: {material!r}")
+        value = None if normalized == "none" else normalized
+        if hwnd in self.window_states:
+            self.window_states[hwnd]["material"] = value
+        self._material = value
+        if sys.platform == "win32":
+            lib = self._dll
+            fn = (
+                getattr(lib, "pn_host_window_set_material", None)
+                if lib is not None
+                else None
+            )
+            host_ptr = self._window_host_ptr(hwnd)
+            if fn is not None and host_ptr:
+                try:
+                    fn.argtypes = [c.c_void_p, c.c_char_p]
+                    fn.restype = c.c_int32
+                except (AttributeError, TypeError):
+                    pass
+                status = int(fn(host_ptr, normalized.encode("utf-8")) or 0)
+                if status < 0:
+                    _logger.debug(
+                        "pn_host_window_set_material failed: status %s", status
+                    )
 
     def is_focused(self, *, window: WindowRef = None) -> bool:
         hwnd = self.resolve_window(window)

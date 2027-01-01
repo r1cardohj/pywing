@@ -15,6 +15,7 @@ if not exist "%SDK%\include\WebView2.h" (
 )
 if not exist "%OUT%" mkdir "%OUT%"
 if not exist "%ROOT%\native\build" mkdir "%ROOT%\native\build"
+python "%ROOT%\scripts\write_build_stamp.py" >nul || exit /b 1
 
 if defined VCVARS64 (
   set "VCVARS=%VCVARS64%"
@@ -29,7 +30,7 @@ call "%VCVARS%" >nul || exit /b 1
 
 cd /d "%ROOT%\native\build"
 rem /MT matches the launcher: the shim does not depend on MSVCP140/VCRUNTIME140.
-cl /nologo /std:c++17 /O2 /EHsc /MT /W3 /LD /I"%SDK%\include" /I"%ROOT%\native\include" /I"%ROOT%\native\ui" /I"%ROOT%\native\host" "%SRC%" %UISRC% /Fe:pywing_native.dll /link /LIBPATH:"%SDK%\x64" WebView2Loader.dll.lib user32.lib ole32.lib shell32.lib shlwapi.lib gdi32.lib imm32.lib d3d11.lib d2d1.lib dwrite.lib dxgi.lib || exit /b 1
+cl /nologo /std:c++17 /O2 /EHsc /MT /W3 /LD /I"%SDK%\include" /I"%ROOT%\native\build" /I"%ROOT%\native\include" /I"%ROOT%\native\ui" /I"%ROOT%\native\host" "%SRC%" %UISRC% /Fe:pywing_native.dll /link /LIBPATH:"%SDK%\x64" WebView2Loader.dll.lib user32.lib ole32.lib shell32.lib shlwapi.lib gdi32.lib imm32.lib d3d11.lib d2d1.lib dwrite.lib dxgi.lib || exit /b 1
 copy /y pywing_native.dll "%OUT%\" >nul
 copy /y "%SDK%\x64\WebView2Loader.dll" "%OUT%\" >nul
 echo built %OUT%\pywing_native.dll

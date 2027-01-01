@@ -3,6 +3,7 @@
 #include <wincodec.h>
 
 #pragma comment(lib, "windowscodecs.lib")
+#pragma comment(lib, "dcomp.lib")
 
 #include "png_writer.h"
 
@@ -90,6 +91,12 @@ void trace_native(const char* label) {
 
 Win32Renderer::Win32Renderer(void* hwnd) : hwnd_(static_cast<HWND>(hwnd)) {}
 
+Win32Renderer::~Win32Renderer() {
+  if (dcomp_visual_) dcomp_visual_->SetContent(nullptr);
+  if (dcomp_target_) dcomp_target_->SetRoot(nullptr);
+  if (dcomp_device_) dcomp_device_->Commit();
+}
+
 PnStatus Win32Renderer::initialize(uint32_t width_px, uint32_t height_px, float scale) {
   trace_native("d3d-initialize-begin");
   HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,
@@ -142,11 +149,24 @@ PnStatus Win32Renderer::initialize(uint32_t width_px, uint32_t height_px, float 
   desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
   desc.SampleDesc.Count = 1;
   desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-  desc.BufferCount = 2;
+  desc.BufferCount = 3;
   desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
   desc.Scaling = DXGI_SCALING_STRETCH;
-  hr = factory->CreateSwapChainForHwnd(d3d_device_.Get(), hwnd_, &desc, nullptr, nullptr,
-                                       swap_chain_.GetAddressOf());
+  desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+  hr = factory->CreateSwapChainForComposition(d3d_device_.Get(), &desc, nullptr,
+                                              swap_chain_.GetAddressOf());
+  if (FAILED(hr)) return hr;
+  hr = DCompositionCreateDevice(dxgi_device.Get(), IID_PPV_ARGS(dcomp_device_.GetAddressOf()));
+  if (FAILED(hr)) return hr;
+  hr = dcomp_device_->CreateTargetForHwnd(hwnd_, TRUE, dcomp_target_.GetAddressOf());
+  if (FAILED(hr)) return hr;
+  hr = dcomp_device_->CreateVisual(dcomp_visual_.GetAddressOf());
+  if (FAILED(hr)) return hr;
+  hr = dcomp_visual_->SetContent(swap_chain_.Get());
+  if (FAILED(hr)) return hr;
+  hr = dcomp_target_->SetRoot(dcomp_visual_.Get());
+  if (FAILED(hr)) return hr;
+  hr = dcomp_device_->Commit();
   if (FAILED(hr)) return hr;
   trace_native("swapchain-created");
 
@@ -189,29 +209,53 @@ PnStatus Win32Renderer::create_target() {
   if (FAILED(hr)) return hr;
   D2D1_BITMAP_PROPERTIES1 canvas_properties = D2D1::BitmapProperties1(
       D2D1_BITMAP_OPTIONS_TARGET,
-      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
+      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                        transparent_background_ ? D2D1_ALPHA_MODE_PREMULTIPLIED
+                                                : D2D1_ALPHA_MODE_IGNORE),
       96.0f * scale_, 96.0f * scale_);
   hr = d2d_context_->CreateBitmap(D2D1::SizeU(width_px_, height_px_), nullptr, 0,
                                   &canvas_properties, canvas_.GetAddressOf());
   if (FAILED(hr)) return hr;
   d2d_context_->SetTarget(canvas_.Get());
   d2d_context_->SetDpi(96.0f * scale_, 96.0f * scale_);
-  d2d_context_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+  d2d_context_->SetTextAntialiasMode(transparent_background_
+                                         ? D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE
+                                         : D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
   d2d_context_->SetTextRenderingParams(text_rendering_params_.Get());
+  if (dcomp_device_) dcomp_device_->Commit();
   return PN_OK;
 }
 
 PnStatus Win32Renderer::resize(uint32_t width_px, uint32_t height_px, float scale) {
   trace_native("renderer-resize-begin");
-  width_px_ = std::max(1u, width_px);
-  height_px_ = std::max(1u, height_px);
-  scale_ = scale > 0 ? scale : 1.0f;
+  width_px = std::max(1u, width_px);
+  height_px = std::max(1u, height_px);
+  scale = scale > 0 ? scale : 1.0f;
+  d2d_context_->SetTarget(nullptr);
   target_.Reset();
   canvas_.Reset();
-  d2d_context_->SetTarget(nullptr);
-  HRESULT hr = swap_chain_->ResizeBuffers(0, width_px_, height_px_, DXGI_FORMAT_UNKNOWN, 0);
-  if (FAILED(hr)) return hr;
+  d2d_context_->Flush();
+  if (dcomp_visual_) dcomp_visual_->SetContent(nullptr);
+  if (dcomp_device_) dcomp_device_->Commit();
+  d3d_context_->Flush();
+
+  HRESULT hr = swap_chain_->ResizeBuffers(3, width_px, height_px,
+                                         DXGI_FORMAT_B8G8R8A8_UNORM, 0);
+  if (FAILED(hr)) {
+    trace_native("resize-buffer-failed");
+    if (dcomp_visual_) dcomp_visual_->SetContent(swap_chain_.Get());
+    if (dcomp_device_) dcomp_device_->Commit();
+    create_target();
+    return hr;
+  }
+  width_px_ = width_px;
+  height_px_ = height_px;
+  scale_ = scale;
   PnStatus status = create_target();
+  if (dcomp_visual_ && swap_chain_) {
+    dcomp_visual_->SetContent(swap_chain_.Get());
+  }
+  if (dcomp_device_) dcomp_device_->Commit();
   trace_native("renderer-resize-complete");
   return status;
 }
@@ -753,14 +797,45 @@ PnStatus Win32Renderer::begin_frame() {
   d2d_context_->SetTarget(canvas_.Get());
   d2d_context_->SetDpi(96.0f * scale_, 96.0f * scale_);
   d2d_context_->SetTransform(D2D1::Matrix3x2F::Identity());
-  d2d_context_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+  d2d_context_->SetTextAntialiasMode(transparent_background_
+                                         ? D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE
+                                         : D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
   d2d_context_->SetTextRenderingParams(text_rendering_params_.Get());
   d2d_context_->BeginDraw();
   return PN_OK;
 }
 
 void Win32Renderer::clear(const Color& color) {
+  if (transparent_background_) {
+    d2d_context_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+    return;
+  }
   d2d_context_->Clear(d2d_color(color));
+}
+
+void Win32Renderer::set_transparent_background(bool enabled) {
+  if (transparent_background_ == enabled) return;
+  transparent_background_ = enabled;
+  if (d2d_context_ && swap_chain_) {
+    target_.Reset();
+    canvas_.Reset();
+    d2d_context_->SetTarget(nullptr);
+    d2d_context_->Flush();
+    d3d_context_->Flush();
+    create_target();
+  }
+  request_redraw();
+}
+
+void Win32Renderer::set_composition_attached(bool attached) {
+  if (!dcomp_target_ || composition_attached_ == attached) return;
+  composition_attached_ = attached;
+  if (attached) {
+    dcomp_target_->SetRoot(dcomp_visual_.Get());
+  } else {
+    dcomp_target_->SetRoot(nullptr);
+  }
+  if (dcomp_device_) dcomp_device_->Commit();
 }
 
 void Win32Renderer::fill_rect(const Rect& rect, const Color& color, float radius) {
@@ -877,6 +952,9 @@ PnStatus Win32Renderer::end_frame() {
   d2d_context_->SetDpi(96.0f * scale_, 96.0f * scale_);
   d2d_context_->SetTransform(D2D1::Matrix3x2F::Identity());
   d2d_context_->BeginDraw();
+  d2d_context_->Clear(transparent_background_
+                          ? D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f)
+                          : D2D1::ColorF(0.0f, 0.0f, 0.0f, 1.0f));
   D2D1_RECT_F dest = d2d_rect(Rect{0.0f, 0.0f, width_px_ / scale_, height_px_ / scale_});
   d2d_context_->DrawBitmap(canvas_.Get(), &dest, 1.0f,
                            D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &dest);
@@ -889,7 +967,8 @@ PnStatus Win32Renderer::end_frame() {
   }
   if (FAILED(hr)) return hr;
 
-  hr = swap_chain_->Present(1, 0);
+  hr = swap_chain_->Present(0, 0);
+  if (dcomp_device_) dcomp_device_->Commit();
   if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
     return PN_E_DEVICE_LOST;
   }

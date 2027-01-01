@@ -70,6 +70,10 @@ class WindowOptions:
     fullscreen: bool = False
     theme: str = "system"
     icon: str | Path | None = None
+    # Window background material: "glass", "glass-clear", "vibrancy" on macOS,
+    # mapped to Acrylic / low-tint Acrylic / Mica on Windows.
+    # None keeps the opaque default; ignored on other platforms.
+    material: str | None = None
     # Windows WebView2 browser-chrome accelerators (print/find/reload etc.).
     # Default off outside debug mode; DOM keydown events still reach the page.
     # Ignored by non-Windows hosts. WindowOptions is experimental.

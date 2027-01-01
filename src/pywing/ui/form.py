@@ -27,13 +27,17 @@ class TextField(Column):
         height: float = 38.0,
         width: Any = "fill",
         enabled: Any = True,
-        border_color: str = "#cbd5e1",
+        border_color: str | None = None,
         radius: float = 6.0,
         transition: float | None = None,
     ) -> None:
         self.value_signal = value if isinstance(value, Signal) else Signal(str(value))
         self.error_signal = error if isinstance(error, Signal) else Signal(str(error))
         self.required = bool(required)
+        from pywing.ui.signal import combine
+        from pywing.ui.theme import themed
+
+        border_default = themed("#cbd5e1", "#3a3a42") if border_color is None else border_color
         self._clear_error_on_change = bool(clear_error_on_change)
         self._user_on_change = on_change
 
@@ -52,8 +56,10 @@ class TextField(Column):
             height=height,
             width="fill",
             enabled=enabled,
-            border_color=self.error_signal.map(
-                lambda msg: "#dc2626" if str(msg).strip() else border_color
+            border_color=combine(
+                self.error_signal,
+                border_default,
+                lambda msg, bc: "#dc2626" if str(msg).strip() else bc,
             ),
             border_width=1.0,
             radius=radius,
@@ -71,7 +77,7 @@ class TextField(Column):
         children: list[Element] = []
         if label:
             label_children: list[Element] = [
-                Text(label, font_size=font_size - 1, font_weight=600, color="#1e293b")
+                Text(label, font_size=font_size - 1, font_weight=600, color=themed("#1e293b", "#f1f5f9"))
             ]
             if self.required:
                 label_children.append(Text("*", font_size=font_size, color="#dc2626"))

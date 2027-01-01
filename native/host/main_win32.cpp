@@ -902,6 +902,27 @@ int APIENTRY WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     }
   }
 
+  if (get_env_wide(L"PYWING_NATIVE_UI_WINDOW").empty()) {
+    bool has_toml = false;
+    bool native_ui = true;
+    if (!project_path.empty()) {
+      std::ifstream toml_in(project_path + "/pywing.toml");
+      std::string line, ui_value;
+      while (std::getline(toml_in, line)) {
+        has_toml = true;
+        std::string compact;
+        for (char ch : line) {
+          if (ch != ' ' && ch != '\t' && ch != '\r') compact.push_back(ch);
+        }
+        if (compact.rfind("ui=", 0) == 0) ui_value = compact;
+      }
+      if (has_toml) {
+        native_ui = ui_value.find("native") != std::string::npos;
+      }
+    }
+    set_env_utf8("PYWING_NATIVE_UI_WINDOW", native_ui ? "1" : "0");
+  }
+
   PnHost* host = pn_host_create_window("pywing native C++ host", 640, 420, 0.0f);
   if (!host) {
     std::fprintf(stderr, "failed to create host window\n");

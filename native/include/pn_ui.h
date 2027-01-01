@@ -27,6 +27,10 @@ typedef uint64_t PnNodeId;
 #define PN_E_UNSUPPORTED (-5)
 
 #define PN_UI_ABI_MAJOR 1
+/* Bump alongside PROTOCOL_VERSION in src/pywing/ui/protocol.py whenever
+ * NodeKind/OpCode/ValueType or operation payload layout changes incompatibly.
+ * Binaries built before pn_ui_get_protocol_version are treated as version 0. */
+#define PN_UI_PROTOCOL_VERSION 1
 #define PN_UI_ROOT_ID 1
 
 #define PN_UI_FEATURE_CLIPBOARD (1u << 0)
@@ -228,6 +232,9 @@ typedef struct PnUiFrameResult {
 } PnUiFrameResult;
 
 PN_EXPORT uint32_t PN_CALL pn_ui_get_abi_major(void);
+PN_EXPORT uint32_t PN_CALL pn_ui_get_protocol_version(void);
+/* Static NUL-terminated string "pywing-build:<sha256>" embedded by build scripts. */
+PN_EXPORT const char* PN_CALL pn_ui_get_build_stamp(void);
 PN_EXPORT uint32_t PN_CALL pn_ui_get_features(void);
 
 PN_EXPORT PnStatus PN_CALL pn_ui_create(

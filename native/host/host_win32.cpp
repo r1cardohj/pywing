@@ -7,6 +7,9 @@
 #include <ole2.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <dwmapi.h>
+
+#pragma comment(lib, "dwmapi.lib")
 
 #include <algorithm>
 #include <atomic>
@@ -29,9 +32,60 @@
 
 #include "pn_host.h"
 
+#ifndef DWMWA_SYSTEMBACKDROP_TYPE
+#define DWMWA_SYSTEMBACKDROP_TYPE 38
+#endif
+
+namespace {
+constexpr int kBackdropNone = 1;
+constexpr int kBackdropMainWindow = 2;
+constexpr int kBackdropTransientWindow = 3;
+constexpr DWORD kWcaAccentPolicy = 19;
+constexpr DWORD kAccentDisabled = 0;
+constexpr DWORD kAccentEnableBlurBehind = 3;
+constexpr DWORD kAccentEnableAcrylicBlurBehind = 4;
+
+struct Win32AccentPolicy {
+  DWORD accent_state;
+  DWORD accent_flags;
+  DWORD gradient_color;
+  DWORD animation_id;
+};
+
+struct Win32CompositionAttributeData {
+  DWORD attribute;
+  void* data;
+  DWORD data_size;
+};
+
+bool set_window_accent_policy(HWND hwnd, DWORD state, DWORD gradient_color_abgr) {
+  if (!hwnd) return false;
+  using SetCompositionFn = BOOL(WINAPI*)(HWND, Win32CompositionAttributeData*);
+  static SetCompositionFn fn = reinterpret_cast<SetCompositionFn>(
+      GetProcAddress(GetModuleHandleW(L"user32.dll"),
+                     "SetWindowCompositionAttribute"));
+  if (!fn) return false;
+  Win32AccentPolicy accent{};
+  accent.accent_state = state;
+  accent.accent_flags = 0;
+  accent.gradient_color = gradient_color_abgr;
+  accent.animation_id = 0;
+  Win32CompositionAttributeData data{};
+  data.attribute = kWcaAccentPolicy;
+  data.data = &accent;
+  data.data_size = sizeof(accent);
+  return fn(hwnd, &data) != FALSE;
+}
+}  // namespace
+
 /* Exports from native/pywing_native.cpp linked into this binary. PnWebView is
  * opaque here; handles are held as void*. */
 extern "C" {
+void __cdecl pn_ui_internal_set_transparent_background(PnUiContext* context,
+                                                       int enabled);
+void __cdecl pn_ui_internal_mark_full_damage(PnUiContext* context);
+void __cdecl pn_ui_internal_set_composition_attached(PnUiContext* context,
+                                                    int attached);
 HRESULT __cdecl pn_env_create(const wchar_t* user_data, const wchar_t* scheme,
                               const wchar_t** origins, int origin_count);
 void __cdecl pn_env_destroy(void);
@@ -77,6 +131,7 @@ constexpr wchar_t kClassName[] = L"PywingNativeHostWindow";
 constexpr UINT_PTR kSmokeClickTimerId = 0x5102;
 constexpr UINT_PTR kSmokeQuitTimerId = 0x5103;
 constexpr UINT_PTR kSplashTimerId = 0x5104;
+constexpr UINT_PTR kMaterialRedrawTimerId = 0x5105;
 constexpr UINT WM_PN_TRAYICON = WM_APP + 30;
 constexpr UINT kTrayIconId = 1;
 #ifndef WM_MOUSEHWHEEL
@@ -296,6 +351,7 @@ enum class SyncOp {
   FocusNode,
   SetTheme,
   CapturePng,
+  SetMaterial,
   WebViewCreate,
   WebViewNavigate,
   WebViewReload,
@@ -421,6 +477,9 @@ struct PnHost {
   std::unique_ptr<EventBatch> out_batch;
   std::mutex sync_mutex;
   std::vector<std::shared_ptr<SyncRequest>> sync_queue;
+  std::mutex last_error_mutex;
+  PnStatus last_error_status = PN_OK;
+  std::string last_error_message;
   std::mutex input_mutex;
   std::deque<QueuedInput> input_queue;
 
@@ -430,6 +489,8 @@ struct PnHost {
   std::atomic<bool> close_interception{false};
   void* webview = nullptr;
   bool webview_background = false;
+  std::string window_material;
+  int material_redraw_ticks = 0;
   std::mutex web_wait_mutex;
   std::condition_variable web_wait_cv;
   uint64_t next_web_request_id = 1;
@@ -486,6 +547,27 @@ void drain_native_events(PnHost* host) {
   }
 }
 
+void clear_host_error(PnHost* host) {
+  if (!host) return;
+  std::lock_guard<std::mutex> lock(host->last_error_mutex);
+  host->last_error_status = PN_OK;
+  host->last_error_message.clear();
+}
+
+void record_host_error(PnHost* host, PnStatus status, const std::string& message) {
+  if (!host) return;
+  std::lock_guard<std::mutex> lock(host->last_error_mutex);
+  if (status < 0) {
+    host->last_error_status = status;
+    host->last_error_message = message.empty()
+                                   ? "native UI operation failed"
+                                   : message;
+  } else {
+    host->last_error_status = PN_OK;
+    host->last_error_message.clear();
+  }
+}
+
 void do_frame(PnHost* host) {
   if (!host->ctx || host->webview) return;
   uint64_t frame_start_ns = now_ns();
@@ -504,6 +586,75 @@ void do_frame(PnHost* host) {
     }
     host->next_frame_at_ns = next_at;
   }
+}
+
+bool set_system_backdrop_type(HWND hwnd, int backdrop) {
+  if (!hwnd) return false;
+  int value = backdrop;
+  return SUCCEEDED(DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &value,
+                                         sizeof(value)));
+}
+
+PnStatus apply_window_material_impl(PnHost* host, std::string material) {
+  if (!host || !host->hwnd) return PN_E_DEVICE_LOST;
+  std::string normalized;
+  for (unsigned char ch : material) {
+    if (!std::isspace(ch)) normalized.push_back(
+        static_cast<char>(std::tolower(ch)));
+  }
+  if (normalized.empty() || normalized == "off") normalized = "none";
+  if (normalized != "none" && normalized != "glass" &&
+      normalized != "glass-clear" && normalized != "vibrancy") {
+    return PN_E_INVALID_ARGUMENT;
+  }
+
+  if (normalized == "none") {
+    set_window_accent_policy(host->hwnd, kAccentDisabled, 0);
+    set_system_backdrop_type(host->hwnd, kBackdropNone);
+    host->window_material.clear();
+    if (host->ctx && !host->webview) {
+      pn_ui_internal_set_transparent_background(host->ctx, 0);
+      pn_ui_request_redraw(host->ctx);
+      host->material_redraw_ticks = 0;
+      SetTimer(host->hwnd, kMaterialRedrawTimerId, 50, nullptr);
+    }
+    DwmFlush();
+    return PN_OK;
+  }
+
+  if (host->ctx && !host->webview) {
+    pn_ui_internal_set_transparent_background(host->ctx, 1);
+  }
+
+  bool applied = true;
+  if (normalized == "vibrancy") {
+    set_window_accent_policy(host->hwnd, kAccentDisabled, 0);
+    applied = set_system_backdrop_type(host->hwnd, kBackdropMainWindow);
+    if (!applied) {
+      applied = set_window_accent_policy(
+          host->hwnd, kAccentEnableAcrylicBlurBehind, 0xC8F7F7F7u);
+    }
+  } else {
+    set_system_backdrop_type(host->hwnd, kBackdropNone);
+    const DWORD tint = normalized == "glass-clear" ? 0x12FFFFFFu : 0x60FFFFFFu;
+    applied = set_window_accent_policy(
+        host->hwnd, kAccentEnableAcrylicBlurBehind, tint);
+    if (!applied) {
+      applied = set_window_accent_policy(
+          host->hwnd, kAccentEnableBlurBehind, 0x40FFFFFFu);
+    }
+  }
+
+  host->window_material = normalized;
+  DwmFlush();
+  if (host->ctx && !host->webview) {
+    pn_ui_request_redraw(host->ctx);
+    // Present fresh full frames over ~250ms so a frame rendered before DWM
+    // finishes applying the new backdrop never stays frozen on screen.
+    host->material_redraw_ticks = 0;
+    SetTimer(host->hwnd, kMaterialRedrawTimerId, 50, nullptr);
+  }
+  return applied ? PN_OK : PN_E_UNSUPPORTED;
 }
 
 void apply_feedback(PnHost* host, uint32_t flags, uint64_t next_frame_ns,
@@ -695,6 +846,9 @@ void execute_sync_request(PnHost* host, SyncRequest& req) {
     case SyncOp::CapturePng:
       req.status =
           pn_ui_capture_png_utf8(host->ctx, req.path.c_str(), &req.error);
+      break;
+    case SyncOp::SetMaterial:
+      req.status = apply_window_material_impl(host, req.s1);
       break;
     case SyncOp::WebViewCreate:
     case SyncOp::WebViewNavigate:
@@ -1261,6 +1415,10 @@ void webview_close_impl(PnHost* host) {
 PnStatus webview_create_impl(PnHost* host, SyncRequest& req) {
   if (!host || !host->hwnd) return PN_E_INVALID_ARGUMENT;
   if (host->webview) return PN_OK;
+
+  // WebView2 owns client composition on web host windows; detach the native
+  // renderer's DirectComposition visual so it never overlays WebView2.
+  pn_ui_internal_set_composition_attached(host->ctx, 0);
 
   std::wstring scheme_w = req.s2.empty() ? L"" : utf8_to_wide(req.s2.c_str());
   std::wstring origin_w = req.s3.empty() ? L"" : utf8_to_wide(req.s3.c_str());
@@ -2290,6 +2448,16 @@ LRESULT CALLBACK host_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
       return 0;
     case WM_TIMER: {
       if (!host) break;
+      if (wParam == kMaterialRedrawTimerId) {
+        if (host->ctx && !host->webview) {
+          pn_ui_internal_mark_full_damage(host->ctx);
+          do_frame(host);
+        }
+        if (++host->material_redraw_ticks >= 5) {
+          KillTimer(hwnd, kMaterialRedrawTimerId);
+        }
+        return 0;
+      }
       if (wParam == kSmokeClickTimerId) {
         KillTimer(hwnd, kSmokeClickTimerId);
         synthesize_demo_click(host);
@@ -2448,6 +2616,14 @@ PnHost* create_window_on_ui(const char* title_utf8, int width_px,
   host->smoke = (smoke_len > 0 && wcscmp(smoke_buf, L"1") == 0);
 
   DWORD style = WS_OVERLAPPEDWINDOW;
+  bool no_redirect = !is_primary;
+  if (is_primary) {
+    char env_buf[8]{};
+    DWORD env_n = GetEnvironmentVariableA(
+        "PYWING_NATIVE_UI_WINDOW", env_buf, static_cast<DWORD>(sizeof(env_buf)));
+    no_redirect = env_n > 0 ? std::string(env_buf) == "1" : true;
+  }
+  DWORD ex_style = no_redirect ? WS_EX_NOREDIRECTIONBITMAP : 0;
   RECT win_rect{0, 0, width_px, height_px};
   AdjustWindowRectEx(&win_rect, style, FALSE, 0);
   int win_w = static_cast<int>(win_rect.right - win_rect.left);
@@ -2459,7 +2635,7 @@ PnHost* create_window_on_ui(const char* title_utf8, int width_px,
     std::fprintf(stderr, "OleInitialize failed: hr=0x%lx\n",
                  static_cast<unsigned long>(ole_hr));
   }
-  HWND hwnd = CreateWindowExW(0, kClassName, title.c_str(), style, CW_USEDEFAULT,
+  HWND hwnd = CreateWindowExW(ex_style, kClassName, title.c_str(), style, CW_USEDEFAULT,
                               CW_USEDEFAULT, win_w, win_h, nullptr, nullptr,
                               instance, host.get());
   if (!hwnd) {
@@ -2789,31 +2965,60 @@ void PN_CALL pn_host_destroy(PnHost* host) {
 
 PnUiUpdateResult PN_CALL pn_host_apply_sync(PnHost* host, const uint8_t* data,
                                             size_t size) {
+  clear_host_error(host);
   auto req = std::make_shared<SyncRequest>(SyncOp::Apply);
   if (data && size > 0) req->data.assign(data, data + size);
   PnUiUpdateResult out{};
   out.struct_size = sizeof(out);
   if (!data || size == 0) {
     std::fprintf(stderr, "pn_host_apply_sync: invalid transaction buffer\n");
+    record_host_error(host, PN_E_INVALID_ARGUMENT, "invalid transaction buffer");
     return out;
   }
-  if (run_sync_request(host, req)) {
+  bool ran = run_sync_request(host, req);
+  if (ran) {
     out = req->update;
     out.struct_size = sizeof(out);
-    if (req->status < 0) out.change_flags = 0;
+    if (req->status < 0) {
+      out.change_flags = 0;
+      record_host_error(host, req->status, req->error.message);
+    }
+  } else {
+    record_host_error(host, PN_E_DEVICE_LOST, "native host UI request failed or timed out");
   }
   return out;
 }
 
 PnUiFrameResult PN_CALL pn_host_frame_sync(PnHost* host) {
+  clear_host_error(host);
   auto req = std::make_shared<SyncRequest>(SyncOp::Frame);
   PnUiFrameResult out{};
   out.struct_size = sizeof(out);
-  if (run_sync_request(host, req) && req->status >= 0) {
+  bool ran = run_sync_request(host, req);
+  if (ran && req->status >= 0) {
     out = req->frame;
     out.struct_size = sizeof(out);
+  } else if (!ran) {
+    record_host_error(host, PN_E_DEVICE_LOST, "native host frame request failed or timed out");
+  } else {
+    record_host_error(host, req->status, req->error.message);
   }
   return out;
+}
+
+int32_t PN_CALL pn_host_take_last_error(PnHost* host, char* out_message,
+                                       uint32_t capacity) {
+  if (out_message && capacity > 0) out_message[0] = '\0';
+  if (!host) return PN_E_INVALID_ARGUMENT;
+  std::lock_guard<std::mutex> lock(host->last_error_mutex);
+  PnStatus status = host->last_error_status;
+  if (out_message && capacity > 0 && !host->last_error_message.empty()) {
+    std::strncpy(out_message, host->last_error_message.c_str(), capacity - 1);
+    out_message[capacity - 1] = '\0';
+  }
+  host->last_error_status = PN_OK;
+  host->last_error_message.clear();
+  return static_cast<int32_t>(status);
 }
 
 PnUiFeedback PN_CALL pn_host_input_sync(PnHost* host,
@@ -2919,6 +3124,15 @@ PnStatus PN_CALL pn_host_set_theme(PnHost* host, const PnUiTheme* theme) {
   if (!host || !theme) return PN_E_INVALID_ARGUMENT;
   auto req = std::make_shared<SyncRequest>(SyncOp::SetTheme);
   req->theme = *theme;
+  if (!run_sync_request(host, req)) return PN_E_DEVICE_LOST;
+  return req->status;
+}
+
+PnStatus PN_CALL pn_host_window_set_material(PnHost* host,
+                                            const char* material_utf8) {
+  if (!host) return PN_E_INVALID_ARGUMENT;
+  auto req = std::make_shared<SyncRequest>(SyncOp::SetMaterial);
+  req->s1 = material_utf8 ? material_utf8 : "";
   if (!run_sync_request(host, req)) return PN_E_DEVICE_LOST;
   return req->status;
 }

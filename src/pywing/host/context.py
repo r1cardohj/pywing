@@ -35,6 +35,7 @@ from pywing.ui.native import (
 )
 from pywing.ui.protocol import EventType
 from pywing.ui.protocol import color as p_color
+from pywing.ui.protocol_check import raise_if_host_error, verify_host_protocol
 
 PN_OK = 0
 PN_E_UNSUPPORTED = -5
@@ -138,6 +139,8 @@ def _bind_window_abi(dll: Any) -> Any:
     )
     _bind_fn(d, "pn_host_window_set_appearance", [h, c.c_char_p], c.c_int32)
     _bind_fn(d, "pn_host_window_set_icon", [h, c.c_char_p], c.c_int32)
+    _bind_fn(d, "pn_host_window_set_material", [h, c.c_char_p], c.c_int32)
+    _bind_fn(d, "pn_host_take_last_error", [h, c.c_char_p, c.c_uint32], c.c_int32)
     _bind_fn(
         d,
         "pn_host_window_client_to_screen",
@@ -414,6 +417,7 @@ class HostUiContext:
 
     def __init__(self, dll: Any, host: int | c.c_void_p) -> None:
         self._dll = bind_host_abi(dll)
+        verify_host_protocol(self._dll)
         addr = host.value if isinstance(host, c.c_void_p) else int(host)
         self._host = c.c_void_p(int(addr or 0))
         self._closed = False
@@ -447,7 +451,9 @@ class HostUiContext:
     def apply(self, operations: bytes) -> PnUiUpdateResult:
         self._ensure_open()
         buffer = c.create_string_buffer(operations)
-        return self._dll.pn_host_apply_sync(self._host, buffer, len(operations))
+        result = self._dll.pn_host_apply_sync(self._host, buffer, len(operations))
+        raise_if_host_error(self._dll, self._host, "UI transaction")
+        return result
 
     def resize(self, width: int, height: int, scale: float = 1.0) -> None:
         hwnd = self.hwnd
@@ -604,7 +610,11 @@ class HostUiContext:
 
     def frame(self) -> PnUiFrameResult:
         self._ensure_open()
-        return self._dll.pn_host_frame_sync(self._host)
+        result = self._dll.pn_host_frame_sync(self._host)
+        raise_if_host_error(
+            self._dll, self._host, "UI frame", ignore_device_lost=True
+        )
+        return result
 
     def node_bounds(self, node: int) -> dict[str, float]:
         self._ensure_open()
@@ -653,6 +663,9 @@ class HostUiContext:
 
     def set_theme(self, theme: Any) -> bool:
         self._ensure_open()
+        from pywing.ui.theme import set_current_theme
+
+        set_current_theme(theme)
 
         def to_color(value: Any) -> PnUiColor:
             from pywing.ui.protocol import Color

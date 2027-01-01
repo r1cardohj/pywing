@@ -40,6 +40,33 @@ WebView 并重新加载页面，需要保留的前端状态应由应用自行持
 - `app.register_plugin(plugin)`：在 `run()` 前注册插件。
 
 `app.options` 是 `WindowOptions` 实例（experimental，frozen dataclass）。
+在 macOS 上，`WindowOptions.material` / `App(material=...)` / `pywing.toml` 的
+`[app].material` 可开启整窗背景材质：`"glass"` 使用 `NSGlassEffectView`（macOS 26+
+为 Regular Liquid Glass，更低版本自动降级为 `NSVisualEffectView`），`"glass-clear"`
+在支持时使用 Clear 玻璃样式，`"vibrancy"` 使用 `NSVisualEffectView`。开启后窗口
+变为非不透明，内容延伸到透明标题栏区域（开启 `fullSizeContentView`，隐藏标题栏
+分隔线和窗口标题文字，因此界面顶部需留出红黄绿按钮的安全间距），`WKWebView`
+也会变透明（HTML 的 `body` 需设置透明背景）。根容器不要画不透明的 `background`，
+否则会盖住玻璃。其他平台会忽略该选项。运行时控制器也提供 `set_material(material)`
+方法，传 `"none"` 或 `None` 可关闭材质。
+
+原生设置类组件（`pywing.ui`）：`Card`（圆角主题表面分组容器）、`Divider`（`inset` 可缩进左端
+以对齐文字）、`SettingRow`（左侧可选图标徽标或自定义组件 + 标题/副说明，右侧控件/箭头）、
+`SegmentedControl`（胶囊轨道分段选择器，`accent=None` 时默认原生白胶囊样式，传入 `accent` 则为
+强调色选中样式，支持 `←`/`→` 方向键切换，`role="radiogroup"`）、`SearchField`（带放大镜图标和
+内嵌清空按钮的圆角搜索框）、`Sidebar`（分组导航项、彩底矢量图标块或自定义 `icon` 组件、
+`searchable` 搜索过滤、`badge` 计数红点与 `trailing` 扩展槽、支持 `↑`/`↓` 方向键切换选中项）。
+`Text` 现已支持响应式 `font_weight`（传 `Signal`/`Binding`）和 `padding` 参数。新增内置矢量
+`Icon` 图标包括 `search`、`wifi`、`bluetooth`、`globe`、`battery`、`gear`、`sun`、`moon`、
+`display`、`sound`、`bell`、`lock`、`person`、`menu`、`wallpaper`、`accessibility`、`hourglass`、
+`info`、`drive`、`chevron-left`。新增引擎原生 `Slider` 滑块组件（6pt 轨道、20×16pt 扁圆椭圆白圆头、支持 `min`/`max`/`step`、
+C++ 原生平滑拖动并派发浮点 change 事件、方向键/Home/End 键盘调节、`role="slider"` 与
+`numeric_value` 上报）。`Switch` 默认尺寸更新为本机实测 Liquid Glass 比例（36×16pt 轨道、
+21×14pt 椭圆圆头、1pt inset、关闭 `#dcdcdc` 磨砂灰、开启 `#007aff`）。`Select` 默认改为紧凑无边框的
+文字 + 小胶囊箭头按钮，展开后是与原生一致的菜单样式（24pt 选项行高、6pt 菜单内边距、左侧勾选槽、
+`#007aff` 选中条配白勾白字、宽度按最长选项自适应），展开时触发按钮本身保持原样不变蓝。 `Select`、`Switch`、`Tabs`、`Checkbox`、`TextField` 的默认颜色
+现在跟随当前引擎主题（通过 `set_theme` / `NativeView(theme=...)` 更新），深色主题下自动切换为
+深色配色；显式传入的颜色参数仍然优先于主题默认值。
 在 Windows 上，未指定 `icon` 时窗口与默认托盘图标使用内置的 pywing logo；可用
 `icon` / `setIcon` 指定其他 `.ico`，`setIcon(null)` 恢复默认图标。打包后的 `.exe`
 默认也嵌入该 logo（可通过 `[build].icon` 自定义覆盖）。
@@ -763,7 +790,7 @@ mockInvoke(async (cmd, args) => {
 
 | 小节 | 常用键 |
 | --- | --- |
-| `[app]` | `name`、`entry`（默认 `src-pywing/main.py`）、`title`、`width`、`height`、`url`、`frontend_dir` |
+| `[app]` | `name`、`entry`（默认 `src-pywing/main.py`）、`title`、`width`、`height`、`url`、`ui`（`web`/`native`）、`material`（macOS `glass`/`glass-clear`/`vibrancy`）、`frontend_dir` |
 | `[security]` | `remote_origins`：允许加载并调用 IPC 的 https 来源列表（默认空，最严格） |
 | `[plugins]` | `dialogs` / `clipboard` / `notifications` / `single_instance` / `global_shortcut` 设为 `true`；或 `[plugins.fs]` 配 `roots = [...]` 和权限项；或 `[plugins.updater]` 配 `public_key`、`url`、`channel`、`version`、`app_id`、`app_name`、`icon`、`auto_check`、`language`（Experimental，见上文）；或 `[plugins.<name>]` 指定 `factory = "模块:工厂函数"` 及自定义参数 |
 | `[ipc]` | `types_out`：`pyw types` 输出路径（相对项目根目录，默认 `src/generated/pywing.ts`）；`auto_generate`（bool）：`pyw dev` / `pyw build` 自动重新生成开关（默认在输出文件已存在时开启） |
