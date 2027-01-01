@@ -12,7 +12,7 @@ import pytest
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows-only")
 
 ROOT = Path(__file__).resolve().parents[1]
-ICON_PATH = ROOT / "examples" / "window-demo" / "src" / "icon.ico"
+ICON_PATH = ROOT / "tests" / "assets" / "icon.ico"
 
 
 def _win32():
