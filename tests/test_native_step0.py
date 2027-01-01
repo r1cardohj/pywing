@@ -21,11 +21,11 @@ ROOT = Path(__file__).resolve().parents[1]
 def _make_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     for rel, content in (
-        ("native/include/pn_ui.h", "#define PN_UI_PROTOCOL_VERSION 1\n"),
+        ("native/include/pn_ui.h", "#define PN_UI_PROTOCOL_VERSION 2\n"),
         ("native/ui/ui_engine.cpp", "// engine\n"),
         ("native/pywing_ui.cpp", "// ui\n"),
         ("native/pywing_native.cpp", "// native\n"),
-        ("src/pywing/ui/protocol.py", "PROTOCOL_VERSION = 1\n"),
+        ("src/pywing/ui/protocol.py", "PROTOCOL_VERSION = 2\n"),
     ):
         path = repo / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -103,7 +103,7 @@ def test_write_build_stamp_and_cli_verify(tmp_path: Path) -> None:
     )
     assert ok.returncode == 0, ok.stderr
 
-    (repo / "native" / "include" / "pn_ui.h").write_text("#define PN_UI_PROTOCOL_VERSION 2\n", encoding="utf-8")
+    (repo / "native" / "include" / "pn_ui.h").write_text("#define PN_UI_PROTOCOL_VERSION 3\n", encoding="utf-8")
     mismatch = subprocess.run(
         [sys.executable, str(verify_script), "--repo", str(repo), "verify", "--platform", "win32"],
         capture_output=True,

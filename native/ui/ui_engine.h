@@ -85,6 +85,9 @@ struct Node {
   std::string composition;
   size_t composition_cursor = 0;
   float text_scroll = 0;
+  float text_scroll_y = 0.0f;
+  float goal_x = -1.0f;
+  bool caret_scroll_pending = true;
   std::vector<TextSnapshot> undo_stack;
   std::vector<TextSnapshot> redo_stack;
   float scroll_x = 0;
@@ -234,6 +237,9 @@ class Engine {
   PnStatus focus_node(PnNodeId id, PnUiError* error);
   PnNodeId focused_node() const { return focused_; }
   PnStatus caret_rect(PnNodeId id, PnUiRect* out, PnUiError* error);
+  PnStatus text_command(PnNodeId id, int32_t command, int32_t a, int32_t b,
+                        const std::string& text_utf8, int32_t* out_value,
+                        PnUiError* error);
   std::string snapshot_json(bool full);
 
  private:
@@ -308,8 +314,13 @@ class Engine {
   uint32_t cursor_at(float x, float y);
   void emit_change(Node& node);
   void update_text_scroll(Node& node, const std::string& visible_text, float font_size);
-  size_t caret_offset_for_x(Node& node, float x);
-  void set_caret_from_x(Node& node, float x);
+  void update_multiline_scroll(Node& node, const std::string& visible_text,
+                               float font_size);
+  std::string filter_input_text(const Node& node,
+                                const std::string& input_text) const;
+  bool indent_multiline(Node& node, bool outdent, int spaces);
+  size_t caret_offset_at_point(Node& node, float x, float y);
+  void set_caret_from_point(Node& node, float x, float y);
   void push_undo(Node& node);
   void undo_edit(Node& node);
   void redo_edit(Node& node);

@@ -323,6 +323,7 @@ enum class SyncOp {
   SplashStop,
   ClipboardGet,
   ClipboardSet,
+  TextCommand,
 };
 
 struct SyncRequest {
@@ -790,6 +791,7 @@ void execute_sync_request(PnHost* host, SyncRequest& req) {
     case SyncOp::SplashStop:
     case SyncOp::ClipboardGet:
     case SyncOp::ClipboardSet:
+    case SyncOp::TextCommand:
       execute_service_sync_op(host, req);
       break;
   }
@@ -1517,6 +1519,21 @@ void execute_service_sync_op(PnHost* host, SyncRequest& req) {
     case SyncOp::ClipboardSet:
       req.status = clipboard_set_impl(host, req.s1.c_str());
       break;
+    case SyncOp::TextCommand: {
+      int32_t out_value = 0;
+      req.status = pn_ui_text_command(host->ctx,
+                                      static_cast<uint32_t>(req.node),
+                                      static_cast<int32_t>(req.a), req.b, req.c,
+                                      req.s1.c_str(), &out_value, &req.error);
+      req.int_result = static_cast<int>(out_value);
+      if (req.status >= 0) {
+        pn_ui_request_redraw(host->ctx);
+        drain_native_events(host);
+        InvalidateRect(host->hwnd, nullptr, FALSE);
+        do_frame(host);
+      }
+      break;
+    }
     default:
       req.status = PN_E_INVALID_ARGUMENT;
       break;
@@ -2766,6 +2783,22 @@ PnStatus PN_CALL pn_host_set_clipboard_text(PnHost* host, const char* text_utf8)
   auto req = std::make_shared<SyncRequest>(SyncOp::ClipboardSet);
   if (text_utf8) req->s1 = text_utf8;
   if (!run_sync_request(host, req)) return req->status;
+  return req->status;
+}
+
+PnStatus PN_CALL pn_host_text_command(PnHost* host, uint32_t node,
+                                      int32_t command, int32_t a, int32_t b,
+                                      const char* text_utf8, int32_t* out_value) {
+  if (out_value) *out_value = 0;
+  if (!host || !host->ctx || !out_value) return PN_E_INVALID_ARGUMENT;
+  auto req = std::make_shared<SyncRequest>(SyncOp::TextCommand);
+  req->node = static_cast<PnNodeId>(node);
+  req->a = command;
+  req->b = a;
+  req->c = b;
+  if (text_utf8) req->s1 = text_utf8;
+  if (!run_sync_request(host, req)) return req->status;
+  if (req->status >= 0) *out_value = static_cast<int32_t>(req->int_result);
   return req->status;
 }
 

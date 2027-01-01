@@ -156,6 +156,7 @@ class UiBuilder:
     def _build(self, element: Element, transaction: Transaction) -> int:
         node = next(self._ids)
         element._node_id = node
+        element._text_command = getattr(self._native, "text_command", None)
         bounds_lookup = getattr(self._native, "node_bounds", None)
         if callable(bounds_lookup):
             element._bounds_lookup = bounds_lookup
@@ -256,6 +257,7 @@ class UiBuilder:
 
         def changed(_value: Any) -> None:
             if self._in_engine_value_change and prop in (
+                p.PROP_TEXT,
                 p.PROP_SLIDER_VALUE,
                 p.PROP_NUMERIC_VALUE,
             ):
@@ -463,6 +465,7 @@ class UiBuilder:
         old = self._elements[node]
         element._node_id = node
         element._bounds_lookup = old._bounds_lookup
+        element._text_command = getattr(self._native, "text_command", None)
         for prop in old.properties.keys() - element.properties.keys():
             transaction.clear_property(node, prop)
         for prop, value in element.properties.items():
@@ -594,14 +597,11 @@ class UiBuilder:
                 value = str(event.value or "")
             value_signal = getattr(element, "value_signal", None)
             if value_signal is not None:
-                if is_slider:
-                    self._in_engine_value_change = True
-                    try:
-                        value_signal.set(value)
-                    finally:
-                        self._in_engine_value_change = False
-                else:
+                self._in_engine_value_change = True
+                try:
                     value_signal.set(value)
+                finally:
+                    self._in_engine_value_change = False
             handler = element.handlers.get("change")
             if handler is not None:
                 schedule_awaitable(handler(value))

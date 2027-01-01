@@ -194,6 +194,7 @@ class Element:
         self._anchor_target: Any = None
         self._node_id: int | None = None
         self._bounds_lookup: Callable[[int], Any] | None = None
+        self._text_command: Callable[..., Any] | None = None
 
     def _property(self, prop: int, value: Any) -> None:
         binding = as_binding(value)

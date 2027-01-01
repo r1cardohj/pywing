@@ -241,6 +241,19 @@ PnStatus pn_ui_get_caret_rect(PnUiContext* context, PnNodeId node,
   });
 }
 
+PnStatus pn_ui_text_command(PnUiContext* context, uint32_t node,
+                            int32_t command, int32_t a, int32_t b,
+                            const char* text_utf8, int32_t* out_value,
+                            PnUiError* error) {
+  if (out_value) *out_value = 0;
+  return guarded(error, [&]() -> PnStatus {
+    if (!context) return fail(error, PN_E_INVALID_ARGUMENT, "missing UI context");
+    return context->engine.text_command(
+        static_cast<PnNodeId>(node), command, a, b,
+        text_utf8 ? std::string(text_utf8) : std::string(), out_value, error);
+  });
+}
+
 char* pn_ui_snapshot_json(PnUiContext* context, int full) {
   if (!context) return nullptr;
   try {

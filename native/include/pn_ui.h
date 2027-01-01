@@ -30,7 +30,7 @@ typedef uint64_t PnNodeId;
 /* Bump alongside PROTOCOL_VERSION in src/pywing/ui/protocol.py whenever
  * NodeKind/OpCode/ValueType or operation payload layout changes incompatibly.
  * Binaries built before pn_ui_get_protocol_version are treated as version 0. */
-#define PN_UI_PROTOCOL_VERSION 1
+#define PN_UI_PROTOCOL_VERSION 2
 #define PN_UI_ROOT_ID 1
 
 #define PN_UI_FEATURE_CLIPBOARD (1u << 0)
@@ -263,6 +263,14 @@ PN_EXPORT PnStatus PN_CALL pn_ui_focus_node(
     PnUiContext* context, PnNodeId node, PnUiError* error);
 PN_EXPORT PnStatus PN_CALL pn_ui_get_caret_rect(
     PnUiContext* context, PnNodeId node, PnUiRect* out_rect, PnUiError* error);
+/* Programmatic text editing commands on a text input node. Command ids:
+ * 1=undo, 2=redo, 3=select_all, 4=set_selection (a/b codepoint indices),
+ * 5=insert_or_replace_selection (text_utf8), 6=set_text (text_utf8),
+ * 7=replace_range (a/b codepoint indices, text_utf8),
+ * 8=get_caret_char, 9=get_anchor_char. Result flag/index in *out_value. */
+PN_EXPORT PnStatus PN_CALL pn_ui_text_command(
+    PnUiContext* context, uint32_t node, int32_t command, int32_t a, int32_t b,
+    const char* text_utf8, int32_t* out_value, PnUiError* error);
 PN_EXPORT char* PN_CALL pn_ui_snapshot_json(PnUiContext* context, int full);
 PN_EXPORT void PN_CALL pn_ui_free_buffer(void* buffer);
 PN_EXPORT PnStatus PN_CALL pn_ui_capture_png(
