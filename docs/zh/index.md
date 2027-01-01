@@ -510,7 +510,3 @@ python scripts/test_native_engine.py
 - 构建脚本调用 `scripts/write_build_stamp.py` 生成构建戳头文件并编进二进制；`pywing.host.native_freshness` 对原生源码（`native/include`、`native/ui`、`native/host`、`pywing_ui.cpp`、`pywing_native.cpp`、`src/pywing/ui/protocol.py` 及构建脚本）计算哈希。
 - 在源码仓库中，`pyw dev` 会自动重建缺失或源码过期的本地 `pywing_host`；`pyw doctor` 会报告构建戳新鲜度。
 - `.github/workflows/native-prebuilt.yml` 在原生源码变更时校验构建戳，也可通过 `workflow_dispatch`（`commit_prebuilt=true`）重建并提交最新预编译二进制。`publish.yml` 发布前校验预编译戳，且**只发布 PyPI wheel**——`@pywing/api` 和 npm 发布已移除。
-
-## 从 0.1.x 升级
-
-如果你从 WebView / `@command` 时代的 pywing 应用迁移，请阅读 [CHANGELOG.md 中的 0.2.0 逐步迁移指南](https://github.com/r1cardohj/pywing/blob/master/CHANGELOG.md#020---unreleased)，其中包含 `App(url=...)`、`@command`/`invoke`、`listen`/`emit`、`MockRuntime`、`pywing://` 链接和更新器改造的前后对照代码。
