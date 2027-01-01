@@ -14,7 +14,7 @@ from collections.abc import Callable
 from ctypes import wintypes
 from typing import Any
 
-from pywing.host.context import bind_webview_host_abi, load_host_library
+from pywing.host.context import bind_host_abi, load_host_library
 from pywing.platforms.capabilities import (
     GlobalShortcutCallback,
     PlatformServices,
@@ -69,7 +69,7 @@ class HostClipboardService:
     def __init__(self, *, host_ptr: int = 0, dll: Any = None) -> None:
         self._host_ptr = int(host_ptr or 0)
         self._dll = (
-            bind_webview_host_abi(load_host_library(dll))
+            bind_host_abi(load_host_library(dll))
             if self._host_ptr
             else None
         )
@@ -464,7 +464,7 @@ class HostGlobalShortcutService:
 
     def __init__(self, host_ptr: int, dll: Any = None) -> None:
         self._host_ptr = int(host_ptr)
-        self._dll = bind_webview_host_abi(load_host_library(dll))
+        self._dll = bind_host_abi(load_host_library(dll))
         self._by_shortcut: dict[str, int] = {}
         self._callbacks: dict[int, GlobalShortcutCallback] = {}
         self._vks: dict[int, int] = {}

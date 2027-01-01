@@ -47,9 +47,9 @@ def native_ui_library():
     global _SHARED_DLL
     if _SHARED_DLL is None:
         if sys.platform == "win32":
-            from pywing.platforms.win.native import Native
+            from pywing.platforms.win.native import load_native_dll
 
-            _SHARED_DLL = Native().dll
+            _SHARED_DLL = load_native_dll()
         else:
             _SHARED_DLL = ctypes.CDLL(str(NATIVE_LIB_PATH))
     return _SHARED_DLL

@@ -46,10 +46,6 @@ jobs:
       - run: uv sync --group dev --python 3.12
       - name: Run headless native UI engine tests
         run: uv run python scripts/test_native_engine.py
-      - name: Fetch WebView2 native SDK (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: scripts/fetch_webview2_sdk.ps1
       - name: Build Windows native UI DLL and C++ host from source
         if: runner.os == 'Windows'
         shell: cmd
@@ -118,9 +114,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch WebView2 native SDK
-        shell: pwsh
-        run: scripts/fetch_webview2_sdk.ps1
       - name: Compile pywing_native.dll and pywing_host.exe
         shell: cmd
         run: |
@@ -255,9 +248,6 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --group dev --python 3.12
-      - name: Fetch WebView2 native SDK
-        shell: pwsh
-        run: scripts/fetch_webview2_sdk.ps1
       - name: Compile pywing_native.dll and pywing_host.exe
         shell: cmd
         run: |
@@ -292,9 +282,6 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --group dev --python 3.12
-      - name: Fetch WebView2 native SDK
-        shell: pwsh
-        run: scripts/fetch_webview2_sdk.ps1
       - name: Compile pywing_native.dll and pywing_host.exe
         shell: cmd
         run: |

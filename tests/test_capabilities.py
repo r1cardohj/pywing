@@ -87,7 +87,7 @@ def test_windows_global_shortcut_parse_and_dispatch(monkeypatch) -> None:
             return PN_OK
 
     monkeypatch.setattr(
-        "pywing.host.services.bind_webview_host_abi", lambda d: d
+        "pywing.host.services.bind_host_abi", lambda d: d
     )
     monkeypatch.setattr(
         "pywing.host.services.load_host_library", lambda _dll=None: _FakeDll()

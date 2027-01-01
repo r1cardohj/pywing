@@ -239,7 +239,7 @@ def _slim_native_host_bundle(site_packages: Path, runtime_bundle: Path) -> None:
     # The host exe statically embeds the native engine and exports pn_host_*/pn_ui_*,
     # so the Python fallback DLL, old launcher and duplicate loader are unused.
     bin_dir = site_packages / "pywing" / "platforms" / "win" / "bin"
-    for name in ("pywing-launcher.exe", "pywing_native.dll", "WebView2Loader.dll"):
+    for name in ("pywing-launcher.exe", "pywing_native.dll"):
         target = bin_dir / name
         if target.is_file():
             target.unlink()
@@ -715,18 +715,6 @@ def build_fast(
                     windows_icon,
                 )
                 _slim_native_host_bundle(site_packages, bundle_root / "runtime")
-                loader_candidates = (
-                    host_exe.parent / "WebView2Loader.dll",
-                    Path(__file__).resolve().parent.parent
-                    / "platforms"
-                    / "win"
-                    / "bin"
-                    / "WebView2Loader.dll",
-                )
-                for loader_dll in loader_candidates:
-                    if loader_dll.is_file():
-                        shutil.copy2(loader_dll, staging / "WebView2Loader.dll")
-                        break
             else:
                 launcher_dest.chmod(
                     launcher_dest.stat().st_mode

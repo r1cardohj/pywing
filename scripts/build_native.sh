@@ -32,7 +32,6 @@ for ARCH in $ARCHS; do
     -o "$ARCH_OUT" \
     -framework AppKit \
     -framework Foundation \
-    -framework WebKit \
     -framework CoreText \
     -framework CoreGraphics \
     -framework Metal \

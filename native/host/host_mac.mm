@@ -1,6 +1,5 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
-#import <WebKit/WebKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -137,25 +136,9 @@ struct OwnedWebEvent {
   uint64_t request_id = 0;
 };
 
-struct WebEventBatchStorage {
-  PnHostWebEventBatch pub{};
-  std::vector<PnHostWebEvent> events;
-  std::vector<std::string> texts;
-  std::vector<std::string> sources;
-};
-
-struct WebReply {
-  bool done = false;
-  int allow = 1;
-  int status = 0;
-  std::string headers;
-  std::string file_path;
-};
-
 }  // namespace
 
 @class PnWindowDelegate;
-@class PnWebDelegate;
 @class PnMenuHandler;
 @class PnPopupHandler;
 @class PnSplashView;
@@ -170,9 +153,7 @@ struct PnHost {
   NSWindow* window = nil;
   void* window_handle = nullptr;
   PnUiContext* ctx = nullptr;
-  WKWebView* webview = nil;
   PnWindowDelegate* window_delegate = nil;
-  PnWebDelegate* web_delegate = nil;
   NSView* native_content = nil;
   NSView* glass_view = nil;
   NSView* content_container = nil;
@@ -187,9 +168,7 @@ struct PnHost {
   bool closed = false;
   bool destroyed = false;
   bool closed_event_sent = false;
-  bool webview_background = false;
   bool always_on_top = false;
-  bool browser_accel = true;
   std::string label;
   std::string theme = "system";
   std::string icon_path;
@@ -211,10 +190,6 @@ struct PnHost {
   NSTimer* frame_timer = nil;
   uint64_t last_present_ns = 0;
 
-  std::mutex web_wait_mutex;
-  std::condition_variable web_wait_cv;
-  uint64_t next_web_request_id = 1;
-  std::unordered_map<uint64_t, WebReply> web_waiters;
   std::vector<EventHotKeyRef> hotkeys;
   std::unordered_map<int, EventHotKeyRef> hotkey_map;
 };
@@ -227,7 +202,6 @@ std::atomic<bool> g_app_quitting{false};
 std::atomic<int> g_live_windows{0};
 std::mutex g_web_event_mutex;
 std::deque<OwnedWebEvent> g_web_event_queue;
-std::unique_ptr<WebEventBatchStorage> g_web_out_batch;
 
 void push_web_event(PnHost* host, OwnedWebEvent event) {
   if (!event.window && host) event.window = host->window_handle;
@@ -356,8 +330,7 @@ void schedule_frame(PnHost* host, uint64_t next_ns, bool restart) {
     });
     return;
   }
-  if (!next_ns || host->closed || host->quitting.load() || !host->ctx ||
-      host->webview) {
+  if (!next_ns || host->closed || host->quitting.load() || !host->ctx) {
     cancel_frame_timer(host);
     return;
   }
@@ -376,7 +349,7 @@ void schedule_frame(PnHost* host, uint64_t next_ns, bool restart) {
                                               block:^(NSTimer* t) {
     if (host->frame_timer == t) host->frame_timer = nil;
     [t invalidate];
-    if (host->closed || host->quitting.load() || !host->ctx || host->webview) {
+    if (host->closed || host->quitting.load() || !host->ctx) {
       return;
     }
     PnUiFrameResult frame{};
@@ -389,7 +362,7 @@ void schedule_frame(PnHost* host, uint64_t next_ns, bool restart) {
 }
 
 void do_frame(PnHost* host) {
-  if (!host || !host->ctx || host->closed || host->webview || host->quitting.load()) {
+  if (!host || !host->ctx || host->closed || host->quitting.load()) {
     return;
   }
   PnUiFrameResult frame{};
@@ -413,7 +386,7 @@ void apply_feedback(PnHost* host, const PnUiFeedback& feedback) {
 }
 
 void send_input(PnHost* host, PnUiInputEvent event, const std::string& text = {}) {
-  if (!host || !host->ctx || host->closed || host->webview || host->quitting.load()) return;
+  if (!host || !host->ctx || host->closed || host->quitting.load()) return;
   event.struct_size = sizeof(event);
   if (!event.timestamp_ns) event.timestamp_ns = now_ns();
   event.text.data = text.empty() ? nullptr : text.data();
@@ -432,7 +405,7 @@ void view_event_callback(void* user, int32_t type, float x, float y, float w,
                          float h, uint32_t key, uint32_t modifiers,
                          const char* text, size_t text_size) {
   auto* host = static_cast<PnHost*>(user);
-  if (!host || host->closed || host->quitting.load() || host->webview || !host->ctx) return;
+  if (!host || host->closed || host->quitting.load() || !host->ctx) return;
   if (type == PN_VIEW_DRAW) {
     if (host->frame_timer && host->frame_timer.valid && host->last_present_ns &&
         now_ns() - host->last_present_ns < 8000000ull) {
@@ -475,7 +448,7 @@ void view_event_callback(void* user, int32_t type, float x, float y, float w,
 }
 
 void drain_apply(PnHost* host) {
-  if (!host || !host->ctx || host->closed || host->webview || host->quitting.load()) return;
+  if (!host || !host->ctx || host->closed || host->quitting.load()) return;
   std::vector<std::vector<uint8_t>> chunks;
   {
     std::lock_guard<std::mutex> lock(host->apply_mutex);
@@ -528,7 +501,7 @@ void drain_inputs(PnHost* host) {
 }
 
 void drain_host_queues(PnHost* host) {
-  if (!host || !host->ctx || host->webview) return;
+  if (!host || !host->ctx) return;
   drain_inputs(host);
   drain_apply(host);
 }
@@ -561,9 +534,6 @@ void stop_running_app() {
 }
 
 void close_window_teardown(PnHost* host, bool close_window);
-PnStatus create_webview_impl(PnHost* host, const char* url, int devtools,
-                             int context_menus, const char* bridge,
-                             const char* scheme, int background);
 
 }  // namespace
 
@@ -591,11 +561,6 @@ PnStatus create_webview_impl(PnHost* host, const char* url, int devtools,
 }
 @end
 
-@interface PnWebDelegate : NSObject <WKNavigationDelegate, WKUIDelegate,
-                                     WKScriptMessageHandler, WKURLSchemeHandler>
-@property(nonatomic, assign) PnHost* host;
-- (instancetype)initWithHost:(PnHost*)host;
-@end
 
 @implementation PnWindowDelegate
 - (instancetype)initWithHost:(PnHost*)host {
@@ -622,7 +587,7 @@ PnStatus create_webview_impl(PnHost* host, const char* url, int devtools,
 }
 - (void)windowDidBecomeKey:(NSNotification*)notification {
   (void)notification;
-  if (self.host && self.host->ctx && !self.host->webview) {
+  if (self.host && self.host->ctx) {
     PnUiInputEvent event{};
     event.type = PN_INPUT_FOCUS_IN;
     send_input(self.host, event);
@@ -630,7 +595,7 @@ PnStatus create_webview_impl(PnHost* host, const char* url, int devtools,
 }
 - (void)windowDidResignKey:(NSNotification*)notification {
   (void)notification;
-  if (self.host && self.host->ctx && !self.host->webview) {
+  if (self.host && self.host->ctx) {
     PnUiInputEvent event{};
     event.type = PN_INPUT_FOCUS_OUT;
     send_input(self.host, event);
@@ -700,184 +665,6 @@ PnStatus create_webview_impl(PnHost* host, const char* url, int devtools,
 }
 @end
 
-@implementation PnWebDelegate
-- (instancetype)initWithHost:(PnHost*)host {
-  self = [super init];
-  if (self) _host = host;
-  return self;
-}
-
-- (void)userContentController:(WKUserContentController*)controller
-      didReceiveScriptMessage:(WKScriptMessage*)message {
-  (void)controller;
-  PnHost* host = self.host;
-  if (!host || host->quitting.load()) return;
-  OwnedWebEvent event;
-  event.type = PN_HOST_WEB_MESSAGE;
-  event.window = host->window_handle;
-  id body = message.body;
-  if ([body isKindOfClass:NSString.class]) {
-    event.text = utf8(body);
-  } else if ([body isKindOfClass:NSNumber.class]) {
-    event.text = utf8(json_string(body));
-  } else {
-    NSString* json = nil;
-    if ([NSJSONSerialization isValidJSONObject:body]) {
-      NSData* data = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
-      if (data) json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    }
-    event.text = utf8(json ?: [body description]);
-  }
-  NSURL* url = message.frameInfo.request.URL;
-  event.source = url ? utf8(url.absoluteString) : "";
-  push_web_event(host, std::move(event));
-}
-
-- (void)webView:(WKWebView*)webView
-    decidePolicyForNavigationAction:(WKNavigationAction*)action
-                    decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
-  (void)webView;
-  PnHost* host = self.host;
-  NSString* uri_string = action.request.URL.absoluteString;
-  if (!action.targetFrame) {
-    OwnedWebEvent event;
-    event.type = PN_HOST_WEB_NEW_WINDOW;
-    event.window = host ? host->window_handle : nullptr;
-    event.text = utf8(uri_string);
-    push_web_event(host, std::move(event));
-    decisionHandler(WKNavigationActionPolicyCancel);
-    return;
-  }
-  if (!action.targetFrame.mainFrame || !host) {
-    decisionHandler(WKNavigationActionPolicyAllow);
-    return;
-  }
-  if (host->quitting.load()) {
-    decisionHandler(WKNavigationActionPolicyCancel);
-    return;
-  }
-
-  int allow = 1;
-  uint64_t request_id = 0;
-  {
-    std::lock_guard<std::mutex> lock(host->web_wait_mutex);
-    request_id = host->next_web_request_id++;
-    if (!request_id) request_id = host->next_web_request_id++;
-    host->web_waiters[request_id] = WebReply{};
-  }
-  OwnedWebEvent event;
-  event.type = PN_HOST_WEB_NAVIGATION_STARTING;
-  event.window = host->window_handle;
-  event.text = utf8(uri_string);
-  event.source = event.text;
-  event.request_id = request_id;
-  push_web_event(host, std::move(event));
-
-  std::unique_lock<std::mutex> lock(host->web_wait_mutex);
-  host->web_wait_cv.wait_for(lock, std::chrono::milliseconds(2000), [&] {
-    auto it = host->web_waiters.find(request_id);
-    return host->quitting.load() || (it != host->web_waiters.end() && it->second.done);
-  });
-  auto it = host->web_waiters.find(request_id);
-  if (it != host->web_waiters.end() && it->second.done) allow = it->second.allow;
-  host->web_waiters.erase(request_id);
-  lock.unlock();
-  decisionHandler(allow ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
-}
-
-- (void)webView:(WKWebView*)webView didFinishNavigation:(WKNavigation*)navigation {
-  (void)navigation;
-  PnHost* host = self.host;
-  if (!host) return;
-  OwnedWebEvent event;
-  event.type = PN_HOST_WEB_NAVIGATION_COMPLETED;
-  event.window = host->window_handle;
-  event.text = webView.URL ? utf8(webView.URL.absoluteString) : "";
-  push_web_event(host, std::move(event));
-}
-
-- (WKWebView*)webView:(WKWebView*)webView
-    createWebViewWithConfiguration:(WKWebViewConfiguration*)configuration
-               forNavigationAction:(WKNavigationAction*)action
-                    windowFeatures:(WKWindowFeatures*)windowFeatures {
-  (void)webView;
-  (void)configuration;
-  (void)windowFeatures;
-  OwnedWebEvent event;
-  event.type = PN_HOST_WEB_NEW_WINDOW;
-  event.window = self.host ? self.host->window_handle : nullptr;
-  event.text = utf8(action.request.URL.absoluteString);
-  push_web_event(self.host, std::move(event));
-  return nil;
-}
-
-- (void)webView:(WKWebView*)webView
-    startURLSchemeTask:(id<WKURLSchemeTask>)task {
-  (void)webView;
-  PnHost* host = self.host;
-  if (!host) return;
-  uint64_t request_id = 0;
-  {
-    std::lock_guard<std::mutex> lock(host->web_wait_mutex);
-    request_id = host->next_web_request_id++;
-    if (!request_id) request_id = host->next_web_request_id++;
-    host->web_waiters[request_id] = WebReply{};
-  }
-  OwnedWebEvent event;
-  event.type = PN_HOST_WEB_RESOURCE_REQUESTED;
-  event.window = host->window_handle;
-  event.text = utf8(task.request.URL.absoluteString);
-  event.request_id = request_id;
-  push_web_event(host, std::move(event));
-
-  std::unique_lock<std::mutex> lock(host->web_wait_mutex);
-  host->web_wait_cv.wait_for(lock, std::chrono::milliseconds(3000), [&] {
-    auto it = host->web_waiters.find(request_id);
-    return host->quitting.load() || (it != host->web_waiters.end() && it->second.done);
-  });
-  WebReply reply;
-  auto it = host->web_waiters.find(request_id);
-  if (it != host->web_waiters.end()) reply = it->second;
-  host->web_waiters.erase(request_id);
-  lock.unlock();
-
-  if (!reply.done) reply.status = 500;
-  NSMutableDictionary<NSString*, NSString*>* fields = [NSMutableDictionary dictionary];
-  for (NSString* line in [ns_string(reply.headers.c_str()) componentsSeparatedByString:@"\n"]) {
-    NSRange colon = [line rangeOfString:@":"];
-    if (colon.location == NSNotFound) continue;
-    NSString* key = [line substringToIndex:colon.location];
-    NSString* value = [[line substringFromIndex:colon.location + 1]
-        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (key.length) fields[key] = value;
-  }
-  if (!fields[@"Content-Type"]) fields[@"Content-Type"] = @"application/octet-stream";
-  if (!fields[@"Cache-Control"]) fields[@"Cache-Control"] = @"no-cache";
-  NSInteger status = reply.status > 0 ? reply.status : 500;
-  NSData* body = nil;
-  if (!reply.file_path.empty()) {
-    body = [NSData dataWithContentsOfFile:ns_string(reply.file_path.c_str())];
-    if (!body) status = 404;
-  }
-  if (!body) body = [NSData data];
-  NSHTTPURLResponse* response = [[NSHTTPURLResponse alloc]
-      initWithURL:task.request.URL
-       statusCode:status
-      HTTPVersion:@"HTTP/1.1"
-     headerFields:fields];
-  @try {
-    [task didReceiveResponse:response];
-    [task didReceiveData:body];
-    [task didFinish];
-  } @catch (NSException*) {
-  }
-}
-
-- (void)webView:(WKWebView*)webView stopURLSchemeTask:(id<WKURLSchemeTask>)task {
-  (void)webView;
-  (void)task;
-}
-@end
 
 namespace {
 
@@ -886,15 +673,6 @@ void stop_splash(PnHost* host) {
   [host->splash.spinner stopAnimation:nil];
   [host->splash removeFromSuperview];
   host->splash = nil;
-}
-
-void apply_webview_glass_background(PnHost* host) {
-  if (!host || !host->webview || !host->glass_view) return;
-  @try { [host->webview setValue:@NO forKey:@"drawsBackground"]; } @catch (NSException*) {}
-  @try { [host->webview setValue:[NSColor clearColor] forKey:@"backgroundColor"]; } @catch (NSException*) {}
-  if (@available(macOS 12.0, *)) {
-    host->webview.underPageBackgroundColor = [NSColor clearColor];
-  }
 }
 
 PnStatus apply_window_material_impl(PnHost* host, std::string material) {
@@ -911,7 +689,7 @@ PnStatus apply_window_material_impl(PnHost* host, std::string material) {
     host->window_material.clear();
     pn_ui_internal_set_transparent_background(host->ctx, 0);
     if (host->content_container) {
-      NSView* target = host->webview ?: host->native_content;
+      NSView* target = host->native_content;
       NSRect frame = window.contentView.bounds;
       if (target && target.superview == host->content_container) {
         [target removeFromSuperview];
@@ -928,9 +706,6 @@ PnStatus apply_window_material_impl(PnHost* host, std::string material) {
       window.titleVisibility = NSWindowTitleVisible;
       if (@available(macOS 11.0, *)) window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleAutomatic;
       window.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
-    }
-    if (host->webview) {
-      @try { [host->webview setValue:@YES forKey:@"drawsBackground"]; } @catch (NSException*) {}
     }
     pn_ui_request_redraw(host->ctx);
     do_frame(host);
@@ -1002,39 +777,9 @@ PnStatus apply_window_material_impl(PnHost* host, std::string material) {
     window.styleMask |= NSWindowStyleMaskFullSizeContentView;
     if (@available(macOS 11.0, *)) window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
   }
-  apply_webview_glass_background(host);
   pn_ui_request_redraw(host->ctx);
   do_frame(host);
   return PN_OK;
-}
-
-void close_webview_impl(PnHost* host) {
-  if (!host || !host->webview) return;
-  WKWebView* view = host->webview;
-  host->webview = nil;
-  view.navigationDelegate = nil;
-  view.UIDelegate = nil;
-  [view.configuration.userContentController removeScriptMessageHandlerForName:@"pywing"];
-  [view stopLoading];
-  [view removeFromSuperview];
-  host->web_delegate = nil;
-  host->webview_background = false;
-  if (host->window && host->native_content && !host->closed) {
-    if (host->content_container) {
-      if (host->native_content.superview != host->content_container) {
-        [host->content_container addSubview:host->native_content];
-      }
-      host->native_content.hidden = NO;
-    } else {
-      [host->window setContentView:host->native_content];
-    }
-    pn_ui_request_redraw(host->ctx);
-    do_frame(host);
-  }
-  {
-    std::lock_guard<std::mutex> lock(host->web_wait_mutex);
-    host->web_wait_cv.notify_all();
-  }
 }
 
 NSMenu* menu_from_json(id entries, NSObject* handler, int depth = 0) {
@@ -1274,16 +1019,11 @@ void close_window_teardown(PnHost* host, bool close_window) {
   [host->frame_timer invalidate];
   host->frame_timer = nil;
   stop_splash(host);
-  close_webview_impl(host);
   tray_remove_impl(host);
   unregister_hotkeys(host);
   host->window.delegate = nil;
   host->window_delegate = nil;
   host->native_content = nil;
-  {
-    std::lock_guard<std::mutex> lock(host->web_wait_mutex);
-    host->web_wait_cv.notify_all();
-  }
   if (host->ctx) {
     pn_ui_destroy(host->ctx);
     host->ctx = nullptr;
@@ -1431,112 +1171,6 @@ PnStatus hotkey_register_impl(PnHost* host, int id, int modifiers, int vk) {
   }
   host->hotkey_map[id] = ref;
   host->hotkeys.push_back(ref);
-  return PN_OK;
-}
-
-PnStatus create_webview_impl(PnHost* host, const char* url, int devtools,
-                             int context_menus, const char* bridge,
-                             const char* scheme, int background) {
-  if (!host || !host->window) return PN_E_INVALID_ARGUMENT;
-  if (host->webview) return PN_OK;
-  stop_splash(host);
-  WKWebViewConfiguration* configuration = [[WKWebViewConfiguration alloc] init];
-  WKUserContentController* content = configuration.userContentController;
-  PnWebDelegate* delegate = [[PnWebDelegate alloc] initWithHost:host];
-  host->web_delegate = delegate;
-  [content addScriptMessageHandler:delegate name:@"pywing"];
-  if (bridge && *bridge) {
-    WKUserScript* script = [[WKUserScript alloc]
-        initWithSource:ns_string(bridge)
-         injectionTime:WKUserScriptInjectionTimeAtDocumentStart
-      forMainFrameOnly:NO];
-    [content addUserScript:script];
-  }
-  if (!context_menus) {
-    WKUserScript* no_menu = [[WKUserScript alloc]
-        initWithSource:@"document.addEventListener('contextmenu', function(e){ e.preventDefault(); }, true);"
-         injectionTime:WKUserScriptInjectionTimeAtDocumentStart
-      forMainFrameOnly:NO];
-    [content addUserScript:no_menu];
-  }
-  @try {
-    [configuration.preferences setValue:@(devtools != 0) forKey:@"developerExtrasEnabled"];
-  } @catch (NSException*) {
-  }
-  if (scheme && *scheme) {
-    [configuration setURLSchemeHandler:delegate forURLScheme:ns_string(scheme).lowercaseString];
-  }
-  WKWebView* view = [[WKWebView alloc] initWithFrame:host->window.contentView.bounds
-                                      configuration:configuration];
-  view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-  view.navigationDelegate = delegate;
-  view.UIDelegate = delegate;
-  host->webview = view;
-  cancel_frame_timer(host);
-  if (@available(macOS 13.3, *)) {
-    view.inspectable = devtools != 0;
-  }
-  host->webview_background = background != 0;
-  if (host->glass_view && host->content_container) {
-    [host->content_container addSubview:view];
-    apply_webview_glass_background(host);
-  } else {
-    [host->window setContentView:view];
-  }
-  view.hidden = background != 0;
-  NSString* target = ns_string(url);
-  if (target.length == 0 || [target isEqualToString:@"about:blank"]) {
-    [view loadHTMLString:@"<!doctype html><html><body></body></html>" baseURL:nil];
-  } else {
-    NSURL* nsurl = [NSURL URLWithString:target];
-    if (!nsurl) {
-      close_webview_impl(host);
-      return PN_E_INVALID_ARGUMENT;
-    }
-    if (nsurl.isFileURL) {
-      [view loadFileURL:nsurl allowingReadAccessToURL:nsurl.URLByDeletingLastPathComponent];
-    } else {
-      [view loadRequest:[NSURLRequest requestWithURL:nsurl]];
-    }
-  }
-  return PN_OK;
-}
-
-PnStatus webview_navigate_impl(PnHost* host, const char* url) {
-  if (!host || !host->webview || !url || !*url) return PN_E_INVALID_ARGUMENT;
-  NSURL* nsurl = [NSURL URLWithString:ns_string(url)];
-  if (!nsurl) return PN_E_INVALID_ARGUMENT;
-  if (nsurl.isFileURL) {
-    [host->webview loadFileURL:nsurl allowingReadAccessToURL:nsurl.URLByDeletingLastPathComponent];
-  } else {
-    [host->webview loadRequest:[NSURLRequest requestWithURL:nsurl]];
-  }
-  return PN_OK;
-}
-
-bool write_nsimage_png(NSImage* image, NSString* path) {
-  if (!image || !path) return false;
-  NSData* tiff = image.TIFFRepresentation;
-  if (!tiff) return false;
-  NSBitmapImageRep* rep = [NSBitmapImageRep imageRepWithData:tiff];
-  if (!rep) return false;
-  NSData* png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-  if (!png) return false;
-  return [png writeToFile:path atomically:YES];
-}
-
-PnStatus webview_capture_impl(PnHost* host, const char* path) {
-  if (!host || !host->webview || !path || !*path) return PN_E_INVALID_ARGUMENT;
-  WKSnapshotConfiguration* config = [[WKSnapshotConfiguration alloc] init];
-  config.rect = host->webview.bounds;
-  WKWebView* view = host->webview;
-  NSString* file = ns_string(path);
-  [view takeSnapshotWithConfiguration:config completionHandler:^(NSImage* image, NSError* error) {
-    (void)error;
-    if (!write_nsimage_png(image, file)) {
-      std::fprintf(stderr, "webview snapshot write failed: %s\n", path);
-    }
-  }];
   return PN_OK;
 }
 
@@ -2084,8 +1718,6 @@ void PN_CALL pn_host_post_quit(PnHost* host) {
   for (PnHost* item : targets) {
     if (!item) continue;
     item->quitting.store(true);
-    std::lock_guard<std::mutex> lock(item->web_wait_mutex);
-    item->web_wait_cv.notify_all();
   }
   auto work = std::make_shared<std::vector<PnHost*>>(std::move(targets));
   auto run = [work]() {
@@ -2354,269 +1986,6 @@ void PN_CALL pn_host_free(PnHost* host) {
   delete host;
 }
 
-PnStatus PN_CALL pn_host_webview_create(PnHost* host, const char* url_utf8,
-                                        int devtools, int context_menus,
-                                        const char* bridge_js_utf8,
-                                        const char* scheme_utf8,
-                                        const char* origin_utf8,
-                                        int background_mode) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_create, host, url_utf8, devtools, context_menus, bridge_js_utf8, scheme_utf8, origin_utf8, background_mode);
-  (void)origin_utf8;
-  if (!host) return PN_E_INVALID_ARGUMENT;
-  std::string url = url_utf8 ?: "";
-  std::string bridge = bridge_js_utf8 ?: "";
-  std::string scheme = scheme_utf8 ?: "";
-  return status_on_ui(host, [&]() -> PnStatus {
-    return create_webview_impl(host, url.c_str(), devtools, context_menus,
-                               bridge.c_str(), scheme.c_str(), background_mode);
-  });
-}
-
-PnStatus PN_CALL pn_host_webview_navigate(PnHost* host, const char* url_utf8) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_navigate, host, url_utf8);
-  if (!host || !url_utf8 || !*url_utf8) return PN_E_INVALID_ARGUMENT;
-  std::string url = url_utf8;
-  return status_on_ui(host, [&]() -> PnStatus {
-    return webview_navigate_impl(host, url.c_str());
-  });
-}
-
-PnStatus PN_CALL pn_host_webview_reload(PnHost* host) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_reload, host);
-  return status_on_ui(host, [&]() -> PnStatus {
-    if (!host->webview) return PN_E_DEVICE_LOST;
-    [host->webview reload:nil];
-    return PN_OK;
-  });
-}
-
-PnStatus PN_CALL pn_host_webview_execute_script(PnHost* host, const char* js_utf8) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_execute_script, host, js_utf8);
-  if (!host || !js_utf8) return PN_E_INVALID_ARGUMENT;
-  std::string js = js_utf8;
-  return status_on_ui(host, [&]() -> PnStatus {
-    if (!host->webview) return PN_E_DEVICE_LOST;
-    [host->webview evaluateJavaScript:ns_string(js.c_str()) completionHandler:nil];
-    return PN_OK;
-  });
-}
-
-PnStatus PN_CALL pn_host_webview_post_message(PnHost* host, const char* json_utf8) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_post_message, host, json_utf8);
-  if (!host || !json_utf8) return PN_E_INVALID_ARGUMENT;
-  std::string raw = json_utf8;
-  std::string js = "(function(){try{var raw=" + json_quote(raw) +
-      ";var msg=JSON.parse(raw);if(window.__pywingReceive){window.__pywingReceive(msg);}"
-      "else{window.dispatchEvent(new MessageEvent('message',{data:msg}));}}catch(e){console.error(e);}})();";
-  return status_on_ui(host, [&]() -> PnStatus {
-    if (!host->webview) return PN_E_DEVICE_LOST;
-    [host->webview evaluateJavaScript:ns_string(js.c_str()) completionHandler:nil];
-    return PN_OK;
-  });
-}
-
-PnStatus PN_CALL pn_host_webview_document_uri(PnHost* host, const char** out_uri) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_document_uri, host, out_uri);
-  if (out_uri) *out_uri = nullptr;
-  if (!host || !out_uri) return PN_E_INVALID_ARGUMENT;
-  std::string uri;
-  PnStatus st = status_on_ui(host, [&]() -> PnStatus {
-    if (!host->webview) return PN_E_DEVICE_LOST;
-    uri = host->webview.URL ? utf8(host->webview.URL.absoluteString) : "";
-    return PN_OK;
-  });
-  if (st != PN_OK) return st;
-  *out_uri = copy_string(uri);
-  return PN_OK;
-}
-
-PnStatus PN_CALL pn_host_webview_capture_preview(PnHost* host, const char* path_utf8) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_capture_preview, host, path_utf8);
-  if (!host || !path_utf8 || !*path_utf8) return PN_E_INVALID_ARGUMENT;
-  std::string path = path_utf8;
-  return status_on_ui(host, [&]() -> PnStatus {
-    return webview_capture_impl(host, path.c_str());
-  });
-}
-
-PnStatus PN_CALL pn_host_webview_set_zoom(PnHost* host, float zoom) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_set_zoom, host, zoom);
-  if (!host || zoom <= 0) return PN_E_INVALID_ARGUMENT;
-  return status_on_ui(host, [&]() -> PnStatus {
-    if (!host->webview) return PN_E_DEVICE_LOST;
-    host->webview.pageZoom = zoom;
-    return PN_OK;
-  });
-}
-
-PnStatus PN_CALL pn_host_webview_show_devtools(PnHost* host) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_show_devtools, host);
-  (void)host;
-  std::fprintf(stderr, "pn_host_webview_show_devtools unsupported on macOS\n");
-  return PN_E_UNSUPPORTED;
-}
-
-PnStatus PN_CALL pn_host_webview_close(PnHost* host) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_close, host);
-  if (!host) return PN_E_INVALID_ARGUMENT;
-  return sync_on_main([&]() -> PnStatus {
-    close_webview_impl(host);
-    return PN_OK;
-  });
-}
-
-PnStatus PN_CALL pn_host_webview_set_background_mode(PnHost* host, int background) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_set_background_mode, host, background);
-  return status_on_ui(host, [&]() -> PnStatus {
-    if (!host->webview) return PN_E_DEVICE_LOST;
-    host->webview_background = background != 0;
-    host->webview.hidden = background != 0;
-    return PN_OK;
-  });
-}
-
-PnStatus PN_CALL pn_host_webview_set_visible(PnHost* host, int visible) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_set_visible, host, visible);
-  return status_on_ui(host, [&]() -> PnStatus {
-    if (!host->webview) return PN_E_DEVICE_LOST;
-    host->webview.hidden = !visible;
-    return PN_OK;
-  });
-}
-
-PnStatus PN_CALL pn_host_webview_set_background(PnHost* host, int r, int g, int b) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_set_background, host, r, g, b);
-  return status_on_ui(host, [&]() -> PnStatus {
-    if (host && host->glass_view) {
-      apply_webview_glass_background(host);
-      return PN_OK;
-    }
-    NSColor* color = [NSColor colorWithCalibratedRed:std::min(255, std::max(0, r)) / 255.0
-                                                green:std::min(255, std::max(0, g)) / 255.0
-                                                 blue:std::min(255, std::max(0, b)) / 255.0
-                                                alpha:1.0];
-    if (host->window) host->window.backgroundColor = color;
-    if (host->webview) {
-      @try { [host->webview setValue:color forKey:@"backgroundColor"]; } @catch (NSException*) {}
-      if (@available(macOS 12.0, *)) {
-        host->webview.underPageBackgroundColor = color;
-      }
-    }
-    return PN_OK;
-  });
-}
-
-size_t PN_CALL pn_host_webview_take_events(PnHost* host, PnHostWebEventBatch** out_batch) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_take_events, host, out_batch);
-  (void)host;
-  if (out_batch) *out_batch = nullptr;
-  if (!out_batch) return 0;
-  std::lock_guard<std::mutex> lock(g_web_event_mutex);
-  g_web_out_batch.reset();
-  if (g_web_event_queue.empty()) return 0;
-  std::unique_ptr<WebEventBatchStorage> storage(new WebEventBatchStorage());
-  size_t count = g_web_event_queue.size();
-  storage->events.resize(count);
-  storage->texts.resize(count);
-  storage->sources.resize(count);
-  for (size_t i = 0; i < count; ++i) {
-    const OwnedWebEvent& front = g_web_event_queue.front();
-    storage->events[i].type = front.type;
-    storage->events[i].window = front.window;
-    storage->events[i].args = nullptr;
-    storage->events[i].request_id = front.request_id;
-    storage->texts[i] = front.text;
-    storage->sources[i] = front.source;
-    storage->events[i].text = storage->texts[i].c_str();
-    storage->events[i].source = storage->sources[i].empty() ? nullptr : storage->sources[i].c_str();
-    g_web_event_queue.pop_front();
-  }
-  storage->pub.events = storage->events.data();
-  storage->pub.count = count;
-  *out_batch = &storage->pub;
-  g_web_out_batch = std::move(storage);
-  return count;
-}
-
-void PN_CALL pn_host_webview_release_events(PnHost* host, PnHostWebEventBatch* batch) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_release_events, host, batch);
-  (void)host;
-  std::lock_guard<std::mutex> lock(g_web_event_mutex);
-  if (!batch || (g_web_out_batch && batch == &g_web_out_batch->pub)) {
-    g_web_out_batch.reset();
-  }
-}
-
-PnStatus PN_CALL pn_host_webview_complete_navigation(PnHost* host, uint64_t request_id, int allow) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_complete_navigation, host, request_id, allow);
-  if (!host || request_id == 0) return PN_E_INVALID_ARGUMENT;
-  {
-    std::lock_guard<std::mutex> lock(host->web_wait_mutex);
-    auto it = host->web_waiters.find(request_id);
-    if (it == host->web_waiters.end()) return PN_E_INVALID_ARGUMENT;
-    it->second.allow = allow ? 1 : 0;
-    it->second.done = true;
-  }
-  host->web_wait_cv.notify_all();
-  return PN_OK;
-}
-
-PnStatus PN_CALL pn_host_webview_complete_resource(PnHost* host, uint64_t request_id,
-                                                   int status, const char* headers_utf8,
-                                                   const char* file_path_utf8) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_complete_resource, host, request_id, status, headers_utf8, file_path_utf8);
-  if (!host || request_id == 0) return PN_E_INVALID_ARGUMENT;
-  {
-    std::lock_guard<std::mutex> lock(host->web_wait_mutex);
-    auto it = host->web_waiters.find(request_id);
-    if (it == host->web_waiters.end()) return PN_E_INVALID_ARGUMENT;
-    it->second.status = status;
-    it->second.headers = headers_utf8 ? headers_utf8 : "";
-    it->second.file_path = file_path_utf8 ? file_path_utf8 : "";
-    it->second.done = true;
-  }
-  host->web_wait_cv.notify_all();
-  return PN_OK;
-}
-
-void PN_CALL pn_host_webview_respond_navigation(PnHost* host, void* hwnd,
-                                                const char* uri_utf8, int allow) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_respond_navigation, host, hwnd, uri_utf8, allow);
-  if (!host || !uri_utf8) return;
-  uint64_t request_id = 0;
-  {
-    std::lock_guard<std::mutex> lock(host->web_wait_mutex);
-    request_id = host->next_web_request_id++;
-    if (!request_id) request_id = host->next_web_request_id++;
-    host->web_waiters[request_id] = WebReply{};
-  }
-  OwnedWebEvent event;
-  event.type = PN_HOST_WEB_NAVIGATION_STARTING;
-  event.window = hwnd ?: host->window_handle;
-  event.text = uri_utf8;
-  event.source = event.text;
-  event.request_id = request_id;
-  push_web_event(host, std::move(event));
-  std::unique_lock<std::mutex> lock(host->web_wait_mutex);
-  host->web_wait_cv.wait_for(lock, std::chrono::milliseconds(2000), [&] {
-    auto it = host->web_waiters.find(request_id);
-    return host->quitting.load() || (it != host->web_waiters.end() && it->second.done);
-  });
-  (void)allow;
-  host->web_waiters.erase(request_id);
-}
-
-void PN_CALL pn_host_webview_respond_resource(PnHost* host, void* args, int status,
-                                              const char* headers_utf8,
-                                              const char* file_path_utf8) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_respond_resource, host, args, status, headers_utf8, file_path_utf8);
-  (void)host;
-  (void)args;
-  (void)status;
-  (void)headers_utf8;
-  (void)file_path_utf8;
-}
-
 int PN_CALL pn_host_menu_popup_at_cursor(PnHost* host, const char* items_json_utf8) {
   PN_HOST_FORWARD_IF_EXTERNAL(pn_host_menu_popup_at_cursor, host, items_json_utf8);
   return pn_host_menu_popup(host, items_json_utf8, 0, 0, 0);
@@ -2669,13 +2038,6 @@ PnStatus PN_CALL pn_host_menu_bar_set(PnHost* host, const char* items_json_utf8)
     install_main_menu(host, normalized ?: @[]);
     return PN_OK;
   });
-}
-
-PnStatus PN_CALL pn_host_webview_set_browser_accelerator_keys(PnHost* host, int enabled) {
-  PN_HOST_FORWARD_IF_EXTERNAL(pn_host_webview_set_browser_accelerator_keys, host, enabled);
-  if (!host) return PN_E_INVALID_ARGUMENT;
-  host->browser_accel = enabled != 0;
-  return PN_OK;
 }
 
 PnStatus PN_CALL pn_host_tray_add(PnHost* host, const char* tooltip_utf8, const char* icon_path_utf8) {
