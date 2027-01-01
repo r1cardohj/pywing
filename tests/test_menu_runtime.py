@@ -1,19 +1,16 @@
-"""Tests for runtime menu updates (set_checked / set_enabled, slice 3 of #57)."""
+"""Tests for native runtime menu updates (set_checked / set_enabled / popup)."""
 
 from __future__ import annotations
 
 import pytest
 
-from pywing import App, Menu, MenuItem
-from pywing.commands import CommandRegistry, call_command
 from pywing.menu import set_checked, set_enabled
 from pywing.menu_api import (
     RuntimeMenuController,
-    install_menu_commands,
     install_menu_controller,
+    popup_menu,
     reset_menu_controller,
 )
-from pywing.testing import MockRuntime
 
 
 @pytest.fixture(autouse=True)
@@ -68,62 +65,25 @@ def test_runtime_controller_updates_and_reports_missing_items() -> None:
     assert set_enabled("minimap", False) is True
     assert state["minimap"]["enabled"] is False
 
-    # Unknown ids return False rather than raising.
     assert set_checked("missing", True) is False
     assert set_enabled("missing", True) is False
-    assert len(ui_calls) == 5  # every mutation ran through the UI dispatcher
+    assert len(ui_calls) == 5
 
     for bad in ("", "   ", None, 123):
         with pytest.raises(ValueError):
             set_checked(bad, True)  # type: ignore[arg-type]
+        with pytest.raises(ValueError):
+            set_enabled(bad, True)  # type: ignore[arg-type]
 
 
-def test_menu_commands_register_on_app_prepare_and_dispatch() -> None:
-    ctrl, state, _ = _fake_runtime()
-    install_menu_controller(ctrl)
+def test_menu_module_does_not_export_ipc_command_installers() -> None:
+    import pywing.menu_api as menu_api
 
-    reg = CommandRegistry()
-    install_menu_commands(reg)
-    count = len(reg.names())
-    install_menu_commands(reg)  # idempotent
-    assert len(reg.names()) == count
-    assert {"menu_set_checked", "menu_set_enabled"} <= set(reg.names())
-
-    assert call_command(reg, "menu_set_checked", {"item_id": "minimap", "checked": True}) is True
-    assert state["minimap"]["checked"] is True
-    assert call_command(reg, "menu_set_enabled", {"item_id": "minimap", "enabled": False}) is True
-    assert state["minimap"]["enabled"] is False
-
-    app = App(
-        base_dir=".",
-        registry=CommandRegistry(),
-        menu=Menu((MenuItem("view", "View", submenu=Menu((MenuItem("wrap", "Wrap"),)),)),),
-        splash=False,
-        tray=False,
-    )
-    app.prepare()
-    assert app.registry.get("menu_set_checked") is not None
-    assert app.registry.get("menu_set_enabled") is not None
-
-
-def test_menu_commands_work_over_mock_runtime_ipc() -> None:
-    ctrl, state, _ = _fake_runtime()
-    install_menu_controller(ctrl)
-    app = App(
-        base_dir=".",
-        registry=CommandRegistry(),
-        menu=Menu((MenuItem("view", "View", submenu=Menu((MenuItem("wrap", "Wrap"),)),)),),
-        splash=False,
-        tray=False,
-    )
-    with MockRuntime(app=app) as runtime:
-        assert runtime.invoke("menu_set_checked", {"item_id": "wrap", "checked": False}) is True
-        assert runtime.invoke("menu_set_enabled", {"item_id": "wrap", "enabled": False}) is True
-        assert runtime.invoke("menu_set_checked", {"item_id": "nope", "checked": False}) is False
-    assert state["wrap"] == {"checked": False, "enabled": False}
+    assert not hasattr(menu_api, "install_menu_commands")
 
 
 def test_popup_normalization_and_validation() -> None:
+    from pywing.menu import Menu, MenuItem
     from pywing.menu_api import normalize_popup_items
 
     items = [
@@ -139,7 +99,6 @@ def test_popup_normalization_and_validation() -> None:
     assert len(model.items) == 3 and model.items[1] is None
     open_item = model.items[0]
     assert open_item is not None
-    # action is forcibly stripped so popup never runs built-in or custom actions.
     assert open_item.action is None
     assert open_item.accelerator == "Ctrl+O"
     parent = model.items[2]
@@ -148,7 +107,6 @@ def test_popup_normalization_and_validation() -> None:
     assert child is not None and child.id == "child" and child.action is None
     assert child.checked is True and child.enabled is False
 
-    # Passing a Menu instance also strips actions.
     menu_model = Menu((MenuItem("a", "A", action="quit"),))
     normalized = normalize_popup_items(menu_model)
     assert normalized.items[0] is not None and normalized.items[0].action is None
@@ -169,8 +127,6 @@ def test_popup_normalization_and_validation() -> None:
 
 
 def test_popup_coordinate_validation_and_dispatch() -> None:
-    from pywing.menu_api import popup_menu
-
     seen: list[tuple[object, float | None, float | None]] = []
 
     def apply_popup(model, x, y):
@@ -190,27 +146,20 @@ def test_popup_coordinate_validation_and_dispatch() -> None:
             popup_menu([{"id": "ok", "label": "OK"}], **bad_coords)
 
 
-def test_popup_unsupported_platform_raises_notsupported_and_ipc() -> None:
-    from pywing.menu_api import popup_menu
+def test_popup_unsupported_platform_raises_notsupported() -> None:
     from pywing.platforms.capabilities import NotSupportedError
 
-    # Default controller without apply_popup (macOS / Linux in this slice).
     ctrl = RuntimeMenuController(lambda fn: fn(), lambda *_: True, lambda *_: True)
     install_menu_controller(ctrl)
     with pytest.raises(NotSupportedError, match="popup menus are not supported"):
         popup_menu([{"id": "a", "label": "A"}])
 
-    reg = CommandRegistry()
-    install_menu_commands(reg)
-    with pytest.raises(NotSupportedError):
-        call_command(reg, "menu_popup", {"items": [{"id": "a", "label": "A"}]})
 
-    # With a popup-capable controller (Windows host), menu_popup IPC returns id/None.
-    apply_fn = lambda _model, _x, _y: None  # noqa: E731 - simulates Esc dismissal
+def test_popup_dismissal_returns_none() -> None:
     install_menu_controller(
-        RuntimeMenuController(lambda fn: fn(), lambda *_: True, lambda *_: True, apply_fn)
+        RuntimeMenuController(lambda fn: fn(), lambda *_: True, lambda *_: True, lambda _m, _x, _y: None)
     )
-    assert call_command(reg, "menu_popup", {"items": [{"id": "a", "label": "A"}]}) is None
+    assert popup_menu([{"id": "a", "label": "A"}]) is None
 
 
 def test_popup_platform_coordinate_helpers_and_run_popup_dispatch() -> None:
@@ -220,8 +169,6 @@ def test_popup_platform_coordinate_helpers_and_run_popup_dispatch() -> None:
     assert ns_view_location(10, 20, 100, is_flipped=False) == (10.0, 80.0)
     assert gtk_root_position(10, 20, 100, 200, scale=2) == (120, 240, True)
     assert gtk_root_position(10.25, 20, 100, 200, scale=1) == (110, 220, True)
-
-    from pywing.menu_api import popup_menu
 
     calls: list[str] = []
     ctrl = RuntimeMenuController(

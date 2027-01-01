@@ -217,8 +217,6 @@ class NativeAutomationDriver:
             self._paint_backend()
             self._backend.drain_events()
             return {}
-        if action == "eval":
-            raise RuntimeError("eval is only supported for WebView windows")
         if action == "key" and not selector:
             self._send_keys(params.get("keys"))
             return {}

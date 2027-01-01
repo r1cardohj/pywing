@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 from native_ui_support import NATIVE_UI_AVAILABLE
 
-from pywing.automation_client import AutomationClientError
 from pywing.testing import launch
 
 pytestmark = pytest.mark.skipif(
@@ -36,8 +35,6 @@ def test_launch_drives_native_greeting(tmp_path: Path) -> None:
         assert shot.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
         assert shot.stat().st_size > 1000
 
-        with pytest.raises(AutomationClientError, match="only supported for WebView"):
-            app.eval("1 + 1")
 
 
 def test_launch_native_failure_attaches_ui_snapshot_and_screenshot(

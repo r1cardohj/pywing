@@ -21,7 +21,6 @@ from pywing.automation_driver import (
     unregister_automation_driver,
 )
 from pywing.devprotocol import clear_dev_state, dev_dir, is_dev_mode, write_hwnd
-from pywing.events import EMITTER
 from pywing.host.backend import HostNativeBackend
 from pywing.host.context import (
     PN_E_DEVICE_LOST,
@@ -218,7 +217,6 @@ class _WorkerSession:
             )
         if not self.app.plugins.startup(
             app=self.app,
-            registry=self.app.registry,
             base_dir=self.app.base_dir,
             services=services,
         ):
@@ -384,7 +382,6 @@ class _WorkerSession:
         if self._plugins_started:
             attempt(self.app.plugins.shutdown)
         attempt(lambda: reset_window_controller())
-        attempt(lambda: EMITTER.set_transport(None))
         if is_dev_mode():
             attempt(
                 lambda: clear_dev_state(

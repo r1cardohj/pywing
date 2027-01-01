@@ -81,7 +81,7 @@ from pywing.plugins.updater import updater
 WORK = Path({str(work)!r})
 u = updater(public_key={pub!r}, url="https://example.invalid/feed.json", auto_check=False, language="en", app_name="Demo App", version="1.0.0")
 u._can_install = lambda: True
-app = App(url="pywing://localhost/", title="Updater Host Main", width=720, height=520, splash=False, plugins=[u])
+app = App(title="Updater Host Main", width=720, height=520, splash=False, plugins=[u])
 
 def loop():
     seq = 0
@@ -191,8 +191,8 @@ app.run()
             while time.monotonic() < deadline and user32.IsWindow(ctypes.c_void_p(wid)):
                 time.sleep(0.1)
             assert not user32.IsWindow(ctypes.c_void_p(wid)), "native updater window did not close on Escape"
-            # Main WebView window remains alive and functional.
-            assert sess.eval("1 + 1") == 2
+            # Main window remains alive and functional.
+            assert any(w["title"] == "Updater Host Main" for w in sess.windows())
 
             # Reopen fresh, set up-to-date, click OK button -> closes cleanly.
             _write_cmd(work, 4, {"op": "open"})

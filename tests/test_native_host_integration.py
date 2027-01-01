@@ -515,7 +515,7 @@ def test_pyw_build_packages_cpp_host_and_runs_packaged_app(
     )
 
     result = CliRunner().invoke(
-        main, ["build", "--path", str(app_src), "--no-types"]
+        main, ["build", "--path", str(app_src)]
     )
     assert result.exit_code == 0, result.output
 

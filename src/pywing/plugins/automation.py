@@ -6,9 +6,8 @@ record under ``~/.pywing/automation/<pid>.json``. Enabled automatically under
 passing ``AutomationPlugin()`` to ``App(plugins=[...])``). Packaged apps do
 not listen unless explicitly opted in.
 
-Page scripts run through ``WindowController.execute_js`` and reply through the
-existing plugin IPC command ``plugin:automation|__reply``, so no extra native
-IPC channel is needed.
+Requests are executed by the in-process ``NativeAutomationDriver`` for native
+UI windows; no JavaScript or WebView bridge is used.
 """
 
 from __future__ import annotations
@@ -23,7 +22,6 @@ import socket
 import threading
 import time
 import uuid
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -33,18 +31,11 @@ from pywing.window_api import get_window
 
 logger = logging.getLogger("pywing.automation")
 
-PROBE_JS_PATH = Path(__file__).resolve().parent / "automation_probe.js"
 DEFAULT_RUNTIME_SUBPATH = (".pywing", "automation")
-AUTOMATION_REPLY_COMMAND = "plugin:automation|__reply"
 
 
 class AutomationError(RuntimeError):
     """Raised inside the app when an automation request cannot complete."""
-
-
-@lru_cache(maxsize=1)
-def _probe_source() -> str:
-    return PROBE_JS_PATH.read_text(encoding="utf-8")
 
 
 def default_runtime_dir() -> Path:
@@ -111,17 +102,11 @@ class AutomationPlugin(Plugin):
         self._running = threading.Event()
         self._discovery_path: Path | None = None
 
-        self._pending: dict[str, dict[str, Any]] = {}
-        self._pending_lock = threading.Lock()
-
         self._state_lock = threading.RLock()
         self._session_locks: dict[str, threading.Lock] = {}
         self._snapshots: dict[tuple[str, int], dict[str, str]] = {}
         self._snapshot_opts: dict[tuple[str, int], dict[str, bool]] = {}
         self._ref_windows: dict[str, dict[str, int]] = {}
-
-    def commands(self) -> dict[str, Any]:
-        return {"__reply": self._handle_reply}
 
     @property
     def port(self) -> int:
@@ -184,13 +169,6 @@ class AutomationPlugin(Plugin):
             except OSError:
                 pass
         self._remove_discovery()
-        with self._pending_lock:
-            pending = list(self._pending.values())
-            self._pending.clear()
-        for entry in pending:
-            entry["reply"] = {"ok": False, "error": "app is shutting down"}
-            entry["event"].set()
-
     def _remove_discovery(self) -> None:
         path = self._discovery_path
         if path is not None:
@@ -329,7 +307,7 @@ class AutomationPlugin(Plugin):
         if method == "screenshot":
             return self._do_screenshot(params)
         if method in {
-            "click", "press", "fill", "key", "type", "eval", "text",
+            "click", "press", "fill", "key", "type", "text",
             "hover", "wheel", "drag",
         }:
             return self._do_action(method, params)
@@ -388,32 +366,7 @@ class AutomationPlugin(Plugin):
                 "url": "",
                 "window": wid,
             }
-        snap = self._run_in_page(
-            wid,
-            {
-                "action": "snapshot",
-                "interactive": interactive,
-                "full": full,
-            },
-            timeout_s=float(params.get("timeout") or 15.0),
-        )
-        entries = list(snap.get("entries") or [])
-        with self._state_lock:
-            self._snapshots[(session, wid)] = {
-                str(e["ref"]): str(e["line"]) for e in entries
-            }
-            self._snapshot_opts[(session, wid)] = {
-                "interactive": interactive,
-                "full": full,
-            }
-        self._remember_refs(session, entries, wid)
-        return {
-            "text": format_tree(entries),
-            "entries": entries,
-            "title": snap.get("title", ""),
-            "url": snap.get("url", ""),
-            "window": wid,
-        }
+        raise AutomationError("snapshot is only supported on native UI windows")
 
     def _do_screenshot(self, params: dict[str, Any]) -> dict[str, Any]:
         info = self._window_info(params.get("window"))
@@ -432,24 +385,11 @@ class AutomationPlugin(Plugin):
                 "size": out.stat().st_size if out.is_file() else 0,
                 "window": wid,
             }
-        get_window().screenshot(str(out), window=wid)
-        timeout_s = max(1.0, float(params.get("timeout") or 15.0))
-        deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            if out.is_file() and out.stat().st_size > 0:
-                return {
-                    "path": str(out),
-                    "size": out.stat().st_size,
-                    "window": wid,
-                }
-            time.sleep(0.04)
-        partial.unlink(missing_ok=True)
-        raise TimeoutError(f"webview screenshot timed out after {timeout_s:.1f}s")
+        raise AutomationError("screenshot is only supported on native UI windows")
 
     def _do_action(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
         session = self._session_from(params)
         settle = bool(params.get("settle")) and action != "text"
-        timeout_s = max(1.0, float(params.get("timeout") or 15.0))
         timeout_ms = int(max(0.0, float(params.get("settle_timeout_ms") or 8000)))
 
         selector = str(params.get("selector") or "")
@@ -503,17 +443,12 @@ class AutomationPlugin(Plugin):
             page_req["dy"] = float(params.get("dy", 0.0))
 
         driver = get_automation_driver(wid)
-        if driver is not None:
-            result = driver.action(action, session=session, params=page_req)
-        elif action in {"hover", "wheel", "drag"}:
+        if driver is None:
             raise AutomationError(f"{action} is only supported on native UI windows")
-        else:
-            result = self._run_in_page(wid, page_req, timeout_s=timeout_s)
+        result = driver.action(action, session=session, params=page_req)
         payload: dict[str, Any] = {"ok": True, "window": wid}
         if action == "text":
             return {"value": result.get("value", ""), "window": wid}
-        if "result" in result and action == "eval":
-            payload["result"] = result.get("result")
         if settle and "entries" in result:
             entries = list(result.get("entries") or [])
             with self._state_lock:
@@ -537,89 +472,6 @@ class AutomationPlugin(Plugin):
     def _canon_ref(selector: str) -> str:
         s = selector.strip().lower()
         return s if s.startswith("@") else "@" + s
-
-    def _run_in_page(
-        self, window_id: int, page_req: dict[str, Any], *, timeout_s: float
-    ) -> dict[str, Any]:
-        request_id = uuid.uuid4().hex
-        event = threading.Event()
-        entry: dict[str, Any] = {"event": event, "reply": None}
-        with self._pending_lock:
-            self._pending[request_id] = entry
-
-        script = self._build_script(request_id, page_req)
-        try:
-            get_window().execute_js(script, window=window_id)
-        except Exception:
-            with self._pending_lock:
-                self._pending.pop(request_id, None)
-            raise
-
-        if not event.wait(timeout_s):
-            with self._pending_lock:
-                self._pending.pop(request_id, None)
-            raise TimeoutError(
-                f"automation request timed out after {timeout_s:.1f}s "
-                "(page may still be loading or window closed)"
-            )
-        reply = entry.get("reply") or {}
-        if not reply.get("ok"):
-            raise AutomationError(str(reply.get("error") or "automation page script failed"))
-        result = reply.get("result")
-        return result if isinstance(result, dict) else {}
-
-    @staticmethod
-    def _build_script(request_id: str, page_req: dict[str, Any]) -> str:
-        payload_json = json.dumps(page_req)
-        req_id_json = json.dumps(request_id)
-        cmd_json = json.dumps(AUTOMATION_REPLY_COMMAND)
-        return (
-            "(() => {\n"
-            + _probe_source()
-            + "\n"
-            + f"const __params = {payload_json};\n"
-            + f"const __reqId = {req_id_json};\n"
-            + f"const __cmd = {cmd_json};\n"
-            + "const __reply = (ok, result, error) => {\n"
-            + "  const send = () => {\n"
-            + "    try {\n"
-            + "      if (window.pywing && typeof window.pywing.invoke === 'function') {\n"
-            + "        window.pywing.invoke(__cmd, {\n"
-            + "          request_id: __reqId, ok: ok, result: result ?? null, error: error ?? null, window: '__self__'\n"
-            + "        }).catch(() => {});\n"
-            + "        return true;\n"
-            + "      }\n"
-            + "    } catch (_) {}\n"
-            + "    return false;\n"
-            + "  };\n"
-            + "  if (!send()) {\n"
-            + "    const start = Date.now();\n"
-            + "    const timer = setInterval(() => {\n"
-            + "      if (send() || Date.now() - start > 10000) clearInterval(timer);\n"
-            + "    }, 50);\n"
-            + "  }\n"
-            + "};\n"
-            + "window.__pywingAutomation.run(__params)\n"
-            + "  .then(r => __reply(true, r, null))\n"
-            + "  .catch(e => __reply(false, null, String((e && e.message) || e)));\n"
-            + "})();"
-        )
-
-    def _handle_reply(
-        self,
-        request_id: str,
-        ok: bool = True,
-        result: Any = None,
-        error: str | None = None,
-        window: Any = None,
-    ) -> dict[str, bool]:
-        with self._pending_lock:
-            entry = self._pending.pop(str(request_id), None)
-        if entry is not None:
-            entry["reply"] = {"ok": bool(ok), "result": result, "error": error}
-            entry["event"].set()
-        return {"ok": True}
-
 
 __all__ = [
     "AutomationPlugin",

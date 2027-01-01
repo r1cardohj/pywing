@@ -4,8 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from pywing.commands import CommandRegistry
-from pywing.ipc import IpcRouter
 from pywing.project import ConfigError, load_project
 from pywing.protocol import map_pywing_uri, resolve_url
 from pywing.security import (
@@ -121,34 +119,6 @@ def test_pywing_traversal_still_blocked(tmp_path: Path) -> None:
     dist.mkdir()
     (dist / "index.html").write_text("<html>ok</html>", encoding="utf-8")
     assert map_pywing_uri("pywing://localhost/../secret.txt", dist) is None
-
-
-def test_ipc_omits_traceback_unless_debug() -> None:
-    registry = CommandRegistry()
-
-    def boom() -> None:
-        raise RuntimeError("nope")
-
-    registry.register("boom", boom)
-    production = IpcRouter(registry)
-    reply = production.handle_message({"id": "1", "cmd": "boom", "args": {}})
-    assert reply["ok"] is False
-    assert reply["error"] == "nope"
-    assert "traceback" not in reply
-
-    debug = IpcRouter(registry, debug=True)
-    debug_reply = debug.handle_message({"id": "2", "cmd": "boom", "args": {}})
-    assert debug_reply["ok"] is False
-    assert "traceback" in debug_reply
-    assert "RuntimeError: nope" in debug_reply["traceback"]
-
-
-def test_trusted_origin_still_dispatches() -> None:
-    registry = CommandRegistry()
-    registry.register("ping", lambda: "pong")
-    router = IpcRouter(registry)
-    reply = router.handle_message({"id": "1", "cmd": "ping", "args": {}})
-    assert reply == {"id": "1", "ok": True, "result": "pong"}
 
 
 def test_load_project_rejects_web_ui(tmp_path: Path) -> None:

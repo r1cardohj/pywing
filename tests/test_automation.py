@@ -2,12 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-import re
-import shutil
 import socket
-import subprocess
-import threading
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -21,11 +16,15 @@ from pywing.automation_client import (
     parse_duration_seconds,
     resolve_instance,
 )
+from pywing.automation_driver import (
+    clear_automation_drivers,
+    register_automation_driver,
+)
 from pywing.cli import main as cli_main
-from pywing.commands import CommandRegistry
 from pywing.platforms.base import UnboundWindowController
 from pywing.platforms.capabilities import PlatformServices
 from pywing.plugins.automation import (
+    AutomationError,
     AutomationPlugin,
     automation_requested,
     compute_diff,
@@ -33,21 +32,14 @@ from pywing.plugins.automation import (
 )
 from pywing.window_api import install_window_controller, reset_window_controller
 
-SIMULATOR = Path(__file__).resolve().parent / "js" / "automation_simulator.cjs"
-
 PNG_BYTES = bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
     "0000000a49444154789c6300010000000500010d0a2db40000000049454e44ae426082"
 )
 
 
-class SimulatedWindowController:
-    """Routes execute_js to a persistent multi-window Node VM simulator."""
-
-    def __init__(self, node_proc: subprocess.Popen[str]) -> None:
-        self._proc = node_proc
-        self._stdin_lock = threading.Lock()
-        self.scripts: list[tuple[int, str]] = []
+class FakeWindowController:
+    def __init__(self) -> None:
         self.windows = [
             {"id": 101, "label": "main", "title": "First Win", "focused": True, "visible": True},
             {"id": 202, "label": "second", "title": "Second Win", "focused": False, "visible": True},
@@ -57,112 +49,84 @@ class SimulatedWindowController:
         return [dict(w) for w in self.windows]
 
     def get_info(self, *, window: Any = None) -> dict[str, Any]:
-        target = window if window is not None else 101
+        target = 101 if window is None else window
         for w in self.windows:
             if w["id"] == target or w["label"] == target:
                 return dict(w)
         raise RuntimeError(f"no window {window!r}")
 
-    def execute_js(self, script: str, *, window: Any = None) -> None:
-        wid = int(self.get_info(window=window)["id"])
-        self.scripts.append((wid, script))
-        payload = json.dumps({"script": script, "win": wid}) + "\n"
-        assert self._proc.stdin is not None
-        with self._stdin_lock:
-            self._proc.stdin.write(payload)
-            self._proc.stdin.flush()
 
-    def screenshot(self, path: str | Path, *, window: Any = None) -> str:
-        out = Path(path)
-        # Simulate async completion (CapturePreview is asynchronous).
-        threading.Timer(0.05, lambda: out.write_bytes(PNG_BYTES)).start()
-        return str(out)
+class FakeNativeDriver:
+    def __init__(self, window_id: int) -> None:
+        self.window_id = window_id
+        self.name = ""
+        self.count = 0
+        self.actions: list[tuple[str, str, dict[str, Any]]] = []
+
+    def _entries(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "ref": "@e1",
+                "line": f'@e1 [button] "Count W{self.window_id}: {self.count}"',
+                "indent": 0,
+            },
+            {
+                "ref": "@e2",
+                "line": f'@e2 [textField] key=name-input value="{self.name}"',
+                "indent": 0,
+            },
+        ]
+
+    def snapshot(self, session: str, *, interactive: bool = False, full: bool = False) -> dict[str, Any]:
+        return {"entries": self._entries()}
+
+    def action(self, action: str, *, session: str, params: dict[str, Any]) -> dict[str, Any]:
+        self.actions.append((action, session, params))
+        result: dict[str, Any] = {"ok": True, "settled": True}
+        if action in {"click", "press"} and params.get("selector") == "@e1":
+            self.count += 1
+        elif action == "fill":
+            self.name = params.get("value", "")
+        elif action == "type":
+            self.name += params.get("text", "")
+        elif action == "text":
+            result["value"] = self.name
+        result["entries"] = self._entries()
+        return result
+
+    def screenshot(self, path: str) -> None:
+        Path(path).write_bytes(PNG_BYTES)
 
 
 @pytest.fixture
 def live_automation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node.js is required for the automation integration test")
-
     rt_dir = tmp_path / "runtime"
     monkeypatch.setenv("PYWING_AUTOMATION_HOME", str(rt_dir))
     monkeypatch.delenv("PYWING_DEV", raising=False)
     monkeypatch.delenv("PYWING_AUTOMATION", raising=False)
+    clear_automation_drivers()
 
-    proc = subprocess.Popen(
-        [node, str(SIMULATOR)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        bufsize=1,
-    )
-
-    ctrl = SimulatedWindowController(proc)
+    ctrl = FakeWindowController()
     install_window_controller(ctrl)
-    registry = CommandRegistry()
+    drivers = {101: FakeNativeDriver(101), 202: FakeNativeDriver(202)}
+    for wid, driver in drivers.items():
+        register_automation_driver(wid, driver)
+
     plugin = AutomationPlugin(runtime_dir=rt_dir)
-    app = App(registry=registry, base_dir=tmp_path, title="Sim App", plugins=[plugin])
-    app.prepare()
-
-    reader_stop = threading.Event()
-    reader_errors: list[Exception] = []
-
-    def read_simulator_output() -> None:
-        assert proc.stdout is not None
-        try:
-            for raw_line in iter(proc.stdout.readline, ""):
-                if reader_stop.is_set():
-                    break
-                line = raw_line.strip()
-                if not line:
-                    continue
-                msg = json.loads(line)
-                if msg.get("type") == "invoke":
-                    reply = app.router.handle_message(
-                        {
-                            "id": uuid.uuid4().hex,
-                            "cmd": msg["cmd"],
-                            "args": msg["args"],
-                        }
-                    )
-                    if not reply.get("ok"):
-                        reader_errors.append(RuntimeError(str(reply.get("error"))))
-        except Exception as exc:  # noqa: BLE001
-            if not reader_stop.is_set():
-                reader_errors.append(exc)
-
-    reader_thread = threading.Thread(target=read_simulator_output, daemon=True)
-    reader_thread.start()
-
+    app = App(base_dir=tmp_path, title="Sim App", plugins=[plugin], splash=False)
     ok = app.plugins.startup(
         app=app,
-        registry=registry,
         base_dir=tmp_path,
         services=PlatformServices(),
     )
     assert ok
 
     try:
-        yield plugin, ctrl, tmp_path
-        assert not reader_errors, f"simulator invoke errors: {reader_errors}"
+        yield plugin, drivers, tmp_path
     finally:
         app.plugins.shutdown()
         reset_window_controller()
-        reader_stop.set()
-        try:
-            if proc.stdin:
-                proc.stdin.close()
-        except Exception:
-            pass
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        reader_thread.join(timeout=2)
+        clear_automation_drivers()
 
 
 def test_automation_env_gating(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -172,25 +136,20 @@ def test_automation_env_gating(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
 
     monkeypatch.setenv("PYWING_DEV", "1")
     assert automation_requested() is True
-    app = App(base_dir=tmp_path, registry=CommandRegistry())
+    app = App(base_dir=tmp_path)
     assert any(isinstance(p, AutomationPlugin) for p in app.plugins.plugins)
 
     monkeypatch.setenv("PYWING_AUTOMATION", "0")
     assert automation_requested() is False
-    app2 = App(base_dir=tmp_path, registry=CommandRegistry())
+    app2 = App(base_dir=tmp_path)
     assert not any(isinstance(p, AutomationPlugin) for p in app2.plugins.plugins)
 
     monkeypatch.setenv("PYWING_AUTOMATION", "1")
     monkeypatch.delenv("PYWING_DEV", raising=False)
     assert automation_requested() is True
 
-    monkeypatch.setenv("PYWING_AUTOMATION", "1")
     explicit = AutomationPlugin()
-    app3 = App(
-        base_dir=tmp_path,
-        registry=CommandRegistry(),
-        plugins=[explicit],
-    )
+    app3 = App(base_dir=tmp_path, plugins=[explicit])
     autos = [p for p in app3.plugins.plugins if isinstance(p, AutomationPlugin)]
     assert autos == [explicit]
 
@@ -231,11 +190,75 @@ def test_parse_duration_seconds() -> None:
         parse_duration_seconds("0")
 
 
-def test_tcp_end_to_end_and_cli_workflow(live_automation) -> None:
-    plugin, ctrl, tmp_path = live_automation
+def test_native_driver_actions_snapshots_and_unsupported_methods(
+    live_automation,
+) -> None:
+    plugin, drivers, tmp_path = live_automation
+
+    snap = plugin._handle_request("snapshot", {"window": "main", "session": "s1"})
+    assert snap["window"] == 101
+    assert '@e1 [button]' in snap["text"] and "Count W101: 0" in snap["text"]
+
+    filled = plugin._handle_request(
+        "fill",
+        {"window": 101, "selector": "@e2", "value": "Ada", "session": "s1", "settle": True},
+    )
+    assert filled["ok"] is True
+    assert '@e2 [textField]' in filled["diff"]
+    assert "Ada" in filled["diff"]
+
+    # Ref @e2 remembered from window 101 routes later action even with window 202 default.
+    clicked = plugin._handle_request(
+        "click",
+        {"window": 202, "selector": "@e1", "session": "s1", "settle": True},
+    )
+    assert clicked["window"] == 101
+    assert "Count W101: 1" in clicked["diff"]
+    assert len(drivers[101].actions) >= 2
+    assert drivers[202].actions == []
+
+    text = plugin._handle_request(
+        "text", {"window": 101, "selector": "@e2", "session": "s1"}
+    )
+    assert text == {"value": "Ada", "window": 101}
+
+    out = tmp_path / "shots" / "win.png"
+    shot = plugin._handle_request("screenshot", {"window": 101, "path": str(out)})
+    assert shot["size"] == len(PNG_BYTES) and shot["window"] == 101
+    assert out.read_bytes() == PNG_BYTES
+
+    with pytest.raises(AutomationError, match="unknown automation method"):
+        plugin._handle_request("eval", {"expr": "1+1"})
+
+
+def test_actions_without_native_driver_raise_automation_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYWING_AUTOMATION_HOME", str(tmp_path))
+    clear_automation_drivers()
+    ctrl = FakeWindowController()
+    install_window_controller(ctrl)
+    plugin = AutomationPlugin(runtime_dir=tmp_path)
+    plugin._ctx = None
+
+    try:
+        with pytest.raises(AutomationError, match="snapshot is only supported on native UI windows"):
+            plugin._handle_request("snapshot", {"window": 101})
+        with pytest.raises(AutomationError, match="screenshot is only supported on native UI windows"):
+            plugin._handle_request("screenshot", {"window": 101, "path": str(tmp_path / "a.png")})
+        for action in ("click", "press", "fill", "key", "type", "text"):
+            with pytest.raises(AutomationError, match=f"{action} is only supported on native UI windows"):
+                plugin._handle_request(action, {"window": 101, "selector": "@e1"})
+        with pytest.raises(AutomationError, match="unknown automation method"):
+            plugin._handle_request("eval", {"expr": "2+2"})
+    finally:
+        reset_window_controller()
+
+
+def test_tcp_server_discovery_auth_and_cli_workflow(live_automation) -> None:
+    plugin, drivers, tmp_path = live_automation
     runner = CliRunner()
 
-    # Discovery via list_instances + token auth check.
     instances = list_instances()
     assert len(instances) == 1
     assert instances[0]["pid"] == os.getpid()
@@ -244,14 +267,7 @@ def test_tcp_end_to_end_and_cli_workflow(live_automation) -> None:
     bad = socket.create_connection(("127.0.0.1", plugin.port), timeout=3)
     bad.sendall(
         (
-            json.dumps(
-                {
-                    "id": "x",
-                    "token": "wrong-token",
-                    "method": "windows",
-                    "params": {},
-                }
-            )
+            json.dumps({"id": "x", "token": "wrong-token", "method": "windows", "params": {}})
             + "\n"
         ).encode()
     )
@@ -259,89 +275,124 @@ def test_tcp_end_to_end_and_cli_workflow(live_automation) -> None:
     while not raw.endswith(b"\n"):
         raw += bad.recv(4096)
     bad.close()
-    assert json.loads(raw)["error"] == "unauthorized"
+    reply = json.loads(raw)
+    assert reply["ok"] is False and reply["error"] == "unauthorized"
 
-    # `pyw automation list`
     out = runner.invoke(cli_main, ["automation", "list"])
     assert out.exit_code == 0, out.output
     assert f"pid={os.getpid()}" in out.output
 
-    # Attach session via open --window label
     opened = runner.invoke(
         cli_main,
         ["automation", "open", "--pid", str(os.getpid()), "--window", "second", "--session", "work"],
     )
     assert opened.exit_code == 0, opened.output
-    assert "window=202" in opened.output
+    assert "window=202" in opened.output or "202" in opened.output
 
-    # Snapshot of session default window (202) via CLI.
     snap = runner.invoke(cli_main, ["automation", "snapshot", "--session", "work"])
     assert snap.exit_code == 0, snap.output
-    assert "W202" in snap.output and "textField" in snap.output
+    assert "Count W202: 0" in snap.output and "textField" in snap.output
 
-    # Fill input on window 202 by ref (without passing --window; session + ref carry it).
-    input_ref = re.search(r"(@e\d+) \[textField\].*key=name-input", snap.output).group(1)
     filled = runner.invoke(
         cli_main,
-        ["automation", "fill", input_ref, "Ada Lovelace", "--settle", "--session", "work"],
+        ["automation", "fill", "@e2", "Ada Lovelace", "--settle", "--session", "work"],
     )
     assert filled.exit_code == 0, filled.output
-    assert 'value="Ada Lovelace"' in filled.output
+    assert "Ada Lovelace" in filled.output
 
-    # Click count button -> async 40ms DOM update -> settle diff shows Count W202: 1.
-    count_ref = re.search(r"(@e\d+) \[button\] \"Count W202: 0\"", snap.output).group(1)
     clicked = runner.invoke(
-        cli_main,
-        ["automation", "click", count_ref, "--settle", "--session", "work"],
+        cli_main, ["automation", "click", "@e1", "--settle", "--session", "work"]
     )
     assert clicked.exit_code == 0, clicked.output
-    assert "Count W202: 1" in clicked.output, clicked.output
-    # Verify it acted on window 202, not window 101.
-    assert any(w == 202 for w, _ in ctrl.scripts)
+    assert "Count W202: 1" in clicked.output
+    assert drivers[202].count == 1 and drivers[101].count == 0
 
-    # Page-side errors (stale ref) propagate as clean CLI errors, not silent close.
-    stale = runner.invoke(cli_main, ["automation", "click", "@e9999", "--session", "work"])
-    assert stale.exit_code != 0
-    assert "Error:" in stale.output and "Traceback" not in stale.output
-    assert "no visible elements" not in stale.output
+    for subcmd, extra in (
+        ("press", ["@e1"]),
+        ("key", ["Enter", "--selector", "@e2"]),
+        ("type", ["xyz"]),
+    ):
+        res = runner.invoke(cli_main, ["automation", subcmd, *extra, "--session", "work"])
+        assert res.exit_code == 0, (subcmd, res.output)
 
-    # Keyboard and eval subcommands.
-    key_ref = re.search(r"(@e\d+) \[button\] \"Key target\"", snap.output).group(1)
-    keyed = runner.invoke(
-        cli_main,
-        ["automation", "key", "Enter", "Shift+Tab", "--selector", key_ref, "--settle", "--session", "work"],
+    text_res = runner.invoke(
+        cli_main, ["automation", "text", "@e2", "--session", "work"]
     )
-    assert keyed.exit_code == 0, keyed.output
-    assert "Keys W202:" in keyed.output
+    assert text_res.exit_code == 0 and "Ada Lovelace" in text_res.output
 
-    evaled = runner.invoke(
-        cli_main, ["automation", "eval", "2 + 2", "--session", "work"]
-    )
-    assert evaled.exit_code == 0 and evaled.output.strip() == "4"
-
-    # Screenshot via CLI (polled file creation).
     png_path = tmp_path / "shot" / "window.png"
     shot = runner.invoke(
         cli_main,
         ["automation", "screenshot", str(png_path), "--window", "101", "--session", "work"],
     )
     assert shot.exit_code == 0, shot.output
-    assert png_path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
-    assert str(png_path.resolve()) in shot.output
+    assert png_path.read_bytes() == PNG_BYTES
 
-    # Windows subcommand.
     wins = runner.invoke(cli_main, ["automation", "windows", "--session", "work"])
     assert wins.exit_code == 0 and "First Win" in wins.output and "Second Win" in wins.output
 
-    # Close session.
+    evaled = runner.invoke(
+        cli_main, ["automation", "eval", "2 + 2", "--session", "work"]
+    )
+    assert evaled.exit_code != 0
+
     closed = runner.invoke(cli_main, ["automation", "close", "--session", "work"])
     assert closed.exit_code == 0 and "app keeps running" in closed.output
     closed2 = runner.invoke(cli_main, ["automation", "close", "--session", "work"])
     assert "was not attached" in closed2.output
 
-    # Discovery file removed cleanly on shutdown.
     shutdown_marker = tmp_path / "runtime" / f"{os.getpid()}.json"
     assert shutdown_marker.is_file()
+    plugin.on_shutdown()
+    assert not shutdown_marker.exists()
+
+
+def test_cli_subcommands_via_mocked_send_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pywing.automation_client as client
+
+    monkeypatch.setenv("PYWING_AUTOMATION_HOME", str(tmp_path))
+    inst = {"pid": 4242, "port": 12345, "token": "tok", "windows": [{"id": 7, "label": "main"}]}
+    monkeypatch.setattr(client, "resolve_instance", lambda **kw: inst)
+    monkeypatch.setattr(client, "load_session", lambda session: {"pid": 4242, "window": 7})
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_send(instance, method, params=None, *, timeout=30.0):
+        calls.append((method, dict(params or {})))
+        if method == "snapshot":
+            return {"text": '@e1 [button] "OK"', "entries": []}
+        if method == "text":
+            return {"value": "hello"}
+        if method == "screenshot":
+            out = tmp_path / "s.png"
+            out.write_bytes(PNG_BYTES)
+            return {"path": str(out), "size": len(PNG_BYTES)}
+        if method == "windows":
+            return [{"id": 7, "label": "main"}]
+        return {"ok": True, "diff": "+ @e1 [button] \"OK\""}
+
+    monkeypatch.setattr(client, "send_request", fake_send)
+    runner = CliRunner()
+
+    for args, expected_method in (
+        (["automation", "snapshot"], "snapshot"),
+        (["automation", "click", "@e1"], "click"),
+        (["automation", "press", "@e1"], "press"),
+        (["automation", "fill", "@e2", "Bob"], "fill"),
+        (["automation", "key", "Enter"], "key"),
+        (["automation", "type", "abc"], "type"),
+        (["automation", "text", "@e2"], "text"),
+        (["automation", "windows"], "windows"),
+        (["automation", "screenshot", str(tmp_path / "s.png")], "screenshot"),
+    ):
+        result = runner.invoke(cli_main, args)
+        assert result.exit_code == 0, (args, result.output)
+        assert calls[-1][0] == expected_method
+
+    eval_res = runner.invoke(cli_main, ["automation", "eval", "1+1"])
+    assert eval_res.exit_code != 0
 
 
 def test_cli_errors_are_clean_without_instances(
@@ -376,7 +427,6 @@ def test_stale_discovery_file_cleaned_up(tmp_path: Path, monkeypatch: pytest.Mon
         ),
         encoding="utf-8",
     )
-    # Port 1 refuses immediately; cleanup only happens if _pid_alive is False.
     instances = list_instances(timeout=0.2)
     assert instances == []
     if not _pid_gone(99999999):

@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import pywing
-from pywing.events import EMITTER, EventEmitter
+from pywing.events import EventBus, emit, off, on
 from pywing.platforms import create_host
 from pywing.platforms.base import WindowController
 from pywing.window_api import (
@@ -23,12 +23,9 @@ from pywing.window_api import (
 
 PUBLIC_MODULES = [
     "app.py",
-    "async_runtime.py",
     "close_request.py",
-    "commands.py",
     "devprotocol.py",
     "events.py",
-    "ipc.py",
     "menu.py",
     "plugins/__init__.py",
     "plugins/base.py",
@@ -48,11 +45,13 @@ PUBLIC_MODULES = [
 
 @pytest.fixture(autouse=True)
 def _reset_globals():
+    import pywing.events as events_mod
+
     reset_window_controller()
-    EMITTER.set_transport(None)
+    events_mod._BUS.clear()
     yield
     reset_window_controller()
-    EMITTER.set_transport(None)
+    events_mod._BUS.clear()
 
 
 def test_public_layer_has_no_os_specific_imports() -> None:
@@ -143,17 +142,21 @@ def test_unbound_controller_covers_window_surface() -> None:
         get_window().resolve_close("token", True)
 
 
-def test_emit_window_id_and_hwnd_alias() -> None:
-    sent: list[tuple[int | None, dict]] = []
-    emitter = EventEmitter()
-    emitter.set_transport(lambda target, message: sent.append((target, message)))
+def test_event_bus_contract() -> None:
+    bus = EventBus()
+    seen: list[object] = []
+    unsub = bus.on("tick", seen.append)
+    assert bus.emit("tick", {"i": 1}) == 1
+    unsub()
+    assert bus.emit("tick", {"i": 2}) == 0
+    assert seen == [{"i": 1}]
 
-    emitter.emit("tick", window=7)
-    emitter.emit("tick", hwnd=7)  # deprecated alias, same meaning
-    assert [target for target, _ in sent] == [7, 7]
-
-    with pytest.raises(ValueError, match="not conflicting"):
-        emitter.emit("tick", window=1, hwnd=2)
+    off("tick", lambda p: None)
+    off_unsub = on("tick", seen.append)
+    assert emit("tick", "global") == 1
+    off_unsub()
+    off("tick", seen.append)
+    assert emit("tick", "ignored") == 0
 
 
 def test_create_host_rejects_unsupported_platform(monkeypatch) -> None:

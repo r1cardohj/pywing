@@ -9,14 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from pywing.commands import CommandRegistry
 from pywing.plugins.config import (
     load_configured_plugins,
     plugin_import_targets,
 )
 from pywing.plugins.fs import DEFAULT_MAX_FILE_BYTES, fs
-from pywing.testing import InvokeError as MockInvokeError
-from pywing.testing import MockRuntime
 
 
 def _symlink(target: Path, link: Path) -> None:
@@ -34,15 +31,6 @@ def test_fs_disabled_by_default_and_no_roots_denies_everything(tmp_path: Path) -
     plugin = fs()
     assert plugin.name == "fs"
     assert plugin.roots == []
-    assert plugin.commands().keys() == {
-        "read_dir",
-        "exists",
-        "stat",
-        "read_text",
-        "write_text",
-        "mkdir",
-        "delete",
-    }
     target = str(tmp_path / "a.txt")
     with pytest.raises(PermissionError):
         plugin.read_text(target)
@@ -283,48 +271,36 @@ def test_fs_capability_flags_and_delete_safety(tmp_path: Path) -> None:
     }
 
 
-def test_fs_works_via_mock_runtime_and_config_without_tracebacks(
+def test_fs_works_via_direct_python_calls_after_startup(
     tmp_path: Path,
 ) -> None:
     from pywing import App
+    from pywing.platforms.capabilities import PlatformServices
 
     root = tmp_path / "ws"
     root.mkdir()
     outside = tmp_path / "outside.txt"
     outside.write_text("secret", encoding="utf-8")
 
-    # TOML-style config dict options flow into the factory.
     loaded = load_configured_plugins(
         {"fs": {"roots": [str(root)], "delete": False}}
     )
     assert len(loaded) == 1
-    app = App(
-        base_dir=tmp_path,
-        registry=CommandRegistry(),
-        plugins=loaded,
-        splash=False,
-        tray=False,
-        debug=False,
-    )
-    with MockRuntime(app=app) as runtime:
-        listed = runtime.invoke("__pywing_plugins", {})
-        assert "fs" in listed
-        write_reply = runtime.invoke(
-            "plugin:fs|write_text",
-            {"path": str(root / "hello.txt"), "content": "hi from ipc"},
-        )
-        read_reply = runtime.invoke(
-            "plugin:fs|read_text", {"path": str(root / "hello.txt")}
-        )
-        assert read_reply["content"] == "hi from ipc"
-        assert read_reply["mtime"] == write_reply["mtime"]
+    app = App(base_dir=tmp_path, plugins=loaded, splash=False, tray=False)
+    manager = app.plugins
+    assert manager.startup(
+        app=app, base_dir=tmp_path, services=PlatformServices()
+    ) is True
+    plugin = manager.plugins[0]
+    assert isinstance(plugin, fs().__class__)
 
-        with pytest.raises(MockInvokeError) as excinfo:
-            runtime.invoke("plugin:fs|read_text", {"path": str(outside)})
-        assert "outside configured fs roots" in str(excinfo.value)
-        assert "Traceback" not in str(excinfo.value)
+    write_reply = plugin.write_text(str(root / "hello.txt"), "hi from python")
+    read_reply = plugin.read_text(str(root / "hello.txt"))
+    assert read_reply["content"] == "hi from python"
+    assert read_reply["mtime"] == write_reply["mtime"]
 
-        with pytest.raises(MockInvokeError, match="delete permission is disabled"):
-            runtime.invoke(
-                "plugin:fs|delete", {"path": str(root / "hello.txt")}
-            )
+    with pytest.raises(PermissionError, match="outside configured fs roots"):
+        plugin.read_text(str(outside))
+
+    with pytest.raises(PermissionError, match="delete"):
+        plugin.delete(str(root / "hello.txt"))

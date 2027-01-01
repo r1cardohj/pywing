@@ -4140,7 +4140,10 @@ def test_cli_fast_zip_rejected_on_linux(tmp_path: Path, monkeypatch) -> None:
         ],
     )
     assert result.exit_code != 0
-    assert "--bundle zip is only supported on macOS and Windows" in result.output
+    assert (
+        "pywing native UI currently supports Windows and macOS (Linux is unsupported)"
+        in result.output
+    )
 
 def test_compile_sourceless_tree_imports_and_preserves_traceback_lines(
     tmp_path: Path, monkeypatch
