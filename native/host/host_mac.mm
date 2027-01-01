@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -152,6 +153,8 @@ struct HostEventBatch {
 @property(nonatomic, strong) NSProgressIndicator* spinner;
 @end
 
+@class PnFrameLinkTarget;
+
 struct PnHost {
   NSWindow* window = nil;
   void* window_handle = nullptr;
@@ -191,11 +194,20 @@ struct PnHost {
   std::deque<std::pair<PnUiInputEvent, std::string>> input_queue;
   std::atomic<bool> drain_scheduled{false};
   NSTimer* frame_timer = nil;
+  id display_link = nil;
+  __weak NSView* display_link_view = nil;
+  bool in_frame = false;
   uint64_t last_present_ns = 0;
 
   std::vector<EventHotKeyRef> hotkeys;
   std::unordered_map<int, EventHotKeyRef> hotkey_map;
 };
+
+@interface PnFrameLinkTarget : NSObject
+@property(nonatomic, assign) PnHost* host;
+- (instancetype)initWithHost:(PnHost*)host;
+- (void)tick:(id)sender;
+@end
 
 namespace {
 
@@ -298,51 +310,86 @@ void drain_native_events(PnHost* host) {
   }
 }
 
+constexpr uint64_t kContinuousFrameThresholdNs = 32ull * 1000ull * 1000ull;
+
+PnStatus render_frame(PnHost* host, PnUiFrameResult* frame);
+
 void cancel_frame_timer(PnHost* host) {
   if (!host || !host->frame_timer) return;
   [host->frame_timer invalidate];
   host->frame_timer = nil;
 }
 
-void schedule_frame(PnHost* host, uint64_t next_ns, bool restart = false);
-
-PnStatus render_frame(PnHost* host, PnUiFrameResult* frame) {
-  uint64_t start_ns = now_ns();
-  PnUiError error{};
-  error.struct_size = sizeof(error);
-  PnStatus st = pn_ui_frame(host->ctx, start_ns, frame, &error);
-  if (st >= 0) {
-    uint64_t elapsed_ns = now_ns() - start_ns;
-    if (frame->flags & PN_FRAME_PRESENTED) host->last_present_ns = now_ns();
-    drain_native_events(host);
-    uint64_t delay_ns = 0;
-    if (frame->next_frame_ns) {
-      delay_ns = frame->next_frame_ns > elapsed_ns
-                     ? frame->next_frame_ns - elapsed_ns
-                     : 1000000ull;
-    }
-    schedule_frame(host, delay_ns, true);
-  }
-  return st;
+bool display_link_running(PnHost* host) {
+  if (!host || !host->display_link) return false;
+  return ![(id)host->display_link isPaused];
 }
 
-void schedule_frame(PnHost* host, uint64_t next_ns, bool restart) {
+void pause_display_link(PnHost* host) {
+  if (!host || !host->display_link) return;
+  [(id)host->display_link setPaused:YES];
+}
+
+void stop_frame_schedulers(PnHost* host) {
+  cancel_frame_timer(host);
+  pause_display_link(host);
+}
+
+void invalidate_frame_schedulers(PnHost* host) {
   if (!host) return;
-  if (!NSThread.isMainThread) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      schedule_frame(host, next_ns, restart);
-    });
+  cancel_frame_timer(host);
+  if (host->display_link) {
+    [(id)host->display_link setPaused:YES];
+    [(id)host->display_link invalidate];
+    host->display_link = nil;
+    host->display_link_view = nil;
+  }
+}
+
+id ensure_display_link(PnHost* host) {
+  if (!host || !host->window) return nil;
+  if (@available(macOS 14.0, *)) {
+    NSView* view = host->window.contentView ?: host->native_content;
+    if (host->display_link && host->display_link_view != view) {
+      [(id)host->display_link setPaused:YES];
+      [(id)host->display_link invalidate];
+      host->display_link = nil;
+      host->display_link_view = nil;
+    }
+    if (!host->display_link && view) {
+      auto* target = [[PnFrameLinkTarget alloc] initWithHost:host];
+      id link = [view displayLinkWithTarget:target selector:@selector(tick:)];
+      if (link) {
+        [(id)link setPaused:YES];
+        [(id)link addToRunLoop:[NSRunLoop mainRunLoop]
+                       forMode:NSRunLoopCommonModes];
+        host->display_link = link;
+        host->display_link_view = view;
+      }
+    }
+  }
+  return host->display_link;
+}
+
+void apply_frame_schedule(PnHost* host, uint64_t delay_ns) {
+  if (!host || host->closed || host->quitting.load() || !host->ctx || !delay_ns) {
+    if (host) stop_frame_schedulers(host);
     return;
   }
-  if (!next_ns || host->closed || host->quitting.load() || !host->ctx) {
-    cancel_frame_timer(host);
-    return;
+  if (delay_ns <= kContinuousFrameThresholdNs) {
+    if (ensure_display_link(host)) {
+      cancel_frame_timer(host);
+      [(id)host->display_link setPaused:NO];
+      return;
+    }
+  } else {
+    pause_display_link(host);
   }
-  NSTimeInterval delay = std::min(60.0, std::max(0.001, next_ns / 1.0e9));
+  NSTimeInterval delay = std::min(60.0, std::max(0.001, delay_ns / 1.0e9));
   NSDate* fire_date = [NSDate dateWithTimeIntervalSinceNow:delay];
-  if (!restart && host->frame_timer && host->frame_timer.valid) {
+  if (host->frame_timer && host->frame_timer.valid) {
     NSDate* current_fire = host->frame_timer.fireDate;
-    if (current_fire && [current_fire timeIntervalSinceDate:fire_date] < 0.001) {
+    if (current_fire && [current_fire timeIntervalSinceDate:fire_date] <= 0) {
       return;
     }
   }
@@ -362,7 +409,47 @@ void schedule_frame(PnHost* host, uint64_t next_ns, bool restart) {
   }];
   host->frame_timer = timer;
   [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
-  [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSEventTrackingRunLoopMode];
+}
+
+void schedule_frame(PnHost* host, uint64_t next_ns) {
+  if (!host) return;
+  if (!NSThread.isMainThread) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      schedule_frame(host, next_ns);
+    });
+    return;
+  }
+  if (host->closed || host->quitting.load() || !host->ctx) {
+    stop_frame_schedulers(host);
+    return;
+  }
+  if (!next_ns) return;
+  apply_frame_schedule(host, next_ns);
+}
+
+PnStatus render_frame(PnHost* host, PnUiFrameResult* frame) {
+  if (!host || !host->ctx) return PN_E_DEVICE_LOST;
+  if (host->in_frame) return PN_OK;
+  host->in_frame = true;
+  uint64_t start_ns = now_ns();
+  PnUiError error{};
+  error.struct_size = sizeof(error);
+  PnStatus st = pn_ui_frame(host->ctx, start_ns, frame, &error);
+  host->in_frame = false;
+  if (st >= 0) {
+    uint64_t finished_ns = now_ns();
+    uint64_t elapsed_ns = finished_ns - start_ns;
+    if (frame->flags & PN_FRAME_PRESENTED) host->last_present_ns = finished_ns;
+    drain_native_events(host);
+    uint64_t delay_ns = 0;
+    if (frame->next_frame_ns) {
+      delay_ns = frame->next_frame_ns > elapsed_ns
+                     ? frame->next_frame_ns - elapsed_ns
+                     : 1000000ull;
+    }
+    apply_frame_schedule(host, delay_ns);
+  }
+  return st;
 }
 
 void do_frame(PnHost* host) {
@@ -411,8 +498,9 @@ void view_event_callback(void* user, int32_t type, float x, float y, float w,
   auto* host = static_cast<PnHost*>(user);
   if (!host || host->closed || host->quitting.load() || !host->ctx) return;
   if (type == PN_VIEW_DRAW) {
-    if (host->frame_timer && host->frame_timer.valid && host->last_present_ns &&
-        now_ns() - host->last_present_ns < 8000000ull) {
+    if (display_link_running(host)) return;
+    if (host->frame_timer && host->frame_timer.valid &&
+        host->frame_timer.fireDate.timeIntervalSinceNow <= 0.017) {
       return;
     }
     do_frame(host);
@@ -485,7 +573,8 @@ void drain_apply(PnHost* host) {
       }
     }
   }
-  if (any && next_ns && host->frame_timer && host->frame_timer.valid) {
+  if (any && next_ns &&
+      (display_link_running(host) || (host->frame_timer && host->frame_timer.valid))) {
     drain_native_events(host);
     schedule_frame(host, next_ns);
   } else if (any) {
@@ -562,6 +651,22 @@ void close_window_teardown(PnHost* host, bool close_window);
 @implementation PnPopupHandler
 - (void)run:(id)sender {
   self.selectedTag = [sender tag];
+}
+@end
+
+@implementation PnFrameLinkTarget
+- (instancetype)initWithHost:(PnHost*)host {
+  self = [super init];
+  if (self) _host = host;
+  return self;
+}
+- (void)tick:(id)sender {
+  (void)sender;
+  PnHost* host = self.host;
+  if (!host || host->closed || host->quitting.load() || !host->ctx) return;
+  PnUiFrameResult frame{};
+  frame.struct_size = sizeof(frame);
+  render_frame(host, &frame);
 }
 @end
 
@@ -1020,8 +1125,7 @@ void close_window_teardown(PnHost* host, bool close_window) {
   void* win_handle = host->window_handle ?: (__bridge void*)window;
   host->closed = true;
   host->quitting.store(true);
-  [host->frame_timer invalidate];
-  host->frame_timer = nil;
+  invalidate_frame_schedulers(host);
   stop_splash(host);
   tray_remove_impl(host);
   unregister_hotkeys(host);
@@ -1810,7 +1914,8 @@ PnUiUpdateResult PN_CALL pn_host_apply_sync(PnHost* host, const uint8_t* data,
       return st;
     }
     out.struct_size = sizeof(out);
-    if (out.next_frame_ns && host->frame_timer && host->frame_timer.valid) {
+    if (out.next_frame_ns &&
+        (display_link_running(host) || (host->frame_timer && host->frame_timer.valid))) {
       drain_native_events(host);
       schedule_frame(host, out.next_frame_ns);
     } else if (out.change_flags || out.next_frame_ns) {
@@ -2014,7 +2119,8 @@ void PN_CALL pn_host_request_redraw(PnHost* host) {
   if (!host || host->quitting.load()) return;
   dispatch_async(dispatch_get_main_queue(), ^{
     if (!host->ctx || host->closed || host->quitting.load()) return;
-    if (host->frame_timer && host->frame_timer.valid) {
+    if (display_link_running(host) ||
+        (host->frame_timer && host->frame_timer.valid)) {
       schedule_frame(host, 16 * 1000000ull);
       return;
     }

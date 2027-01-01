@@ -52,6 +52,7 @@ class MetalRenderer final : public Renderer {
   std::string clipboard_text() override;
   void set_clipboard_text(const std::string& text) override;
   PnStatus end_frame() override;
+  bool frame_skipped() const override;
   PnStatus capture_png(const char* path) override;
   void request_redraw() override;
   void set_event_callback(PnUiViewCallback callback, void* user_data) override;

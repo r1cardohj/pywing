@@ -3105,8 +3105,21 @@ PnStatus Engine::frame(PnUiFrameResult* result, PnUiError* error,
     }
     paint_clip = intersect_rect(paint_clip, screen);
   }
+  auto complete_skipped_frame = [&]() -> PnStatus {
+    if (result) {
+      result->struct_size = sizeof(PnUiFrameResult);
+      result->flags = (events_.empty() ? 0u : PN_FRAME_HAS_EVENTS) |
+                      PN_FRAME_NEEDS_ANOTHER;
+      result->next_frame_ns = next_frame_delay_ns();
+      if (result->next_frame_ns == 0 || result->next_frame_ns > 16000000ull) {
+        result->next_frame_ns = 16000000ull;
+      }
+    }
+    return PN_OK;
+  };
   PnStatus status = renderer_->begin_frame();
   if (status < 0) return fail(error, status, 0, "begin frame failed");
+  if (renderer_->frame_skipped()) return complete_skipped_frame();
   if (partial) {
     renderer_->push_clip(paint_clip);
     renderer_->fill_rect(paint_clip, theme_.window_background, 0.0f);
@@ -3122,6 +3135,7 @@ PnStatus Engine::frame(PnUiFrameResult* result, PnUiError* error,
   if (partial) renderer_->pop_clip();
   status = renderer_->end_frame();
   if (status < 0) return fail(error, status, 0, "present frame failed");
+  if (renderer_->frame_skipped()) return complete_skipped_frame();
   paint_dirty_ = false;
   full_damage_ = false;
   damage_.clear();
