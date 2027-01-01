@@ -29,7 +29,6 @@ packages = ["src/pywing"]
 [tool.hatch.build.targets.wheel.force-include]
 "src/pywing/assets/icon.ico" = "pywing/assets/icon.ico"
 "src/pywing/assets/updater/icon.png" = "pywing/assets/updater/icon.png"
-"src/pywing/platforms/linux/bin/pywing-launcher-x86_64" = "pywing/platforms/linux/bin/pywing-launcher-x86_64"
 "src/pywing/platforms/mac/bin/pywing-launcher-arm64" = "pywing/platforms/mac/bin/pywing-launcher-arm64"
 "src/pywing/platforms/mac/bin/pywing_host" = "pywing/platforms/mac/bin/pywing_host"
 "src/pywing/platforms/mac/bin/pywing_native.dylib" = "pywing/platforms/mac/bin/pywing_native.dylib"
@@ -64,10 +63,6 @@ src = ["src"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "B"]
-
-[tool.ruff.lint.per-file-ignores]
-# GTK versions must be selected before importing the GI repositories.
-"src/pywing/platforms/linux/host.py" = ["E402"]
 
 [tool.ty.environment]
 # Check cross-platform source without assuming the host OS's native APIs.

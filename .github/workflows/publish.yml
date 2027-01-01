@@ -14,32 +14,6 @@ permissions:
   contents: read
 
 jobs:
-  build-launchers:
-    # A single platform miss (often macos arm64 capacity) must not block PyPI.
-    # The build job falls back to VCS-tracked launchers when an artifact is absent.
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            artifact: pywing-launcher-linux-x86_64
-            output: src/pywing/platforms/linux/bin/pywing-launcher-x86_64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build Unix launcher
-        if: runner.os != 'Windows'
-        run: |
-          chmod +x scripts/build_launcher.sh
-          scripts/build_launcher.sh "${{ matrix.output }}"
-          test -f "${{ matrix.output }}"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact }}
-          path: ${{ matrix.output }}
-          if-no-files-found: error
-
   build-macos-launcher:
     # Separate job so a manual recovery dispatch can skip queuing for a mac
     # runner altogether and stage the VCS-tracked launcher instead.
@@ -93,8 +67,8 @@ jobs:
           if-no-files-found: error
 
   build:
-    needs: [build-launchers, build-macos-launcher, build-windows-native]
-    # Run even when a launcher matrix leg failed/cancelled (capacity), as long
+    needs: [build-macos-launcher, build-windows-native]
+    # Run even when a macOS build leg failed/cancelled (capacity), as long
     # as this workflow itself was not cancelled. Staging keeps VCS binaries.
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
@@ -134,13 +108,11 @@ jobs:
           # Hatchling only packs VCS-tracked files by default; mark staged
           # binaries so the universal wheel includes every platform binary.
           git add -f \
-            src/pywing/platforms/linux/bin/pywing-launcher-* \
             src/pywing/platforms/mac/bin/pywing-launcher-* \
             src/pywing/platforms/mac/bin/pywing_host \
             src/pywing/platforms/mac/bin/pywing_native.dylib \
             src/pywing/platforms/win/bin/pywing_host.exe \
             src/pywing/platforms/win/bin/pywing_native.dll
-          ls -la src/pywing/platforms/linux/bin/
           ls -la src/pywing/platforms/mac/bin/
           ls -la src/pywing/platforms/win/bin/
       - name: Reject stale prebuilt native binaries from VCS fallback
@@ -169,7 +141,6 @@ jobs:
           with zipfile.ZipFile(wheels[0]) as zf:
               names = set(zf.namelist())
           required = {
-              "pywing/platforms/linux/bin/pywing-launcher-x86_64",
               "pywing/platforms/mac/bin/pywing_host",
               "pywing/platforms/mac/bin/pywing_native.dylib",
               "pywing/platforms/win/bin/pywing_host.exe",
@@ -203,7 +174,3 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
-
-  # Independent of Python launchers/wheel. Publishes packages/api version as-is
-  # (may diverge from the pywing tag / PyPI version). Skips if that version is
-  # already on the registry so Python-only tags stay green.
