@@ -297,6 +297,60 @@ stack = Stack(page_home, page_settings, mode="single", index=0)
 Button("Next", on_click=lambda: stack.next())
 ```
 
+### Data table (`Table`, `TableColumn`, `TableModel`)
+
+Exported from `pywing.ui` only (`from pywing.ui import Table, TableColumn, TableModel`). `Table` subclasses `Column` and renders its header plus a native `VirtualList` body: only visible rows (plus `overscan`) are materialized, so 10,000+ row models stay lightweight. Header track wrappers and row cell track wrappers share the same `weights_signal` flex-grow bindings and `min_width` constraints, keeping columns pixel-aligned when columns are resized.
+
+- `TableColumn(key, label=None, width=1.0, min_width=48.0, sortable=True, editable=False, align="start", formatter=None, parser=None, cell=None, resizable=True)`:
+  - `key` is a non-empty row field name. `width` is a relative flex track weight fitted proportionally to the table width (not fixed points); `min_width` is a point minimum (`>= 16`).
+  - `align` is `"start"`, `"center"`, or `"end"`. `formatter(value) -> str` customizes label text (default `""` for `None` else `str(value)`). `parser(text) -> value` converts editor text back to a field value (default `str` identity; pass `int`/`float` for numeric columns).
+  - `cell(row) -> Element` optionally supplies a custom cell body while `Table` keeps track width alignment. `resizable` controls the 6px header resize handle (`role="separator"`).
+- `TableModel(rows=(), *, key=None, search_fields=None)`:
+  - `key` is a field name, `row -> key` callable, or `None` (auto-uses `row["id"]` for mappings, the hashable row itself for hashable objects, else the original index fallback). Provide `key=` for stable selection across sort/filter.
+  - `set_sort(key, ascending=None)` sorts (`None` key restores original order); `toggle_sort(key)` cycles ascending -> descending -> unsorted. `visible_items() -> list[(row_key, row)]` puts `None` sort values last in both directions and sorts mixed types safely (`None` last, stable original-order tiebreak).
+  - `set_filter(query)` accepts a case-insensitive substring string (matched across `search_fields`, all mapping values, or `str(row)`) or a `row -> bool` predicate; `""` clears it. `set_filter_predicate(fn)` sets a predicate (`None` clears). `set_rows(rows)` replaces rows while preserving sort/filter.
+  - `subscribe(listener) -> unsubscribe`, `notify()`, `refresh()`, `row_by_key(key)`, `update_cell(row_key, col_key, value) -> bool` (writes mapping items or object attributes and notifies), `.rows` (copy), `.total_count`, `.visible_count`, `.filter_query`, `.sort_key`, `.sort_ascending`. `field_value(row, key)` reads mapping keys or object attributes.
+- `Table(model_or_rows, columns, *, row_height=36.0, header_height=38.0, height=320.0, width="fill", on_select=None, on_edit=None, zebra=True, sortable=True, overscan=4, enabled=True, visible=True, padding=0, border_color=None, border_width=1.0, radius=8.0)`:
+  - Pass either a `TableModel` or an iterable of rows (converted into an internal `TableModel` stored as `.model`). `columns` entries may be `TableColumn` or mapping specs.
+  - Selection: `.selected_keys` (`Signal[list]`), `.selected_rows` (rows in selection order), `.select_key(key, toggle=False, extend=False)` (Ctrl/Cmd-click toggles, Shift-click extends a range from the anchor in visible order), `.clear_selection()`, `.select_all(visible_only=True)`. `on_select(keys: list)` fires whenever selection changes. Row pointer handlers return `False` so normal focus behavior continues.
+  - Editing: `start_edit(row_key, column_key) -> bool` (also triggered by double-clicking an editable cell), `commit_edit(value=None) -> bool`, `cancel_edit()`, `.editing_cell`. Editable cells use a native `TextInput` (`placeholder="Cell editor"`), commit on Enter/blur, and cancel on Escape. Parse errors keep the editor open and leave the row unchanged. With `on_edit` omitted, commits call `model.update_cell`; otherwise `on_edit(row_key, col_key, new_value)` is called.
+  - Other members: `.weights_signal` (live column weight list shared by header and cells), `.set_sort(key, ascending=None)`, `.set_filter(query)`, `.refresh()`, `.visible_rows`, `.visible_count`, `.columns`.
+
+```python
+from pywing import NativeView, TextInput
+from pywing.ui import Column, Table, TableColumn
+
+columns = [
+    TableColumn("name", label="Name", width=2.0, editable=True),
+    TableColumn("size", label="Size", width=1.0, parser=int, align="end"),
+]
+table = Table(rows, columns, height=420)  # rows: list[dict] with "id", "name", "size"
+search = TextInput("", placeholder="Filter", on_change=table.set_filter)
+view = NativeView(lambda: Column(search, table, width="fill", height="fill"))
+```
+
+### Tree view (`TreeView`, `TreeNode`)
+
+Exported from `pywing.ui` only (`from pywing.ui import TreeNode, TreeView`). `TreeView(Column)` flattens expanded `TreeNode` items into a native `VirtualList`, rendering disclosure icons (`chevron-down`/`chevron-right` in a `role="tree-toggle"` cell), depth indentation, and labels in `role="treeitem"` rows.
+
+- `TreeNode(label, *, key=None, children=(), data=None, expanded=False)` — `children` accepts `TreeNode` or mapping dicts (`label`, `children`, optional `key`/`data`/`expanded`). For dict nodes `data` defaults to the original dict; `TreeNode.from_dict(d)` and `TreeNode.from_value(v)` convert mappings. `TreeView` assigns hierarchical path keys (`"0"`, `"0/0"`, ...) to nodes with `key=None`.
+- `TreeView(nodes, *, row_height=32.0, indent=20.0, height=300.0, width="fill", expand_all=True, on_select=None, on_activate=None, selected_key=None, overscan=4, enabled=True, visible=True, padding=0, background=None)`:
+  - `expand_all=True` initially expands all nodes with children; `False` uses each `TreeNode.expanded` flag. `expanded_keys` is a `Signal[set]` of expanded keys.
+  - Methods: `toggle(key)`, `expand(key)`, `collapse(key)`, `expand_all()`, `collapse_all()`, `set_selected(key)`, `activate(key)` (toggles children and calls `on_activate(node)`). Properties: `.selected_node` (`TreeNode | None`), `.visible_count`, `.visible_nodes`, `.nodes`.
+  - `on_select(node: TreeNode)` fires on selection (`selected_key` Signal, `selected_node` property). Clicking a label selects; double-clicking a label expands/collapses and activates. Up/Down move selection (clamped at ends); Left collapses or moves to parent; Right expands or moves to first child.
+
+```python
+from pywing import NativeView
+from pywing.ui import TreeView
+
+tree = TreeView(
+    [{"label": "src", "children": [{"label": "main.py"}, {"label": "ui.py"}]}],
+    expand_all=True,
+    on_select=lambda node: print(node.label, node.data),
+)
+view = NativeView(lambda: tree)
+```
+
 ### Structure and scrolling
 
 - `Scroll(*children, orientation="vertical", width="fill", height="fill", padding=0, background=None, show_scrollbar=True, scroll_x=0.0, scroll_y=0.0, on_scroll=None, ...)` — `orientation` `"vertical"`, `"horizontal"`, or `"both"` (see `pywing.ui.elements`); `scroll_x`/`scroll_y` accept `float` or `Signal[float]`; `on_scroll` receives a `ScrollEvent`.

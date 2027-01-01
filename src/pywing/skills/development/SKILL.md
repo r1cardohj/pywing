@@ -632,6 +632,12 @@ Core `Column` and `Row` conventions (`ui/elements.py`):
     `QStackedLayout`-style exclusive pages (`.set_index`, `.next`, `.previous`, hidden pages
     take no space); `mode="all"` overlaps layers via window-coord overlays (pass explicit numeric
     `width`, `height`, `x`, `y`).
+  - Data grid / tree from `pywing.ui` (not top-level `pywing`):
+    `Table(model_or_rows, [TableColumn(key, width=weight, min_width=48, ...)], ...)` with
+    `TableModel` (sort/filter/`update_cell`) renders virtualized `VirtualList` rows sharing
+    header `flex_grow` weights (drag header `separator` handles to resize proportionally);
+    `TreeView(nodes, expand_all=True, on_select=None)` takes `TreeNode` or dict nodes and
+    exposes `expanded_keys`, `selected_key`, `.toggle(key)`, `.set_selected(key)`.
 - Visuals: `background`, `color`, `border_color`, `border_width`, `radius`,
   `opacity`, `shadow`, `hover_background`, `cursor` (`"pointer"`, `"text"`,
   `"default"`, `"arrow"`, `"hand"`, resize cursors), `z_index`, `overlay`,
