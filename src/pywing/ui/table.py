@@ -18,9 +18,9 @@ from typing import Any
 
 import pywing.ui.protocol as p
 from pywing.ui.elements import Column, Element, Row, Text, TextInput
-from pywing.ui.signal import Signal
+from pywing.ui.signal import Signal, combine
 from pywing.ui.structure import VirtualList
-from pywing.ui.theme import themed
+from pywing.ui.theme import current_theme, is_dark_theme, themed
 
 logger = logging.getLogger(__name__)
 
@@ -835,12 +835,23 @@ class Table(Column):
 
     def _render_row(self, item: _RowItem) -> Row:
         key = item.row_key
-        base_bg = (
-            "#f8fafc" if self.zebra and item.position % 2 == 1 else "#ffffff"
-        )
-        bg_binding = self.selected_keys.map(
-            lambda keys, k=key: "#dbeafe" if k in keys else base_bg
-        )
+        zebra_row = self.zebra and item.position % 2 == 1
+        base_light = "#f8fafc" if zebra_row else "#ffffff"
+        base_dark = "#1e293b" if zebra_row else "#0f172a"
+
+        def row_bg(
+            keys: list[Any],
+            theme: Any,
+            k: Any = key,
+            light_bg: str = base_light,
+            dark_bg: str = base_dark,
+        ) -> str:
+            dark = is_dark_theme(theme)
+            if k in keys:
+                return "#1e3a8a" if dark else "#dbeafe"
+            return dark_bg if dark else light_bg
+
+        bg_binding = combine(self.selected_keys, current_theme, row_bg)
         cells: list[Element] = []
         for index, col in enumerate(self.columns):
             content = self._render_cell(item, col, index)

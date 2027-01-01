@@ -8,9 +8,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from pywing.ui.elements import Column, Element, Icon, Row, Text
-from pywing.ui.signal import Signal
+from pywing.ui.signal import Signal, combine
 from pywing.ui.structure import VirtualList
-from pywing.ui.theme import themed
+from pywing.ui.theme import current_theme, is_dark_theme, themed
 
 _KEY_LEFT = 37
 _KEY_UP = 38
@@ -340,15 +340,20 @@ class TreeView(Column):
     def _render_row(self, item: TreeViewRow) -> Row:
         node = item.node
         key = node.key
-        bg = self.selected_key.map(
-            lambda selected, k=key: "#dbeafe" if selected == k else "#ffffff"
-        )
+
+        def row_bg(selected: Any, theme: Any, k: Any = key) -> str:
+            dark = is_dark_theme(theme)
+            if selected == k:
+                return "#1e3a8a" if dark else "#dbeafe"
+            return "#0f172a" if dark else "#ffffff"
+
+        bg = combine(self.selected_key, current_theme, row_bg)
         toggle_content: Element
         if item.has_children:
             toggle_content = Icon(
                 "chevron-down" if item.expanded else "chevron-right",
                 size=12,
-                color="#475569",
+                color=themed("#475569", "#94a3b8"),
             )
         else:
             toggle_content = Text("", font_size=12, width=12)

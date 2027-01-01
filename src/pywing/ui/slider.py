@@ -8,6 +8,7 @@ from typing import Any
 import pywing.ui.protocol as p
 from pywing.ui.elements import (
     Element,
+    _color_value,
     _cursor_value,
     _length_value,
     _set_common_props,
@@ -79,11 +80,11 @@ class Slider(Element):
         self._property(p.PROP_NUMERIC_VALUE, value_signal.map(float))
         self._property(
             p.PROP_PROGRESS_TRACK,
-            track_color if track_color is not None else themed("#dfdfdf", "#3a3a3e"),
+            _color_value(track_color if track_color is not None else themed("#dfdfdf", "#3a3a3e")),
         )
         self._property(
             p.PROP_PROGRESS_FILL,
-            fill_color if fill_color is not None else themed("#007aff", "#0a84ff"),
+            _color_value(fill_color if fill_color is not None else themed("#007aff", "#0a84ff")),
         )
         _set_common_props(self, enabled, visible, transition=transition)
         self._property(p.PROP_WIDTH, _length_value(width))
