@@ -35,7 +35,6 @@ EXPERIMENTAL_TOP_LEVEL = {
     "Column",
     "CommandCancelledError",
     "CommandContext",
-    "Content",
     "Element",
     "For",
     "Icon",
@@ -52,7 +51,6 @@ EXPERIMENTAL_TOP_LEVEL = {
     "TrayOptions",
     "TypedEvent",
     "VirtualList",
-    "WebView",
     "WindowOptions",
     "current_command_ctx",
     "middleware",
@@ -89,7 +87,6 @@ def test_stable_app_surface_is_available() -> None:
         "title",
         "width",
         "height",
-        "url",
         "menu",
         "plugins",
     } <= parameters.keys()

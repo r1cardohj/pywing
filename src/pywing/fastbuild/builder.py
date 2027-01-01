@@ -670,8 +670,6 @@ def build_fast(
                         "pywing.host.context",
                         "pywing.host.menus",
                         "pywing.host.services",
-                        "pywing.host.webview_backend",
-                        "pywing.host.webview_runner",
                         "pywing.host.window_ops",
                         "pywing.plugins.automation",
                         "pywing.plugins.clipboard",

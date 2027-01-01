@@ -815,7 +815,7 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
     _warn_unknown_fields(build, _BUILD_FIELDS, "build", toml_path)
     _warn_unknown_fields(security, _SECURITY_FIELDS, "security", toml_path)
 
-    from pywing.security import SecurityPolicy, UntrustedUrlError, parse_remote_origins
+    from pywing.security import SecurityPolicy, parse_remote_origins
 
     try:
         remote_origins = parse_remote_origins(security.get("remote_origins"))
@@ -826,18 +826,18 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
             str(exc),
             hint='Use origins such as remote_origins = ["https://app.example.com"].',
         ) from exc
-    security_policy = SecurityPolicy.from_origins(remote_origins)
+    SecurityPolicy.from_origins(remote_origins)
 
     name = _require_str(
         app.get("name"), toml_path, "app.name", default=project_root.name
     )
     ui = _require_str(app.get("ui"), toml_path, "app.ui", default="native").strip().lower()
-    if ui not in ("web", "native"):
+    if ui != "native":
         raise ConfigError(
             toml_path,
             "app.ui",
-            f"must be 'web' or 'native', got {ui!r}",
-            hint='Set ui = "native".',
+            f"must be 'native' (WebView ui is no longer supported), got {ui!r}",
+            hint='Set ui = "native" or remove app.ui.',
         )
     entry_rel = _require_str(
         app.get("entry"),
@@ -916,26 +916,8 @@ def load_project(root: Path | None = None, *, require_entry: bool = True) -> Pyw
         app.get("url"),
         toml_path,
         "app.url",
-        default="about:blank" if ui == "native" else "pywing://localhost/",
+        default="about:blank",
     )
-    from pywing.security import has_url_scheme
-
-    if ui == "web" and has_url_scheme(app_url):
-        try:
-            security_policy.require_trusted_url(
-                app_url, what="[app].url", dev=False
-            )
-        except UntrustedUrlError as exc:
-            raise ConfigError(
-                toml_path,
-                "app.url",
-                str(exc),
-                hint=(
-                    "Use pywing://localhost/ for packaged assets, or list the "
-                    "origin under [security] remote_origins."
-                ),
-            ) from exc
-
     return PywingProject(
         root=project_root,
         name=name,

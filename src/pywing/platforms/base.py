@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from pywing.app import App
-    from pywing.content import Content
+    from pywing.ui.view import NativeView
 
 # A window reference accepted by every operation: None targets the primary
 # window, an int is a window id and a str is a window label.
@@ -95,7 +95,7 @@ class WindowController(ABC):
         fullscreen: bool = False,
         theme: str = "system",
         icon: str | Path | None = None,
-        content: Content | None = None,
+        content: NativeView | None = None,
     ) -> int:
         """Open an additional window, returning its window id."""
 

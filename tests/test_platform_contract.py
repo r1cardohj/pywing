@@ -7,7 +7,6 @@ into the public layer, or if window/event APIs leak native handle semantics.
 from __future__ import annotations
 
 import sys
-import types
 from pathlib import Path
 
 import pytest
@@ -29,7 +28,6 @@ PUBLIC_MODULES = [
     "commands.py",
     "devprotocol.py",
     "events.py",
-    "frontend.py",
     "ipc.py",
     "menu.py",
     "plugins/__init__.py",
@@ -162,41 +160,26 @@ def test_create_host_rejects_unsupported_platform(monkeypatch) -> None:
     from pywing import App
 
     monkeypatch.setattr(sys, "platform", "freebsd")
-    with pytest.raises(NotImplementedError, match="no backend"):
+    with pytest.raises(NotImplementedError, match="backend"):
         create_host(App())
 
 
-def test_create_host_selects_macos_lazily(monkeypatch) -> None:
+def test_create_host_selects_native_cpp_host_on_desktop(monkeypatch) -> None:
     from pywing import App
 
-    module = types.ModuleType("pywing.host.mac_host")
-
-    class FakeMacHost:
-        def __init__(self, app) -> None:
-            self.app = app
-
-    module.MacHost = FakeMacHost
-    monkeypatch.setitem(sys.modules, "pywing.host.mac_host", module)
-    monkeypatch.setattr(sys, "platform", "darwin")
-    app = App()
-    host = create_host(app)
-    assert isinstance(host, FakeMacHost)
-    assert host.app is app
+    monkeypatch.setattr("pywing.platforms._CppNativeHostAdapter.run", lambda self: None)
+    for platform_name in ("darwin", "win32"):
+        monkeypatch.setattr(sys, "platform", platform_name)
+        app = App()
+        host = create_host(app)
+        assert host.app is app
+        host.run()
 
 
-def test_create_host_selects_linux_lazily(monkeypatch) -> None:
+def test_create_host_rejects_linux_unsupported(monkeypatch) -> None:
     from pywing import App
+    from pywing.platforms.capabilities import NotSupportedError
 
-    module = types.ModuleType("pywing.platforms.linux.host")
-
-    class FakeLinuxHost:
-        def __init__(self, app) -> None:
-            self.app = app
-
-    module.LinuxHost = FakeLinuxHost
-    monkeypatch.setitem(sys.modules, "pywing.platforms.linux.host", module)
     monkeypatch.setattr(sys, "platform", "linux")
-    app = App(url="about:blank")
-    host = create_host(app)
-    assert isinstance(host, FakeLinuxHost)
-    assert host.app is app
+    with pytest.raises(NotSupportedError, match="Linux is not supported"):
+        create_host(App())

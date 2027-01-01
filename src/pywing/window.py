@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from pywing.content import Content, WebView
+from pywing.ui.view import NativeView
 
 if TYPE_CHECKING:
     from pywing.menu import Menu
@@ -54,7 +54,6 @@ class WindowOptions:
     title: str = "pywing"
     width: int = 960
     height: int = 640
-    url: str = "about:blank"
     debug: bool = False
     close_to_tray: bool = False
     label: str | None = None
@@ -74,15 +73,7 @@ class WindowOptions:
     # mapped to Acrylic / low-tint Acrylic / Mica on Windows.
     # None keeps the opaque default; ignored on other platforms.
     material: str | None = None
-    # Windows WebView2 browser-chrome accelerators (print/find/reload etc.).
-    # Default off outside debug mode; DOM keydown events still reach the page.
-    # Ignored by non-Windows hosts. WindowOptions is experimental.
-    browser_accelerator_keys: bool = False
-    content: Content | None = None
-
-
-def window_content(options: WindowOptions) -> Content:
-    return options.content if options.content is not None else WebView(options.url)
+    content: NativeView | None = None
 
 
 @dataclass(frozen=True)

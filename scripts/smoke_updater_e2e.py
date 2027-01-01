@@ -73,10 +73,10 @@ def _version() -> str:
 
 def main() -> None:
     ver = _version()
-    app = App(url="pywing://localhost/", base_dir=ROOT, title=f"UpdSmoke {ver}", width=720, height=500, splash=False)
+    app = App(base_dir=ROOT, title=f"UpdSmoke {ver}", width=720, height=500, splash=False)
     u = next(p for p in app.plugins.plugins if p.name == "updater")
 
-    # Wrap instance attributes before app.run()/prepare() binds commands so the
+    # Wrap instance attributes before app.run() starts the native host so the
     # plugin is still enabled via standard [plugins.updater] TOML (fastbuild then
     # bundles its optional crypto dependencies and stdlib roots normally).
     orig_info = u.info

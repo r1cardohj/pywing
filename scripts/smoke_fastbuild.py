@@ -205,7 +205,7 @@ def _create_project(work_dir: Path) -> tuple[Path, Path]:
         "[plugins]\n"
         "smoke = true\n",
     )
-    icon_source = REPO_ROOT / "examples" / "window-demo" / "src" / "icon.ico"
+    icon_source = REPO_ROOT / "tests" / "assets" / "icon.ico"
     icon_path = project_dir / "assets" / "App.ico"
     icon_path.parent.mkdir(parents=True, exist_ok=True)
     icon_path.write_bytes(icon_source.read_bytes())

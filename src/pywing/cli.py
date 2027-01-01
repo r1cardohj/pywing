@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
-import runpy
 import shutil
 import sys
 from pathlib import Path
@@ -273,39 +271,9 @@ def dev_cmd(project_path: Path | None, reload: bool, no_types: bool) -> None:
             raise click.ClickException(str(exc)) from exc
         return
 
-    if reload:
-        from pywing.devserver import run_with_reload
-
-        try:
-            run_with_reload(
-                project,
-                log=_echo_safe,
-                on_python_change=_refresh_dev_types if auto_types else None,
-            )
-        except RuntimeError as exc:
-            raise click.ClickException(str(exc)) from exc
-        return
-
-    # Single-shot: still start Vite if present, then run entry in-process.
-    vite_proc = None
-    try:
-        os.environ["PYWING_DEV"] = "1"
-        os.environ["PYWING_PROJECT_ROOT"] = str(project.root)
-        if project.uses_dev_server:
-            from pywing.frontend import start_vite_dev, stop_process
-
-            vite_proc, url = start_vite_dev(project, log=_echo_safe)
-            os.environ["PYWING_DEV_URL"] = url
-
-        os.chdir(project.root)
-        if str(project.root) not in sys.path:
-            sys.path.insert(0, str(project.root))
-        runpy.run_path(str(project.entry), run_name="__main__")
-    finally:
-        if vite_proc is not None:
-            from pywing.frontend import stop_process
-
-            stop_process(vite_proc)
+    raise click.ClickException(
+        "pyw dev native UI supports Windows and macOS only (Linux is unsupported)"
+    )
 
 
 @main.command("build")
@@ -398,22 +366,7 @@ def build_cmd(
         if ran:
             click.echo("[pywing] typed IPC types checked and updated")
 
-    if project.is_native_ui and not skip_frontend:
-        skip_frontend = True
-        click.echo("[pywing] native UI app; skipping frontend build")
-    if not skip_frontend and project.before_build_command:
-        from pywing.frontend import build_frontend
-
-        try:
-            build_frontend(project, log=_echo_safe)
-        except Exception as exc:  # noqa: BLE001
-            raise click.ClickException(str(exc)) from exc
-    elif skip_frontend:
-        click.echo("[pywing] skipping frontend build (--skip-frontend)")
-    elif not project.before_build_command:
-        click.echo(
-            "[pywing] no before_build_command configured; skipping frontend build"
-        )
+    click.echo("[pywing] native UI app; skipping frontend build")
 
     from pywing.fastbuild import build_fast
 
@@ -437,11 +390,6 @@ def build_cmd(
     if not console and sys.platform == "win32":
         click.echo(
             "Tip: use --console if the window fails to open and you need logs."
-        )
-    elif sys.platform.startswith("linux"):
-        click.echo(
-            "Note: the binary still needs system GTK 3 + WebKitGTK "
-            "(gir1.2-gtk-3.0, gir1.2-webkit2-4.1 / distro equivalents)."
         )
 
 

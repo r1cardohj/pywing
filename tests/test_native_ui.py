@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from pywing import App, Button, Column, NativeView, Signal, Text, WebView
+from pywing import App, Button, Column, NativeView, Signal, Text
 from pywing.ui import protocol as p
 from pywing.ui.builder import UiBuilder
 from pywing.ui.events import UiEvent
@@ -43,14 +43,12 @@ def test_app_accepts_native_content_without_frontend_url(
     app = App(content=view, base_dir=tmp_path)
     assert app.content is view
     assert app.options.content is view
-    assert app.options.url == "about:blank"
 
 
-def test_app_wraps_url_in_web_content(tmp_path: Path) -> None:
-    app = App(url="about:blank", base_dir=tmp_path)
-    assert app.content == WebView("about:blank")
-    with pytest.raises(ValueError, match="either content"):
-        App(url="about:blank", content=counter_view(Signal(0)), base_dir=tmp_path)
+def test_app_default_content_is_native_view(tmp_path: Path) -> None:
+    from pywing.ui.view import NativeView as _NV
+    app = App(base_dir=tmp_path)
+    assert isinstance(app.content, _NV)
 
 
 def test_builder_click_updates_signal_and_emits_single_property_transaction() -> None:
