@@ -71,9 +71,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch WebView2 native SDK
-        shell: pwsh
-        run: scripts/fetch_webview2_sdk.ps1
       - name: Build Windows native UI shim
         shell: cmd
         run: |
@@ -177,7 +174,6 @@ jobs:
               "pywing/platforms/mac/bin/pywing_native.dylib",
               "pywing/platforms/win/bin/pywing_host.exe",
               "pywing/platforms/win/bin/pywing_native.dll",
-              "pywing/platforms/win/bin/WebView2Loader.dll",
           }
           missing = sorted(required - names)
           if missing:

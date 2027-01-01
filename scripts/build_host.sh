@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the macOS pywing C++ host (embeds CPython, AppKit + WKWebView + Metal).
+# Build the macOS pywing C++ host (embeds CPython, AppKit + Metal).
 # Output: native/build/host/pywing_host
 # Usage: scripts/build_host.sh [output_binary_path]
 # Optional env: ARCHS (default: host arch)
@@ -34,7 +34,6 @@ for ARCH in $ARCHS; do
     -o "$BIN_OUT" \
     -framework AppKit \
     -framework Foundation \
-    -framework WebKit \
     -framework CoreText \
     -framework CoreGraphics \
     -framework Metal \

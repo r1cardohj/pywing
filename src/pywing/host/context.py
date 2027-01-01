@@ -41,11 +41,6 @@ PN_OK = 0
 PN_E_UNSUPPORTED = -5
 PN_E_DEVICE_LOST = -4
 
-PN_HOST_WEB_MESSAGE = 1
-PN_HOST_WEB_NAVIGATION_STARTING = 2
-PN_HOST_WEB_NAVIGATION_COMPLETED = 3
-PN_HOST_WEB_NEW_WINDOW = 4
-PN_HOST_WEB_RESOURCE_REQUESTED = 5
 PN_HOST_TRAY_ICON = 6
 PN_HOST_HOTKEY = 7
 PN_HOST_MENU_COMMAND = 8
@@ -74,26 +69,7 @@ MAC_DYLIB_PATH = (
     / "pywing_native.dylib"
 )
 
-_DLL_DIRECTORY_HANDLES: list[Any] = []
 _MAC_LIBRARY: Any = None
-
-
-class PnHostWebEvent(c.Structure):
-    _fields_ = [
-        ("type", c.c_int32),
-        ("window", c.c_void_p),
-        ("text", c.c_char_p),
-        ("source", c.c_char_p),
-        ("args", c.c_void_p),
-        ("request_id", c.c_uint64),
-    ]
-
-
-class PnHostWebEventBatch(c.Structure):
-    _fields_ = [
-        ("events", c.POINTER(PnHostWebEvent)),
-        ("count", c.c_size_t),
-    ]
 
 
 def _bind_fn(dll: Any, name: str, argtypes: list[Any], restype: Any) -> Any:
@@ -163,76 +139,8 @@ def _bind_window_abi(dll: Any) -> Any:
     return d
 
 
-def bind_webview_host_abi(dll: Any) -> Any:
-    d = bind_host_abi(dll)
-    _bind_window_abi(d)
-    if getattr(d, "_pywing_webview_abi_bound", False):
-        return d
+def _bind_services_abi(d: Any) -> Any:
     h = c.c_void_p
-    d.pn_host_webview_create.argtypes = [
-        h,
-        c.c_char_p,
-        c.c_int,
-        c.c_int,
-        c.c_char_p,
-        c.c_char_p,
-        c.c_char_p,
-        c.c_int,
-    ]
-    d.pn_host_webview_create.restype = c.c_int32
-    d.pn_host_webview_navigate.argtypes = [h, c.c_char_p]
-    d.pn_host_webview_navigate.restype = c.c_int32
-    d.pn_host_webview_reload.argtypes = [h]
-    d.pn_host_webview_reload.restype = c.c_int32
-    d.pn_host_webview_execute_script.argtypes = [h, c.c_char_p]
-    d.pn_host_webview_execute_script.restype = c.c_int32
-    d.pn_host_webview_post_message.argtypes = [h, c.c_char_p]
-    d.pn_host_webview_post_message.restype = c.c_int32
-    d.pn_host_webview_document_uri.argtypes = [h, c.POINTER(c.c_void_p)]
-    d.pn_host_webview_document_uri.restype = c.c_int32
-    d.pn_host_webview_capture_preview.argtypes = [h, c.c_char_p]
-    d.pn_host_webview_capture_preview.restype = c.c_int32
-    d.pn_host_webview_set_zoom.argtypes = [h, c.c_float]
-    d.pn_host_webview_set_zoom.restype = c.c_int32
-    d.pn_host_webview_show_devtools.argtypes = [h]
-    d.pn_host_webview_show_devtools.restype = c.c_int32
-    d.pn_host_webview_close.argtypes = [h]
-    d.pn_host_webview_close.restype = c.c_int32
-    d.pn_host_webview_set_background_mode.argtypes = [h, c.c_int]
-    d.pn_host_webview_set_background_mode.restype = c.c_int32
-    d.pn_host_webview_set_visible.argtypes = [h, c.c_int]
-    d.pn_host_webview_set_visible.restype = c.c_int32
-    d.pn_host_webview_set_background.argtypes = [
-        h,
-        c.c_int,
-        c.c_int,
-        c.c_int,
-    ]
-    d.pn_host_webview_set_background.restype = c.c_int32
-    d.pn_host_webview_take_events.argtypes = [
-        h,
-        c.POINTER(c.POINTER(PnHostWebEventBatch)),
-    ]
-    d.pn_host_webview_take_events.restype = c.c_size_t
-    d.pn_host_webview_release_events.argtypes = [
-        h,
-        c.POINTER(PnHostWebEventBatch),
-    ]
-    d.pn_host_webview_release_events.restype = None
-    d.pn_host_webview_complete_navigation.argtypes = [
-        h,
-        c.c_uint64,
-        c.c_int,
-    ]
-    d.pn_host_webview_complete_navigation.restype = c.c_int32
-    d.pn_host_webview_complete_resource.argtypes = [
-        h,
-        c.c_uint64,
-        c.c_int,
-        c.c_char_p,
-        c.c_char_p,
-    ]
-    d.pn_host_webview_complete_resource.restype = c.c_int32
     d.pn_host_menu_popup_at_cursor.argtypes = [h, c.c_char_p]
     d.pn_host_menu_popup_at_cursor.restype = c.c_int
     d.pn_host_menu_popup.argtypes = [h, c.c_char_p, c.c_int, c.c_int, c.c_int]
@@ -243,8 +151,6 @@ def bind_webview_host_abi(dll: Any) -> Any:
     d.pn_host_menu_item_state.restype = c.c_int32
     d.pn_host_menu_bar_set.argtypes = [h, c.c_char_p]
     d.pn_host_menu_bar_set.restype = c.c_int32
-    d.pn_host_webview_set_browser_accelerator_keys.argtypes = [h, c.c_int]
-    d.pn_host_webview_set_browser_accelerator_keys.restype = c.c_int32
     d.pn_host_tray_add.argtypes = [h, c.c_char_p, c.c_char_p]
     d.pn_host_tray_add.restype = c.c_int32
     d.pn_host_tray_remove.argtypes = [h]
@@ -261,13 +167,13 @@ def bind_webview_host_abi(dll: Any) -> Any:
     d.pn_host_clipboard_text.restype = c.c_void_p
     d.pn_host_set_clipboard_text.argtypes = [h, c.c_char_p]
     d.pn_host_set_clipboard_text.restype = c.c_int32
-    d._pywing_webview_abi_bound = True
     return d
 
 
 def bind_host_abi(dll: Any) -> Any:
     if getattr(dll, "_pywing_host_abi_bound", False):
-        return _bind_window_abi(dll)
+        _bind_window_abi(dll)
+        return _bind_services_abi(dll)
     d = dll
 
     d.pn_host_create_window.argtypes = [c.c_char_p, c.c_int, c.c_int, c.c_float]
@@ -350,6 +256,7 @@ def bind_host_abi(dll: Any) -> Any:
         d.pn_ui_get_features.restype = c.c_uint32
 
     _bind_window_abi(d)
+    _bind_services_abi(d)
     d._pywing_host_abi_bound = True
     return d
 
@@ -377,7 +284,7 @@ def load_host_library(dll: Any = None) -> Any:
                         "Run scripts/build_native.sh."
                     )
                 _MAC_LIBRARY = c.CDLL(str(MAC_DYLIB_PATH))
-        return bind_webview_host_abi(_MAC_LIBRARY)
+        return bind_host_abi(_MAC_LIBRARY)
 
     if os.name == "nt":
         k32 = c.WinDLL("kernel32", use_last_error=True)
@@ -396,18 +303,15 @@ def load_host_library(dll: Any = None) -> Any:
             if length:
                 exe_mod = c.CDLL(buf.value, handle=handle)
                 if getattr(exe_mod, "pn_host_create_window", None) is not None:
-                    return bind_webview_host_abi(exe_mod)
+                    return bind_host_abi(exe_mod)
 
-        from pywing.platforms.win.native import BIN_DIR, DLL_PATH
+        from pywing.platforms.win.native import NativeError, load_native_dll
 
-        if not DLL_PATH.is_file():
-            raise NativeUiError(
-                f"pywing_native.dll not found: {DLL_PATH}. "
-                "Run scripts/build_native.bat."
-            )
-        _DLL_DIRECTORY_HANDLES.append(os.add_dll_directory(str(BIN_DIR)))
-        lib = c.CDLL(str(DLL_PATH))
-        return bind_webview_host_abi(lib)
+        try:
+            lib = load_native_dll()
+        except NativeError as exc:
+            raise NativeUiError(str(exc)) from exc
+        return bind_host_abi(lib)
 
     raise NativeUiError("C++ native host runtime is only supported on Windows and macOS")
 
@@ -729,9 +633,6 @@ __all__ = [
     "PN_HOST_WINDOW_RESIZABLE",
     "PN_HOST_WINDOW_RESTORE",
     "PN_HOST_WINDOW_SHOW",
-    "PnHostWebEvent",
-    "PnHostWebEventBatch",
     "bind_host_abi",
-    "bind_webview_host_abi",
     "load_host_library",
 ]

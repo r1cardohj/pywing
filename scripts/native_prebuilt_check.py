@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -37,18 +36,6 @@ def build_platform(repo: Path, platform: str) -> None:
     if platform == "win32":
         if sys.platform != "win32":
             raise SystemExit("building win32 prebuilt binaries requires Windows (use CI matrix runners)")
-        sdk_header = (
-            repo / "scripts" / "bench" / "native" / "sdk" / "pkg" / "build" / "native"
-            / "include" / "WebView2.h"
-        )
-        if not sdk_header.is_file():
-            # Expand-Archive -Force in this helper relies on PowerShell 7 (pwsh),
-            # matching the CI default shell; Windows PowerShell 5.1 can fail here.
-            ps = shutil.which("pwsh") or "powershell"
-            _run(
-                [ps, "-NoProfile", "-File", str(repo / "scripts" / "fetch_webview2_sdk.ps1")],
-                repo,
-            )
         _run(["cmd.exe", "/c", str(repo / "scripts" / "build_native.bat")], repo)
         _run(
             [
