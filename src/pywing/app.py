@@ -71,6 +71,7 @@ class App:
 
             content = NativeView(lambda: Column(width="fill", height="fill"))
 
+
         self.content = content
         self.options = WindowOptions(
             title=resolved_title,

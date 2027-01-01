@@ -508,7 +508,7 @@ def test_plugin_new_package_scaffolds_distributable(tmp_path: Path) -> None:
     assert package.is_dir()
     assert not (package / "js").exists()
     created = sorted(
-        str(path.relative_to(package)) for path in package.rglob("*") if path.is_file()
+        path.relative_to(package).as_posix() for path in package.rglob("*") if path.is_file()
     )
     assert created == [
         ".gitignore",

@@ -209,12 +209,11 @@ def new_cmd(name: str, parent: Path) -> None:
 )
 def dev_cmd(project_path: Path | None, reload: bool) -> None:
     """Run the native pywing app in development mode."""
+    project = _load_project_or_die(project_path)
     if sys.platform not in {"win32", "darwin"}:
         raise click.ClickException(
             "pywing native UI currently supports Windows and macOS (Linux is unsupported)"
         )
-
-    project = _load_project_or_die(project_path)
     click.echo("")
     click.echo(f"  pywing dev  /  {project.title}")
     click.echo("  UI          native Python UI (NativeView)")
@@ -282,12 +281,11 @@ def build_cmd(
     no_sign: bool,
 ) -> None:
     """Package the native Python app with fastbuild."""
+    project = _load_project_or_die(project_path)
     if sys.platform not in {"win32", "darwin"}:
         raise click.ClickException(
             "pywing native UI currently supports Windows and macOS (Linux is unsupported)"
         )
-
-    project = _load_project_or_die(project_path)
     if bundle_format is not None:
         selected_bundle = bundle_format
         bundle_source = f"--bundle {selected_bundle}"
