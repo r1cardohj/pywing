@@ -82,7 +82,6 @@ class App:
 
             content = NativeView(lambda: Column(width="fill", height="fill"))
 
-        self.security = SecurityPolicy.from_origins(remote_origins)
 
         self.content = content
         self.options = WindowOptions(
