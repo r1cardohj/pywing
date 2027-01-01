@@ -40,7 +40,6 @@ def test_pywing_new_and_load(tmp_path: Path) -> None:
 
     project = load_project(app_dir)
     assert project.is_native_ui
-    assert project.uses_dev_server is False
 
 
 def test_scaffolded_main_builds_native_view(tmp_path: Path) -> None:
@@ -109,8 +108,6 @@ def _assert_scaffolded_app(
     assert project.title == expected_title
     assert project.is_native_ui
     assert project.entry.parent.name == "src-pywing"
-    assert project.before_dev_command == ""
-    assert not project.uses_dev_server
 
 
 def test_pywing_init_scaffolds_cwd(tmp_path: Path, monkeypatch) -> None:
@@ -350,18 +347,6 @@ def test_build_skips_frontend_command_when_not_configured(
     assert result.exit_code == 0, result.output
     assert "skipping frontend build" in result.output
     assert len(calls) == 1
-
-
-def test_before_dev_command_requires_dev_url(tmp_path: Path) -> None:
-    (tmp_path / "src-pywing").mkdir()
-    (tmp_path / "src-pywing" / "main.py").write_text("", encoding="utf-8")
-    (tmp_path / "pywing.toml").write_text(
-        '[app]\nname = "x"\nentry = "src-pywing/main.py"\n\n'
-        '[build]\nbefore_dev_command = "npm run dev"\n',
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError, match="requires dev_url"):
-        load_project(tmp_path)
 
 
 

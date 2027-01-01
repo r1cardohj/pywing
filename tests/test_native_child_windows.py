@@ -238,8 +238,8 @@ def _write_native_project(root: Path) -> Path:
     (proj / "src").mkdir(parents=True)
     (proj / "pywing.toml").write_text(
         '[app]\nname = "native-child-app"\nui = "native"\nentry = "src-pywing/main.py"\n'
-        'title = "Native Main Root Title"\nwidth = 780\nheight = 560\nurl = "about:blank"\n'
-        '[build]\nfrontend_dir = "src"\nfrontend_dist = "src"\n',
+        'title = "Native Main Root Title"\nwidth = 780\nheight = 560\n'
+        '[build]\noutput = "dist"\n',
         encoding="utf-8",
     )
     (proj / "src-pywing" / "main.py").write_text(NATIVE_MAIN_PY, encoding="utf-8")

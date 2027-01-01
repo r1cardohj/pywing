@@ -7,7 +7,6 @@ import os
 import platform
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import warnings
@@ -35,7 +34,6 @@ from pywing.project import ConfigError, PywingProject, find_project_root, load_p
 
 Status = Literal["ok", "warn", "fail", "skip"]
 
-_WEBVIEW2_CLIENT_GUID = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 _SENSITIVE_ASSIGNMENT = re.compile(
     r"(?i)\b(token|secret|password|passwd|api[_-]?key|credential)s?\b"
     r"(\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+)"
@@ -90,16 +88,6 @@ def _run_version(argv: list[str]) -> str | None:
         return None
     text = (completed.stdout or completed.stderr or "").strip()
     return text.splitlines()[0].strip() if text else None
-
-
-def _port_open(host: str, port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.settimeout(0.25)
-        try:
-            sock.connect((host, port))
-            return True
-        except OSError:
-            return False
 
 
 def _platform_check() -> CheckResult:
@@ -164,34 +152,6 @@ def _uv_check() -> CheckResult:
         )
     version = _run_version([path, "--version"]) or "installed"
     return CheckResult("uv", "uv", "ok", f"{version} ({path}) (optional)")
-
-
-def _node_check() -> CheckResult:
-    path = shutil.which("node")
-    if path is None:
-        return CheckResult(
-            "node",
-            "Node.js",
-            "fail",
-            "not found on PATH",
-            "Install Node.js (includes npm): https://nodejs.org/.",
-        )
-    version = _run_version([path, "--version"]) or "installed"
-    return CheckResult("node", "Node.js", "ok", f"{version} ({path})")
-
-
-def _npm_check() -> CheckResult:
-    path = shutil.which("npm") or shutil.which("npm.cmd")
-    if path is None:
-        return CheckResult(
-            "npm",
-            "npm",
-            "fail",
-            "not found on PATH",
-            "Install Node.js (includes npm): https://nodejs.org/.",
-        )
-    version = _run_version([path, "--version"]) or "installed"
-    return CheckResult("npm", "npm", "ok", f"v{version.lstrip('v')} ({path})")
 
 
 def _launcher_source() -> Path:
@@ -372,107 +332,37 @@ def _build_runtime_check() -> CheckResult:
     )
 
 
-def _linux_pkg_hints() -> tuple[str, str]:
-    return (
-        "sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1",
-        "sudo dnf install python3-gobject gtk3 webkit2gtk4.1",
+def _windows_native_check() -> CheckResult:
+    host = host_exe_path()
+    native_dll = (
+        Path(__file__).resolve().parent
+        / "platforms"
+        / "win"
+        / "bin"
+        / "pywing_native.dll"
     )
-
-
-def _linux_install_hint(*, gi_missing: bool = False) -> str:
-    apt, dnf = _linux_pkg_hints()
-    if shutil.which("apt-get") or Path("/etc/debian_version").is_file():
-        packages = apt
-    elif shutil.which("dnf") or Path("/etc/redhat-release").is_file():
-        packages = dnf
-    else:
-        packages = f"Debian/Ubuntu: {apt}\nFedora/RHEL: {dnf}"
-    if not gi_missing:
-        return packages
-    return (
-        f"{packages}\nIf gi is still unavailable in a venv, recreate it with "
-        "`python -m venv --system-site-packages .venv` and reinstall the project dependencies."
-    )
-
-
-def _linux_webview_check() -> CheckResult:
-    try:
-        import gi
-    except ImportError:
-        return CheckResult(
-            "platform-webview",
-            "Linux WebView (GTK/WebKitGTK)",
-            "fail",
-            "PyGObject (gi) is not importable in this Python",
-            _linux_install_hint(gi_missing=True),
-        )
-
     missing: list[str] = []
-    try:
-        gi.require_version("Gtk", "3.0")
-        from gi.repository import Gtk  # noqa: F401
-    except Exception as exc:  # noqa: BLE001 — missing typelib or version mismatch
-        missing.append(f"Gtk 3.0 ({exc})")
-    try:
-        gi.require_version("WebKit2", "4.1")
-        from gi.repository import WebKit2  # noqa: F401
-    except Exception as exc:  # noqa: BLE001
-        missing.append(f"WebKit2 4.1 ({exc})")
+    if not host.is_file():
+        missing.append(f"missing C++ host {host}")
+    if not native_dll.is_file():
+        missing.append(f"missing {native_dll}")
     if missing:
         return CheckResult(
-            "platform-webview",
-            "Linux WebView (GTK/WebKitGTK)",
+            "platform-native",
+            "Windows C++ host / native library",
             "fail",
-            "missing typelibs: " + "; ".join(missing),
-            _linux_install_hint(),
+            "; ".join(missing),
+            "Build with scripts/build_host.bat and scripts/build_native.bat in a source checkout, or reinstall a pywing wheel that bundles the Windows host and native library.",
         )
     return CheckResult(
-        "platform-webview",
-        "Linux WebView (GTK/WebKitGTK)",
+        "platform-native",
+        "Windows C++ host / native library",
         "ok",
-        "gi + Gtk 3.0 + WebKit2 4.1 available",
+        f"C++ host ({host}) and pywing_native.dll available",
     )
 
 
-def _windows_webview2_version() -> str | None:
-    try:
-        import winreg
-    except ImportError:
-        return None
-    subkey = rf"SOFTWARE\Microsoft\EdgeUpdate\Clients\{_WEBVIEW2_CLIENT_GUID}"
-    roots = [
-        (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_READ | getattr(winreg, "KEY_WOW64_32KEY", 0)),
-        (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_READ | getattr(winreg, "KEY_WOW64_64KEY", 0)),
-        (winreg.HKEY_CURRENT_USER, winreg.KEY_READ),
-    ]
-    for root, access in roots:
-        try:
-            with winreg.OpenKey(root, subkey, 0, access) as key:
-                value, _ = winreg.QueryValueEx(key, "pv")
-        except OSError:
-            continue
-        text = str(value or "").strip()
-        if text and text not in {"0.0.0.0", "0"}:
-            return text
-    return None
-
-
-def _windows_webview_check() -> CheckResult:
-    version = _windows_webview2_version()
-    if version:
-        return CheckResult(
-            "platform-webview", "WebView2 Runtime", "ok", f"Evergreen {version}"
-        )
-    return CheckResult(
-        "platform-webview",
-        "WebView2 Runtime",
-        "fail",
-        "Evergreen Runtime not detected in the registry",
-        "Install Microsoft Edge WebView2 Runtime: https://developer.microsoft.com/microsoft-edge/webview2/.",
-    )
-
-
-def _macos_webview_check() -> CheckResult:
+def _macos_native_check() -> CheckResult:
     host = host_exe_path()
     native_dylib = (
         Path(__file__).resolve().parent
@@ -488,33 +378,39 @@ def _macos_webview_check() -> CheckResult:
         missing.append(f"missing {native_dylib}")
     if missing:
         return CheckResult(
-            "platform-webview",
+            "platform-native",
             "macOS C++ host / native library",
             "fail",
             "; ".join(missing),
             "Build with scripts/build_host.sh and scripts/build_native.sh in a source checkout, or reinstall a pywing wheel that bundles the macOS host and native library.",
         )
     return CheckResult(
-        "platform-webview",
+        "platform-native",
         "macOS C++ host / native library",
         "ok",
         f"C++ host ({host}) and pywing_native.dylib available",
     )
 
 
-def _platform_webview_check() -> CheckResult:
+def _platform_native_check() -> CheckResult:
     if sys.platform == "win32":
-        return _windows_webview_check()
+        return _windows_native_check()
     if sys.platform == "darwin":
-        return _macos_webview_check()
+        return _macos_native_check()
     if sys.platform.startswith("linux"):
-        return _linux_webview_check()
+        return CheckResult(
+            "platform-native",
+            "Linux native host",
+            "fail",
+            "native UI is not supported on Linux",
+            "pywing native UI currently supports Windows and macOS (Linux is unsupported).",
+        )
     return CheckResult(
-        "platform-webview",
-        "Platform WebView",
+        "platform-native",
+        "Platform native host",
         "fail",
         f"unsupported platform: {sys.platform}",
-        "pywing supports Windows, macOS, and Linux.",
+        "pywing native UI supports Windows and macOS.",
     )
 
 
@@ -591,60 +487,6 @@ def _project_checks(project: PywingProject) -> list[CheckResult]:
         )
     )
 
-    package_json = project.root / "package.json"
-    node_modules = project.root / "node_modules"
-    if package_json.is_file():
-        checks.append(
-            CheckResult(
-                "npm-install",
-                "npm install",
-                "ok" if node_modules.is_dir() else "fail",
-                "node_modules present"
-                if node_modules.is_dir()
-                else "package.json found but node_modules is missing",
-                None if node_modules.is_dir() else f"cd {project.root} && npm install",
-            )
-        )
-    elif project.uses_dev_server or project.before_build_command:
-        checks.append(
-            CheckResult(
-                "npm-install",
-                "npm install",
-                "warn",
-                "no package.json (frontend commands configured)",
-                "Add a package.json or clear before_dev_command / before_build_command.",
-            )
-        )
-    else:
-        checks.append(
-            CheckResult("npm-install", "npm install", "skip", "no package.json")
-        )
-
-    if project.dev_url and project.before_dev_command:
-        busy = _port_open(project.dev_host, project.dev_port)
-        checks.append(
-            CheckResult(
-                "dev-port",
-                "dev_url port",
-                "fail" if busy else "ok",
-                f"{project.dev_host}:{project.dev_port} is "
-                f"{'already in use' if busy else 'free'} ({project.dev_url})",
-                "Stop the other process, or change [build] dev_url and vite server.port to match."
-                if busy
-                else None,
-            )
-        )
-    else:
-        checks.append(
-            CheckResult(
-                "dev-port",
-                "dev_url port",
-                "skip",
-                f"dev_url set ({project.dev_url}); no before_dev_command"
-                if project.dev_url
-                else "no [build] dev_url configured",
-            )
-        )
     return checks
 
 
@@ -747,48 +589,6 @@ def _build_checks(project: PywingProject, fastbuild: CheckResult) -> list[CheckR
             fastbuild.fix,
         )
     ]
-    if project.is_native_ui:
-        checks.append(
-            CheckResult(
-                "build-frontend",
-                "Build: frontend",
-                "ok",
-                "native UI app; frontend build not required",
-            )
-        )
-    elif project.before_build_command:
-        npm = shutil.which("npm") or shutil.which("npm.cmd")
-        checks.append(
-            CheckResult(
-                "build-frontend",
-                "Build: frontend command",
-                "ok" if npm else "fail",
-                project.before_build_command
-                if npm
-                else f"configured ({project.before_build_command}) but npm is missing",
-                None if npm else "Install Node.js (includes npm): https://nodejs.org/.",
-            )
-        )
-    elif project.assets_ready:
-        checks.append(
-            CheckResult(
-                "build-frontend",
-                "Build: frontend assets",
-                "ok",
-                f"{project.frontend_dist / 'index.html'} present",
-            )
-        )
-    else:
-        checks.append(
-            CheckResult(
-                "build-frontend",
-                "Build: frontend assets",
-                "warn",
-                f"missing {project.frontend_dist / 'index.html'}",
-                "Set [build] before_build_command, or place a built frontend under frontend_dist.",
-            )
-        )
-
     if sys.platform == "win32":
         native_dll = (
             Path(__file__).resolve().parent / "platforms" / "win" / "bin" / "pywing_native.dll"
@@ -804,7 +604,7 @@ def _build_checks(project: PywingProject, fastbuild: CheckResult) -> list[CheckR
                 else "Reinstall a pywing wheel with the native shim, or build it with scripts/build_native.bat.",
             )
         )
-    elif sys.platform == "darwin" and project.is_native_ui:
+    elif sys.platform == "darwin":
         native_dylib = (
             Path(__file__).resolve().parent
             / "platforms"
@@ -823,19 +623,7 @@ def _build_checks(project: PywingProject, fastbuild: CheckResult) -> list[CheckR
                 else "Reinstall a pywing wheel with the native UI library, or build it with scripts/build_native.sh.",
             )
         )
-    elif sys.platform.startswith("linux") and not project.is_native_ui:
-        webview = _linux_webview_check()
-        checks.append(
-            CheckResult(
-                "build-linux-runtime",
-                "Build: Linux runtime deps",
-                webview.status,
-                webview.detail,
-                webview.fix,
-            )
-        )
-    if project.is_native_ui or sys.platform == "win32":
-        checks.extend(_native_stamp_checks())
+    checks.extend(_native_stamp_checks())
     return checks
 
 
@@ -848,20 +636,12 @@ def run_doctor(project_path: Path | None = None) -> list[CheckResult]:
         _python_check(),
         _pip_check(),
         _uv_check(),
-        _node_check(),
-        _npm_check(),
         fastbuild,
         _cache_check(),
         _build_runtime_check(),
-        _platform_webview_check(),
+        _platform_native_check(),
     ]
     project, project_results = _load_project_for_doctor(project_path)
-    if project is not None and project.is_native_ui:
-        results = [
-            item
-            for item in results
-            if item.id not in {"node", "npm", "platform-webview"}
-        ]
     results.extend(project_results)
     if project is not None:
         results.extend(_project_checks(project))

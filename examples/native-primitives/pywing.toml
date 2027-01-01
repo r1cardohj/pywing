@@ -5,9 +5,6 @@ entry = "src-pywing/main.py"
 title = "pywing Native Primitives"
 width = 1080
 height = 780
-url = "about:blank"
 
 [build]
 output = "dist"
-frontend_dir = "src"
-frontend_dist = "src"

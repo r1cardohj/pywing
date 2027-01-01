@@ -172,23 +172,7 @@ def ensure_host_exe(*, build: bool = True) -> Path:
 
 _WATCH_SUFFIXES = {
     ".py",
-    ".html",
-    ".htm",
-    ".css",
-    ".js",
-    ".ts",
-    ".tsx",
-    ".jsx",
-    ".vue",
     ".toml",
-    ".json",
-    ".svg",
-    ".png",
-    ".jpg",
-    ".jpeg",
-    ".gif",
-    ".webp",
-    ".ico",
 }
 _IGNORE_DIR_NAMES = {
     ".git",
@@ -306,9 +290,7 @@ def _stop_process(proc: subprocess.Popen[bytes] | None) -> None:
 
 
 
-def native_host_env(
-    project: PywingProject, dev_url: str | None = None
-) -> dict[str, str]:
+def native_host_env(project: PywingProject) -> dict[str, str]:
     env = os.environ.copy()
     env["PYWING_DEV"] = "1"
     env["PYWING_NATIVE_UI_WINDOW"] = "1" if project.is_native_ui else "0"
@@ -324,10 +306,7 @@ def native_host_env(
             site_dirs.append(value)
     if site_dirs:
         env["PYWING_HOST_SITE_PACKAGES"] = os.pathsep.join(site_dirs)
-    if dev_url:
-        env["PYWING_DEV_URL"] = dev_url
-    else:
-        env.pop("PYWING_DEV_URL", None)
+    env.pop("PYWING_DEV_URL", None)
     existing = env.get("PYTHONPATH", "")
     root_str = str(project.root)
     env["PYTHONPATH"] = (

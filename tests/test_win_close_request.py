@@ -29,7 +29,7 @@ def test_host_controller_close_and_interception(monkeypatch) -> None:
     assert controller.resolve_window() == 4242
     assert controller.resolve_window("main") == 4242
     controller.set_close_interception(True, window=4242)
-    assert controller.close_requests.is_js_enabled(4242)
+    assert controller.close_requests.is_enabled(4242)
     controller.close_requests.begin(4242)
     req_id = next(iter(controller.close_requests._pending.values()))
     count_before = len(posted)
@@ -52,13 +52,6 @@ def test_host_controller_multi_window_routing(monkeypatch) -> None:
         lambda hwnd, msg, wp, lp: posted.append((hwnd, msg, wp, lp)) or True,
     )
 
-    class _FakeWebview:
-        def __init__(self) -> None:
-            self.scripts: list[str] = []
-
-        def execute_script(self, script: str) -> None:
-            self.scripts.append(script)
-
     class _FakeDll:
         def __init__(self) -> None:
             self.calls: list[tuple[int, int]] = []
@@ -67,26 +60,22 @@ def test_host_controller_multi_window_routing(monkeypatch) -> None:
             self.calls.append((host_ptr, enabled))
             return 0
 
-    primary_wv = _FakeWebview()
-    child_wv = _FakeWebview()
     fake_dll = _FakeDll()
     controller = ops.HostWindowController(
-        hwnd=1001, label="main", host_ptr=11, dll=fake_dll, webview=primary_wv
+        hwnd=1001, label="main", host_ptr=11, dll=fake_dll
     )
     controller.window_states[2002] = {
         "label": "child",
         "host_ptr": 22,
-        "webview": child_wv,
     }
 
     assert controller.resolve_window("child") == 2002
     assert controller.get_label(window="child") == "child"
     assert [w["id"] for w in controller.list_windows()] == [1001, 2002]
-    controller.execute_js("1+1", window="child")
-    assert child_wv.scripts == ["1+1"]
-    assert primary_wv.scripts == []
 
     controller.set_close_interception(True, window="child")
+    assert controller.close_requests.is_enabled(2002)
+    assert not controller.close_requests.is_enabled(1001)
     assert fake_dll.calls[-1] == (22, 1)
     req_id = controller.close_requests.begin(2002)
     assert req_id is not None

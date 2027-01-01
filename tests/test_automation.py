@@ -157,8 +157,6 @@ def test_automation_env_gating(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
 def test_unbound_controller_supports_new_methods() -> None:
     unbound = UnboundWindowController()
     with pytest.raises(RuntimeError, match="not available"):
-        unbound.execute_js("1+1")
-    with pytest.raises(RuntimeError, match="not available"):
         unbound.screenshot("x.png")
 
 

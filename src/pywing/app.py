@@ -9,7 +9,6 @@ from pathlib import Path
 
 from pywing.menu import Menu
 from pywing.plugins.base import Plugin, PluginManager
-from pywing.security import SecurityPolicy
 from pywing.splash import SplashOptions
 from pywing.startup_trace import trace as _trace
 from pywing.tray import TrayOptions
@@ -48,11 +47,6 @@ class App:
         project = try_load_project(self.base_dir)
         _trace("app-project-loaded")
         self.project = project
-        self.frontend_dist = (
-            project.frontend_dist
-            if project is not None
-            else (self.base_dir / "dist-frontend").resolve()
-        )
 
         resolved_title = (
             title
@@ -69,11 +63,6 @@ class App:
             if height is not None
             else (project.height if project is not None else 640)
         )
-
-        remote_origins = (
-            project.remote_origins if project is not None else ()
-        )
-        self.security = SecurityPolicy.from_origins(remote_origins)
 
         if content is not None and not isinstance(content, NativeView):
             raise TypeError("content must be a NativeView")
@@ -106,8 +95,7 @@ class App:
         if self.options.close_to_tray and self.tray is None:
             self.tray = TrayOptions(tooltip=resolved_title)
         self.menu = menu
-        # Native splash covers web windows until WebView2 exists; background is
-        # also used as the WebView2 default background to avoid a white flash.
+        # Native splash covers the window during startup.
         if splash is True:
             self.splash: SplashOptions | None = SplashOptions()
         elif splash is False or splash is None:

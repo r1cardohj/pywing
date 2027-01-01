@@ -332,7 +332,6 @@ class MacHostWindowController(HostWindowController):
         host_ptr: int = 0,
         dll: Any = None,
         label: str = "main",
-        webview: Any = None,
         on_background: Any = None,
         on_open: Any = None,
     ) -> None:
@@ -343,7 +342,6 @@ class MacHostWindowController(HostWindowController):
             host_ptr=host_ptr,
             dll=dll,
             label=label,
-            webview=webview,
             on_background=on_background,
             on_open=on_open,
         )

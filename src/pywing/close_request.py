@@ -11,17 +11,17 @@ from uuid import uuid4
 
 class CloseRequestRegistry:
     def __init__(self) -> None:
-        self._js_enabled: set[int] = set()
+        self._enabled: set[int] = set()
         self._pending: dict[int, str] = {}
 
-    def set_js_enabled(self, window: int, enabled: bool) -> None:
+    def set_enabled(self, window: int, enabled: bool) -> None:
         if enabled:
-            self._js_enabled.add(window)
+            self._enabled.add(window)
         else:
-            self._js_enabled.discard(window)
+            self._enabled.discard(window)
 
-    def is_js_enabled(self, window: int) -> bool:
-        return window in self._js_enabled
+    def is_enabled(self, window: int) -> bool:
+        return window in self._enabled
 
     def begin(self, window: int) -> str | None:
         if window in self._pending:
@@ -37,5 +37,5 @@ class CloseRequestRegistry:
         return bool(allow)
 
     def clear(self, window: int) -> None:
-        self._js_enabled.discard(window)
+        self._enabled.discard(window)
         self._pending.pop(window, None)

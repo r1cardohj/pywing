@@ -8,8 +8,6 @@ height = 700
 
 [build]
 output = "dist"
-frontend_dir = "src"
-frontend_dist = "src"
 prune_stdlib = true
 
 [plugins.sqlite]
