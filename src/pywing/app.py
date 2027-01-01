@@ -28,7 +28,7 @@ logger = logging.getLogger("pywing")
 
 
 class App:
-    """Application entrypoint backed by a webview or native UI content."""
+    """Application entrypoint backed by native UI content (``NativeView`` by default)."""
 
     def __init__(
         self,
@@ -89,6 +89,10 @@ class App:
             raise ValueError("pass either content= or url=, not both")
         if content is not None and not isinstance(content, (WebView, NativeView)):
             raise TypeError("content must be a WebView or NativeView")
+        if content is None and url is None:
+            from pywing.ui.elements import Column
+
+            content = NativeView(lambda: Column(width="fill", height="fill"))
 
         # URL: PYWING_DEV_URL > explicit url=/WebView > toml app.url > default.
         env_url = os.environ.get("PYWING_DEV_URL")

@@ -73,7 +73,7 @@ def _version() -> str:
 
 def main() -> None:
     ver = _version()
-    app = App(base_dir=ROOT, title=f"UpdSmoke {ver}", width=720, height=500, splash=False)
+    app = App(url="pywing://localhost/", base_dir=ROOT, title=f"UpdSmoke {ver}", width=720, height=500, splash=False)
     u = next(p for p in app.plugins.plugins if p.name == "updater")
 
     # Wrap instance attributes before app.run()/prepare() binds commands so the

@@ -155,7 +155,7 @@ def test_trusted_origin_still_dispatches() -> None:
 def test_load_project_rejects_remote_app_url(tmp_path: Path) -> None:
     _write_project(
         tmp_path,
-        '[app]\nname = "remote"\nentry = "src-pywing/main.py"\n'
+        '[app]\nname = "remote"\nui = "web"\nentry = "src-pywing/main.py"\n'
         'url = "https://example.com"\n',
     )
     with pytest.raises(ConfigError, match=r"\[app\]\.url"):
@@ -231,11 +231,11 @@ def test_app_rejects_remote_url_by_default(tmp_path: Path, monkeypatch) -> None:
 def test_app_accepts_loopback_dev_url(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("PYWING_DEV", "1")
     monkeypatch.setenv("PYWING_DEV_URL", "http://127.0.0.1:5173")
-    app = App(base_dir=tmp_path)
+    app = App(base_dir=tmp_path, url="pywing://localhost/")
     assert app.options.url == "http://127.0.0.1:5173"
 
 
 def test_app_rejects_remote_pywing_dev_url(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("PYWING_DEV_URL", "https://example.com")
     with pytest.raises(UntrustedUrlError, match="loopback"):
-        App(base_dir=tmp_path)
+        App(base_dir=tmp_path, url="pywing://localhost/")

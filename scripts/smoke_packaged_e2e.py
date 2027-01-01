@@ -194,6 +194,7 @@ def _watchdog() -> None:
 if __name__ == "__main__":
     threading.Thread(target=_watchdog, daemon=True).start()
     App(
+        url="pywing://localhost/",
         base_dir=ROOT,
         title="pywing packaged E2E",
         width=640,

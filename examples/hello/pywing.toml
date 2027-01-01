@@ -1,4 +1,5 @@
 [app]
+ui = "web"
 name = "pywing-hello"
 entry = "src-pywing/main.py"
 title = "pywing hello"

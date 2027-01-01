@@ -1,4 +1,5 @@
 [app]
+ui = "web"
 name = "pywing-react-demo"
 entry = "src-pywing/main.py"
 title = "pywing react demo"

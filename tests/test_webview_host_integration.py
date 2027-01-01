@@ -447,7 +447,7 @@ def test_launcher_webview_dev_starts_vite_and_exports_dev_url(
     entry = tmp_path / "src-pywing" / "main.py"
     entry.write_text("app = object()\n", encoding="utf-8")
     (tmp_path / "pywing.toml").write_text(
-        '[app]\nname = "vite-web"\nentry = "src-pywing/main.py"\n'
+        '[app]\nname = "vite-web"\nui = "web"\nentry = "src-pywing/main.py"\n'
         '[build]\ndev_url = "http://127.0.0.1:5173"\n'
         'before_dev_command = "npm run dev"\nfrontend_dist = "src"\n',
         encoding="utf-8",
@@ -525,7 +525,7 @@ def test_close_to_tray_hides_primary_and_force_close_exits(
     (app_dir / "src-pywing" / "main.py").write_text(
         "from pywing import App\n"
         "if __name__ == '__main__':\n"
-        "    App(title='Close Tray Test', close_to_tray=True, splash=False).run()\n",
+        "    App(url='pywing://localhost/', title='Close Tray Test', close_to_tray=True, splash=False).run()\n",
         encoding="utf-8",
     )
     user32 = ctypes.WinDLL("user32", use_last_error=True)

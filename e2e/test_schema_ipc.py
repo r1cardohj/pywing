@@ -79,7 +79,7 @@ def emit_order_progress(order_id: str) -> str:
 
 
 if __name__ == "__main__":
-    App(base_dir=ROOT, title="Schema E2E", splash=False).run()
+    App(url="pywing://localhost/", base_dir=ROOT, title="Schema E2E", splash=False).run()
 '''
 
 INDEX_HTML = """<!doctype html>

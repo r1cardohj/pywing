@@ -18,6 +18,7 @@ def add(a: int, b: int) -> int:
 
 
 app = App(
+    url="pywing://localhost/",
     base_dir=ROOT,
     menu=Menu(
         (

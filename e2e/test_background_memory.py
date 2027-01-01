@@ -57,6 +57,7 @@ def control_window() -> None:
 if __name__ == "__main__":
     threading.Thread(target=control_window, daemon=True).start()
     App(
+        url="pywing://localhost/",
         base_dir=ROOT,
         splash=False,
         background_destroy_after={option},

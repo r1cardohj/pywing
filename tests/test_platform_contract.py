@@ -196,7 +196,7 @@ def test_create_host_selects_linux_lazily(monkeypatch) -> None:
     module.LinuxHost = FakeLinuxHost
     monkeypatch.setitem(sys.modules, "pywing.platforms.linux.host", module)
     monkeypatch.setattr(sys, "platform", "linux")
-    app = App()
+    app = App(url="about:blank")
     host = create_host(app)
     assert isinstance(host, FakeLinuxHost)
     assert host.app is app

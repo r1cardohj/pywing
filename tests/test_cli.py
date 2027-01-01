@@ -18,90 +18,44 @@ def test_pywing_new_and_load(tmp_path: Path) -> None:
 
     app_dir = tmp_path / "demo-app"
     assert (app_dir / "pywing.toml").is_file()
-    assert (app_dir / "package.json").is_file()
-    assert (app_dir / "vite.config.js").is_file()
-    assert (app_dir / "index.html").is_file()
-    assert (app_dir / "src" / "main.ts").is_file()
-    assert not (app_dir / "src" / "main.js").exists()
-    assert (app_dir / "tsconfig.json").is_file()
-    assert (app_dir / "src" / "vite-env.d.ts").is_file()
-    assert (app_dir / "src" / "generated" / "pywing.ts").is_file()
-    assert (app_dir / "src" / "style.css").is_file()
-    assert (app_dir / "src" / "assets" / "mascot.png").is_file()
-    assert (app_dir / "src" / "assets" / "logo.svg").is_file()
-    assert not (app_dir / "src" / "pywing.d.ts").exists()
+    assert not (app_dir / "package.json").exists()
+    assert not (app_dir / "vite.config.js").exists()
+    assert not (app_dir / "index.html").exists()
+    assert not (app_dir / "src").exists()
     assert (app_dir / "src-pywing" / "main.py").is_file()
+    assert not (app_dir / "src_pywing").exists()
 
     main_text = (app_dir / "src-pywing" / "main.py").read_text(encoding="utf-8")
     assert "__PYWING_TITLE__" not in main_text
-    assert "title=" not in main_text
-    assert "width=" not in main_text
-    assert "height=" not in main_text
+    assert "NativeView" in main_text
     assert "base_dir=ROOT" in main_text
 
     toml_text = (app_dir / "pywing.toml").read_text(encoding="utf-8")
     assert 'title = "demo-app"' in toml_text
+    assert 'ui = "native"' in toml_text
     assert "width = 960" in toml_text
     assert "height = 640" in toml_text
-    assert 'before_dev_command = "npm run dev"' in toml_text
-    assert 'before_build_command = "npm run build"' in toml_text
     assert 'bundle = "dir"' in toml_text
-    assert "sign = true" in toml_text
-    assert "notarize = false" in toml_text
-    assert 'signing_identity = "Developer ID Application:' in toml_text
-    assert 'notarize_keychain_profile = "pywing-notary"' in toml_text
     assert "prune_stdlib = true" in toml_text
-    assert "include_stdlib" in toml_text
-    assert "exclude_stdlib" in toml_text
-
-    vite_cfg = (app_dir / "vite.config.js").read_text(encoding="utf-8")
-    assert 'base: "./"' in vite_cfg
-    assert "port: 5173" in vite_cfg
-    assert "strictPort: true" in vite_cfg
-
-    pkg = (app_dir / "package.json").read_text(encoding="utf-8")
-    assert "demo-app" in pkg
-    assert "vite" in pkg
-    py_version = tomllib.loads(
-        (Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8")
-    )["project"]["version"]
-    assert f'"@pywing/api": "{py_version}"' in pkg
-    assert '"typescript"' in pkg and '"typecheck"' in pkg
-    assert "/src/main.ts" in (app_dir / "index.html").read_text(encoding="utf-8")
-    main_ts = (app_dir / "src" / "main.ts").read_text(encoding="utf-8")
-    assert 'from "@pywing/api"' in main_ts
-    assert 'from "./generated/pywing"' in main_ts
-    assert "api.greet(" in main_ts
-    assert "api.streamGreet(" in main_ts
-    assert "api.streamTokens(" in main_ts
-    assert "streamTokens" in (app_dir / "src" / "generated" / "pywing.ts").read_text(encoding="utf-8")
-    assert "events.greetProgress.on(" in main_ts
-    assert "mascot.png" in main_ts
-    check_types = runner.invoke(main, ["types", "--path", str(app_dir), "--check"])
-    assert check_types.exit_code == 0, check_types.output
-    assert "async def stream_greet" in main_text
-    assert "def app_info" in main_text
-    assert "emit(" in main_text
 
     project = load_project(app_dir)
-    assert project.name == "demo-app"
-    assert project.entry.parent.name == "src-pywing"
-    assert project.title == "demo-app"
-    assert project.width == 960
-    assert project.height == 640
-    assert project.url == "pywing://localhost/"
-    assert project.before_dev_command == "npm run dev"
-    assert project.before_build_command == "npm run build"
-    assert project.frontend_dist.name == "dist-frontend"
-    assert project.dev_port == 5173
-    assert project.dev_url == "http://127.0.0.1:5173"
-    assert project.uses_dev_server
-    assert project.fast_options.bundle == "dir"
-    assert project.fast_options.sign is True
-    assert project.fast_options.notarize is False
-    assert project.fast_options.prune_stdlib is True
-    assert project.fast_options.include_stdlib == ()
-    assert project.fast_options.exclude_stdlib == ()
+    assert project.is_native_ui
+    assert project.uses_dev_server is False
+
+
+def test_scaffolded_main_builds_native_view(tmp_path: Path) -> None:
+    import importlib.util
+
+    runner = CliRunner()
+    assert runner.invoke(main, ["new", "render-app", "--path", str(tmp_path)]).exit_code == 0
+    app_dir = tmp_path / "render-app"
+    spec = importlib.util.spec_from_file_location("scaffolded_main", app_dir / "src-pywing" / "main.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    from pywing.ui.view import NativeView
+
+    root = NativeView(mod.build_view).build()
+    assert root is not None
 
 
 def test_cli_help() -> None:
@@ -131,19 +85,14 @@ def _assert_scaffolded_app(
     *,
     name: str,
     title: str | None = None,
-    use_ts: bool = True,
 ) -> None:
     expected_title = title if title is not None else name
     assert (app_dir / "pywing.toml").is_file()
-    assert (app_dir / "package.json").is_file()
-    assert (app_dir / "vite.config.js").is_file()
-    assert (app_dir / "index.html").is_file()
-    assert (app_dir / "src" / ("main.ts" if use_ts else "main.js")).is_file()
-    assert (app_dir / "tsconfig.json").exists() is use_ts
-    assert (app_dir / "src" / "style.css").is_file()
-    assert (app_dir / "src" / "assets" / "mascot.png").is_file()
-    assert (app_dir / "src" / "assets" / "logo.svg").is_file()
-    assert not (app_dir / "src" / "pywing.d.ts").exists()
+    assert not (app_dir / "package.json").exists()
+    assert not (app_dir / "vite.config.js").exists()
+    assert not (app_dir / "index.html").exists()
+    assert not (app_dir / "src").exists()
+    assert not (app_dir / "tsconfig.json").exists()
     assert (app_dir / "src-pywing" / "main.py").is_file()
     assert not (app_dir / "src_pywing").exists()
     assert (app_dir / ".agents/skills/pywing-skills/SKILL.md").is_file()
@@ -151,28 +100,22 @@ def _assert_scaffolded_app(
     assert (app_dir / ".claude/skills/pywing-skills/SKILL.md").is_file()
     assert not (app_dir / "AGENTS.md").exists()
 
-    pkg = (app_dir / "package.json").read_text(encoding="utf-8")
-    assert name in pkg
-    assert "__PYWING_NAME__" not in pkg
-
-    index = (app_dir / "index.html").read_text(encoding="utf-8")
-    assert expected_title in index
-    assert "__PYWING_TITLE__" not in index
-    assert "__PYWING_ENTRY__" not in index
-    assert ("/src/main.ts" if use_ts else "/src/main.js") in index
+    main_text = (app_dir / "src-pywing" / "main.py").read_text(encoding="utf-8")
+    assert expected_title in main_text
+    assert "__PYWING_TITLE__" not in main_text
 
     project = load_project(app_dir)
     assert project.name == name
     assert project.title == expected_title
+    assert project.is_native_ui
     assert project.entry.parent.name == "src-pywing"
-    assert project.before_dev_command == "npm run dev"
-    assert project.uses_dev_server
+    assert project.before_dev_command == ""
+    assert not project.uses_dev_server
 
 
 def test_pywing_init_scaffolds_cwd(tmp_path: Path, monkeypatch) -> None:
     app_dir = tmp_path / "cwd-app"
     app_dir.mkdir()
-    # Simulate a prior `uv init`: project metadata may already exist.
     (app_dir / "pyproject.toml").write_text(
         '[project]\nname = "cwd-app"\nversion = "0.1.0"\n',
         encoding="utf-8",
@@ -190,8 +133,8 @@ def test_pywing_init_scaffolds_cwd(tmp_path: Path, monkeypatch) -> None:
     _assert_scaffolded_app(app_dir, name="cwd-app")
     gitignore = (app_dir / ".gitignore").read_text(encoding="utf-8")
     assert ".venv/" in gitignore
-    assert "node_modules/" in gitignore
-    assert "dist-frontend/" in gitignore
+    assert "dist/" in gitignore
+    assert ".pywing-dev/" in gitignore
     assert (app_dir / "pyproject.toml").is_file()
     assert (app_dir / "README.md").read_text(encoding="utf-8") == "# cwd-app\n"
 
@@ -208,62 +151,26 @@ def test_pywing_init_with_name_option(tmp_path: Path, monkeypatch) -> None:
 def test_pywing_init_refuses_conflicts(tmp_path: Path, monkeypatch) -> None:
     app_dir = tmp_path / "taken"
     app_dir.mkdir()
-    (app_dir / "package.json").write_text("{}", encoding="utf-8")
-    (app_dir / "pywing.toml").write_text("[app]\nname = \"x\"\n", encoding="utf-8")
+    (app_dir / "pywing.toml").write_text('[app]\nname = "x"\n', encoding="utf-8")
     monkeypatch.chdir(app_dir)
 
     result = CliRunner().invoke(main, ["init"])
     assert result.exit_code != 0
     assert "refusing" in result.output
-    assert "package.json" in result.output
     assert "pywing.toml" in result.output
-    # Did not clobber the pre-existing package.json.
-    assert (app_dir / "package.json").read_text(encoding="utf-8") == "{}"
     assert not (app_dir / "src-pywing").exists()
-    assert not (app_dir / "vite.config.js").exists()
 
 
 def test_pywing_init_refuses_existing_src_files(tmp_path: Path, monkeypatch) -> None:
-    app_dir = tmp_path / "has-src-ts"
-    (app_dir / "src").mkdir(parents=True)
-    (app_dir / "src" / "main.ts").write_text("// mine\n", encoding="utf-8")
+    app_dir = tmp_path / "has-main"
+    (app_dir / "src-pywing").mkdir(parents=True)
+    (app_dir / "src-pywing" / "main.py").write_text("# mine\n", encoding="utf-8")
     monkeypatch.chdir(app_dir)
 
     result = CliRunner().invoke(main, ["init"])
     assert result.exit_code != 0
-    assert "src/main.ts" in result.output
-    assert (app_dir / "src" / "main.ts").read_text(encoding="utf-8") == "// mine\n"
-
-    js_dir = tmp_path / "has-src-js"
-    (js_dir / "src").mkdir(parents=True)
-    (js_dir / "src" / "main.js").write_text("// mine js\n", encoding="utf-8")
-    monkeypatch.chdir(js_dir)
-    js_result = CliRunner().invoke(main, ["init", "--js"])
-    assert js_result.exit_code != 0
-    assert "src/main.js" in js_result.output
-
-
-def test_pywing_new_and_init_js_option(tmp_path: Path, monkeypatch) -> None:
-    runner = CliRunner()
-    res = runner.invoke(main, ["new", "js-app", "--path", str(tmp_path), "--js"])
-    assert res.exit_code == 0, res.output
-    js_dir = tmp_path / "js-app"
-    _assert_scaffolded_app(js_dir, name="js-app", use_ts=False)
-    pkg = json.loads((js_dir / "package.json").read_text(encoding="utf-8"))
-    assert "typescript" not in pkg["devDependencies"]
-    assert "typecheck" not in pkg["scripts"]
-    assert not (js_dir / "src" / "generated" / "pywing.ts").exists()
-    # Shared backend is typed, so pyw types can also be run later on a JS app.
-    types_res = runner.invoke(main, ["types", "--path", str(js_dir)])
-    assert types_res.exit_code == 0, types_res.output
-    assert (js_dir / "src" / "generated" / "pywing.ts").is_file()
-
-    ts_dir = tmp_path / "explicit-ts"
-    ts_dir.mkdir()
-    monkeypatch.chdir(ts_dir)
-    init_ts = runner.invoke(main, ["init", "--ts", "--name", "ts-named"])
-    assert init_ts.exit_code == 0, init_ts.output
-    _assert_scaffolded_app(ts_dir, name="ts-named", use_ts=True)
+    assert "src-pywing/main.py" in result.output
+    assert (app_dir / "src-pywing" / "main.py").read_text(encoding="utf-8") == "# mine\n"
 
 
 def test_pywing_new_sets_dev_only_debug(tmp_path: Path) -> None:
@@ -275,6 +182,12 @@ def test_pywing_new_sets_dev_only_debug(tmp_path: Path) -> None:
     )
     assert 'os.environ.get("PYWING_DEV") == "1"' in main_text
     assert "debug=True" not in main_text
+
+
+def test_pywing_new_rejects_legacy_js_option(tmp_path: Path) -> None:
+    runner = CliRunner()
+    res = runner.invoke(main, ["new", "js-app", "--path", str(tmp_path), "--js"])
+    assert res.exit_code != 0
 
 
 def test_dev_missing_project_is_clean(tmp_path: Path) -> None:
@@ -424,7 +337,7 @@ def test_build_fails_when_frontend_dist_missing(
     (app_dir / "src-pywing").mkdir(parents=True)
     (app_dir / "src-pywing" / "main.py").write_text("", encoding="utf-8")
     (app_dir / "pywing.toml").write_text(
-        '[app]\nname = "missing-ui"\nentry = "src-pywing/main.py"\n\n'
+        '[app]\nname = "missing-ui"\nui = "web"\nentry = "src-pywing/main.py"\n\n'
         '[build]\nfrontend_dist = "web"\n',
         encoding="utf-8",
     )
@@ -441,6 +354,9 @@ def test_build_skips_frontend_command_when_not_configured(
     monkeypatch, tmp_path: Path
 ) -> None:
     app_dir = _demo_project(tmp_path)
+    toml_path = app_dir / "pywing.toml"
+    text = toml_path.read_text(encoding="utf-8")
+    toml_path.write_text(text.replace("[app]", '[app]\nui = "web"', 1), encoding="utf-8")
     calls = _stub_build_fast(monkeypatch, platform="linux")
     result = CliRunner().invoke(main, ["build", "--path", str(app_dir)])
     assert result.exit_code == 0, result.output

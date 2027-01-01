@@ -41,6 +41,7 @@ Methods:
 - `app.register_plugin(plugin)` — add a `Plugin` before `run()`.
 
 `app.options` is a `WindowOptions` instance (experimental, frozen dataclass).
+`App()` with neither `content=` nor `url=` defaults to an empty `NativeView` (`Column(width="fill", height="fill")`); `pyw new` scaffolds `ui = "native"` pure Python apps with no Vite/npm. New setting composites are exported from `pywing.ui` only (not top-level `pywing`).
 On macOS, `WindowOptions.material` / `App(material=...)` / `[app].material` in
 `pywing.toml` sets a whole-window background material: `"glass"` uses
 `NSGlassEffectView` (Regular Liquid Glass on macOS 26+, falling back to

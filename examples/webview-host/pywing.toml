@@ -1,4 +1,5 @@
 [app]
+ui = "web"
 name = "pywing-webview-host"
 entry = "src-pywing/main.py"
 title = "pywing WebView host"

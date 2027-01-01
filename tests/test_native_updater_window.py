@@ -81,7 +81,7 @@ from pywing.plugins.updater import updater
 WORK = Path({str(work)!r})
 u = updater(public_key={pub!r}, url="https://example.invalid/feed.json", auto_check=False, language="en", app_name="Demo App", version="1.0.0")
 u._can_install = lambda: True
-app = App(title="Updater Host Main", width=720, height=520, splash=False, plugins=[u])
+app = App(url="pywing://localhost/", title="Updater Host Main", width=720, height=520, splash=False, plugins=[u])
 
 def loop():
     seq = 0

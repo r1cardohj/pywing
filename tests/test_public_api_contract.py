@@ -154,3 +154,16 @@ def test_stable_plugin_and_testing_surfaces_exist() -> None:
     assert issubclass(PluginCompatibilityError, ValueError)
     assert issubclass(PluginFactoryError, RuntimeError)
     assert issubclass(InvokeError, RuntimeError)
+
+
+def test_new_setting_components_live_only_in_pywing_ui() -> None:
+    from pywing import ui
+
+    new_components = {
+        "Card", "Divider", "SettingRow", "SegmentedControl",
+        "SearchField", "Sidebar", "Slider",
+    }
+    assert new_components <= set(ui.__all__)
+    assert new_components.isdisjoint(set(pywing.__all__))
+    for name in new_components:
+        assert getattr(pywing, name, None) is None
