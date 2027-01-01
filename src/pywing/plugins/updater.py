@@ -526,7 +526,7 @@ class UpdaterPlugin(Plugin):
     @staticmethod
     def _client_to_outer(window_id: int, target_cw: int, target_ch: int) -> tuple[int, int]:
         # macOS set_size/setFrame measures the outer frame, whereas target heights
-        # here are content (webview) heights; add the standard title bar height.
+        # here are native content heights; add the standard title bar height.
         if sys.platform == "darwin":
             return target_cw, target_ch + _MACOS_TITLEBAR_HEIGHT
         if sys.platform != "win32":

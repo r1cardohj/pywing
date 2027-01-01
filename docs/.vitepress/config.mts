@@ -7,7 +7,7 @@ const base = process.env.VITEPRESS_BASE || "/";
 export default defineConfig({
   base,
   title: "pywing",
-  description: "Lightweight desktop apps with a Python backend and web frontend.",
+  description: "Pure native Python desktop UI framework for Windows and macOS.",
   cleanUrls: true,
   lastUpdated: true,
   head: [

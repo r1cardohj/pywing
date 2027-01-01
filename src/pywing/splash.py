@@ -1,4 +1,4 @@
-"""Configuration for the native (pre-WebView) startup splash."""
+"""Configuration for the native startup splash."""
 
 from __future__ import annotations
 

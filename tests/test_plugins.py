@@ -256,7 +256,7 @@ def test_load_configured_plugins_resolves_installed_package_entry_point(
 
 @pytest.mark.parametrize(
     "requirements",
-    [["pywing>=0.0.6,<0.2"], ["some-other-dependency>=1"]],
+    [["pywing>=0.2.0,<0.3"], ["some-other-dependency>=1"]],
 )
 def test_package_plugin_accepts_compatible_or_missing_pywing_declaration(
     monkeypatch, requirements: list[str]

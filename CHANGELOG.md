@@ -1,5 +1,214 @@
 # Changelog
 
+## [0.2.0] - Unreleased
+
+pywing 0.2.0 is a **native-only** release: a pure native Python desktop UI framework for **Windows and macOS**. Apps render self-drawn native UI through a C++ host (`pywing_host`) and native UI engine (`pywing_native`, Metal on macOS and DirectComposition/Win32 on Windows). `App` renders `NativeView` in pure Python.
+
+### Breaking changes
+
+- **`App` is native-only; WebView rendering removed:**
+  - `App` now accepts `content: NativeView | None = None` (defaults to an empty `NativeView` wrapping an empty `Column`), plus `material` (`"glass"`, `"glass-clear"`, `"vibrancy"`). It no longer accepts `url=` or `registry=`, and there is no `WebView` class and no `pywing` `WebView`/`Content` export.
+  - `App.run()` runs the C++ native host app runner on Windows and macOS. The legacy WebView hosts, Vite dev-server integration, and `PYWING_NATIVE_UI_WINDOW` WebView/native window switching are gone. `ui = "web"` in `pywing.toml` is rejected (`app.ui` must be `"native"`, which is also the default). Native `pyw dev` auto-restarts Python on `.py`/`.toml` changes instead of running Vite HMR.
+  - `pywing.toml` removed keys: `url`, `frontend_dir`, `frontend_dist`, `dev_url`, `before_dev_command`, `before_build_command`, and `[security]` (`remote_origins` etc.). `[app].icon` is not a valid key (use `[build].icon`). Unknown keys in `[app]`/`[build]` emit warnings. `App.background_destroy_after` is still accepted on `App` for signature compatibility, but there is no WebView to destroy in the background.
+- **`@command` / IPC / typed schema layer removed:**
+  - Removed `pywing.command`, `pywing.middleware`, `CommandRegistry`, `IpcRouter`, `command_context` (`current_command_ctx`, `CancellationToken`, `CommandCancelledError`, `CommandContext`), `async_runtime`, `pywing.schema` (`@schema`), `pywing.typed_events` (`typed_event`, `TypedEvent`), and the `pywing` top-level exports `command`, `middleware`, `schema`, `TypedEvent`, `typed_event`. Top-level `pywing.__all__` now contains only `App`, `Binding`, `Button`, `Column`, `Element`, `For`, `Icon`, `Menu`, `MenuItem`, `NativeView`, `PointerEvent`, `Row`, `Scroll`, `Show`, `Signal`, `SplashOptions`, `Text`, `TextInput`, `Theme`, `TrayOptions`, `VirtualList`, `WindowNotFoundError`, `WindowOptions`, `emit`, `get_window`, `on`, `resources_path` (plus `__version__`).
+  - Removed `pyw types` and generated TypeScript IPC clients. Removed the `@pywing/api` npm package (`packages/api`), `bridge.js`, generated `src/generated/pywing.ts` clients, `invoke` / `invokeStream`, and npm package publishing (`publish.yml` now publishes only PyPI wheels).
+  - Scaffold flags `--ts` / `--js` are removed: `pyw new` and `pyw init` only generate pure Python native projects (`pywing.toml`, `src-pywing/main.py`, `.gitignore`, agent skills).
+- **Pure Python event bus replaces IPC events:**
+  - `pywing.events` is now an in-process, thread-safe synchronous `EventBus` (`on`, `off`, `emit`, `EventBus`, `clear`). `pywing.on(event, callback)` returns an unsubscribe callable; `pywing.emit(event, payload)` returns the number of handlers notified. This bus is for Python-to-Python notifications (such as `"global-shortcut"`, `"second-instance"`, and `"updater-event"`), not frontend-backend messaging. `pywing.listen` / `MockRuntime.listen` and JS `listen` from `@pywing/api` are gone.
+- **Plugins use direct Python method calls:**
+  - `pywing.plugins.base.Plugin` defines `name`, `on_startup(ctx) -> bool | None`, `on_window_ready(window_id)`, `on_shutdown()`, and `self.services` (`PluginContext` has `app`, `base_dir`, `services`). `Plugin` has **no `commands()` method** in its base contract and `PluginManager` never dispatches command tables or `ctx.registry`. Keep a plugin instance reference (or look it up in `app.plugins.plugins`) and call its Python methods directly.
+  - Built-in plugins remain (`dialogs`, `clipboard`, `notifications`, `single_instance`, `global_shortcut`, `fs`, `updater`, `sqlite`) and are still configured in `pywing.toml` `[plugins]` (`name = true`, `[plugins.name]` options, or `factory = "module:function"`). Local plugins from `pyw plugin new <name>` live under `src-pywing/plugins/<name>.py` and are registered with `[plugins.<name>] factory = "plugins.<name>:create"`; `pyw plugin new <name> --package` creates pip-installable packages using the `pywing.plugins` entry-point group. `pyw plugin` subcommands are `list` and `new`.
+- **Updater window is native-only:**
+  - `UpdaterPlugin.open_window(auto_check=True)` opens a native `NativeView` updater window on Windows and macOS (using `UpdaterNativeController` and native Signals), with Python methods `info()`, `check()`, `download()`, `cancel_download()`, `install()`, `skip_version()`, `set_automatic_checks()`, `set_automatic_downloads()` and `"updater-event"` bus notifications. The old web updater page and `pywing://` updater URLs are removed. Signed feed publishing uses `pyw update-keygen` and `pyw update-publish`; build installers/packages with `pyw build --bundle installer|dmg|zip|app` (no updater-specific web bundle flag).
+- **Custom scheme and security policy modules removed:**
+  - Removed `pywing.protocol` (`protocol.py`), `pywing.security` (`security.py`), `SecurityPolicy`, and the `pywing://` custom scheme handler. Use `pywing.shell.open_external_url(url)` to open `http`, `https`, or `mailto` URLs in the OS default browser (returns `bool`, rejects other schemes).
+- **Testing and automation are native-only:**
+  - Removed `MockRuntime`, `InvokeError`, `mock_runtime` from `pywing.testing`, and removed `E2ESession.eval` / `E2ESession.wait_until` (and `pyw automation eval`). `pyw automation` and `E2ESession` now target native widgets via native selectors (`@e1` refs from `snapshot`, `role=...`, `text=...`, or visible label text) using `AutomationPlugin` and the native UI context.
+  - `WindowController` has **no `execute_js`** and `get_window().open(...)` takes `content: NativeView | None` (no `url=`). Added native `screenshot(path)` and material control (`get_window().set_material(...)` on native host controllers).
+- **Packaging, native binaries, and C++ host changes:**
+  - Wheels are pure Python wheels bundling prebuilt native host and engine binaries with source-hash build stamps (`pywing_host.exe` / `pywing_native.dll` on Windows, `pywing_host` / `pywing_native.dylib` on macOS). `HostUiContext` checks protocol version and build stamps and raises `NativeUiError` on mismatches/stale binaries.
+  - Added `scripts/native_prebuilt_check.py` (`verify` / `build`), `scripts/write_build_stamp.py`, `.github/workflows/native-prebuilt.yml` (strict stamp checks and optional `workflow_dispatch` commit of refreshed prebuilts), and a release-time stamp check in `publish.yml`.
+  - Removed `WebView2Loader.dll`, WebView2 SDK dependencies, `pn_host_webview_*` C exports, and `--webview-smoke` from the native host. macOS native runtime uses AppKit + Metal via the C++ host and does not require pyobjc.
+  - `pyw build` uses fastbuild with bundle formats `dir` (default), `app`/`dmg` (macOS only), `zip` (Windows and macOS), and `installer` (Windows only, Inno Setup 6 `ISCC.exe`). `--skip-frontend` is a compatibility no-op. `--console/--no-console` and `--no-sign` control console attachment and macOS signing/notarization.
+  - `pyw doctor` checks the C++ host and native engine binaries, Python/pip/uv, build configuration, and prebuilt stamp freshness — it no longer checks WebView2 Runtime, Node/npm, or Linux GTK/WebKit packages.
+- **Components and APIs:**
+  - New and composite widgets live **only** in `pywing.ui` (`Card`, `Switch`, `Slider`, `Select`, `Checkbox`, `RadioGroup`, `TextField`, `Modal`, `Toast`, `Router`, `Tabs`, `Sidebar`, `SearchField`, `SegmentedControl`, `SettingRow`, `Divider`, `ProgressBar`, `Image`, `RichText`, `KeyEvent`, `ScrollEvent`, etc.) and are not re-exported at top-level `pywing`. Core primitives (`App`, `NativeView`, `Column`, `Row`, `Text`, `Button`, `TextInput`, `Signal`, `Binding`, `Show`, `For`, `VirtualList`, `Scroll`, `Theme`, `Icon`, `PointerEvent`, etc.) remain importable from `pywing`.
+  - Removed WebView-era UI components and APIs such as `pywing` `Content` and HTML/JS bridge helpers. Window materials map `"glass"`/`"glass-clear"` to `NSGlassEffectView` (macOS 26+, with `NSVisualEffectView` fallback) and `"vibrancy"` to `NSVisualEffectMaterialSidebar` on macOS, and to Acrylic / low-tint Acrylic / Mica backdrop on Windows.
+
+### Platform support: Linux unsupported
+
+- **Linux is no longer supported.** Only Windows (`win32`) and macOS (`darwin`) have native hosts/renderers (`pywing.platforms.SUPPORTED_PLATFORMS == ("win32", "darwin")`).
+- `src/pywing/platforms/linux/` is an explicit placeholder with `SUPPORTED = False` (`__init__.py`) and `UNSUPPORTED.md`; the legacy GTK/WebKitGTK host and WebView background memory suspension code are removed.
+- `pyw dev` and `pyw build` exit with a Click error `pywing native UI currently supports Windows and macOS (Linux is unsupported)` on non-Windows/macOS platforms, and `App.run()` on Linux raises `NotSupportedError`.
+
+### Migration guide from 0.1.x
+
+1. **Upgrade pywing and clean the project scaffold.**
+   - Install pywing 0.2.0 (`pip install -U pywing` or `uv add pywing@...`).
+   - Delete frontend tooling from your app folder: `package.json`, `package-lock.json`, `node_modules/`, `vite.config.*`, `index.html`, `tsconfig.json`, `src/` TypeScript sources, and `src/generated/pywing.ts`. You no longer run `npm install` or `npm run dev`.
+   - In `pywing.toml`, set `[app]` `ui = "native"` (or remove `ui`, since `"native"` is default) and `entry = "src-pywing/main.py"`. Delete `url`, `frontend_dir`, `frontend_dist`, `dev_url`, `before_dev_command`, `before_build_command` and `[security]` to avoid unknown-key warnings. `ui = "web"` raises a `ConfigError`.
+
+2. **Replace `App(url=...)` with `App(content=NativeView(...))`.**
+
+   Before (0.1.x):
+
+   ```python
+   from pywing import App
+
+   app = App(title="Hello", url="dist/index.html", width=800, height=600)
+   app.run()
+   ```
+
+   After (0.2.0):
+
+   ```python
+   from pywing import App, Column, NativeView, Text
+
+
+   def build():
+       return Column(Text("Hello, native!"), padding=24)
+
+
+   app = App(title="Hello", content=NativeView(build), width=800, height=600)
+   app.run()
+   # Or simply App(title="Hello").run() — content defaults to an empty NativeView.
+   ```
+
+3. **Replace `@command` + JS `invoke()` with direct Python callbacks.**
+   There is no command registry and no IPC bridge. Write plain Python functions and pass them to `Button(on_click=...)`, `Switch(on_change=...)`, `Slider(on_change=...)`, `TextInput(on_change=...)`, etc., or share them between widget callbacks and menu `action=` callables.
+
+   Before (0.1.x Python + TypeScript):
+
+   ```python
+   # Python: src-pywing/main.py (0.1.x)
+   import pywing
+   from pywing import App
+
+   @pywing.command
+   def increment(current: int) -> int:
+       return current + 1
+
+   app = App(url="dist/index.html")
+   app.run()
+   ```
+
+   ```ts
+   // Frontend (0.1.x): import { invoke } from "@pywing/api";
+   import { invoke } from "@pywing/api";
+   let count = 0;
+   document.querySelector("#inc")?.addEventListener("click", async () => {
+     count = await invoke("increment", { current: count });
+   });
+   ```
+
+   After (0.2.0 pure Python):
+
+   ```python
+   from pywing import App, Button, Column, NativeView, Signal, Text
+
+   count = Signal(0)
+
+   def increment() -> None:
+       count.update(lambda n: n + 1)  # plain Python function; call it directly anywhere
+
+   def build():
+       return Column(
+           Text(count.map(lambda n: f"Count: {n}")),
+           Button("Increment", on_click=increment),
+           gap=12,
+           padding=24,
+       )
+
+   App(title="Counter", content=NativeView(build)).run()
+   ```
+
+4. **Replace `pyw types`, `@schema`, `TypedEvent`, and typed IPC clients.**
+   - Remove `pyw types` from build scripts and CI (that subcommand no longer exists).
+   - Delete `@pywing.schema` dataclasses used solely for wire serialization, `typed_event(...)`/`TypedEvent`, and `@pywing.middleware`. Use standard Python type hints, dataclasses, and functions for your own data; pass `Signal`/`Binding` or callbacks directly to widgets.
+   - Remove `middleware=` or `registry=` arguments from `App(...)` (`registry` is no longer a parameter of `App`).
+
+5. **Replace `emit` + JS `listen` (or `MockRuntime.listen`) with Python `pywing.on` / `pywing.emit`.**
+
+   Before (0.1.x):
+
+   ```python
+   # Python side emitted events to frontend subscribers over IPC
+   from pywing.events import emit
+   emit("progress", {"percent": 50})
+   ```
+
+   ```ts
+   // Frontend subscribed via @pywing/api
+   import { listen } from "@pywing/api";
+   const unlisten = await listen("progress", (event) => console.log(event.payload));
+   ```
+
+   After (0.2.0 — for Python components and plugins):
+
+   ```python
+   import pywing
+   from pywing.events import off
+
+   unsubscribe = pywing.on("progress", lambda payload: print(payload["percent"]))
+   pywing.emit("progress", {"percent": 50})
+   unsubscribe()  # or off("progress", handler)
+   ```
+
+   For UI updates from progress, prefer updating a `Signal` (e.g. `progress.value = 50`) bound to `Text` or `ProgressBar` rather than emitting bus events.
+
+6. **Replace `pywing` top-level widget imports and plugin `commands()` calls.**
+   - Move composite widget imports from `pywing` (or nonexistent top-level names like `Card`, `Switch`, `Slider`, `Select`) to `pywing.ui`:
+     `from pywing.ui import Switch, Slider, Select, Card, Modal, Toast, Router`.
+   - For plugins, replace `app.commands`/`invoke("plugin:name|method", ...)` and `plugin.commands()` lookups with direct Python method calls on plugin instances (`plugin.method(...)`), either references you passed to `App(plugins=[...])` or `next(p for p in app.plugins.plugins if p.name == "...")`. Subclass `Plugin` without overriding `commands()` and remove `ctx.registry` usage in `on_startup`.
+
+7. **Replace `MockRuntime` tests with direct Python tests or native E2E `launch`.**
+
+   Before (0.1.x):
+
+   ```python
+   from pywing.commands import CommandRegistry
+   from pywing.testing import MockRuntime
+
+   registry = CommandRegistry()
+   registry.register("greet", lambda name: f"Hello, {name}!")
+
+   with MockRuntime(registry) as rt:
+       assert rt.invoke("greet", {"name": "Ada"}) == "Hello, Ada!"
+   ```
+
+   After (0.2.0 — unit-test plain functions directly, or drive real native UI with `launch`):
+
+   ```python
+   # Unit test: plain Python functions and plugin classes
+   from my_app.greeter import GreeterPlugin
+
+   plugin = GreeterPlugin()
+   assert plugin.greet("Ada") == "Hello, Ada!"
+   ```
+
+   ```python
+   # Real native UI E2E test (Windows/macOS only)
+   from pywing.testing import launch
+
+   with launch("src-pywing/main.py") as app:
+       ref = app.find_ref("Enter your name", interactive=True)  # matches snapshot text/value/placeholder lines
+       app.fill(ref, "Ada")  # or text=..., placeholder/label text, or @e refs
+       app.click("Greet")
+       app.wait_for("text=Hello, Ada", text="Hello, Ada")
+   ```
+
+   Replace `eval(...)` calls in tests with UI-level assertions (`text`, `snapshot`, `wait_for`), and replace `wait_until` with `wait_for(selector, text=...)`.
+
+8. **Replace external links / `pywing://` URLs and updater web URLs.**
+   - Replace `pywing://...` navigation or links with `open_external_url("https://...")` (`from pywing.shell import open_external_url`) for external `http`/`https`/`mailto` links. Remove `SecurityPolicy` and `[security].remote_origins` configuration.
+   - In `WindowController.open(...)` pass `content=NativeView(...)`, never `url=...`. Replace `execute_js(...)` calls with direct Python method or `Signal` updates.
+   - Replace updater web-page opening with `updater_plugin.open_window(auto_check=True)` (native window). Configure `[plugins.updater]` with `public_key` and `url`, run `pyw update-keygen` and `pyw update-publish`, and package installers with `pyw build --bundle installer` (Windows) or `--bundle app|dmg|zip` (macOS). Remove `pyw types` and npm publish steps from release pipelines.
+
+9. **Drop Linux deployment targets and Node prerequisites.**
+   - Build and run on Windows 10/11 or macOS 11+. On Linux, `pyw dev` and `pyw build` fail with an unsupported-platform error and `pywing.platforms.linux.SUPPORTED` is `False`.
+   - Update CI jobs to `windows-latest` and `macos-latest` runners, drop `apt install ... libwebkit2gtk ...` steps, and run `python scripts/native_prebuilt_check.py verify` (and `python scripts/test_native_engine.py` / `pytest -q`) instead of Node/Vite tests. Build wheels for PyPI with `uv build`.
+
 ## Unreleased
 
 - Native host reliability and error surfacing:

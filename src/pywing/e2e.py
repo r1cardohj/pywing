@@ -50,7 +50,7 @@ def _window_arg(value: str | int | None) -> str | int | None:
 
 
 class E2ESession:
-    """A running WebView or Native UI app driven through AutomationPlugin.
+    """A running native pywing app driven through AutomationPlugin.
 
     Construct via :func:`launch` and use as a context manager (starts in
     ``__enter__`` and closes the app in ``__exit__``), or call ``start()`` /
